@@ -205,6 +205,9 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use a hardcoded integer that is guaranteed not to exist (e.g., `999999`). Do NOT create a new placeholder like `<non_existent_id>` — the test runner only resolves `<dynamic_id>`.
    - ✅ GOOD: `Call POST /api/v1/checkout with JSON {{'user_id': 999999, ...}}`
    - ❌ BAD: `Call POST /api/v1/checkout with JSON {{'user_id': <non_existent_integer_id>, ...}}`
+   - **TEARDOWN DYNAMIC_ID RULE**: Teardown MUST always delete the user/data that was inserted in PreRequisites using `<dynamic_id>`. Even if Steps sends a hardcoded invalid value (e.g., `user_id: 0`), the PreRequisites still inserted a user with `<dynamic_id>` — that user must be deleted in Teardown.
+   - ✅ GOOD (Steps sends user_id=0): `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = <dynamic_id>;`
+   - ❌ BAD: `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = 0;` (user with id=0 was never inserted)
 
 6. **JSON FORMATTING IN CSV**:
    - Since CSV uses double quotes (`"`) for encapsulation, you MUST use single quotes (`'`) for JSON inside the CSV columns.
@@ -220,7 +223,7 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - **DYNAMIC_ID PLACEHOLDER RULE**: Always write `<dynamic_id>` with the closing `>` BEFORE the semicolon. The `;` ends the SQL statement, NOT the placeholder.
    - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
    - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
-   - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504).
+   - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504), duplicate conflict (409).
    - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
    - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. Do NOT generate a contradicting case. Generate exactly ONE test case for that boundary value — not both a Positive and a Negative version.
    - **SECURITY PAYLOAD QUOTE RULE**: SQL injection and XSS payloads MUST use only single quotes (`'`) inside the JSON. NEVER use double quotes (`"`) inside a CSV cell — this breaks CSV parsing.
