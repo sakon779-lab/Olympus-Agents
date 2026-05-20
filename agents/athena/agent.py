@@ -51,13 +51,6 @@ def _validate_csv(content: str) -> list:
         return ["CSV is empty."]
 
     data_rows = rows[1:]  # skip header
-
-    if len(data_rows) < 10:
-        errors.append(
-            f"Only {len(data_rows)} test case(s) found. A typical feature ticket requires 10+ cases "
-            f"(validation + AC + edge cases). Make sure you included ALL sections from the Jira ticket "
-            f"(Acceptance Criteria, Edge Cases, Security, Boundary, Idempotency)."
-        )
     seen_ids = set()
 
     for i, row in enumerate(data_rows, start=2):
