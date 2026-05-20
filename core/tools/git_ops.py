@@ -36,8 +36,9 @@ def _strip_auth_from_url(url: str) -> str:
     return re.sub(r"https://[^@]+@", "https://", url)
 
 
-def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
-    """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)"""
+def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -> str:
+    """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
+    check=False: return stdout silently even on non-zero exit (best-effort commands)."""
     try:
         env = os.environ.copy()
         env["GIT_TERMINAL_PROMPT"] = "0"
@@ -62,12 +63,14 @@ def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
             logger.info(f"   [Git Output]: {_redact(result.stdout.strip()[:200])}...")
 
         if result.returncode != 0:
-            logger.error(f"❌ Git Command Failed: {_redact(command)}")
-            logger.error(f"   Stderr: {_redact(result.stderr)}")
-            raise subprocess.CalledProcessError(
-                result.returncode, _redact(command),
-                output=_redact(result.stdout), stderr=_redact(result.stderr)
-            )
+            if check:
+                logger.error(f"❌ Git Command Failed: {_redact(command)}")
+                logger.error(f"   Stderr: {_redact(result.stderr)}")
+                raise subprocess.CalledProcessError(
+                    result.returncode, _redact(command),
+                    output=_redact(result.stdout), stderr=_redact(result.stderr)
+                )
+            return result.stdout.strip()
 
         return result.stdout.strip()
 
@@ -142,10 +145,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=agent_workspace)
 
         # Remove any stale http.extraheader (old auth approach) — now using token-in-URL
-        try:
-            run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace)
-        except Exception:
-            pass  # OK if key doesn't exist
+        run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace, check=False)
 
         # STEP 2: Detect Base Branch (Auto-detect logic)
         logger.info("🕵️ Detecting base branch...")
@@ -345,11 +345,7 @@ def git_refresh_auth() -> str:
         remote_url = settings.TARGET_REPO_URL
         auth_url = _get_auth_url(remote_url)
         run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=workspace)
-        # Remove stale header config if present
-        try:
-            run_git_cmd("git config --unset-all http.extraheader", cwd=workspace)
-        except Exception:
-            pass
+        run_git_cmd("git config --unset-all http.extraheader", cwd=workspace, check=False)
         return "✅ Auth refreshed — remote URL updated with current token."
     except Exception as e:
         return f"❌ Auth refresh failed: {e}"
