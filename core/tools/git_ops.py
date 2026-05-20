@@ -256,22 +256,9 @@ def git_push(branch_name: str = None) -> str:
     # 2. Safety Check (Prevent pushing to protected branches directly if force needed)
     is_protected = branch_name in ["main", "master", "production"]
 
-    token = settings.GITHUB_TOKEN
-    remote_url = settings.TARGET_REPO_URL
-
-    def _push_cmd(force: bool = False) -> str:
-        base = (
-            f'git -c credential.helper= '
-            f'-c "http.extraheader=Authorization: token {token}" '
-            if token and "github.com" in remote_url
-            else "git -c credential.helper= "
-        )
-        flag = "-f " if force else ""
-        return f"{base}push {flag}-u origin {branch_name}"
-
     # 3. Try Standard Push
     try:
-        cmd = _push_cmd()
+        cmd = f"git -c credential.helper= push -u origin {branch_name}"
         result = run_git_cmd(cmd, cwd=workspace)
 
         if "ERROR_NON_FAST_FORWARD" in result:
@@ -289,7 +276,7 @@ def git_push(branch_name: str = None) -> str:
 
             logger.warning(f"⚠️ Non-fast-forward detected. Force pushing to {branch_name}...")
             try:
-                run_git_cmd(_push_cmd(force=True), cwd=workspace)
+                run_git_cmd(f"git -c credential.helper= push -f -u origin {branch_name}", cwd=workspace)
                 return f"✅ Push Success (Forced): {branch_name} updated."
             except Exception as fe:
                 return f"❌ Force Push Failed: {fe}"
@@ -305,18 +292,7 @@ def git_pull(branch_name: str = None) -> str:
         if not branch_name:
             branch_name = run_git_cmd("git branch --show-current", cwd=workspace)
 
-        token = settings.GITHUB_TOKEN
-        remote_url = settings.TARGET_REPO_URL
-        if token and "github.com" in remote_url:
-            cmd = (
-                f'git -c credential.helper= '
-                f'-c "http.extraheader=Authorization: token {token}" '
-                f'pull origin {branch_name} --no-rebase'
-            )
-        else:
-            cmd = f"git -c credential.helper= pull origin {branch_name} --no-rebase"
-
-        run_git_cmd(cmd, cwd=workspace)
+        run_git_cmd(f"git -c credential.helper= pull origin {branch_name} --no-rebase", cwd=workspace)
         return f"✅ Pull Success"
     except Exception as e:
         return f"❌ Pull Error: {e}"
