@@ -152,17 +152,23 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         run_git_cmd('git config user.email "ai@olympus.dev"', cwd=agent_workspace)
 
         # ---------------------------------------------------------
-        # 🚀 OPTIMIZED GIT FLOW (แก้ตรงนี้!)
+        # 🚀 OPTIMIZED GIT FLOW
         # ---------------------------------------------------------
-        # 1. ดึงข้อมูลล่าสุดจาก Server มาเก็บไว้ใน .git (ไม่แตะไฟล์งาน)
         logger.info(f"📡 Fetching latest {base_branch} from remote...")
         run_git_cmd(f"git fetch origin {base_branch}", cwd=agent_workspace)
 
-        # 2. สร้าง Feature Branch ใหม่ โดยให้เริ่มจาก origin/{base_branch} ทันที
-        # -B : Force create/reset branch (ถ้ามีอยู่แล้วก็ทับเลย)
-        # origin/{base_branch} : ต้นฉบับจาก Server (สดใหม่แน่นอน)
-        logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
-        run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
+        # ถ้าอยู่บน feature branch นี้อยู่แล้ว (re-call กลางงาน) → ไม่ reset
+        # เพราะ checkout -B จะ wipe commits ที่ทำไปแล้ว
+        try:
+            current_branch = run_git_cmd("git branch --show-current", cwd=agent_workspace).strip()
+        except Exception:
+            current_branch = ""
+
+        if current_branch == feature_branch:
+            logger.info(f"✅ Already on {feature_branch}, skipping branch reset")
+        else:
+            logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
+            run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
         # ---------------------------------------------------------
 
         # =========================================================
@@ -349,3 +355,20 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
             return f"⚠️ No changes to merge (Skipped creation)."
 
         return f"❌ PR Error: {e}"
+
+
+def git_refresh_auth() -> str:
+    """Re-apply GitHub token to local git config. Call this when push/pull fails with auth error."""
+    workspace = settings.AGENT_WORKSPACE
+    token = settings.GITHUB_TOKEN
+    remote_url = settings.TARGET_REPO_URL
+    if not token or "github.com" not in remote_url:
+        return "⚠️ No GitHub token configured."
+    try:
+        run_git_cmd(
+            f'git config http.extraheader "Authorization: token {token}"',
+            cwd=workspace
+        )
+        return "✅ Auth refreshed — retry your push/pull now."
+    except Exception as e:
+        return f"❌ Auth refresh failed: {e}"

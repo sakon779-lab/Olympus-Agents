@@ -18,7 +18,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
 from core.tools.file_ops import read_file, list_files
-from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull
+from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Athena] %(message)s')
@@ -69,6 +69,7 @@ TOOLS = {
     "git_push": git_push,
     "create_pr": create_pr,
     "git_pull": git_pull,
+    "git_refresh_auth": git_refresh_auth,
     "save_test_design": save_test_design
 }
 
@@ -100,6 +101,10 @@ TOOL_SCHEMAS = {
         "required": [],
         "optional": ["branch_name"],
         "description": "Pulls latest changes."
+    },
+    "git_refresh_auth": {
+        "required": [],
+        "description": "Re-applies GitHub token to local git config. Use when push/pull fails with auth error."
     },
     "create_pr": {
         "required": ["title"],
@@ -225,11 +230,13 @@ TC-001,Positive,Verify API,"Mock POST ...", "Call GET ...",HTTP 200 OK,"Execute 
 {CSV_BLOCK_END}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
-- **IF `git_push` FAILS** (rejected/non-fast-forward):
-  1. STOP! Do NOT create PR yet.
-  2. Call `git_pull(branch_name)` to sync changes.
-  3. Call `git_push(branch_name)` AGAIN to retry.
-  4. Only then, proceed to `create_pr`.
+- **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
+  1. Call `git_refresh_auth()` to re-apply the token.
+  2. Retry the push/pull immediately.
+- **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
+  1. Call `git_pull(branch_name)` to sync changes.
+  2. Call `git_push(branch_name)` AGAIN to retry.
+  3. Only then, proceed to `create_pr`.
 
 *** ⚡ WORKFLOW (STRICT ORDER) ***
 1. `get_jira_issue` -> Wait for result.

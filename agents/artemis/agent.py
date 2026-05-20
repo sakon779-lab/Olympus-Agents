@@ -16,7 +16,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 
 # ✅ Core Tools
 from core.tools.file_ops import read_file, list_files, write_file, append_file
-from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull
+from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.cmd_ops import run_command
 from core.tools.jira_ops import get_jira_issue
 
@@ -75,10 +75,11 @@ TOOLS = {
     "git_commit": git_commit,
     "git_pull": git_pull,
     "git_push": git_push,
+    "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr,
     "run_robot_test": run_robot_test,
     "install_package": install_package_wrapper,
-    "search_robot_syntax": search_robot_syntax_wrapper  # 🟢 เพิ่ม Tool นี้ให้ AI
+    "search_robot_syntax": search_robot_syntax_wrapper
 }
 
 
@@ -228,7 +229,10 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
 {{ "action": "write_file", "args": {{ "file_path": "tests/SCRUM-26.robot" }} }}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
-- **IF `git_push` FAILS**: Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
+- **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
+  Call `git_refresh_auth()` -> retry push/pull immediately.
+- **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
+  Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
 
 *** 🐛 DEBUGGING & TROUBLESHOOTING RULES ***
 1. **Console Logging:** If a test fails, use `Log To Console    ${{resp.text}}` to inspect the response.

@@ -23,7 +23,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
 from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file
-from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull
+from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
 # Logging Setup
@@ -180,9 +180,15 @@ def main():
 4. **PHASE 4: CONTAINERIZE**:
    - Create `Dockerfile` (Python 3.11-slim) and `docker-compose.yml`.
    - Run `docker-compose up -d --build` -> `docker-compose ps`. 
-5. **PHASE 5: DELIVERY**: 
+5. **PHASE 5: DELIVERY**:
    - Final test: YOU MUST run `run_command("pytest")` to execute ALL tests in the directory.
    - `git_commit` -> `git_push` -> `create_pr` -> `task_complete`.
+
+*** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
+- **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
+  Call `git_refresh_auth()` -> retry push/pull immediately.
+- **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
+  Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
 
 *** 🛡️ FILE EDITING & OPERATIONS PROTOCOL ***
 **A. TOOL SELECTION STRATEGY**
@@ -372,7 +378,8 @@ def install_package(package_name: str) -> str:
 TOOLS = {
     "get_jira_issue": get_jira_issue, "list_files": list_files, "read_file": read_file,
     "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
-    "git_push": git_push, "git_pull": git_pull, "create_pr": create_pr, "write_file": write_file,
+    "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
+    "create_pr": create_pr, "write_file": write_file,
     "append_file": append_file, "run_command": run_sandbox_command, "install_package": install_package
 }
 
@@ -438,9 +445,14 @@ TOOL_SCHEMAS = {
     },
     "git_pull": {
         "required": [],
-        "optional": ["branch_name"], # มี default value = None
+        "optional": ["branch_name"],
         "file_path": False,
         "description": "Pulls latest changes."
+    },
+    "git_refresh_auth": {
+        "required": [],
+        "file_path": False,
+        "description": "Re-applies GitHub token. Use when push/pull fails with auth/credentials error."
     },
     "create_pr": {
         "required": ["title"],
