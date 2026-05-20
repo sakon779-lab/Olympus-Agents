@@ -193,13 +193,18 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
 4. **EXPECTED RESULTS & GLOBAL ERROR SCHEMA (CRITICAL)**:
    - Do NOT summarize responses. Provide exact HTTP status codes and JSON.
    - **FLAT ERROR CONTRACT**: ALL negative test cases (400, 402, 404, 422) MUST expect a strict FLAT dictionary. NEVER use arrays like `[{{'loc': ...}}]`.
+   - **ERROR KEY IS ALWAYS `detail`**: ALL error responses MUST use `{{'detail': '...'}}`. NEVER use `{{'error': '...'}}`, `{{'message': '...'}}`, or any other key.
    - ✅ GOOD (Success): HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {{'detail': 'amount is required'}}
+   - ❌ BAD (Error): HTTP 402 Payment Required. JSON contains {{'error': 'Payment Declined'}}
 
 5. **POST-ASSERTIONS & TEARDOWN (MANDATORY)**:
    - EVERY test must verify database states in `Post-Assertions` and clean up in `Teardown`.
    - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
    - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
+   - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use a hardcoded integer that is guaranteed not to exist (e.g., `999999`). Do NOT create a new placeholder like `<non_existent_id>` — the test runner only resolves `<dynamic_id>`.
+   - ✅ GOOD: `Call POST /api/v1/checkout with JSON {{'user_id': 999999, ...}}`
+   - ❌ BAD: `Call POST /api/v1/checkout with JSON {{'user_id': <non_existent_integer_id>, ...}}`
 
 6. **JSON FORMATTING IN CSV**:
    - Since CSV uses double quotes (`"`) for encapsulation, you MUST use single quotes (`'`) for JSON inside the CSV columns.
