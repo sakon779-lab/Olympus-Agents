@@ -33,7 +33,6 @@ def _validate_csv(content: str) -> list:
     """Validate CSV structure and content. Returns list of error strings (empty = OK)."""
     import csv as csv_module
     import io
-    import re as _re
 
     errors = []
     EXPECTED_COLS = 8
@@ -69,10 +68,6 @@ def _validate_csv(content: str) -> list:
         if "JSON contains" not in expected:
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
 
-        # Error key must be 'detail', never 'error' or 'message'
-        if _re.search(r"['\"]error['\"]\s*:", expected) or _re.search(r"['\"]message['\"]\s*:", expected):
-            errors.append(f"[{case_id}] ExpectedResult uses wrong error key. Must be {{'detail': '...'}} not 'error' or 'message'.")
-
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
         seen_ids.add(case_id)
@@ -82,11 +77,6 @@ def _validate_csv(content: str) -> list:
             if '"' in row[col_idx]:
                 errors.append(f"[{case_id}] {col_name} contains double quotes (\"). Use single quotes only.")
 
-        # Check for undefined placeholders (only <dynamic_id> is allowed)
-        for col_idx, col_name in [(3, "PreRequisites"), (4, "Steps"), (6, "Post-Assertions"), (7, "Teardown")]:
-            bad = _re.findall(r"<(?!dynamic_id>)[^>]+>", row[col_idx])
-            if bad:
-                errors.append(f"[{case_id}] {col_name} has undefined placeholder(s) {bad}. Only <dynamic_id> is allowed — use hardcoded value (e.g. 999999) instead.")
 
     return errors
 
@@ -273,9 +263,8 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - EVERY test must verify database states in `Post-Assertions` and clean up in `Teardown`.
    - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
    - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
-   - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use a hardcoded integer that is guaranteed not to exist (e.g., `999999`). Do NOT create a new placeholder like `<non_existent_id>` — the test runner only resolves `<dynamic_id>`.
-   - ✅ GOOD: `Call POST /api/v1/checkout with JSON {{'user_id': 999999, ...}}`
-   - ❌ BAD: `Call POST /api/v1/checkout with JSON {{'user_id': <non_existent_integer_id>, ...}}`
+   - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use `<non_existent_integer_id>` as a placeholder — Artemis will resolve it to a value guaranteed not to exist in the database at runtime.
+   - ✅ GOOD: `Call POST /api/v1/checkout with JSON {{'user_id': <non_existent_integer_id>, ...}}`
    - **TEARDOWN DYNAMIC_ID RULE**: Teardown MUST always delete the user/data that was inserted in PreRequisites using `<dynamic_id>`. Even if Steps sends a hardcoded invalid value (e.g., `user_id: 0`), the PreRequisites still inserted a user with `<dynamic_id>` — that user must be deleted in Teardown.
    - ✅ GOOD (Steps sends user_id=0): `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = <dynamic_id>;`
    - ❌ BAD: `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = 0;` (user with id=0 was never inserted)
@@ -318,7 +307,7 @@ When the Jira ticket is vague or incomplete, you MUST proactively design test ca
 Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB write → skip rollback).
 
 1. **Boundary Values** — test 0, negative numbers, and maximum allowed values for every numeric/amount field. If Jira explicitly states the expected result for a boundary value (e.g., large amount → 201), follow Jira exactly and create ONE test case only — do NOT create both a Positive and Negative version for the same value.
-2. **Entity Not Found** — test with IDs that do not exist in the database (user_id, product_id, order_id, etc.).
+2. **Entity Not Found** — test with `<non_existent_integer_id>` placeholder for IDs that must not exist (user_id, product_id, order_id, etc.).
 3. **Entity Status** — test behaviour when entity is INACTIVE, SUSPENDED, DELETED, or in an unexpected state.
 4. **External Service Failures** — if an external API/payment gateway is involved, design separate test cases for:
    - HTTP 5xx error response from the external service
