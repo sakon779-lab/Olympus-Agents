@@ -33,6 +33,7 @@ def _validate_csv(content: str) -> list:
     """Validate CSV structure and content. Returns list of error strings (empty = OK)."""
     import csv as csv_module
     import io
+    import re as _re
 
     errors = []
     EXPECTED_COLS = 8
@@ -68,6 +69,10 @@ def _validate_csv(content: str) -> list:
         if "JSON contains" not in expected:
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
 
+        # Error key must be 'detail', never 'error' or 'message'
+        if _re.search(r"['\"]error['\"]\s*:", expected) or _re.search(r"['\"]message['\"]\s*:", expected):
+            errors.append(f"[{case_id}] ExpectedResult uses wrong error key. Must be {{'detail': '...'}} not 'error' or 'message'.")
+
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
         seen_ids.add(case_id)
@@ -76,6 +81,12 @@ def _validate_csv(content: str) -> list:
         for col_idx, col_name in [(3, "PreRequisites"), (4, "Steps")]:
             if '"' in row[col_idx]:
                 errors.append(f"[{case_id}] {col_name} contains double quotes (\"). Use single quotes only.")
+
+        # Check for undefined placeholders (only <dynamic_id> is allowed)
+        for col_idx, col_name in [(3, "PreRequisites"), (4, "Steps"), (6, "Post-Assertions"), (7, "Teardown")]:
+            bad = _re.findall(r"<(?!dynamic_id>)[^>]+>", row[col_idx])
+            if bad:
+                errors.append(f"[{case_id}] {col_name} has undefined placeholder(s) {bad}. Only <dynamic_id> is allowed — use hardcoded value (e.g. 999999) instead.")
 
     return errors
 
