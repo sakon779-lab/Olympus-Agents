@@ -12,6 +12,8 @@ import core.network_fix
 # ✅ Core Configuration & LLM
 from core.config import settings
 from core.llm_client import query_qwen
+from core.utils import DualLogger
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
@@ -21,29 +23,6 @@ from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Athena] %(message)s')
 logger = logging.getLogger("Athena")
-
-
-# ==============================================================================
-# 📝 DUAL LOGGER CLASS
-# ==============================================================================
-class DualLogger:
-    """Writes output to BOTH the terminal (stdout) and a log file simultaneously."""
-
-    def __init__(self, filename):
-        self.terminal = sys.stdout
-        self.log_file = open(filename, "a", encoding="utf-8")
-
-    def write(self, message):
-        self.terminal.write(message)
-        self.log_file.write(message)
-        self.log_file.flush()
-
-    def flush(self):
-        self.terminal.flush()
-        self.log_file.flush()
-
-    def close(self):
-        self.log_file.close()
 
 
 # ==============================================================================
@@ -270,32 +249,6 @@ RESPONSE FORMAT (JSON ONLY + MARKDOWN BLOCK):
 # 🧩 HELPER: ROBUST PARSERS
 # ==============================================================================
 
-def sanitize_json_input(raw_text):
-    """Cleans up the LLM response to ensure valid JSON."""
-    clean_text = re.sub(r'^```json\s*', '', raw_text, flags=re.MULTILINE)
-    clean_text = re.sub(r'^```\s*', '', clean_text, flags=re.MULTILINE)
-    clean_text = re.sub(r'```$', '', clean_text, flags=re.MULTILINE)
-
-    def fix_triple_quotes(match):
-        content = match.group(1).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
-        return f'"{content}"'
-
-    clean_text = re.sub(r'"""(.*?)"""', fix_triple_quotes, clean_text, flags=re.DOTALL)
-
-    clean_text = clean_text.strip()
-
-    # Python Dict -> JSON Auto-Fix
-    try:
-        py_compatible_text = clean_text.replace("true", "True").replace("false", "False").replace("null", "None")
-        parsed = ast.literal_eval(py_compatible_text)
-        if isinstance(parsed, (dict, list)):
-            return json.dumps(parsed)
-    except Exception:
-        pass
-
-    return clean_text
-
-
 def extract_csv_block(text: str) -> str:
     """Extract CSV content precisely."""
     csv_matches = re.findall(r"```csv\n(.*?)```", text, re.DOTALL)
@@ -308,38 +261,6 @@ def extract_csv_block(text: str) -> str:
         if not (cleaned.startswith("{") and "action" in cleaned):
             return cleaned
     return ""
-
-
-def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
-    """Robust JSON extraction including Python Dict fallback."""
-    results = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(text):
-        try:
-            search = re.search(r"\{", text[pos:])
-            if not search: break
-            start_index = pos + search.start()
-            obj, end_index = decoder.raw_decode(text, idx=start_index)
-            if isinstance(obj, dict) and "action" in obj:
-                results.append(obj)
-            pos = end_index
-        except:
-            pos += 1
-
-    if not results:
-        try:
-            matches = re.findall(r"(\{.*?\})", text, re.DOTALL)
-            for match in matches:
-                try:
-                    clean = match.replace("true", "True").replace("false", "False").replace("null", "None")
-                    obj = ast.literal_eval(clean)
-                    if isinstance(obj, dict) and "action" in obj: results.append(obj)
-                except:
-                    continue
-        except:
-            pass
-    return results
 
 
 # ==============================================================================
@@ -383,7 +304,7 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
-                response = query_qwen(history)
+                response = query_qwen(history, model=settings.get_model_for("Athena"))
                 if isinstance(response, dict):
                     content = response.get('message', {}).get('content', '') or response.get('content', '')
                 else:

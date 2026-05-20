@@ -11,6 +11,7 @@ import core.network_fix
 # ✅ Core Modules (Lightweight Imports)
 from core.llm_client import query_qwen
 from core.config import settings
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
 from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage
 
@@ -29,9 +30,10 @@ def sync_codebase_to_graph(epic_key: str = "SCRUM-32", target_directory: str = N
     from core.config import settings
     from tools.sync_code_pipeline import run_full_sync_pipeline
 
-    # 🎯 พระเอกอยู่ตรงนี้: ถ้าไม่ส่ง Path มา ให้ใช้ของ Default จาก Settings
     if not target_directory:
-        target_directory = getattr(settings, 'AGENT_WORKSPACE', r"D:\Project\Olympus-Agents")
+        # Derive project root from this file's location (cross-platform)
+        _project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        target_directory = _project_root
 
     logger.info(f"🔄 Apollo starting Codebase Sync for Epic '{epic_key}' at path: {target_directory}")
 
@@ -364,42 +366,6 @@ def extract_code_block(text: str) -> str:
     return ""
 
 
-def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
-    """ robust JSON extractor handling multiple blocks and python dict strings """
-    results = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(text):
-        try:
-            # 🌟 [FIX] เปลี่ยนกลับมาใช้ท่าปกติแบบนี้ครับ
-            search = re.search(r"\{", text[pos:])
-            if not search: break
-            start_index = pos + search.start()
-            
-            obj, end_index = decoder.raw_decode(text, idx=start_index)
-            if isinstance(obj, dict) and "action" in obj:
-                results.append(obj)
-            pos = end_index
-        except:
-            pos += 1
-
-    # Fallback for Python dict strings
-    if not results:
-        try:
-            matches = re.findall(r"(\{.*?\})", text, re.DOTALL)
-            for match in matches:
-                try:
-                    clean = match.replace("true", "True").replace("false", "False").replace("null", "None")
-                    obj = ast.literal_eval(clean)
-                    if isinstance(obj, dict) and "action" in obj: results.append(obj)
-                except:
-                    continue
-        except:
-            pass
-
-    return results
-
-
 # ==============================================================================
 # 🚀 MAIN LOOP
 # ==============================================================================
@@ -418,7 +384,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
     for step in range(max_steps):
         print(f"\n🔄 Thinking (Step {step + 1})...")
         try:
-            response = query_qwen(history)
+            response = query_qwen(history, model=settings.get_model_for("Apollo"))
             if isinstance(response, dict):
                 content = response.get('message', {}).get('content', '') or response.get('content', '')
             else:
@@ -428,7 +394,8 @@ def run_apollo_task(task: str, max_steps: int = 15):
             return
 
         print(f"🤖 Apollo: {content[:100]}...")
-        tool_calls = _extract_all_jsons(content)
+        content_cleaned = sanitize_json_input(content)
+        tool_calls = _extract_all_jsons(content_cleaned)
 
         if not tool_calls:
             if "task_complete" not in content and "action" not in content:
@@ -469,6 +436,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
         history.append({"role": "user", "content": "\n".join(step_outputs)})
 
     print("❌ FAILED: Max steps reached.")
+    return "❌ Apollo failed to complete the task within the maximum number of steps."
 
 
 if __name__ == "__main__":
