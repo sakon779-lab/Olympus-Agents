@@ -29,16 +29,65 @@ logger = logging.getLogger("Athena")
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
 
+def _validate_csv(content: str) -> list:
+    """Validate CSV structure and content. Returns list of error strings (empty = OK)."""
+    import csv as csv_module
+    import io
+
+    errors = []
+    EXPECTED_COLS = 8
+    VALID_TEST_TYPES = {"Positive", "Negative"}
+    # column indices
+    IDX_TEST_TYPE, IDX_EXPECTED = 1, 5
+
+    try:
+        reader = csv_module.reader(io.StringIO(content))
+        rows = list(reader)
+    except Exception as e:
+        return [f"CSV parse error — likely unescaped double quote inside a cell: {e}"]
+
+    if not rows:
+        return ["CSV is empty."]
+
+    data_rows = rows[1:]  # skip header
+    seen_ids = set()
+
+    for i, row in enumerate(data_rows, start=2):
+        case_id = row[0] if row else f"row{i}"
+
+        if len(row) != EXPECTED_COLS:
+            errors.append(f"[{case_id}] Has {len(row)} columns, expected {EXPECTED_COLS}.")
+            continue  # skip further checks for malformed row
+
+        test_type = row[IDX_TEST_TYPE].strip()
+        expected = row[IDX_EXPECTED].strip()
+
+        if test_type not in VALID_TEST_TYPES:
+            errors.append(f"[{case_id}] TestType='{test_type}' is invalid. Must be 'Positive' or 'Negative'.")
+
+        if "JSON contains" not in expected:
+            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
+
+        if case_id in seen_ids:
+            errors.append(f"[{case_id}] Duplicate CaseID.")
+        seen_ids.add(case_id)
+
+        # Check for double quotes in Steps and PreRequisites (breaks CSV)
+        for col_idx, col_name in [(3, "PreRequisites"), (4, "Steps")]:
+            if '"' in row[col_idx]:
+                errors.append(f"[{case_id}] {col_name} contains double quotes (\"). Use single quotes only.")
+
+    return errors
+
+
 def save_test_design(filename: str, content: str) -> str:
-    """Saves Test Scenarios (CSV) to the QA Repo."""
+    """Saves Test Scenarios (CSV) to the QA Repo. Validates before saving."""
     try:
         if not filename.endswith('.csv'): filename += ".csv"
 
-        # ✅ FIX 1: ใช้ path เดิมตามที่ระบุ (settings.TEST_DESIGN_DIR)
         target_dir = settings.TEST_DESIGN_DIR
         full_path = os.path.join(target_dir, filename)
 
-        # สร้าง folder หากยังไม่มี
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
         # Clean logic: Remove markdown code blocks
@@ -48,10 +97,20 @@ def save_test_design(filename: str, content: str) -> str:
         lines = [line for line in clean_content.splitlines() if line.strip()]
         final_content = "\n".join(lines)
 
+        # ── GUARDRAIL: validate before saving ──────────────────────────
+        validation_errors = _validate_csv(final_content)
+        if validation_errors:
+            error_list = "\n".join(f"  - {e}" for e in validation_errors)
+            return (
+                f"❌ CSV Validation Failed ({len(validation_errors)} error(s)). "
+                f"Fix ALL issues and call save_test_design again:\n{error_list}"
+            )
+        # ───────────────────────────────────────────────────────────────
+
         with open(full_path, "w", encoding="utf-8", newline='') as f:
             f.write(final_content)
 
-        return f"✅ Test Design Saved: {full_path}"
+        return f"✅ Test Design Saved: {full_path} ({len(lines)-1} test cases)"
     except Exception as e:
         return f"❌ Error Saving CSV: {e}"
 
@@ -363,7 +422,12 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
-                response = query_qwen(history, model=settings.get_model_for("Athena"))
+                response = query_qwen(
+                    history,
+                    model=settings.get_model_for("Athena"),
+                    temperature=0.0,
+                    think=False
+                )
                 if isinstance(response, dict):
                     content = response.get('message', {}).get('content', '') or response.get('content', '')
                 else:

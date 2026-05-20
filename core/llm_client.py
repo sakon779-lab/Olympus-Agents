@@ -86,12 +86,15 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
-def query_qwen(messages: list, temperature: float = 0.2, model: str = None, timeout: int = 120) -> str:
+def query_qwen(messages: list, temperature: float = 0.2, model: str = None, timeout: int = 120,
+               think: bool = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
     model: ถ้าไม่ระบุจะใช้ settings.MODEL_NAME (default fallback)
     timeout: seconds to wait for response (default 120, Hephaestus ควรใช้ 300)
+    think: Qwen3 thinking mode — True=enable, False=disable, None=model default
+           ปิดสำหรับ structured output (CSV, JSON) เพื่อลด hallucination
     """
     model_name = model or settings.MODEL_NAME
 
@@ -103,22 +106,24 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
 
     api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
-    logger.info(f"📡 Connecting to Ollama at {api_url} | Model: {model_name}")
+    logger.info(f"📡 Connecting to Ollama at {api_url} | Model: {model_name} | think={think}")
 
     payload = {
         "model": model_name,
         "messages": messages,
         "stream": True,
         "options": {
-            # "num_ctx": 4096,
             "num_ctx": 64000,
             "num_predict": -1,
-            "temperature": temperature,  # ความคิดสร้างสรรค์ (0 = เป๊ะสุด, 1 = กาวสุด)
-            "top_k": 40,  # 10 ถึง 40 (ปกติ Ollama default อยู่ที่ 40 ครับ สำหรับโค้ดดิ้งลดลงมาเหลือ 20-40 จะทำให้มันไม่เผลอหยิบตัวแปรแปลกๆ มาใช้)
-            "top_p": 0.85,  # (Nucleus): 0.1 ถึง 0.5 (ตัดคำที่เป็นไปได้น้อยๆ ทิ้งไปเลย ให้มันโฟกัสแค่คำสั่งโค้ดที่ถูกต้อง)
+            "temperature": temperature,
+            "top_k": 40,
+            "top_p": 0.85,
             "repeat_penalty": 1.1
         }
     }
+
+    if think is not None:
+        payload["think"] = think
 
     max_retries = 3
     for attempt in range(max_retries):
