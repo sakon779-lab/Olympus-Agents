@@ -205,7 +205,10 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
 7. **CSV FORMATTING (CRITICAL)**:
    - You MUST generate EXACTLY these 8 columns: `CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown`
    - If any column content contains commas (`,`), you MUST wrap the ENTIRE column in double quotes `""`.
-   - ✅ GOOD: ..., "Mock POST /api to return HTTP 200 with JSON {{'status': 'SUCCESS', 'id': '88'}}", ...  
+   - ✅ GOOD: ..., "Mock POST /api to return HTTP 200 with JSON {{'status': 'SUCCESS', 'id': '88'}}", ...
+   - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), join ALL steps into ONE cell using ` | ` as separator. NEVER use a newline inside a CSV cell.
+   - ✅ GOOD: "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} | Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} again (idempotency check)"
+   - ❌ BAD: Two separate lines inside the Steps cell — this breaks CSV parsing.
 
 *** 🔍 COVERAGE CHECKLIST (ALWAYS APPLY — even if Jira does not mention these) ***
 When the Jira ticket is vague or incomplete, you MUST proactively design test cases for every applicable category below.
