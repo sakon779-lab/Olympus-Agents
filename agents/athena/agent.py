@@ -216,6 +216,7 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
    - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
    - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504).
+   - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
    - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
    - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
    - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS'...}}`
