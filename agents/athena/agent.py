@@ -209,6 +209,13 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), join ALL steps into ONE cell using ` | ` as separator. NEVER use a newline inside a CSV cell.
    - ✅ GOOD: "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} | Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} again (idempotency check)"
    - ❌ BAD: Two separate lines inside the Steps cell — this breaks CSV parsing.
+   - **DYNAMIC_ID PLACEHOLDER RULE**: Always write `<dynamic_id>` with the closing `>` BEFORE the semicolon. The `;` ends the SQL statement, NOT the placeholder.
+   - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
+   - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
+   - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504).
+   - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
+   - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
+   - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS'...}}`
 
 *** 🔍 COVERAGE CHECKLIST (ALWAYS APPLY — even if Jira does not mention these) ***
 When the Jira ticket is vague or incomplete, you MUST proactively design test cases for every applicable category below.
