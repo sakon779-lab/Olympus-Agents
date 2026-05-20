@@ -192,11 +192,12 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
 
 4. **EXPECTED RESULTS & GLOBAL ERROR SCHEMA (CRITICAL)**:
    - Do NOT summarize responses. Provide exact HTTP status codes and JSON.
+   - **JSON ASSERTION IS MANDATORY**: EVERY ExpectedResult cell MUST contain BOTH the HTTP status AND a `JSON contains {{...}}` assertion. NEVER write only the status code — a test without JSON assertion cannot verify the response body.
    - **FLAT ERROR CONTRACT**: ALL negative test cases (400, 402, 404, 422) MUST expect a strict FLAT dictionary. NEVER use arrays like `[{{'loc': ...}}]`.
    - **ERROR KEY IS ALWAYS `detail`**: ALL error responses MUST use `{{'detail': '...'}}`. NEVER use `{{'error': '...'}}`, `{{'message': '...'}}`, or any other key.
    - ✅ GOOD (Success): HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {{'detail': 'amount is required'}}
-   - ❌ BAD (Error): HTTP 402 Payment Required. JSON contains {{'error': 'Payment Declined'}}
+   - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
 
 5. **POST-ASSERTIONS & TEARDOWN (MANDATORY)**:
    - EVERY test must verify database states in `Post-Assertions` and clean up in `Teardown`.
