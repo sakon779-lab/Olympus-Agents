@@ -226,9 +226,13 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504), duplicate conflict (409).
    - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
    - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. Do NOT generate a contradicting case. Generate exactly ONE test case for that boundary value — not both a Positive and a Negative version.
-   - **SECURITY PAYLOAD QUOTE RULE**: SQL injection and XSS payloads MUST use only single quotes (`'`) inside the JSON. NEVER use double quotes (`"`) inside a CSV cell — this breaks CSV parsing.
-   - ✅ GOOD: `'product_id': 'PROD\\'; DROP TABLE orders;--'`
-   - ❌ BAD: `'product_id': "PROD'; DROP TABLE orders;--"`
+   - **SECURITY PAYLOAD QUOTE RULE**: SQL injection and XSS payloads MUST use only single quotes (`'`) inside the JSON. NEVER use double quotes (`"`) anywhere inside a CSV cell — this breaks CSV parsing.
+   - For SQL injection, the payload itself must not contain double quotes. Use single-quote variants only.
+   - For XSS, write the payload without double quotes: use `alert(1)` not `alert("xss")`.
+   - ✅ GOOD SQL injection: `'product_id': 'PROD-01\\'; DROP TABLE orders;--'`
+   - ✅ GOOD XSS: `'product_id': '<script>alert(1)</script>'`
+   - ❌ BAD: `'product_id': "PROD-01'; DROP TABLE orders;--"` (double quote wrapping)
+   - ❌ BAD: `'product_id': '<script>alert("xss")</script>'` (double quote inside XSS payload)
    - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
    - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
    - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS'...}}`
