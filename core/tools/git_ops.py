@@ -250,12 +250,24 @@ def git_push(branch_name: str = None) -> str:
     # 2. Safety Check (Prevent pushing to protected branches directly if force needed)
     is_protected = branch_name in ["main", "master", "production"]
 
+    token = settings.GITHUB_TOKEN
+    remote_url = settings.TARGET_REPO_URL
+
+    def _push_cmd(force: bool = False) -> str:
+        base = (
+            f'git -c credential.helper= '
+            f'-c "http.extraheader=Authorization: token {token}" '
+            if token and "github.com" in remote_url
+            else "git -c credential.helper= "
+        )
+        flag = "-f " if force else ""
+        return f"{base}push {flag}-u origin {branch_name}"
+
     # 3. Try Standard Push
     try:
-        cmd = f"git -c credential.helper= push -u origin {branch_name}"
+        cmd = _push_cmd()
         result = run_git_cmd(cmd, cwd=workspace)
 
-        # Check specific error from our helper
         if "ERROR_NON_FAST_FORWARD" in result:
             raise subprocess.CalledProcessError(1, cmd, output=result, stderr=result)
 
@@ -269,11 +281,9 @@ def git_push(branch_name: str = None) -> str:
             if is_protected:
                 return f"❌ Push Failed: Remote is ahead. Please 'git_pull' first. (Force push blocked on {branch_name})"
 
-            # 🔥 Force Push for Feature Branch
             logger.warning(f"⚠️ Non-fast-forward detected. Force pushing to {branch_name}...")
             try:
-                force_cmd = f"git -c credential.helper= push -f -u origin {branch_name}"
-                run_git_cmd(force_cmd, cwd=workspace)
+                run_git_cmd(_push_cmd(force=True), cwd=workspace)
                 return f"✅ Push Success (Forced): {branch_name} updated."
             except Exception as fe:
                 return f"❌ Force Push Failed: {fe}"
@@ -286,11 +296,21 @@ def git_push(branch_name: str = None) -> str:
 def git_pull(branch_name: str = None) -> str:
     workspace = settings.AGENT_WORKSPACE
     try:
-        # ✅ Check Current Branch (ถ้าไม่ส่ง branch_name มา)
         if not branch_name:
             branch_name = run_git_cmd("git branch --show-current", cwd=workspace)
 
-        run_git_cmd(f"git -c credential.helper= pull origin {branch_name} --no-rebase", cwd=workspace)
+        token = settings.GITHUB_TOKEN
+        remote_url = settings.TARGET_REPO_URL
+        if token and "github.com" in remote_url:
+            cmd = (
+                f'git -c credential.helper= '
+                f'-c "http.extraheader=Authorization: token {token}" '
+                f'pull origin {branch_name} --no-rebase'
+            )
+        else:
+            cmd = f"git -c credential.helper= pull origin {branch_name} --no-rebase"
+
+        run_git_cmd(cmd, cwd=workspace)
         return f"✅ Pull Success"
     except Exception as e:
         return f"❌ Pull Error: {e}"
