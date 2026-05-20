@@ -1,10 +1,9 @@
-import json
 import logging
 import re
 import os
 import sys
-import ast
 import time
+import threading
 from typing import Dict, Any, List
 import core.network_fix
 
@@ -45,42 +44,24 @@ def sync_codebase_to_graph(epic_key: str = "SCRUM-32", target_directory: str = N
         return f" Failed to sync codebase: {e}"
 
 
-# Reuse Parser Logic (ดึงออกมาเป็น Global Helper)
-def robust_json_parser(text: str) -> Dict[str, Any]:
-    """ พยายามแกะ JSON หรือ Python Dict จาก Text ให้ได้ """
-    # 1. ลองใช้ Parser ตัวเก่งของคุณ _extract_all_jsons
-    extracted = _extract_all_jsons(text)
-    if extracted:
-        return extracted[0]  # เอาตัวแรกที่เจอ
-
-    # 2. ถ้าไม่เจอ ลองท่าไม้ตาย clean string
-    try:
-        clean = text.strip()
-        if clean.startswith("```json"): clean = clean[7:]
-        if clean.startswith("```"): clean = clean[3:]
-        if clean.endswith("```"): clean = clean[:-3]
-        return json.loads(clean.strip())
-    except:
-        return {}
-
-
 # ==============================================================================
 # APOLLO SPECIFIC TOOLS
 # ==============================================================================
 
-# Global Cache สำหรับ DB Connection (แก้ปัญหา Connect บ่อย)
 _CACHED_DB = None
+_CACHED_DB_LOCK = threading.Lock()
 
 def get_db_connection():
     global _CACHED_DB
     if _CACHED_DB is None:
-        from langchain_community.utilities import SQLDatabase
-        # include_tables=['users', 'tickets'] # แนะนำ: ระบุเฉพาะตารางที่จำเป็นถ้า DB ใหญ่
-        _CACHED_DB = SQLDatabase.from_uri(
-            settings.DATABASE_URI,
-            sample_rows_in_table_info=0,
-            include_tables=['jira_knowledge'] # กำหนดขอบเขตตั้งแต่ตรงนี้
-        )
+        with _CACHED_DB_LOCK:
+            if _CACHED_DB is None:
+                from langchain_community.utilities import SQLDatabase
+                _CACHED_DB = SQLDatabase.from_uri(
+                    settings.DATABASE_URI,
+                    sample_rows_in_table_info=0,
+                    include_tables=['jira_knowledge']
+                )
     return _CACHED_DB
 
 
@@ -152,7 +133,7 @@ def ask_database_analyst(question: str) -> str:
             if sql_matches:
                 sql_query = sql_matches[-1]  # เอาตัวสุดท้ายที่น่าจะเป็นคำตอบ
             else:
-                return " Could not extract SQL from response:\n{raw_response}"
+                return f" Could not extract SQL from response:\n{raw_response}"
 
         # 6. Cleaning (เผื่อ AI ดื้อใส่ Markdown มา)
         if "```" in sql_query:
@@ -267,13 +248,16 @@ TOOLS = {
 }
 
 
-def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> str:
-    if tool_name not in TOOLS: return f"Error: Unknown tool '{tool_name}'"
+def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if tool_name not in TOOLS:
+        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
         func = TOOLS[tool_name]
-        return str(func(**args))
+        raw_result = str(func(**args))
+        is_success = "✅" in raw_result or "SUCCESS" in raw_result.upper()
+        return {"success": is_success, "output": raw_result}
     except Exception as e:
-        return f"Error executing {tool_name}: {e}"
+        return {"success": False, "output": f"Error executing {tool_name}: {e}"}
 
 
 # ==============================================================================
@@ -391,7 +375,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
                 content = str(response)
         except Exception as e:
             print(f"❌ Error querying LLM: {e}")
-            return
+            return "Error: LLM Query Failed"
 
         print(f"🤖 Apollo: {content[:100]}...")
         content_cleaned = sanitize_json_input(content)
@@ -423,7 +407,8 @@ def run_apollo_task(task: str, max_steps: int = 15):
                 continue
 
             print(f"🔧 Executing: {action}")
-            result = execute_tool_dynamic(action, args)
+            res_data = execute_tool_dynamic(action, args)
+            result = res_data["output"]
             print(f"📄 Result: {result[:200]}..." if len(result) > 200 else f"📄 Result: {result}")
             step_outputs.append(f"Tool Output ({action}): {result}")
             break

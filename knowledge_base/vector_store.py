@@ -2,9 +2,6 @@ import os
 import logging
 from typing import List, Dict
 
-# ✅ ใช้ Library เดิมที่คุณถนัด (LangChain)
-# from langchain_chroma import Chroma
-# from langchain_ollama import OllamaEmbeddings
 from langchain_core.documents import Document
 from core.config import settings
 

@@ -86,29 +86,24 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
-def query_qwen(messages: list, temperature: float = 0.2, model: str = None) -> str:
+def query_qwen(messages: list, temperature: float = 0.2, model: str = None, timeout: int = 120) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
     model: ถ้าไม่ระบุจะใช้ settings.MODEL_NAME (default fallback)
+    timeout: seconds to wait for response (default 120, Hephaestus ควรใช้ 300)
     """
     model_name = model or settings.MODEL_NAME
 
-    # --- ส่วนวัดขนาด ---
     raw_payload = json.dumps(messages, ensure_ascii=False)
     char_count = len(raw_payload)
-    est_tokens = char_count // 4  # ประเมินคร่าวๆ 4 char = 1 token
+    est_tokens = char_count // 4
 
-    print(f"\n[DEBUG] 📦 Outgoing Request Size:")
-    print(f"        - Total Characters: {char_count:,}")
-    print(f"        - Estimated Tokens: ~{est_tokens:,}")
-    # ------------------
+    logger.debug(f"📦 Outgoing Request Size: {char_count:,} chars (~{est_tokens:,} tokens)")
 
-    # Construct Full URL
     api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
-    print(f"\n[DEBUG] 📡 Connecting to Ollama at {api_url}...", flush=True)
-    print(f"[DEBUG] 🧠 Model: {model_name}", flush=True)
+    logger.info(f"📡 Connecting to Ollama at {api_url} | Model: {model_name}")
 
     payload = {
         "model": model_name,
@@ -128,16 +123,15 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None) -> s
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            print("[DEBUG] ⏳ Sending request... (Waiting for headers)", flush=True)
+            logger.debug("⏳ Sending request... (Waiting for headers)")
 
-            # Timeout 120s เผื่อ Model คิดนาน
-            with requests.post(api_url, json=payload, stream=True, timeout=120) as response:
+            with requests.post(api_url, json=payload, stream=True, timeout=timeout) as response:
                 if response.status_code != 200:
                     error_msg = f"Error: Server returned {response.status_code} - {response.text}"
                     logger.error(error_msg)
                     return error_msg
 
-                print(f"[DEBUG] ✅ Connected! Status Code: {response.status_code}", flush=True)
+                logger.debug(f"✅ Connected! Status Code: {response.status_code}")
                 print("🤖 AI: ", end="", flush=True)
 
                 full_content = ""
@@ -155,7 +149,7 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None) -> s
                             if body.get("done", False):
                                 total_duration = body.get("total_duration", 0) / 1e9
                                 tokens = body.get("eval_count", 0)
-                                print(f"\n\n[DEBUG] 🏁 Done in {total_duration:.2f}s (Tokens: {tokens})")
+                                logger.info(f"🏁 Done in {total_duration:.2f}s (Tokens: {tokens})")
 
                         except json.JSONDecodeError:
                             continue
@@ -164,12 +158,12 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None) -> s
                 return full_content
 
         except requests.exceptions.ConnectionError:
-            print(f"⚠️ Connection Refused. Server might be loading model. Retrying in 5s...", flush=True)
-            time.sleep(5)  # ⏳ รอให้ Server ตื่น (สำคัญมาก!)
-            continue  # วนไปรอบถัดไป
+            logger.warning(f"⚠️ Connection Refused. Retrying in 5s... (attempt {attempt + 1}/{max_retries})")
+            time.sleep(5)
+            continue
 
         except requests.exceptions.Timeout:
-            logger.error("Connection Timed Out")
+            logger.error(f"Connection Timed Out after {timeout}s")
             return "Error: Timeout (Ollama took too long)"
 
         except Exception as e:
