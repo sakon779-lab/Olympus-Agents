@@ -1,0 +1,129 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Olympus-Agents is a multi-agent AI system where LLM agents (Qwen3-coder:30b via Ollama/RunPod) automate software development workflows end-to-end: from Jira ticket ingestion through code implementation, test case design, and Robot Framework test execution.
+
+## Running Agents
+
+Each agent has a dedicated runner script. **Must set `CURRENT_AGENT_NAME` before importing agent logic** — the runner scripts do this automatically.
+
+```bash
+# Run agent directly with a task
+python run_hephaestus.py "Implement SCRUM-26"
+python run_athena.py "Design test cases for SCRUM-26"
+python run_artemis.py "Run regression suite"
+python run_apollo.py  # sync/query mode
+
+# Start infrastructure (PostgreSQL)
+docker-compose -f docker-compose.knowledge.yml up -d
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+MCP servers are launched by the MCP host (Claude Desktop / Claude Code) — not run manually. Each `mcp_servers/server_*.py` is a FastMCP server.
+
+## Architecture
+
+### Pipeline Flow
+
+```
+Jira Ticket → Apollo (sync → Neo4j + ChromaDB)
+                  ↓
+      Hephaestus ─────────────── Athena      (parallel)
+   code → commit → PR      test_design.csv
+         ↓                       ↓
+   User reviews PR          [gate 1 ready]
+         ↓
+   [Deploy Agent] (future) → deploy QA env
+         ↓  signal           ↓ csv
+              └──── Artemis (Robot Framework tests)
+```
+
+- **Hephaestus + Athena** run in parallel after Apollo syncs requirements
+- **Artemis** requires two gates: `test_design.csv` from Athena + deploy signal
+- **Apollo** is always-available middleware — agents query it instead of hitting Jira/DB directly
+
+### Agent Roles
+
+| Agent | File | Role | max_steps |
+|-------|------|------|-----------|
+| Apollo | `agents/apollo/agent.py` | Sync Jira → Neo4j/Vector, answer queries | 15 |
+| Athena | `agents/athena/agent.py` | Test case design → CSV | 25 |
+| Artemis | `agents/artemis/agent.py` | Robot Framework test execution | 50 |
+| Hephaestus | `agents/hephaestus/agent.py` | Python dev: code → commit → push → PR | 75 |
+
+### Core Infrastructure (`core/`)
+
+- **`config.py`** — Pydantic-settings. Thread-safe `CURRENT_AGENT_NAME` via `threading.local`. `get_model_for(agent_name)` resolves per-agent model from env. `TARGET_REPO_URL` auto-selects dev vs QA repo based on agent identity. `AGENT_WORKSPACE` = `~/WorkSpace/{RepoName}_{AgentName}`.
+- **`llm_client.py`** — `query_qwen(messages, model=...)` streams from Ollama `/api/chat` (64k ctx). `get_text_embedding(text)` uses local Ollama for embeddings.
+- **`network_fix.py`** — Import-side-effect module. Patches `requests.Session` globally: forces IPv4, injects Chrome headers for external requests, controls SSL verify via `DISABLE_SSL_VERIFY` env var. **Must be imported before any HTTP call.**
+- **`agent_context.py`** — `threading.local` storage for agent name. Set via `settings.CURRENT_AGENT_NAME = "X"`.
+- **`parser.py`** — `extract_all_jsons(text)` scans LLM output for `{"action": ...}` objects. `sanitize_json_input(raw)` strips markdown fences and fixes Python-dict-style JSON.
+- **`utils.py`** — `DualLogger`: writes stdout to terminal + log file simultaneously.
+- **`tools/git_ops.py`** — Auth via `git config http.extraheader` (token never embedded in URL). `_redact()` strips token from all logs.
+
+### MCP Servers (`mcp_servers/`)
+
+Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `server_hephaestus.py`) follows the same pattern:
+- **FastMCP** server exposing async tools (`*_async`, `check_*_status`, `cancel_*`)
+- In-memory `JOBS` dict + `JOBS_LOCK` (`threading.Lock`) for thread-safe job tracking
+- `JOB_TTL_SECONDS = 3600` — completed/failed/cancelled jobs are pruned
+- Cancel via per-job `threading.Event` (`cancel_event`)
+- All stdout is redirected to stderr to keep MCP stdio clean
+
+### Knowledge Base
+
+- **ChromaDB** (`chroma_db/`) — local vector store, lazy-loaded per collection via `get_vector_db(collection_name)`
+- **Neo4j** — graph store for requirements and code relationships
+- **PostgreSQL** — relational store (payment domain data), managed via docker-compose
+- Embeddings: `nomic-embed-text` running on local Ollama (`OLLAMA_LOCAL_URL`)
+
+## Critical Patterns
+
+### Content Detachment ("Reference Pattern")
+
+LLM agents **cannot embed code directly in JSON** (breaks parser). The protocol:
+1. LLM writes code in a markdown block
+2. LLM outputs JSON with `"content": "LAST_CODE_BLOCK"` as literal string
+3. The agent loop intercepts and substitutes the last code block into the JSON before executing
+
+**Never bypass this** — writing raw code strings in JSON will corrupt the parser.
+
+### Strict Atomicity
+
+Agents process **one JSON action per turn**. The loop waits for the tool result before the next LLM call. Never batch multiple `{"action": ...}` objects in a single response.
+
+### Agent Identity Must Be Set First
+
+```python
+# In runner scripts — order matters
+settings.CURRENT_AGENT_NAME = "Hephaestus"   # set before importing agent
+from agents.hephaestus.agent import run_hephaestus_task
+```
+
+This determines `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_model_for()`, and `is_qa_agent`.
+
+### Model Configuration
+
+Override per-agent model in `.env` without touching code:
+
+```env
+MODEL_NAME=qwen3-coder:30b          # default fallback for all agents
+HEPHAESTUS_MODEL=                   # empty = uses MODEL_NAME
+ARTEMIS_MODEL=qwen2.5-coder:14b
+ATHENA_MODEL=qwen2.5:14b
+APOLLO_MODEL=qwen2.5:14b
+OLLAMA_BASE_URL=https://...runpod.net  # remote inference
+OLLAMA_LOCAL_URL=http://localhost:11434 # local embeddings only
+```
+
+## Roadmap (from PLAN.md)
+
+- **Deploy Agent** — GitHub webhook on PR merge → build → deploy QA → signal Artemis
+- **A2A Protocol** — FastAPI endpoints + `/.well-known/agent.json` per agent so agents can call each other without Claude as orchestrator
+- **Artemis gate logic** — wait for both CSV and deploy signal before starting
+- **`ask_apollo()` tool** — add to Hephaestus/Athena so they query Apollo via HTTP instead of reading Neo4j/DB directly
