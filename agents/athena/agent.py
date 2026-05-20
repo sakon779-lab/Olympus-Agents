@@ -291,12 +291,17 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
    - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), join ALL steps into ONE cell using ` | ` as separator. NEVER use a newline inside a CSV cell.
    - ✅ GOOD: "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} | Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} again (idempotency check)"
    - ❌ BAD: Two separate lines inside the Steps cell — this breaks CSV parsing.
+   - **MULTI-STEP EXPECTED RESULT RULE**: When Steps uses ` | ` for multiple calls, ExpectedResult MUST also use ` | ` to show the expected result for EACH call in order. NEVER show only the last call's result.
+   - ✅ GOOD: "HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}} | HTTP 409 Conflict. JSON contains {{'detail': 'Duplicate transaction detected'}}"
+   - ❌ BAD: "HTTP 409 Conflict. JSON contains {{'detail': 'Duplicate transaction detected'}}" ← missing the first call's expected result
    - **DYNAMIC_ID PLACEHOLDER RULE**: Always write `<dynamic_id>` with the closing `>` BEFORE the semicolon. The `;` ends the SQL statement, NOT the placeholder.
    - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
    - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
    - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504), duplicate conflict (409).
    - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
-   - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. Do NOT generate a contradicting case. Generate exactly ONE test case for that boundary value — not both a Positive and a Negative version.
+   - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. TestType, Description, AND ExpectedResult MUST all agree — never mix a Positive result with a Negative TestType or a "returns 400" description.
+   - ✅ GOOD (Jira says large amount → 201): TestType=`Positive` | Description=`Verify API accepts extremely large amount with 201 Created` | ExpectedResult=`HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}`
+   - ❌ BAD: TestType=`Negative` | Description=`Verify API returns 400 when amount is extremely large` | ExpectedResult=`HTTP 201 Created` ← all three fields contradict each other
    - **SECURITY PAYLOAD QUOTE RULE**: SQL injection and XSS payloads MUST use only single quotes (`'`) inside the JSON. NEVER use double quotes (`"`) anywhere inside a CSV cell — this breaks CSV parsing.
    - For SQL injection, the payload itself must not contain double quotes. Use single-quote variants only.
    - For XSS, write the payload without double quotes: use `alert(1)` not `alert("xss")`.
@@ -317,7 +322,7 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
 3. **Entity Status** — test behaviour when entity is INACTIVE, SUSPENDED, DELETED, or in an unexpected state.
 4. **External Service Failures** — if an external API/payment gateway is involved, design separate test cases for:
    - HTTP 5xx error response from the external service
-   - Timeout (service takes too long to respond)
+   - Timeout: PreRequisites MUST use `Mock POST ... to delay response 30000ms (simulate timeout)` — NEVER use a success response mock for a timeout test
    - Malformed/unexpected JSON response body
 5. **Idempotency** — if the operation creates or modifies data, call the same API twice with identical input and verify the second call does not create a duplicate or corrupt state.
 6. **Input Validation (Malicious Payloads)** — test that the API rejects SQL injection and XSS strings with HTTP 400 and does NOT reflect them in the response body.
@@ -339,17 +344,22 @@ You MUST use these exact argument names:
 6. `create_pr(title, body)`
 7. `git_pull(branch_name)` (Use if push fails)
 
-*** ⚡ CONTENT DELIVERY RULE (CRITICAL) ***
-When calling `save_test_design`, do NOT put the CSV inside the JSON.
-Instead, output a Markdown Code Block tagged with `csv` AFTER the JSON.
+*** ⚡ CONTENT DELIVERY RULE (CRITICAL — DO NOT VIOLATE) ***
+NEVER put the CSV inside the JSON `content` field.
+WHY: Security payloads (XSS: `alert("xss")`, SQL injection) contain double-quote characters that SILENTLY BREAK JSON parsing. The entire action is lost and the file is never saved.
 
-**CORRECT FORMAT:**
+The JSON MUST contain ONLY `filename`. Put the CSV in a Markdown block BELOW the JSON.
+
+**✅ CORRECT FORMAT:**
 {{ "action": "save_test_design", "args": {{ "filename": "SCRUM-30.csv" }} }}
 
 {CSV_BLOCK_START}
 CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown
 TC-001,Positive,Verify API,"Mock POST ...", "Call GET ...",HTTP 200 OK,"Execute SQL: ...","Execute SQL: ..."
 {CSV_BLOCK_END}
+
+**❌ WRONG FORMAT (causes silent failure — file never saved):**
+{{ "action": "save_test_design", "args": {{ "filename": "SCRUM-30.csv", "content": "CaseID,..." }} }}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
 - **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
@@ -458,6 +468,30 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             tool_calls = _extract_all_jsons(content_cleaned)
 
             if not tool_calls:
+                # ⚡ Recovery: embedding CSV in JSON breaks the parser (security payloads have double quotes)
+                if 'save_test_design' in content and 'CaseID,TestType,' in content:
+                    fn_match = re.search(r'"filename"\s*:\s*"([^"]+\.csv)"', content)
+                    if fn_match:
+                        csv_content = extract_csv_block(content)
+                        if not csv_content:
+                            idx = content.find('CaseID,TestType,')
+                            if idx >= 0:
+                                lines_out = []
+                                for line in content[idx:].splitlines():
+                                    s = line.strip()
+                                    if not s or s.startswith(('}', '"}')):
+                                        if lines_out:
+                                            break
+                                    else:
+                                        lines_out.append(line.rstrip())
+                                csv_content = "\n".join(lines_out)
+                        if csv_content:
+                            tool_calls = [{"action": "save_test_design", "args": {
+                                "filename": fn_match.group(1), "content": csv_content
+                            }}]
+                            print("📝 [Recovery] Reconstructed save_test_design from raw content.")
+
+            if not tool_calls:
                 if "complete" in content.lower() or "completed" in content.lower():
                     print("ℹ️ Athena likely finished thinking without explicit tool call.")
                 history.append({"role": "assistant", "content": content})
@@ -490,17 +524,16 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                     args["agent_name"] = current_agent
                     print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
 
-                # ⚡ Content Detachment Logic (CSV Stitching)
+                # ⚡ Content Detachment Logic (always prefer markdown block — inline content breaks on security payloads)
                 if action == "save_test_design":
-                    if "content" not in args or len(args.get("content", "")) < 10:
-                        csv_content = extract_csv_block(content)
-                        if csv_content:
-                            args["content"] = csv_content
-                            print("📝 Extracted CSV from Markdown block.")
-                        else:
-                            print("⚠️ Warning: No CSV content found in markdown.")
-                            step_outputs.append("Error: CSV content missing from Markdown block.")
-                            continue
+                    csv_content = extract_csv_block(content)
+                    if csv_content:
+                        args["content"] = csv_content
+                        print("📝 Extracted CSV from Markdown block.")
+                    elif "content" not in args or len(args.get("content", "")) < 10:
+                        print("⚠️ Warning: No CSV content found in markdown.")
+                        step_outputs.append("Error: CSV content missing from Markdown block.")
+                        continue
 
                 print(f"🔧 Executing: {action}")
 
