@@ -146,6 +146,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
 
         # Remove any stale http.extraheader (old auth approach) — now using token-in-URL
         run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace, check=False)
+        logger.info("   [Config] http.extraheader cleared (or not set — OK)")
 
         # STEP 2: Detect Base Branch (Auto-detect logic)
         logger.info("🕵️ Detecting base branch...")
@@ -346,6 +347,7 @@ def git_refresh_auth() -> str:
         auth_url = _get_auth_url(remote_url)
         run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=workspace)
         run_git_cmd("git config --unset-all http.extraheader", cwd=workspace, check=False)
+        logger.info("   [Config] http.extraheader cleared (or not set — OK)")
         return "✅ Auth refreshed — remote URL updated with current token."
     except Exception as e:
         return f"❌ Auth refresh failed: {e}"
