@@ -51,6 +51,13 @@ def _validate_csv(content: str) -> list:
         return ["CSV is empty."]
 
     data_rows = rows[1:]  # skip header
+
+    if len(data_rows) < 10:
+        errors.append(
+            f"Only {len(data_rows)} test case(s) found. A typical feature ticket requires 10+ cases "
+            f"(validation + AC + edge cases). Make sure you included ALL sections from the Jira ticket "
+            f"(Acceptance Criteria, Edge Cases, Security, Boundary, Idempotency)."
+        )
     seen_ids = set()
 
     for i, row in enumerate(data_rows, start=2):
@@ -363,11 +370,15 @@ TC-001,Positive,Verify API,"Mock POST ...", "Call GET ...",HTTP 200 OK,"Execute 
 *** ⚡ WORKFLOW (STRICT ORDER) ***
 1. `get_jira_issue` -> Wait for result.
 2. `git_setup_workspace` -> Wait for result.
-3. `save_test_design` (MUST include CSV block) -> Wait for result.
-4. `git_commit` -> Wait for result.
-5. `git_push` -> Wait for result.
-6. `create_pr` -> Wait for result.
-7. `task_complete`.
+3. Before calling `save_test_design`: read ALL sections of the Jira ticket (Acceptance Criteria, Edge Cases, Security, Boundary, Idempotency, etc.).
+   If the Jira contains a "📊 Test Coverage Summary" table, count the TOTAL expected cases and verify your CSV has EXACTLY that many rows.
+   Do NOT call `save_test_design` with a partial CSV — ALL sections must be included in ONE call.
+4. `save_test_design` (MUST include CSV block with ALL test cases) -> Wait for result.
+   If result contains "❌ CSV Validation Failed", fix ALL listed errors and retry `save_test_design` immediately.
+5. `git_commit` -> Wait for result.
+6. `git_push` -> Wait for result.
+7. `create_pr` -> Wait for result.
+8. `task_complete`.
 
 RESPONSE FORMAT (JSON ONLY + MARKDOWN BLOCK):
 {{ "action": "tool_name", "args": {{ ... }} }}
