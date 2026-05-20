@@ -22,6 +22,19 @@ def _redact(text: str) -> str:
     return text
 
 
+def _auth_prefix() -> str:
+    """
+    Build git -c flags for explicit auth on every network command.
+    Always disables credential.helper (prevents GCM/Windows Credential Manager
+    from injecting cached/stale credentials alongside our token).
+    """
+    token = settings.GITHUB_TOKEN
+    remote_url = settings.TARGET_REPO_URL
+    if token and "github.com" in remote_url:
+        return f'-c credential.helper= -c "http.extraheader=Authorization: token {token}"'
+    return "-c credential.helper="
+
+
 def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
     """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)"""
     try:
@@ -101,15 +114,8 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                 logger.warning(f"⚠️ Corrupt workspace found. Deleting...")
                 shutil.rmtree(agent_workspace, ignore_errors=True)
 
-        # ประกอบ clone command — ส่ง token ผ่าน http.extraheader (ไม่ embed ใน URL)
         def _make_clone_cmd(url: str) -> str:
-            if settings.GITHUB_TOKEN and "github.com" in url:
-                return (
-                    f'git -c credential.helper= '
-                    f'-c "http.extraheader=Authorization: token {settings.GITHUB_TOKEN}" '
-                    f'clone --quiet --no-checkout "{url}" .'
-                )
-            return f'git clone --quiet -c credential.helper= --no-checkout "{url}" .'
+            return f'git {_auth_prefix()} clone --quiet --no-checkout "{url}" .'
 
         # STEP 1: Clone
         if not os.path.exists(agent_workspace):
@@ -128,17 +134,17 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
             except Exception:
                 pass
 
-        # ตั้ง http.extraheader ใน local git config เพื่อใช้กับ push/pull/fetch ทีหลัง
-        if settings.GITHUB_TOKEN and "github.com" in remote_url:
-            run_git_cmd(
-                f'git config http.extraheader "Authorization: token {settings.GITHUB_TOKEN}"',
-                cwd=agent_workspace
-            )
+        # Unset any stale http.extraheader from local config (prevents duplicate header with GCM)
+        # Auth is now passed explicitly on every network command via _auth_prefix()
+        try:
+            run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace)
+        except Exception:
+            pass  # OK if key doesn't exist
 
         # STEP 2: Detect Base Branch (Auto-detect logic)
         logger.info("🕵️ Detecting base branch...")
         try:
-            output = run_git_cmd("git -c credential.helper= remote show origin", cwd=agent_workspace)
+            output = run_git_cmd(f"git {_auth_prefix()} remote show origin", cwd=agent_workspace)
             match = re.search(r"HEAD branch:\s+(.*)", output)
             if match:
                 base_branch = match.group(1).strip()
@@ -155,7 +161,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # 🚀 OPTIMIZED GIT FLOW
         # ---------------------------------------------------------
         logger.info(f"📡 Fetching latest {base_branch} from remote...")
-        run_git_cmd(f"git fetch origin {base_branch}", cwd=agent_workspace)
+        run_git_cmd(f"git {_auth_prefix()} fetch origin {base_branch}", cwd=agent_workspace)
 
         # ถ้าอยู่บน feature branch นี้อยู่แล้ว (re-call กลางงาน) → ไม่ reset
         # เพราะ checkout -B จะ wipe commits ที่ทำไปแล้ว
@@ -258,7 +264,7 @@ def git_push(branch_name: str = None) -> str:
 
     # 3. Try Standard Push
     try:
-        cmd = f"git -c credential.helper= push -u origin {branch_name}"
+        cmd = f"git {_auth_prefix()} push -u origin {branch_name}"
         result = run_git_cmd(cmd, cwd=workspace)
 
         if "ERROR_NON_FAST_FORWARD" in result:
@@ -276,7 +282,7 @@ def git_push(branch_name: str = None) -> str:
 
             logger.warning(f"⚠️ Non-fast-forward detected. Force pushing to {branch_name}...")
             try:
-                run_git_cmd(f"git -c credential.helper= push -f -u origin {branch_name}", cwd=workspace)
+                run_git_cmd(f"git {_auth_prefix()} push -f -u origin {branch_name}", cwd=workspace)
                 return f"✅ Push Success (Forced): {branch_name} updated."
             except Exception as fe:
                 return f"❌ Force Push Failed: {fe}"
@@ -292,7 +298,7 @@ def git_pull(branch_name: str = None) -> str:
         if not branch_name:
             branch_name = run_git_cmd("git branch --show-current", cwd=workspace)
 
-        run_git_cmd(f"git -c credential.helper= pull origin {branch_name} --no-rebase", cwd=workspace)
+        run_git_cmd(f"git {_auth_prefix()} pull origin {branch_name} --no-rebase", cwd=workspace)
         return f"✅ Pull Success"
     except Exception as e:
         return f"❌ Pull Error: {e}"
@@ -334,17 +340,10 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
 
 
 def git_refresh_auth() -> str:
-    """Re-apply GitHub token to local git config. Call this when push/pull fails with auth error."""
+    """Clear stale http.extraheader from local git config (auth is now passed inline on every command)."""
     workspace = settings.AGENT_WORKSPACE
-    token = settings.GITHUB_TOKEN
-    remote_url = settings.TARGET_REPO_URL
-    if not token or "github.com" not in remote_url:
-        return "⚠️ No GitHub token configured."
     try:
-        run_git_cmd(
-            f'git config http.extraheader "Authorization: token {token}"',
-            cwd=workspace
-        )
-        return "✅ Auth refreshed — retry your push/pull now."
-    except Exception as e:
-        return f"❌ Auth refresh failed: {e}"
+        run_git_cmd("git config --unset-all http.extraheader", cwd=workspace)
+    except Exception:
+        pass  # OK if not set
+    return "✅ Auth config cleared — retry your push/pull now."
