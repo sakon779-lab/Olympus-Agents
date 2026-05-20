@@ -39,6 +39,21 @@ mcp = FastMCP("Olympus - Athena")
 # 🧠 MEMORY: เก็บสถานะงาน (In-Memory Job Queue)
 # ==============================================================================
 JOBS = {}
+JOBS_LOCK = threading.Lock()
+JOB_TTL_SECONDS = 3600  # prune completed/failed jobs after 1 hour
+
+
+def _prune_expired_jobs():
+    """Remove completed/failed jobs that are older than JOB_TTL_SECONDS."""
+    now = time.time()
+    with JOBS_LOCK:
+        to_delete = [
+            jid for jid, job in list(JOBS.items())
+            if job.get("status") in ("COMPLETED", "FAILED")
+            and now - job.get("_completed_at", now) > JOB_TTL_SECONDS
+        ]
+        for jid in to_delete:
+            JOBS.pop(jid, None)
 
 
 @contextlib.contextmanager
@@ -60,22 +75,34 @@ def background_worker(job_id: str, issue_key: str):
     task_desc = f"Design Test Cases for Jira Ticket: {issue_key}"
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_desc}\n")
 
-    JOBS[job_id]["status"] = "RUNNING"
-    JOBS[job_id]["log"] = "Athena is analyzing requirements..."
+    with JOBS_LOCK:
+        cancel_event = JOBS[job_id]["cancel_event"]
+        JOBS[job_id]["status"] = "RUNNING"
+        JOBS[job_id]["log"] = "Athena is analyzing requirements..."
 
     try:
-        # ใช้ Context Manager ดักจับ Print ทั้งหมด
         with redirect_stdout_to_stderr():
-            # เรียกฟังก์ชันหลักของ Athena
             result = run_athena_task(task_desc)
 
-        JOBS[job_id]["status"] = "COMPLETED"
-        JOBS[job_id]["result"] = result
+        # ถ้าถูก cancel ระหว่างรัน ไม่ต้อง overwrite status
+        if cancel_event.is_set():
+            sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
+            return
+
+        with JOBS_LOCK:
+            JOBS[job_id]["status"] = "COMPLETED"
+            JOBS[job_id]["result"] = result
+            JOBS[job_id]["_completed_at"] = time.time()
         sys.stderr.write(f"✅ [Worker] Job {job_id} Finished.\n")
 
     except Exception as e:
-        JOBS[job_id]["status"] = "FAILED"
-        JOBS[job_id]["error"] = str(e)
+        if cancel_event.is_set():
+            sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled.\n")
+            return
+        with JOBS_LOCK:
+            JOBS[job_id]["status"] = "FAILED"
+            JOBS[job_id]["error"] = str(e)
+            JOBS[job_id]["_completed_at"] = time.time()
         sys.stderr.write(f"❌ [Worker] Job {job_id} Failed: {e}\n")
 
 
@@ -94,11 +121,14 @@ def start_qa_design_async(issue_key: str) -> str:
     """
     job_id = str(uuid.uuid4())[:8]
 
-    JOBS[job_id] = {
-        "task": issue_key,
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "task": issue_key,
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
     # 🚀 Fire Thread
     thread = threading.Thread(target=background_worker, args=(job_id, issue_key))
@@ -113,22 +143,50 @@ def check_qa_status(job_id: str) -> str:
     """
     Check the status of an Athena QA task using its Job ID.
     """
-    job = JOBS.get(job_id)
-    if not job:
-        return f"❌ Job ID {job_id} not found."
-
-    status = job["status"]
+    _prune_expired_jobs()
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return f"❌ Job ID {job_id} not found."
+        status = job["status"]
+        task = job.get("task", "")
+        start_time = job.get("start_time", "")
+        result = job.get("result")
+        error = job.get("error")
 
     if status == "RUNNING":
-        return f"⏳ Athena is working on {job['task']}... (Started at {job['start_time']})\nCheck the terminal logs for details."
-
+        return f"⏳ Athena is working on {task}... (Started at {start_time})\nCheck the terminal logs for details."
     elif status == "COMPLETED":
-        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{job.get('result')}"
-
+        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}"
     elif status == "FAILED":
-        return f"❌ Job {job_id} FAILED.\nError: {job.get('error')}"
+        return f"❌ Job {job_id} FAILED.\nError: {error}"
+    elif status == "CANCELLED":
+        return f"🚫 Job {job_id} was cancelled."
 
     return f"Job {job_id} status: {status}"
+
+
+@mcp.tool()
+def cancel_qa_job(job_id: str) -> str:
+    """
+    Request cancellation of a running Athena QA task.
+    The current LLM step will finish before the job stops (best-effort cancellation).
+
+    Args:
+        job_id: The Job ID returned by start_qa_design_async.
+    """
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return f"❌ Job ID {job_id} not found."
+        status = job["status"]
+        if status in ("COMPLETED", "FAILED", "CANCELLED"):
+            return f"⚠️ Job {job_id} is already {status}. Nothing to cancel."
+        job["cancel_event"].set()
+        job["status"] = "CANCELLED"
+        job["_completed_at"] = time.time()
+
+    return f"🚫 Cancellation requested for Job {job_id}. The current step will finish, then the job will stop."
 
 
 if __name__ == "__main__":
