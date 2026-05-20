@@ -14,10 +14,16 @@ logger = logging.getLogger("GitOps")
 # 🔇 HELPER: Safe Command Runner (Quiet + Nuclear Anti-Popup)
 # ==============================================================================
 # แก้ไขฟังก์ชัน run_git_cmd ให้มี Timeout และปิด Input
+def _redact(text: str) -> str:
+    """Replace GitHub token with *** in log/error output."""
+    token = settings.GITHUB_TOKEN
+    if token and text:
+        return text.replace(token, "***")
+    return text
+
+
 def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
-    """
-    รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
-    """
+    """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)"""
     try:
         env = os.environ.copy()
         env["GIT_TERMINAL_PROMPT"] = "0"
@@ -34,25 +40,26 @@ def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
             encoding='utf-8',
             errors='replace',
             env=env,
-            input="",  # ⛔ ไม้ตาย 1: ปิดรับ Input (ตัดปัญหา Git รอพิมพ์)
-            timeout=timeout  # ⛔ ไม้ตาย 2: ถ้าเกิน 60 วิ ให้ฆ่าทิ้งแล้วฟ้อง Error
+            input="",
+            timeout=timeout
         )
 
         if result.stdout.strip():
-            logger.info(f"   [Git Output]: {result.stdout.strip()[:200]}...")
+            logger.info(f"   [Git Output]: {_redact(result.stdout.strip()[:200])}...")
 
         if result.returncode != 0:
-            logger.error(f"❌ Git Command Failed: {command}")
-            logger.error(f"   Stderr: {result.stderr}")
-            raise subprocess.CalledProcessError(result.returncode, command, output=result.stdout, stderr=result.stderr)
+            logger.error(f"❌ Git Command Failed: {_redact(command)}")
+            logger.error(f"   Stderr: {_redact(result.stderr)}")
+            raise subprocess.CalledProcessError(
+                result.returncode, _redact(command),
+                output=_redact(result.stdout), stderr=_redact(result.stderr)
+            )
 
         return result.stdout.strip()
 
     except subprocess.TimeoutExpired as e:
-        # 🚨 จับได้แล้ว! ถ้ามันค้าง มันจะมาตกที่นี่
-        logger.error(f"⏰ Git Timeout ({timeout}s): {command}")
-        logger.error(f"   Stderr (Before kill): {e.stderr}")  # ดูว่ามันบ่นอะไรก่อนตาย
-        # ลองลบ Folder ทิ้งเลยเผื่อไฟล์ Lock
+        logger.error(f"⏰ Git Timeout ({timeout}s): {_redact(command)}")
+        logger.error(f"   Stderr (Before kill): {_redact(str(e.stderr))}")
         if os.path.exists(cwd) and "clone" in command:
             shutil.rmtree(cwd, ignore_errors=True)
         raise e
@@ -94,24 +101,39 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                 logger.warning(f"⚠️ Corrupt workspace found. Deleting...")
                 shutil.rmtree(agent_workspace, ignore_errors=True)
 
-        # STEP 1: Clone (เหมือนเดิม)
+        # ประกอบ clone command — ส่ง token ผ่าน http.extraheader (ไม่ embed ใน URL)
+        def _make_clone_cmd(url: str) -> str:
+            if settings.GITHUB_TOKEN and "github.com" in url:
+                return (
+                    f'git -c credential.helper= '
+                    f'-c "http.extraheader=Authorization: token {settings.GITHUB_TOKEN}" '
+                    f'clone --quiet --no-checkout "{url}" .'
+                )
+            return f'git clone --quiet -c credential.helper= --no-checkout "{url}" .'
+
+        # STEP 1: Clone
         if not os.path.exists(agent_workspace):
             logger.info(f"⬇️ Cloning repository...")
             os.makedirs(agent_workspace, exist_ok=True)
-            cmd = f'git clone --quiet -c credential.helper= --no-checkout "{remote_url}" .'
-            run_git_cmd(cmd, cwd=agent_workspace)
+            run_git_cmd(_make_clone_cmd(remote_url), cwd=agent_workspace)
         else:
             try:
-                # Verify remote (เหมือนเดิม)
+                # Verify remote URL (ตรวจสอบ URL ตรงๆ ไม่ใช่ token)
                 current_remote = run_git_cmd("git config --get remote.origin.url", cwd=agent_workspace)
-                if settings.GITHUB_TOKEN and settings.GITHUB_TOKEN not in current_remote:
-                    logger.warning(f"⚠️ Remote token mismatch. Re-cloning...")
+                if current_remote.strip().rstrip("/") != remote_url.strip().rstrip("/"):
+                    logger.warning(f"⚠️ Remote URL mismatch. Re-cloning...")
                     shutil.rmtree(agent_workspace, ignore_errors=True)
                     os.makedirs(agent_workspace, exist_ok=True)
-                    cmd = f'git clone --quiet -c credential.helper= --no-checkout "{remote_url}" .'
-                    run_git_cmd(cmd, cwd=agent_workspace)
-            except Exception as e:
+                    run_git_cmd(_make_clone_cmd(remote_url), cwd=agent_workspace)
+            except Exception:
                 pass
+
+        # ตั้ง http.extraheader ใน local git config เพื่อใช้กับ push/pull/fetch ทีหลัง
+        if settings.GITHUB_TOKEN and "github.com" in remote_url:
+            run_git_cmd(
+                f'git config http.extraheader "Authorization: token {settings.GITHUB_TOKEN}"',
+                cwd=agent_workspace
+            )
 
         # STEP 2: Detect Base Branch (Auto-detect logic)
         logger.info("🕵️ Detecting base branch...")

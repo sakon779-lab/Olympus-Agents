@@ -86,11 +86,14 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
-def query_qwen(messages: list, temperature: float = 0.2) -> str:
+def query_qwen(messages: list, temperature: float = 0.2, model: str = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
+    model: ถ้าไม่ระบุจะใช้ settings.MODEL_NAME (default fallback)
     """
+    model_name = model or settings.MODEL_NAME
+
     # --- ส่วนวัดขนาด ---
     raw_payload = json.dumps(messages, ensure_ascii=False)
     char_count = len(raw_payload)
@@ -105,10 +108,10 @@ def query_qwen(messages: list, temperature: float = 0.2) -> str:
     api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
     print(f"\n[DEBUG] 📡 Connecting to Ollama at {api_url}...", flush=True)
-    print(f"[DEBUG] 🧠 Model: {settings.MODEL_NAME}", flush=True)
+    print(f"[DEBUG] 🧠 Model: {model_name}", flush=True)
 
     payload = {
-        "model": settings.MODEL_NAME,
+        "model": model_name,
         "messages": messages,
         "stream": True,
         "options": {

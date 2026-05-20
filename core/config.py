@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     GITHUB_TOKEN: str = ""
 
     # --- 📂 Paths ---
-    BASE_WORKSPACE_DIR: str = r"D:\WorkSpace"
+    BASE_WORKSPACE_DIR: str = os.path.join(os.path.expanduser("~"), "WorkSpace")
 
     # --- 🔗 Repositories (URLs) ---
     # Repo หลักสำหรับ Dev (Hephaestus)
@@ -43,10 +43,21 @@ class Settings(BaseSettings):
     QA_REPO_URL: str = "https://github.com/sakon779-lab/qa-automation-repo.git"
 
     # --- 🆔 Identity ---
-    CURRENT_AGENT_NAME: str = "Common"
-
     # รายชื่อ Agent ที่สังกัดทีม QA (จะถูกบังคับให้ใช้ QA Repo)
     QA_AGENT_NAMES: List[str] = ["Athena", "Artemis"]
+
+    @property
+    def CURRENT_AGENT_NAME(self) -> str:
+        """ชื่อ Agent ปัจจุบัน — thread-safe ผ่าน threading.local (set ได้ด้วย settings.CURRENT_AGENT_NAME = 'X')"""
+        from core.agent_context import get_agent_name
+        return get_agent_name()
+
+    def __setattr__(self, name: str, value) -> None:
+        if name == "CURRENT_AGENT_NAME":
+            from core.agent_context import set_agent_name
+            set_agent_name(str(value))
+        else:
+            super().__setattr__(name, value)
 
     # =========================================================
     # ☁️ REMOTE CONFIG (สำหรับ Chat / Inference - ตัวเก่งแต่หนัก)
@@ -55,8 +66,14 @@ class Settings(BaseSettings):
     # OLLAMA_BASE_URL: str = "http://localhost:11434" # กรณีรัน Local ทั้งหมด
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "https://9gjwsbc50f6jyt-11434.proxy.runpod.net")
 
-    # แนะนำใช้ 7b ถ้าเครื่อง RAM น้อย หรือ 14b ถ้าเครื่องแรง
+    # Default model (fallback สำหรับทุก agent ที่ไม่ได้ set override)
     MODEL_NAME: str = os.getenv("MODEL_NAME", "qwen3-coder:30b")
+
+    # Per-agent model overrides (ถ้าไม่ set ใน .env จะใช้ MODEL_NAME)
+    HEPHAESTUS_MODEL: str = os.getenv("HEPHAESTUS_MODEL", "")
+    ARTEMIS_MODEL: str = os.getenv("ARTEMIS_MODEL", "")
+    ATHENA_MODEL: str = os.getenv("ATHENA_MODEL", "")
+    APOLLO_MODEL: str = os.getenv("APOLLO_MODEL", "")
 
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
     TEMPERATURE: float = 0.2
@@ -77,6 +94,16 @@ class Settings(BaseSettings):
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================
 
+    def get_model_for(self, agent_name: str) -> str:
+        """คืน model สำหรับ agent นั้นๆ — ถ้าไม่มี override ใช้ MODEL_NAME"""
+        override = {
+            "Hephaestus": self.HEPHAESTUS_MODEL,
+            "Artemis": self.ARTEMIS_MODEL,
+            "Athena": self.ATHENA_MODEL,
+            "Apollo": self.APOLLO_MODEL,
+        }.get(agent_name, "")
+        return override or self.MODEL_NAME
+
     @property
     def is_qa_agent(self) -> bool:
         """เช็คว่า Agent ปัจจุบันเป็นทีม QA หรือไม่"""
@@ -84,21 +111,10 @@ class Settings(BaseSettings):
 
     @property
     def TARGET_REPO_URL(self) -> str:
-        """
-        เลือก URL ตาม Role (Dev vs QA) และแทรก Token ให้อัตโนมัติ
-        """
-        # 1. เลือก Repo ตาม Role ของ Agent
+        """เลือก URL ตาม Role (Dev vs QA) — ไม่ embed token ใน URL (ส่งผ่าน http.extraheader แทน)"""
         if self.is_qa_agent:
-            raw_url = self.QA_REPO_URL
-        else:
-            raw_url = self.DEV_REPO_URL
-
-        # 2. ถ้ามี Token ใน .env ให้แทรกเข้าไปใน URL (เพื่อ Bypass Login)
-        # ผลลัพธ์: https://ghp_xxx@github.com/user/repo.git
-        if self.GITHUB_TOKEN and "github.com" in raw_url and "@" not in raw_url:
-            return raw_url.replace("https://", f"https://{self.GITHUB_TOKEN}@")
-
-        return raw_url
+            return self.QA_REPO_URL
+        return self.DEV_REPO_URL
 
     @property
     def DATABASE_URI(self) -> str:
