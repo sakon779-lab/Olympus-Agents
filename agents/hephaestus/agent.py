@@ -16,7 +16,7 @@ except ImportError:
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
@@ -576,13 +576,9 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
             # --- LLM Query ---
             try:
-                response = query_qwen(history, model=settings.get_model_for("Hephaestus"))
-                if isinstance(response, dict):
-                    content = response.get('message', {}).get('content', '') or response.get('content', '')
-                else:
-                    content = str(response)
-            except Exception as e:
-                print(f"❌ Error querying LLM: {e}")
+                content = query_qwen_with_retry(history, model=settings.get_model_for("Hephaestus"))
+            except LLMQueryError as e:
+                print(f"❌ LLM query failed after retries: {e}")
                 return
 
             print(f"🤖 Hephaestus: {content[:100]}...")

@@ -8,7 +8,7 @@ from typing import Dict, Any, List
 import core.network_fix
 
 # ✅ Core Modules (Lightweight Imports)
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.config import settings
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
@@ -72,7 +72,7 @@ def ask_database_analyst(question: str) -> str:
     (Manual Execution with Advanced Prompting)
     """
     from langchain_community.utilities import SQLDatabase
-    from core.llm_client import query_qwen
+    from core.llm_client import query_qwen_with_retry
     import re
 
     logger.info(f" Analyst querying: {question}")
@@ -116,7 +116,7 @@ def ask_database_analyst(question: str) -> str:
 
         # 4. ให้ AI คิด (ใช้ query_qwen ที่เสถียร)
         logger.info(" Generating SQL Plan...")
-        raw_response = query_qwen(messages, temperature=0.1)
+        raw_response = query_qwen_with_retry(messages, temperature=0.1)
 
         # 5. Parser: แกะ SQL ออกมาจาก ReAct Format
         # เราต้องเขียน Logic แกะเองเพราะไม่ได้ใช้ LangChain Agent Executor แล้ว
@@ -368,14 +368,10 @@ def run_apollo_task(task: str, max_steps: int = 15):
     for step in range(max_steps):
         print(f"\n🔄 Thinking (Step {step + 1})...")
         try:
-            response = query_qwen(history, model=settings.get_model_for("Apollo"))
-            if isinstance(response, dict):
-                content = response.get('message', {}).get('content', '') or response.get('content', '')
-            else:
-                content = str(response)
-        except Exception as e:
-            print(f"❌ Error querying LLM: {e}")
-            return "Error: LLM Query Failed"
+            content = query_qwen_with_retry(history, model=settings.get_model_for("Apollo"))
+        except LLMQueryError as e:
+            print(f"❌ LLM query failed after retries: {e}")
+            return f"Error: LLM Query Failed - {e}"
 
         print(f"🤖 Apollo: {content[:100]}...")
         content_cleaned = sanitize_json_input(content)

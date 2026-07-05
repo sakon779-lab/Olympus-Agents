@@ -6,7 +6,6 @@ import os
 import ast
 import csv
 import io
-import time
 import uuid
 from datetime import datetime
 from typing import Dict, Any, List
@@ -14,7 +13,7 @@ import core.network_fix
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
@@ -494,34 +493,15 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
-            content = None
-            last_error = None
-            for attempt in range(3):
-                try:
-                    response = query_qwen(
-                        history,
-                        model=settings.get_model_for("Athena"),
-                        temperature=0.0,
-                        think=False
-                    )
-                    if isinstance(response, dict):
-                        candidate = response.get('message', {}).get('content', '') or response.get('content', '')
-                    else:
-                        candidate = str(response)
-                    # query_qwen reports transport failures as "Error: ..." strings, not exceptions
-                    if candidate.strip().startswith("Error:"):
-                        last_error = candidate.strip()
-                        print(f"❌ LLM returned error (attempt {attempt + 1}/3): {last_error[:150]}")
-                    else:
-                        content = candidate
-                        break
-                except Exception as e:
-                    last_error = str(e)
-                    print(f"❌ Error querying LLM (attempt {attempt + 1}/3): {e}")
-                if attempt < 2:
-                    time.sleep(5 * (attempt + 1))
-            if content is None:
-                return f"Error: LLM Query Failed (3 attempts). Last error: {last_error}"
+            try:
+                content = query_qwen_with_retry(
+                    history,
+                    model=settings.get_model_for("Athena"),
+                    temperature=0.0,
+                    think=False
+                )
+            except LLMQueryError as e:
+                return f"Error: LLM Query Failed (3 attempts). Last error: {e}"
 
             print(f"🤖 Athena: {content[:100].replace(os.linesep, ' ')}...")
 

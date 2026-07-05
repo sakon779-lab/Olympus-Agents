@@ -10,7 +10,7 @@ import core.network_fix
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
@@ -340,14 +340,10 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
-                response = query_qwen(history, model=settings.get_model_for("Artemis"))
-                if isinstance(response, dict):
-                    content = response.get('message', {}).get('content', '') or response.get('content', '')
-                else:
-                    content = str(response)
-            except Exception as e:
-                logger.error(f"❌ Error querying LLM: {e}")
-                return "Error: LLM Query Failed"
+                content = query_qwen_with_retry(history, model=settings.get_model_for("Artemis"))
+            except LLMQueryError as e:
+                logger.error(f"❌ LLM query failed after retries: {e}")
+                return f"Error: LLM Query Failed - {e}"
 
             print(f"🤖 Artemis: {content[:100].replace(os.linesep, ' ')}...")
 
