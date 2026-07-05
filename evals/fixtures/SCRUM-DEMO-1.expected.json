@@ -1,0 +1,18 @@
+{
+  "min_cases": 8,
+  "required_patterns": {
+    "happy path 201": "HTTP 201",
+    "missing/invalid amount 400": "HTTP 400",
+    "user not found 404": "HTTP 404",
+    "inactive user 403": "HTTP 403",
+    "payment declined 402": "HTTP 402",
+    "gateway failure 502": "HTTP 502",
+    "idempotency 409": "HTTP 409",
+    "non-existent id placeholder": "<non_existent_integer_id>",
+    "dynamic id placeholder": "<dynamic_id>",
+    "sql injection payload": "DROP TABLE",
+    "xss payload": "<script>",
+    "timeout mock (delay, not success)": "delay response \\d+ms",
+    "sql in prerequisites": "Execute SQL:"
+  }
+}

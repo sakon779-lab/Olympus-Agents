@@ -10,3 +10,4 @@ mcp_debug.log
 chroma_db/
 *.sqlite3
 logs/
+evals/output/

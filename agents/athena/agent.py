@@ -4,6 +4,9 @@ import logging
 import re
 import os
 import ast
+import csv
+import io
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, Any, List
@@ -29,10 +32,89 @@ logger = logging.getLogger("Athena")
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
 
+CSV_COLUMNS = ["CaseID", "TestType", "Description", "PreRequisites",
+               "Steps", "ExpectedResult", "Post-Assertions", "Teardown"]
+VALID_TEST_TYPES = {"Positive", "Negative"}
+
+
+def _normalize_cell(value) -> str:
+    """Flatten a row field to single-line cell text. Lists join with ' | ' (multi-step)."""
+    if isinstance(value, (list, tuple)):
+        return " | ".join(_normalize_cell(v) for v in value)
+    text = str(value if value is not None else "").strip()
+    return " | ".join(part.strip() for part in text.splitlines() if part.strip())
+
+
+def _parse_rows(text: str):
+    """Parse text as a JSON (or Python-literal) array of test-case dicts.
+    Returns (rows, error): rows=None means 'not an array — try legacy CSV path'."""
+    cleaned = re.sub(r"^```(?:json)?\s*", "", text.strip())
+    cleaned = re.sub(r"```$", "", cleaned).strip()
+    if not cleaned.startswith("["):
+        return None, None
+    for parse in (json.loads, ast.literal_eval):
+        try:
+            data = parse(cleaned)
+            if isinstance(data, list):
+                return data, None
+        except Exception:
+            continue
+    return None, ("Test case JSON array could not be parsed. "
+                  "Check for trailing commas, unescaped double quotes inside strings, "
+                  "or a missing closing bracket, then resend the FULL array.")
+
+
+def _validate_rows(rows: list) -> list:
+    """Validate structured test-case rows. Returns list of error strings (empty = OK)."""
+    errors = []
+    if not rows:
+        return ["Test case list is empty — provide a JSON array of test case objects."]
+
+    seen_ids = set()
+    for i, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            errors.append(f"[row {i}] Not a JSON object — each test case must be an object with the 8 fields.")
+            continue
+
+        case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+
+        unknown = set(row) - set(CSV_COLUMNS)
+        if unknown:
+            errors.append(f"[{case_id}] Unknown fields: {sorted(unknown)}. Allowed fields: {CSV_COLUMNS}")
+
+        missing = [c for c in CSV_COLUMNS if not _normalize_cell(row.get(c))]
+        if missing:
+            errors.append(f"[{case_id}] Missing/empty fields: {missing}")
+            continue
+
+        test_type = _normalize_cell(row.get("TestType"))
+        if test_type not in VALID_TEST_TYPES:
+            errors.append(f"[{case_id}] TestType='{test_type}' is invalid. Must be 'Positive' or 'Negative'.")
+
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        if "JSON contains" not in expected:
+            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
+
+        if case_id in seen_ids:
+            errors.append(f"[{case_id}] Duplicate CaseID.")
+        seen_ids.add(case_id)
+
+    return errors
+
+
+def _rows_to_csv(rows: list) -> str:
+    """Serialize structured rows to CSV text — csv.writer handles all quoting/escaping."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for row in rows:
+        writer.writerow([_normalize_cell(row.get(col)) for col in CSV_COLUMNS])
+    return buf.getvalue()
+
+
 def _validate_csv(content: str) -> list:
-    """Validate CSV structure and content. Returns list of error strings (empty = OK)."""
+    """(Legacy path) Validate raw CSV text. Returns list of error strings (empty = OK)."""
     import csv as csv_module
-    import io
 
     errors = []
     EXPECTED_COLS = 8
@@ -81,8 +163,10 @@ def _validate_csv(content: str) -> list:
     return errors
 
 
-def save_test_design(filename: str, content: str) -> str:
-    """Saves Test Scenarios (CSV) to the QA Repo. Validates before saving."""
+def save_test_design(filename: str, content) -> str:
+    """Saves Test Scenarios to the QA Repo as CSV.
+    Accepts a JSON array of test-case objects (preferred — system does the CSV escaping)
+    or raw CSV text (legacy fallback). Validates before saving."""
     try:
         if not filename.endswith('.csv'): filename += ".csv"
 
@@ -91,15 +175,27 @@ def save_test_design(filename: str, content: str) -> str:
 
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
-        # Clean logic: Remove markdown code blocks
-        clean_content = content.replace("```csv", "").replace("```", "").strip()
+        if isinstance(content, list):
+            rows, parse_error = content, None
+        else:
+            rows, parse_error = _parse_rows(str(content))
 
-        # Remove empty lines
-        lines = [line for line in clean_content.splitlines() if line.strip()]
-        final_content = "\n".join(lines)
+        if parse_error:
+            return f"❌ CSV Validation Failed (1 error(s)). Fix ALL issues and call save_test_design again:\n  - {parse_error}"
 
         # ── GUARDRAIL: validate before saving ──────────────────────────
-        validation_errors = _validate_csv(final_content)
+        if rows is not None:
+            validation_errors = _validate_rows(rows)
+            case_count = len(rows)
+            final_content = None if validation_errors else _rows_to_csv(rows)
+        else:
+            # Legacy path: raw CSV text
+            clean_content = str(content).replace("```csv", "").replace("```", "").strip()
+            lines = [line for line in clean_content.splitlines() if line.strip()]
+            final_content = "\n".join(lines)
+            validation_errors = _validate_csv(final_content)
+            case_count = max(len(lines) - 1, 0)
+
         if validation_errors:
             error_list = "\n".join(f"  - {e}" for e in validation_errors)
             return (
@@ -111,7 +207,7 @@ def save_test_design(filename: str, content: str) -> str:
         with open(full_path, "w", encoding="utf-8", newline='') as f:
             f.write(final_content)
 
-        return f"✅ Test Design Saved: {full_path} ({len(lines)-1} test cases)"
+        return f"✅ Test Design Saved: {full_path} ({case_count} test cases)"
     except Exception as e:
         return f"❌ Error Saving CSV: {e}"
 
@@ -223,105 +319,39 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
 
 
 # ==============================================================================
-# 🧠 SYSTEM PROMPT (Athena V2 - Enterprise Standard)
+# 🧠 SYSTEM PROMPT (Athena V3 - Skill Files + Structured Rows)
 # ==============================================================================
-CSV_BLOCK_START = "```" + "csv"
-CSV_BLOCK_END = "```"
+JSON_BLOCK_START = "```" + "json"
+JSON_BLOCK_END = "```"
+
+
+def _load_skill_files() -> str:
+    """Compose the business-rule sections of the system prompt from markdown skill files.
+    QA rules live in agents/athena/skills/*.md (loaded in filename order) so they can be
+    edited without touching code. Protocol sections (tools, delivery format, workflow)
+    stay in code because they are coupled to the parser and tool registry."""
+    skills_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+    sections = []
+    if os.path.isdir(skills_dir):
+        for fname in sorted(os.listdir(skills_dir)):
+            if fname.endswith(".md"):
+                with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
+                    text = f.read().strip()
+                    if text:
+                        sections.append(text)
+    if not sections:
+        raise RuntimeError(f"No skill files found in {skills_dir} — Athena cannot build its system prompt.")
+    return "\n\n".join(sections)
+
+
+SKILL_RULES = _load_skill_files()
 
 SYSTEM_PROMPT = f"""
 You are "Athena", the Senior QA Architect.
 Your goal is to design Data-Driven Test Cases (CSV) based on Jira Requirements.
 You must act as a "Fat Planner" - your test designs must be highly technical, explicit, and ready for a "Thin Executor" (Automation Agent) to implement without guessing.
 
-*** 🛑 CORE PHILOSOPHY & TECHNICAL DEPTH (CRITICAL) ***
-1. **SOURCE OF TRUTH**: The Jira Ticket (Markdown) is the ONLY truth.
-   - If Jira says "Return 400", you MUST expect 400. (Do NOT assume 404).
-   - **NO DUPLICATE TEST CASES**: A Jira ticket may contain multiple sections (e.g., "Requirements", "Acceptance Criteria", "Business Rules"). Read ALL sections together as ONE unified input. Generate a SINGLE set of test cases — do NOT create separate TC-xxx and AC-xxx sets for the same scenario.
-   - If two sections describe the same scenario (e.g., "user not found" appears in both Requirements and AC), create ONE test case for it.
-   - Use a single consistent CaseID prefix: `TC-001`, `TC-002`, ... for all cases.
-
-2. **EXPLICIT PRE-REQUISITES (NO ABSTRACTION)**:
-   - Do NOT use vague English summaries. Extract exact technical details.
-   - You MUST use `<dynamic_id>` for unique identifiers (e.g., user_id) to support parallel testing.
-   - Prefix database queries with "Execute SQL:".
-   - ✅ GOOD: "Execute SQL: INSERT INTO users (id, status) VALUES (<dynamic_id>, 'ACTIVE'); Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS', 'txn_id': 'mock_txn_888'}}"
-
-3. **EXPLICIT STEPS**:
-   - Provide the exact HTTP method, path, and JSON payload.
-   - ✅ GOOD: "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'product_id': 'PROD-01', 'amount': 1500.00}}"
-
-4. **EXPECTED RESULTS & GLOBAL ERROR SCHEMA (CRITICAL)**:
-   - Do NOT summarize responses. Provide exact HTTP status codes and JSON.
-   - **JSON ASSERTION IS MANDATORY**: EVERY ExpectedResult cell MUST contain BOTH the HTTP status AND a `JSON contains {{...}}` assertion. NEVER write only the status code — a test without JSON assertion cannot verify the response body.
-   - **FLAT ERROR CONTRACT**: ALL negative test cases (400, 402, 404, 422) MUST expect a strict FLAT dictionary. NEVER use arrays like `[{{'loc': ...}}]`.
-   - **ERROR KEY IS ALWAYS `detail`**: ALL error responses MUST use `{{'detail': '...'}}`. NEVER use `{{'error': '...'}}`, `{{'message': '...'}}`, or any other key.
-   - ✅ GOOD (Success): HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}
-   - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {{'detail': 'amount is required'}}
-   - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
-
-5. **POST-ASSERTIONS & TEARDOWN (MANDATORY)**:
-   - EVERY test must verify database states in `Post-Assertions` and clean up in `Teardown`.
-   - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
-   - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
-   - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use `<non_existent_integer_id>` as a placeholder — Artemis will resolve it to a value guaranteed not to exist in the database at runtime.
-   - ✅ GOOD: `Call POST /api/v1/checkout with JSON {{'user_id': <non_existent_integer_id>, ...}}`
-   - **TEARDOWN DYNAMIC_ID RULE**: Teardown MUST always delete the user/data that was inserted in PreRequisites using `<dynamic_id>`. Even if Steps sends a hardcoded invalid value (e.g., `user_id: 0`), the PreRequisites still inserted a user with `<dynamic_id>` — that user must be deleted in Teardown.
-   - ✅ GOOD (Steps sends user_id=0): `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = <dynamic_id>;`
-   - ❌ BAD: `DELETE FROM orders WHERE user_id = 0; DELETE FROM users WHERE id = 0;` (user with id=0 was never inserted)
-
-6. **JSON FORMATTING IN CSV**:
-   - Since CSV uses double quotes (`"`) for encapsulation, you MUST use single quotes (`'`) for JSON inside the CSV columns.
-   - Example: `{{'status': 'SUCCESS'}}` instead of `{{"status": "SUCCESS"}}`
-
-7. **CSV FORMATTING (CRITICAL)**:
-   - You MUST generate EXACTLY these 8 columns: `CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown`
-   - If any column content contains commas (`,`), you MUST wrap the ENTIRE column in double quotes `""`.
-   - ✅ GOOD: ..., "Mock POST /api to return HTTP 200 with JSON {{'status': 'SUCCESS', 'id': '88'}}", ...
-   - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), join ALL steps into ONE cell using ` | ` as separator. NEVER use a newline inside a CSV cell.
-   - ✅ GOOD: "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} | Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'amount': 100}} again (idempotency check)"
-   - ❌ BAD: Two separate lines inside the Steps cell — this breaks CSV parsing.
-   - **MULTI-STEP EXPECTED RESULT RULE**: When Steps uses ` | ` for multiple calls, ExpectedResult MUST also use ` | ` to show the expected result for EACH call in order. NEVER show only the last call's result.
-   - ✅ GOOD: "HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}} | HTTP 409 Conflict. JSON contains {{'detail': 'Duplicate transaction detected'}}"
-   - ❌ BAD: "HTTP 409 Conflict. JSON contains {{'detail': 'Duplicate transaction detected'}}" ← missing the first call's expected result
-   - **DYNAMIC_ID PLACEHOLDER RULE**: Always write `<dynamic_id>` with the closing `>` BEFORE the semicolon. The `;` ends the SQL statement, NOT the placeholder.
-   - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
-   - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
-   - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504), duplicate conflict (409).
-   - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
-   - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. TestType, Description, AND ExpectedResult MUST all agree — never mix a Positive result with a Negative TestType or a "returns 400" description.
-   - ✅ GOOD (Jira says large amount → 201): TestType=`Positive` | Description=`Verify API accepts extremely large amount with 201 Created` | ExpectedResult=`HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}`
-   - ❌ BAD: TestType=`Negative` | Description=`Verify API returns 400 when amount is extremely large` | ExpectedResult=`HTTP 201 Created` ← all three fields contradict each other
-   - **SECURITY PAYLOAD QUOTE RULE**: SQL injection and XSS payloads MUST use only single quotes (`'`) inside the JSON. NEVER use double quotes (`"`) anywhere inside a CSV cell — this breaks CSV parsing.
-   - For SQL injection, the payload itself must not contain double quotes. Use single-quote variants only.
-   - For XSS, write the payload without double quotes: use `alert(1)` not `alert("xss")`.
-   - ✅ GOOD SQL injection: `'product_id': 'PROD-01\\'; DROP TABLE orders;--'`
-   - ✅ GOOD XSS: `'product_id': '<script>alert(1)</script>'`
-   - ❌ BAD: `'product_id': "PROD-01'; DROP TABLE orders;--"` (double quote wrapping)
-   - ❌ BAD: `'product_id': '<script>alert("xss")</script>'` (double quote inside XSS payload)
-   - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
-   - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
-   - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS'...}}`
-
-*** 🔍 COVERAGE CHECKLIST (ALWAYS APPLY — even if Jira does not mention these) ***
-When the Jira ticket is vague or incomplete, you MUST proactively design test cases for every applicable category below.
-Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB write → skip rollback).
-
-1. **Boundary Values** — test 0, negative numbers, and maximum allowed values for every numeric/amount field. If Jira explicitly states the expected result for a boundary value (e.g., large amount → 201), follow Jira exactly and create ONE test case only — do NOT create both a Positive and Negative version for the same value.
-2. **Entity Not Found** — test with `<non_existent_integer_id>` placeholder for IDs that must not exist (user_id, product_id, order_id, etc.).
-3. **Entity Status** — test behaviour when entity is INACTIVE, SUSPENDED, DELETED, or in an unexpected state.
-4. **External Service Failures** — if an external API/payment gateway is involved, design separate test cases for:
-   - HTTP 5xx error response from the external service
-   - Timeout: PreRequisites MUST use `Mock POST ... to delay response 30000ms (simulate timeout)` — NEVER use a success response mock for a timeout test
-   - Malformed/unexpected JSON response body
-5. **Idempotency** — if the operation creates or modifies data, call the same API twice with identical input and verify the second call does not create a duplicate or corrupt state.
-6. **Input Validation (Malicious Payloads)** — test that the API rejects SQL injection and XSS strings with HTTP 400 and does NOT reflect them in the response body.
-   Example payload: `'; DROP TABLE users;--` or `<script>alert(1)</script>`
-7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
-
-⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
-   - Use SQL in PreRequisites/Post-Assertions/Teardown for setup and verification.
-   - Use HTTP mock definitions (e.g., WireMock) in PreRequisites for external service simulations.
-   - Do NOT design test cases that require manual steps, browser interaction, or race conditions.
+{SKILL_RULES}
 
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 You MUST use these exact argument names:
@@ -334,21 +364,31 @@ You MUST use these exact argument names:
 7. `git_pull(branch_name)` (Use if push fails)
 
 *** ⚡ CONTENT DELIVERY RULE (CRITICAL — DO NOT VIOLATE) ***
-NEVER put the CSV inside the JSON `content` field.
-WHY: Security payloads (XSS: `alert("xss")`, SQL injection) contain double-quote characters that SILENTLY BREAK JSON parsing. The entire action is lost and the file is never saved.
+NEVER put the test cases inside the action's `content` field, and NEVER output raw CSV text.
+WHY: large content inside the action JSON SILENTLY BREAKS the action parser — the action is lost and the file is never saved. The system converts your JSON array into the final CSV file and handles ALL escaping.
 
-The JSON MUST contain ONLY `filename`. Put the CSV in a Markdown block BELOW the JSON.
+The action JSON MUST contain ONLY `filename`. Put ALL test cases in ONE {JSON_BLOCK_START} block BELOW the action, as a JSON array of objects (standard double-quoted JSON keys/strings; single quotes only for JSON snippets INSIDE field text):
 
 **✅ CORRECT FORMAT:**
 {{ "action": "save_test_design", "args": {{ "filename": "SCRUM-30.csv" }} }}
 
-{CSV_BLOCK_START}
-CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown
-TC-001,Positive,Verify API,"Mock POST ...", "Call GET ...",HTTP 200 OK,"Execute SQL: ...","Execute SQL: ..."
-{CSV_BLOCK_END}
+{JSON_BLOCK_START}
+[
+  {{
+    "CaseID": "TC-001",
+    "TestType": "Positive",
+    "Description": "Verify API creates order successfully",
+    "PreRequisites": "Execute SQL: INSERT INTO users (id, status) VALUES (<dynamic_id>, 'ACTIVE'); Mock POST /external/payment/charge to return HTTP 200 with JSON {{'status': 'SUCCESS', 'txn_id': 'mock_txn_888'}}",
+    "Steps": "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'product_id': 'PROD-01', 'amount': 1500.00}}",
+    "ExpectedResult": "HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}",
+    "Post-Assertions": "Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1",
+    "Teardown": "Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;"
+  }}
+]
+{JSON_BLOCK_END}
 
 **❌ WRONG FORMAT (causes silent failure — file never saved):**
-{{ "action": "save_test_design", "args": {{ "filename": "SCRUM-30.csv", "content": "CaseID,..." }} }}
+{{ "action": "save_test_design", "args": {{ "filename": "SCRUM-30.csv", "content": [...] }} }}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
 - **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
@@ -363,9 +403,9 @@ TC-001,Positive,Verify API,"Mock POST ...", "Call GET ...",HTTP 200 OK,"Execute 
 1. `get_jira_issue` -> Wait for result.
 2. `git_setup_workspace` -> Wait for result.
 3. Before calling `save_test_design`: read ALL sections of the Jira ticket (Acceptance Criteria, Edge Cases, Security, Boundary, Idempotency, etc.).
-   If the Jira contains a "📊 Test Coverage Summary" table, count the TOTAL expected cases and verify your CSV has EXACTLY that many rows.
-   Do NOT call `save_test_design` with a partial CSV — ALL sections must be included in ONE call.
-4. `save_test_design` (MUST include CSV block with ALL test cases) -> Wait for result.
+   If the Jira contains a "📊 Test Coverage Summary" table, count the TOTAL expected cases and verify your JSON array has EXACTLY that many objects.
+   Do NOT call `save_test_design` with a partial set — ALL sections must be included in ONE call.
+4. `save_test_design` (MUST include the JSON block with ALL test case objects) -> Wait for result.
    If result contains "❌ CSV Validation Failed", fix ALL listed errors and retry `save_test_design` immediately.
 5. `git_commit` -> Wait for result.
 6. `git_push` -> Wait for result.
@@ -380,6 +420,25 @@ RESPONSE FORMAT (JSON ONLY + MARKDOWN BLOCK):
 # ==============================================================================
 # 🧩 HELPER: ROBUST PARSERS
 # ==============================================================================
+
+def extract_test_rows_block(text: str) -> str:
+    """Extract the JSON array of test-case objects from the LLM output (fenced or bare)."""
+    for block in reversed(re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)):
+        block = block.strip()
+        if block.startswith("[") and "CaseID" in block:
+            return block
+
+    # Fallback: bare (unfenced) array anywhere in the text
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"\[", text):
+        try:
+            obj, end = decoder.raw_decode(text, m.start())
+        except Exception:
+            continue
+        if isinstance(obj, list) and obj and isinstance(obj[0], dict) and "CaseID" in obj[0]:
+            return text[m.start():end]
+    return ""
+
 
 def extract_csv_block(text: str) -> str:
     """Extract CSV content precisely."""
@@ -435,20 +494,34 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
-            try:
-                response = query_qwen(
-                    history,
-                    model=settings.get_model_for("Athena"),
-                    temperature=0.0,
-                    think=False
-                )
-                if isinstance(response, dict):
-                    content = response.get('message', {}).get('content', '') or response.get('content', '')
-                else:
-                    content = str(response)
-            except Exception as e:
-                print(f"❌ Error querying LLM: {e}")
-                return "Error: LLM Query Failed"
+            content = None
+            last_error = None
+            for attempt in range(3):
+                try:
+                    response = query_qwen(
+                        history,
+                        model=settings.get_model_for("Athena"),
+                        temperature=0.0,
+                        think=False
+                    )
+                    if isinstance(response, dict):
+                        candidate = response.get('message', {}).get('content', '') or response.get('content', '')
+                    else:
+                        candidate = str(response)
+                    # query_qwen reports transport failures as "Error: ..." strings, not exceptions
+                    if candidate.strip().startswith("Error:"):
+                        last_error = candidate.strip()
+                        print(f"❌ LLM returned error (attempt {attempt + 1}/3): {last_error[:150]}")
+                    else:
+                        content = candidate
+                        break
+                except Exception as e:
+                    last_error = str(e)
+                    print(f"❌ Error querying LLM (attempt {attempt + 1}/3): {e}")
+                if attempt < 2:
+                    time.sleep(5 * (attempt + 1))
+            if content is None:
+                return f"Error: LLM Query Failed (3 attempts). Last error: {last_error}"
 
             print(f"🤖 Athena: {content[:100].replace(os.linesep, ' ')}...")
 
@@ -457,12 +530,12 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             tool_calls = _extract_all_jsons(content_cleaned)
 
             if not tool_calls:
-                # ⚡ Recovery: embedding CSV in JSON breaks the parser (security payloads have double quotes)
-                if 'save_test_design' in content and 'CaseID,TestType,' in content:
+                # ⚡ Recovery: embedding test cases in the action JSON breaks the parser
+                if 'save_test_design' in content and ('CaseID' in content):
                     fn_match = re.search(r'"filename"\s*:\s*"([^"]+\.csv)"', content)
                     if fn_match:
-                        csv_content = extract_csv_block(content)
-                        if not csv_content:
+                        payload = extract_test_rows_block(content) or extract_csv_block(content)
+                        if not payload and 'CaseID,TestType,' in content:
                             idx = content.find('CaseID,TestType,')
                             if idx >= 0:
                                 lines_out = []
@@ -473,10 +546,10 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                                             break
                                     else:
                                         lines_out.append(line.rstrip())
-                                csv_content = "\n".join(lines_out)
-                        if csv_content:
+                                payload = "\n".join(lines_out)
+                        if payload:
                             tool_calls = [{"action": "save_test_design", "args": {
-                                "filename": fn_match.group(1), "content": csv_content
+                                "filename": fn_match.group(1), "content": payload
                             }}]
                             print("📝 [Recovery] Reconstructed save_test_design from raw content.")
 
@@ -513,15 +586,15 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                     args["agent_name"] = current_agent
                     print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
 
-                # ⚡ Content Detachment Logic (always prefer markdown block — inline content breaks on security payloads)
+                # ⚡ Content Detachment Logic (always prefer markdown block — inline content breaks the action parser)
                 if action == "save_test_design":
-                    csv_content = extract_csv_block(content)
-                    if csv_content:
-                        args["content"] = csv_content
-                        print("📝 Extracted CSV from Markdown block.")
-                    elif "content" not in args or len(args.get("content", "")) < 10:
-                        print("⚠️ Warning: No CSV content found in markdown.")
-                        step_outputs.append("Error: CSV content missing from Markdown block.")
+                    detached = extract_test_rows_block(content) or extract_csv_block(content)
+                    if detached:
+                        args["content"] = detached
+                        print("📝 Extracted test cases from Markdown block.")
+                    elif "content" not in args or len(str(args.get("content", ""))) < 10:
+                        print("⚠️ Warning: No test case content found in markdown.")
+                        step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
                         continue
 
                 print(f"🔧 Executing: {action}")

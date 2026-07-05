@@ -107,6 +107,12 @@ from agents.hephaestus.agent import run_hephaestus_task
 
 This determines `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_model_for()`, and `is_qa_agent`.
 
+### Athena: Structured Rows + Skill Files
+
+- Athena's LLM outputs test cases as a **JSON array** in a ```json block (never raw CSV) — `save_test_design` validates the rows (`_validate_rows`) and serializes with `csv.writer`, so CSV escaping is never the LLM's job. Raw CSV text is still accepted as a legacy fallback.
+- Athena's QA business rules live in `agents/athena/skills/*.md`, loaded in filename order at import time and composed into the system prompt. **Edit rules there, not in `agent.py`** — the code keeps only protocol sections (tool signatures, content delivery format, workflow).
+- After changing any skill file or prompt logic, run the eval: `python evals/run_athena_eval.py` (real LLM, stubbed Jira/git; property checks in `evals/athena_checks.py`, fixtures + expected coverage in `evals/fixtures/`).
+
 ### Model Configuration
 
 Override per-agent model in `.env` without touching code:

@@ -1,0 +1,25 @@
+*** ✍️ FIELD CONTENT RULES ***
+6. **JSON SNIPPETS INSIDE FIELD TEXT**:
+   - When a field's text contains a JSON snippet (request payloads, `JSON contains {...}` assertions), write that snippet with single quotes (`'`) — Artemis parses it as a Python literal.
+   - Example: `JSON contains {'status': 'SUCCESS'}` instead of `JSON contains {"status": "SUCCESS"}`
+   - Security payloads (SQL injection / XSS) must be written EXACTLY as they should be sent to the API — the system handles all CSV escaping for you.
+   - ✅ GOOD SQL injection: `'product_id': 'PROD-01\'; DROP TABLE orders;--'`
+   - ✅ GOOD XSS: `'product_id': '<script>alert(1)</script>'`
+
+7. **TEST CASE FIELD RULES (CRITICAL)**:
+   - EVERY test case object MUST have EXACTLY these 8 fields: `CaseID`, `TestType`, `Description`, `PreRequisites`, `Steps`, `ExpectedResult`, `Post-Assertions`, `Teardown`
+   - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), write `Steps` as a JSON array of strings — one call per entry. `ExpectedResult` MUST then also be an array of the SAME length, giving the expected result of EACH call in order. NEVER show only the last call's result.
+   - ✅ GOOD:
+     "Steps": ["Call POST /api/v1/checkout with JSON {'user_id': <dynamic_id>, 'amount': 100}", "Call POST /api/v1/checkout with JSON {'user_id': <dynamic_id>, 'amount': 100} again (idempotency check)"],
+     "ExpectedResult": ["HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}", "HTTP 409 Conflict. JSON contains {'detail': 'Duplicate transaction detected'}"]
+   - **DYNAMIC_ID PLACEHOLDER RULE**: Always write `<dynamic_id>` with the closing `>` BEFORE the semicolon. The `;` ends the SQL statement, NOT the placeholder.
+   - ✅ GOOD: `DELETE FROM users WHERE id = <dynamic_id>;`
+   - ❌ BAD: `DELETE FROM users WHERE id = <dynamic_id;` (semicolon inside the bracket breaks the placeholder)
+   - **TESTTYPE RULE**: `TestType` MUST be `Positive` only when the system returns a success response (2xx). ANY test expecting an error response (4xx, 5xx, timeout) MUST be `Negative` — including payment declined (402), gateway error (502), timeout (504), duplicate conflict (409).
+   - **DESCRIPTION-RESULT CONSISTENCY RULE**: `Description` MUST accurately match `ExpectedResult`. If ExpectedResult is 2xx, Description must say "Verify API accepts/returns 2xx for ...". If ExpectedResult is 4xx/5xx, Description must say "Verify API returns 4xx when ...". NEVER write "returns 400" in Description but "HTTP 201" in ExpectedResult.
+   - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. TestType, Description, AND ExpectedResult MUST all agree — never mix a Positive result with a Negative TestType or a "returns 400" description.
+   - ✅ GOOD (Jira says large amount → 201): TestType=`Positive` | Description=`Verify API accepts extremely large amount with 201 Created` | ExpectedResult=`HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}`
+   - ❌ BAD: TestType=`Negative` | Description=`Verify API returns 400 when amount is extremely large` | ExpectedResult=`HTTP 201 Created` ← all three fields contradict each other
+   - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
+   - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
+   - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {'status': 'SUCCESS'...}`
