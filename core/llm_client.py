@@ -86,55 +86,57 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
-def query_qwen(messages: list, temperature: float = 0.2) -> str:
+def query_qwen(messages: list, temperature: float = 0.2, model: str = None, timeout: int = 120,
+               think: bool = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
+    model: ถ้าไม่ระบุจะใช้ settings.MODEL_NAME (default fallback)
+    timeout: seconds to wait for response (default 120, Hephaestus ควรใช้ 300)
+    think: Qwen3 thinking mode — True=enable, False=disable, None=model default
+           ปิดสำหรับ structured output (CSV, JSON) เพื่อลด hallucination
     """
-    # --- ส่วนวัดขนาด ---
+    model_name = model or settings.MODEL_NAME
+
     raw_payload = json.dumps(messages, ensure_ascii=False)
     char_count = len(raw_payload)
-    est_tokens = char_count // 4  # ประเมินคร่าวๆ 4 char = 1 token
+    est_tokens = char_count // 4
 
-    print(f"\n[DEBUG] 📦 Outgoing Request Size:")
-    print(f"        - Total Characters: {char_count:,}")
-    print(f"        - Estimated Tokens: ~{est_tokens:,}")
-    # ------------------
+    logger.debug(f"📦 Outgoing Request Size: {char_count:,} chars (~{est_tokens:,} tokens)")
 
-    # Construct Full URL
     api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
-    print(f"\n[DEBUG] 📡 Connecting to Ollama at {api_url}...", flush=True)
-    print(f"[DEBUG] 🧠 Model: {settings.MODEL_NAME}", flush=True)
+    logger.info(f"📡 Connecting to Ollama at {api_url} | Model: {model_name} | think={think}")
 
     payload = {
-        "model": settings.MODEL_NAME,
+        "model": model_name,
         "messages": messages,
         "stream": True,
         "options": {
-            # "num_ctx": 4096,
             "num_ctx": 64000,
             "num_predict": -1,
-            "temperature": temperature,  # ความคิดสร้างสรรค์ (0 = เป๊ะสุด, 1 = กาวสุด)
-            "top_k": 40,  # 10 ถึง 40 (ปกติ Ollama default อยู่ที่ 40 ครับ สำหรับโค้ดดิ้งลดลงมาเหลือ 20-40 จะทำให้มันไม่เผลอหยิบตัวแปรแปลกๆ มาใช้)
-            "top_p": 0.85,  # (Nucleus): 0.1 ถึง 0.5 (ตัดคำที่เป็นไปได้น้อยๆ ทิ้งไปเลย ให้มันโฟกัสแค่คำสั่งโค้ดที่ถูกต้อง)
+            "temperature": temperature,
+            "top_k": 40,
+            "top_p": 0.85,
             "repeat_penalty": 1.1
         }
     }
 
+    if think is not None:
+        payload["think"] = think
+
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            print("[DEBUG] ⏳ Sending request... (Waiting for headers)", flush=True)
+            logger.debug("⏳ Sending request... (Waiting for headers)")
 
-            # Timeout 120s เผื่อ Model คิดนาน
-            with requests.post(api_url, json=payload, stream=True, timeout=120) as response:
+            with requests.post(api_url, json=payload, stream=True, timeout=timeout) as response:
                 if response.status_code != 200:
                     error_msg = f"Error: Server returned {response.status_code} - {response.text}"
                     logger.error(error_msg)
                     return error_msg
 
-                print(f"[DEBUG] ✅ Connected! Status Code: {response.status_code}", flush=True)
+                logger.debug(f"✅ Connected! Status Code: {response.status_code}")
                 print("🤖 AI: ", end="", flush=True)
 
                 full_content = ""
@@ -152,7 +154,7 @@ def query_qwen(messages: list, temperature: float = 0.2) -> str:
                             if body.get("done", False):
                                 total_duration = body.get("total_duration", 0) / 1e9
                                 tokens = body.get("eval_count", 0)
-                                print(f"\n\n[DEBUG] 🏁 Done in {total_duration:.2f}s (Tokens: {tokens})")
+                                logger.info(f"🏁 Done in {total_duration:.2f}s (Tokens: {tokens})")
 
                         except json.JSONDecodeError:
                             continue
@@ -161,12 +163,12 @@ def query_qwen(messages: list, temperature: float = 0.2) -> str:
                 return full_content
 
         except requests.exceptions.ConnectionError:
-            print(f"⚠️ Connection Refused. Server might be loading model. Retrying in 5s...", flush=True)
-            time.sleep(5)  # ⏳ รอให้ Server ตื่น (สำคัญมาก!)
-            continue  # วนไปรอบถัดไป
+            logger.warning(f"⚠️ Connection Refused. Retrying in 5s... (attempt {attempt + 1}/{max_retries})")
+            time.sleep(5)
+            continue
 
         except requests.exceptions.Timeout:
-            logger.error("Connection Timed Out")
+            logger.error(f"Connection Timed Out after {timeout}s")
             return "Error: Timeout (Ollama took too long)"
 
         except Exception as e:
@@ -174,3 +176,43 @@ def query_qwen(messages: list, temperature: float = 0.2) -> str:
             return f"Error: {str(e)}"
 
     return "Error: Failed to connect after retries"
+
+
+class LLMQueryError(Exception):
+    """query_qwen ล้มเหลวครบทุก attempt (ทั้ง exception และ error string)"""
+
+
+def query_qwen_with_retry(messages: list, max_attempts: int = 3, **kwargs) -> str:
+    """
+    Wrapper รอบ query_qwen สำหรับ agent loop:
+    query_qwen รายงาน transport failure (404, timeout, connection refused)
+    เป็น string "Error: ..." แทนการ raise — ต้องเช็คทั้งสองแบบ
+
+    Retry สูงสุด max_attempts ครั้ง พร้อม backoff 5s, 10s, ...
+    คืน content เมื่อสำเร็จ / raise LLMQueryError เมื่อล้มเหลวครบทุกครั้ง
+    """
+    last_error = None
+    for attempt in range(max_attempts):
+        try:
+            response = query_qwen(messages, **kwargs)
+            if isinstance(response, dict):
+                content = response.get('message', {}).get('content', '') or response.get('content', '')
+            else:
+                content = str(response)
+        except Exception as e:
+            last_error = str(e)
+            logger.error(f"❌ Error querying LLM (attempt {attempt + 1}/{max_attempts}): {e}")
+            if attempt < max_attempts - 1:
+                time.sleep(5 * (attempt + 1))
+            continue
+
+        if content.strip().startswith("Error:"):
+            last_error = content.strip()
+            logger.warning(f"⚠️ LLM transport error (attempt {attempt + 1}/{max_attempts}): {last_error}")
+            if attempt < max_attempts - 1:
+                time.sleep(5 * (attempt + 1))
+            continue
+
+        return content
+
+    raise LLMQueryError(last_error or "Unknown LLM error")

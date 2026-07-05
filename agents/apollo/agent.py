@@ -1,16 +1,16 @@
-import json
 import logging
 import re
 import os
 import sys
-import ast
 import time
+import threading
 from typing import Dict, Any, List
 import core.network_fix
 
 # ✅ Core Modules (Lightweight Imports)
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.config import settings
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
 from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage
 
@@ -29,9 +29,10 @@ def sync_codebase_to_graph(epic_key: str = "SCRUM-32", target_directory: str = N
     from core.config import settings
     from tools.sync_code_pipeline import run_full_sync_pipeline
 
-    # 🎯 พระเอกอยู่ตรงนี้: ถ้าไม่ส่ง Path มา ให้ใช้ของ Default จาก Settings
     if not target_directory:
-        target_directory = getattr(settings, 'AGENT_WORKSPACE', r"D:\Project\Olympus-Agents")
+        # Derive project root from this file's location (cross-platform)
+        _project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        target_directory = _project_root
 
     logger.info(f"🔄 Apollo starting Codebase Sync for Epic '{epic_key}' at path: {target_directory}")
 
@@ -43,42 +44,24 @@ def sync_codebase_to_graph(epic_key: str = "SCRUM-32", target_directory: str = N
         return f" Failed to sync codebase: {e}"
 
 
-# Reuse Parser Logic (ดึงออกมาเป็น Global Helper)
-def robust_json_parser(text: str) -> Dict[str, Any]:
-    """ พยายามแกะ JSON หรือ Python Dict จาก Text ให้ได้ """
-    # 1. ลองใช้ Parser ตัวเก่งของคุณ _extract_all_jsons
-    extracted = _extract_all_jsons(text)
-    if extracted:
-        return extracted[0]  # เอาตัวแรกที่เจอ
-
-    # 2. ถ้าไม่เจอ ลองท่าไม้ตาย clean string
-    try:
-        clean = text.strip()
-        if clean.startswith("```json"): clean = clean[7:]
-        if clean.startswith("```"): clean = clean[3:]
-        if clean.endswith("```"): clean = clean[:-3]
-        return json.loads(clean.strip())
-    except:
-        return {}
-
-
 # ==============================================================================
 # APOLLO SPECIFIC TOOLS
 # ==============================================================================
 
-# Global Cache สำหรับ DB Connection (แก้ปัญหา Connect บ่อย)
 _CACHED_DB = None
+_CACHED_DB_LOCK = threading.Lock()
 
 def get_db_connection():
     global _CACHED_DB
     if _CACHED_DB is None:
-        from langchain_community.utilities import SQLDatabase
-        # include_tables=['users', 'tickets'] # แนะนำ: ระบุเฉพาะตารางที่จำเป็นถ้า DB ใหญ่
-        _CACHED_DB = SQLDatabase.from_uri(
-            settings.DATABASE_URI,
-            sample_rows_in_table_info=0,
-            include_tables=['jira_knowledge'] # กำหนดขอบเขตตั้งแต่ตรงนี้
-        )
+        with _CACHED_DB_LOCK:
+            if _CACHED_DB is None:
+                from langchain_community.utilities import SQLDatabase
+                _CACHED_DB = SQLDatabase.from_uri(
+                    settings.DATABASE_URI,
+                    sample_rows_in_table_info=0,
+                    include_tables=['jira_knowledge']
+                )
     return _CACHED_DB
 
 
@@ -89,7 +72,7 @@ def ask_database_analyst(question: str) -> str:
     (Manual Execution with Advanced Prompting)
     """
     from langchain_community.utilities import SQLDatabase
-    from core.llm_client import query_qwen
+    from core.llm_client import query_qwen_with_retry
     import re
 
     logger.info(f" Analyst querying: {question}")
@@ -133,7 +116,7 @@ def ask_database_analyst(question: str) -> str:
 
         # 4. ให้ AI คิด (ใช้ query_qwen ที่เสถียร)
         logger.info(" Generating SQL Plan...")
-        raw_response = query_qwen(messages, temperature=0.1)
+        raw_response = query_qwen_with_retry(messages, temperature=0.1)
 
         # 5. Parser: แกะ SQL ออกมาจาก ReAct Format
         # เราต้องเขียน Logic แกะเองเพราะไม่ได้ใช้ LangChain Agent Executor แล้ว
@@ -150,7 +133,7 @@ def ask_database_analyst(question: str) -> str:
             if sql_matches:
                 sql_query = sql_matches[-1]  # เอาตัวสุดท้ายที่น่าจะเป็นคำตอบ
             else:
-                return " Could not extract SQL from response:\n{raw_response}"
+                return f" Could not extract SQL from response:\n{raw_response}"
 
         # 6. Cleaning (เผื่อ AI ดื้อใส่ Markdown มา)
         if "```" in sql_query:
@@ -265,13 +248,16 @@ TOOLS = {
 }
 
 
-def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> str:
-    if tool_name not in TOOLS: return f"Error: Unknown tool '{tool_name}'"
+def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if tool_name not in TOOLS:
+        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
         func = TOOLS[tool_name]
-        return str(func(**args))
+        raw_result = str(func(**args))
+        is_success = "✅" in raw_result or "SUCCESS" in raw_result.upper()
+        return {"success": is_success, "output": raw_result}
     except Exception as e:
-        return f"Error executing {tool_name}: {e}"
+        return {"success": False, "output": f"Error executing {tool_name}: {e}"}
 
 
 # ==============================================================================
@@ -364,42 +350,6 @@ def extract_code_block(text: str) -> str:
     return ""
 
 
-def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
-    """ robust JSON extractor handling multiple blocks and python dict strings """
-    results = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(text):
-        try:
-            # 🌟 [FIX] เปลี่ยนกลับมาใช้ท่าปกติแบบนี้ครับ
-            search = re.search(r"\{", text[pos:])
-            if not search: break
-            start_index = pos + search.start()
-            
-            obj, end_index = decoder.raw_decode(text, idx=start_index)
-            if isinstance(obj, dict) and "action" in obj:
-                results.append(obj)
-            pos = end_index
-        except:
-            pos += 1
-
-    # Fallback for Python dict strings
-    if not results:
-        try:
-            matches = re.findall(r"(\{.*?\})", text, re.DOTALL)
-            for match in matches:
-                try:
-                    clean = match.replace("true", "True").replace("false", "False").replace("null", "None")
-                    obj = ast.literal_eval(clean)
-                    if isinstance(obj, dict) and "action" in obj: results.append(obj)
-                except:
-                    continue
-        except:
-            pass
-
-    return results
-
-
 # ==============================================================================
 # 🚀 MAIN LOOP
 # ==============================================================================
@@ -418,17 +368,14 @@ def run_apollo_task(task: str, max_steps: int = 15):
     for step in range(max_steps):
         print(f"\n🔄 Thinking (Step {step + 1})...")
         try:
-            response = query_qwen(history)
-            if isinstance(response, dict):
-                content = response.get('message', {}).get('content', '') or response.get('content', '')
-            else:
-                content = str(response)
-        except Exception as e:
-            print(f"❌ Error querying LLM: {e}")
-            return
+            content = query_qwen_with_retry(history, model=settings.get_model_for("Apollo"))
+        except LLMQueryError as e:
+            print(f"❌ LLM query failed after retries: {e}")
+            return f"Error: LLM Query Failed - {e}"
 
         print(f"🤖 Apollo: {content[:100]}...")
-        tool_calls = _extract_all_jsons(content)
+        content_cleaned = sanitize_json_input(content)
+        tool_calls = _extract_all_jsons(content_cleaned)
 
         if not tool_calls:
             if "task_complete" not in content and "action" not in content:
@@ -456,7 +403,8 @@ def run_apollo_task(task: str, max_steps: int = 15):
                 continue
 
             print(f"🔧 Executing: {action}")
-            result = execute_tool_dynamic(action, args)
+            res_data = execute_tool_dynamic(action, args)
+            result = res_data["output"]
             print(f"📄 Result: {result[:200]}..." if len(result) > 200 else f"📄 Result: {result}")
             step_outputs.append(f"Tool Output ({action}): {result}")
             break
@@ -469,6 +417,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
         history.append({"role": "user", "content": "\n".join(step_outputs)})
 
     print("❌ FAILED: Max steps reached.")
+    return "❌ Apollo failed to complete the task within the maximum number of steps."
 
 
 if __name__ == "__main__":

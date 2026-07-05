@@ -10,11 +10,13 @@ import core.network_fix
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
+from core.utils import DualLogger
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
-# ✅ Core Tools (เพิ่ม DualLogger ให้เหมือน Athena ถ้าคุณมี)
+# ✅ Core Tools
 from core.tools.file_ops import read_file, list_files, write_file, append_file
-from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull
+from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.cmd_ops import run_command
 from core.tools.jira_ops import get_jira_issue
 
@@ -24,27 +26,6 @@ from knowledge_base.vector_store import search_robot_keywords
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Artemis] %(message)s')
 logger = logging.getLogger("Artemis")
-
-
-# ==============================================================================
-# 📝 DUAL LOGGER UTILITY
-# ==============================================================================
-class DualLogger:
-    def __init__(self, filepath):
-        self.terminal = sys.stdout
-        self.log = open(filepath, "a", encoding="utf-8")
-
-    def write(self, message):
-        self.terminal.write(message)
-        self.log.write(message)
-        self.log.flush()
-
-    def flush(self):
-        self.terminal.flush()
-        self.log.flush()
-
-    def close(self):
-        self.log.close()
 
 
 # ==============================================================================
@@ -94,20 +75,24 @@ TOOLS = {
     "git_commit": git_commit,
     "git_pull": git_pull,
     "git_push": git_push,
+    "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr,
     "run_robot_test": run_robot_test,
     "install_package": install_package_wrapper,
-    "search_robot_syntax": search_robot_syntax_wrapper  # 🟢 เพิ่ม Tool นี้ให้ AI
+    "search_robot_syntax": search_robot_syntax_wrapper
 }
 
 
-def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> str:
-    if tool_name not in TOOLS: return f"Error: Unknown tool '{tool_name}'"
+def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if tool_name not in TOOLS:
+        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
         func = TOOLS[tool_name]
-        return str(func(**args))
+        raw_result = str(func(**args))
+        is_success = "✅" in raw_result or "SUCCESS" in raw_result.upper()
+        return {"success": is_success, "output": raw_result}
     except Exception as e:
-        return f"Error executing {tool_name}: {e}"
+        return {"success": False, "output": f"Error executing {tool_name}: {e}"}
 
 
 # ==============================================================================
@@ -244,7 +229,10 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
 {{ "action": "write_file", "args": {{ "file_path": "tests/SCRUM-26.robot" }} }}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
-- **IF `git_push` FAILS**: Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
+- **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
+  Call `git_refresh_auth()` -> retry push/pull immediately.
+- **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
+  Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
 
 *** 🐛 DEBUGGING & TROUBLESHOOTING RULES ***
 1. **Console Logging:** If a test fails, use `Log To Console    ${{resp.text}}` to inspect the response.
@@ -280,10 +268,14 @@ Example_Integration_Test_With_4_Phases
     Should Be Equal As Integers    ${{db_count_result[0][0]}}    1
 
     # --- 4. TEARDOWN PHASE (From Teardown) ---
-    [Teardown]    Run Keywords
-    ...    Execute Sql String    DELETE FROM orders WHERE user_id=${{dynamic_id}}
-    ...    AND    Execute Sql String    DELETE FROM users WHERE id=${{dynamic_id}}
-    ...    AND    Disconnect From Global Database
+    [Teardown]    Cleanup Test Case    ${{dynamic_id}}
+
+*** Keywords ***
+Cleanup Test Case
+    [Arguments]    ${{id}}
+    Execute Sql String    DELETE FROM orders WHERE user_id=${{id}}
+    Execute Sql String    DELETE FROM users WHERE id=${{id}}
+    Disconnect From Global Database
 {ROBOT_BLOCK_END}
 
 RESPONSE FORMAT (JSON ONLY + CODE BLOCK):
@@ -303,24 +295,6 @@ def extract_code_block(text: str) -> str:
         if not (cleaned.startswith("{") and "action" in cleaned):
             return cleaned
     return ""
-
-
-def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
-    results = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(text):
-        try:
-            search = re.search(r"\{", text[pos:])
-            if not search: break
-            start_index = pos + search.start()
-            obj, end_index = decoder.raw_decode(text, idx=start_index)
-            if isinstance(obj, dict) and "action" in obj:
-                results.append(obj)
-            pos = end_index
-        except:
-            pos += 1
-    return results
 
 
 # ==============================================================================
@@ -366,18 +340,15 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
-                response = query_qwen(history)
-                if isinstance(response, dict):
-                    content = response.get('message', {}).get('content', '') or response.get('content', '')
-                else:
-                    content = str(response)
-            except Exception as e:
-                logger.error(f"❌ Error querying LLM: {e}")
-                return "Error: LLM Query Failed"
+                content = query_qwen_with_retry(history, model=settings.get_model_for("Artemis"))
+            except LLMQueryError as e:
+                logger.error(f"❌ LLM query failed after retries: {e}")
+                return f"Error: LLM Query Failed - {e}"
 
             print(f"🤖 Artemis: {content[:100].replace(os.linesep, ' ')}...")
 
-            tool_calls = _extract_all_jsons(content)
+            content_cleaned = sanitize_json_input(content)
+            tool_calls = _extract_all_jsons(content_cleaned)
 
             if not tool_calls:
                 if "complete" in content.lower():
@@ -425,10 +396,11 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                             continue
 
                 logger.info(f"🔧 Executing: {action}")
-                result = execute_tool_dynamic(action, args)
+                res_data = execute_tool_dynamic(action, args)
+                result = res_data["output"]
 
                 display_result = result
-                if action == "write_file" and "Error" not in result:
+                if action == "write_file" and res_data["success"]:
                     display_result = f"✅ File Written: {args.get('file_path')}"
 
                 print(

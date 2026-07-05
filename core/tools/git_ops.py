@@ -1,5 +1,5 @@
-import sys          # <--- อย่าลืม!
-import subprocess   # <--- อย่าลืม!
+import sys
+import subprocess
 import os
 import logging
 import shutil
@@ -11,13 +11,34 @@ logger = logging.getLogger("GitOps")
 
 
 # ==============================================================================
-# 🔇 HELPER: Safe Command Runner (Quiet + Nuclear Anti-Popup)
+# 🔇 HELPER: Auth URL helpers (token-in-URL approach, works on Windows)
 # ==============================================================================
-# แก้ไขฟังก์ชัน run_git_cmd ให้มี Timeout และปิด Input
-def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
-    """
-    รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
-    """
+def _redact(text: str) -> str:
+    """Replace GitHub token with *** in log/error output."""
+    token = settings.GITHUB_TOKEN
+    if token and text:
+        return text.replace(token, "***")
+    return text
+
+
+def _get_auth_url(url: str) -> str:
+    """Embed token in URL for subprocess use. Logs are redacted by _redact()."""
+    token = settings.GITHUB_TOKEN
+    if token and "github.com" in url and "https://" in url:
+        # Strip any existing token first to avoid doubling
+        clean_url = re.sub(r"https://[^@]+@", "https://", url)
+        return clean_url.replace("https://", f"https://{token}@", 1)
+    return url
+
+
+def _strip_auth_from_url(url: str) -> str:
+    """Remove embedded token from URL for clean comparison."""
+    return re.sub(r"https://[^@]+@", "https://", url)
+
+
+def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -> str:
+    """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
+    check=False: return stdout silently even on non-zero exit (best-effort commands)."""
     try:
         env = os.environ.copy()
         env["GIT_TERMINAL_PROMPT"] = "0"
@@ -34,25 +55,28 @@ def run_git_cmd(command: str, cwd: str, timeout: int = 60) -> str:
             encoding='utf-8',
             errors='replace',
             env=env,
-            input="",  # ⛔ ไม้ตาย 1: ปิดรับ Input (ตัดปัญหา Git รอพิมพ์)
-            timeout=timeout  # ⛔ ไม้ตาย 2: ถ้าเกิน 60 วิ ให้ฆ่าทิ้งแล้วฟ้อง Error
+            input="",
+            timeout=timeout
         )
 
         if result.stdout.strip():
-            logger.info(f"   [Git Output]: {result.stdout.strip()[:200]}...")
+            logger.info(f"   [Git Output]: {_redact(result.stdout.strip()[:200])}...")
 
         if result.returncode != 0:
-            logger.error(f"❌ Git Command Failed: {command}")
-            logger.error(f"   Stderr: {result.stderr}")
-            raise subprocess.CalledProcessError(result.returncode, command, output=result.stdout, stderr=result.stderr)
+            if check:
+                logger.error(f"❌ Git Command Failed: {_redact(command)}")
+                logger.error(f"   Stderr: {_redact(result.stderr)}")
+                raise subprocess.CalledProcessError(
+                    result.returncode, _redact(command),
+                    output=_redact(result.stdout), stderr=_redact(result.stderr)
+                )
+            return result.stdout.strip()
 
         return result.stdout.strip()
 
     except subprocess.TimeoutExpired as e:
-        # 🚨 จับได้แล้ว! ถ้ามันค้าง มันจะมาตกที่นี่
-        logger.error(f"⏰ Git Timeout ({timeout}s): {command}")
-        logger.error(f"   Stderr (Before kill): {e.stderr}")  # ดูว่ามันบ่นอะไรก่อนตาย
-        # ลองลบ Folder ทิ้งเลยเผื่อไฟล์ Lock
+        logger.error(f"⏰ Git Timeout ({timeout}s): {_redact(command)}")
+        logger.error(f"   Stderr (Before kill): {_redact(str(e.stderr))}")
         if os.path.exists(cwd) and "clone" in command:
             shutil.rmtree(cwd, ignore_errors=True)
         raise e
@@ -73,9 +97,10 @@ def _get_current_branch() -> str:
 def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: str = "ai-agent",
                         job_id: str = None) -> str:
     remote_url = settings.TARGET_REPO_URL
+    auth_url = _get_auth_url(remote_url)
     agent_workspace = settings.AGENT_WORKSPACE
 
-    # ✅ สูตรการตั้งชื่อ Branch (เหมือนเดิม)
+    # ✅ สูตรการตั้งชื่อ Branch
     if job_id:
         feature_branch = f"feature/{issue_key}-{agent_name}-{job_id}"
     else:
@@ -87,36 +112,46 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
     logger.info(f"   🌿 Target Branch: {feature_branch}")
 
     try:
-        # STEP 0: Zombie Cleanup (เหมือนเดิม)
+        # STEP 0: Zombie Cleanup
         if os.path.exists(agent_workspace):
             git_folder = os.path.join(agent_workspace, ".git")
             if not os.path.exists(git_folder):
                 logger.warning(f"⚠️ Corrupt workspace found. Deleting...")
                 shutil.rmtree(agent_workspace, ignore_errors=True)
 
-        # STEP 1: Clone (เหมือนเดิม)
+        # STEP 1: Clone or verify existing workspace
         if not os.path.exists(agent_workspace):
             logger.info(f"⬇️ Cloning repository...")
             os.makedirs(agent_workspace, exist_ok=True)
-            cmd = f'git clone --quiet -c credential.helper= --no-checkout "{remote_url}" .'
-            run_git_cmd(cmd, cwd=agent_workspace)
+            run_git_cmd(f'git clone --quiet --no-checkout "{auth_url}" .', cwd=agent_workspace)
         else:
             try:
-                # Verify remote (เหมือนเดิม)
                 current_remote = run_git_cmd("git config --get remote.origin.url", cwd=agent_workspace)
-                if settings.GITHUB_TOKEN and settings.GITHUB_TOKEN not in current_remote:
-                    logger.warning(f"⚠️ Remote token mismatch. Re-cloning...")
+                # Compare without tokens to avoid false mismatches when token changes
+                if _strip_auth_from_url(current_remote.strip().rstrip("/")) != _strip_auth_from_url(remote_url.strip().rstrip("/")):
+                    logger.warning(f"⚠️ Remote URL mismatch. Re-cloning...")
                     shutil.rmtree(agent_workspace, ignore_errors=True)
                     os.makedirs(agent_workspace, exist_ok=True)
-                    cmd = f'git clone --quiet -c credential.helper= --no-checkout "{remote_url}" .'
-                    run_git_cmd(cmd, cwd=agent_workspace)
-            except Exception as e:
-                pass
+                    run_git_cmd(f'git clone --quiet --no-checkout "{auth_url}" .', cwd=agent_workspace)
+            except subprocess.CalledProcessError:
+                # git config failed → workspace is broken → re-clone
+                logger.warning(f"⚠️ Could not read remote config. Re-cloning...")
+                shutil.rmtree(agent_workspace, ignore_errors=True)
+                os.makedirs(agent_workspace, exist_ok=True)
+                run_git_cmd(f'git clone --quiet --no-checkout "{auth_url}" .', cwd=agent_workspace)
+
+        # STEP 1.5: Always update remote URL to current auth token
+        # This ensures push/pull work even if token was rotated
+        run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=agent_workspace)
+
+        # Remove any stale http.extraheader (old auth approach) — now using token-in-URL
+        run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace, check=False)
+        logger.info("   [Config] http.extraheader cleared (or not set — OK)")
 
         # STEP 2: Detect Base Branch (Auto-detect logic)
         logger.info("🕵️ Detecting base branch...")
         try:
-            output = run_git_cmd("git -c credential.helper= remote show origin", cwd=agent_workspace)
+            output = run_git_cmd("git remote show origin", cwd=agent_workspace)
             match = re.search(r"HEAD branch:\s+(.*)", output)
             if match:
                 base_branch = match.group(1).strip()
@@ -125,26 +160,31 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
 
         logger.info(f"✅ Base Branch: {base_branch}")
 
-        # STEP 3: Config User (เหมือนเดิม)
+        # STEP 3: Config User
         run_git_cmd(f'git config user.name "{settings.CURRENT_AGENT_NAME}"', cwd=agent_workspace)
         run_git_cmd('git config user.email "ai@olympus.dev"', cwd=agent_workspace)
 
         # ---------------------------------------------------------
-        # 🚀 OPTIMIZED GIT FLOW (แก้ตรงนี้!)
+        # 🚀 OPTIMIZED GIT FLOW
         # ---------------------------------------------------------
-        # 1. ดึงข้อมูลล่าสุดจาก Server มาเก็บไว้ใน .git (ไม่แตะไฟล์งาน)
         logger.info(f"📡 Fetching latest {base_branch} from remote...")
         run_git_cmd(f"git fetch origin {base_branch}", cwd=agent_workspace)
 
-        # 2. สร้าง Feature Branch ใหม่ โดยให้เริ่มจาก origin/{base_branch} ทันที
-        # -B : Force create/reset branch (ถ้ามีอยู่แล้วก็ทับเลย)
-        # origin/{base_branch} : ต้นฉบับจาก Server (สดใหม่แน่นอน)
-        logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
-        run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
+        # ถ้าอยู่บน feature branch นี้อยู่แล้ว (re-call กลางงาน) → ไม่ reset
+        try:
+            current_branch = run_git_cmd("git branch --show-current", cwd=agent_workspace).strip()
+        except Exception:
+            current_branch = ""
+
+        if current_branch == feature_branch:
+            logger.info(f"✅ Already on {feature_branch}, skipping branch reset")
+        else:
+            logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
+            run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
         # ---------------------------------------------------------
 
         # =========================================================
-        # 🆕 SYSTEM: Auto-Create Venv (เหมือนเดิม)
+        # 🆕 SYSTEM: Auto-Create Venv
         # =========================================================
         venv_path = os.path.join(agent_workspace, ".venv")
 
@@ -162,7 +202,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                     except:
                         pass
 
-        # ✅ STEP 5: Auto-Install Dependencies (เหมือนเดิม)
+        # ✅ STEP 5: Auto-Install Dependencies
         req_file = os.path.join(agent_workspace, "requirements.txt")
         if os.path.exists(req_file):
             logger.info(f"📦 Installing dependencies...")
@@ -179,9 +219,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # ==========================================
         tmp_dir = os.path.join(agent_workspace, "tmp")
 
-        # ถ้ามีของเก่าจาก Job ที่แล้ว ให้ลบทิ้งให้เกลี้ยง
         if os.path.exists(tmp_dir):
-            import shutil
             shutil.rmtree(tmp_dir)
 
         os.makedirs(tmp_dir, exist_ok=True)
@@ -216,6 +254,7 @@ def git_push(branch_name: str = None) -> str:
     """
     Push to remote.
     🤖 SMART: Auto-detects branch if None. Handles Force Push for feature branches.
+    Remote URL already contains auth token (set by git_setup_workspace).
     """
     workspace = settings.AGENT_WORKSPACE
 
@@ -225,17 +264,15 @@ def git_push(branch_name: str = None) -> str:
         if not branch_name:
             return "❌ Error: Could not detect current branch. Please provide branch_name."
 
-    # 2. Safety Check (Prevent pushing to protected branches directly if force needed)
+    # 2. Safety Check
     is_protected = branch_name in ["main", "master", "production"]
 
     # 3. Try Standard Push
     try:
-        cmd = f"git -c credential.helper= push -u origin {branch_name}"
-        result = run_git_cmd(cmd, cwd=workspace)
+        result = run_git_cmd(f"git push -u origin {branch_name}", cwd=workspace)
 
-        # Check specific error from our helper
         if "ERROR_NON_FAST_FORWARD" in result:
-            raise subprocess.CalledProcessError(1, cmd, output=result, stderr=result)
+            raise subprocess.CalledProcessError(1, "git push", output=result, stderr=result)
 
         return f"✅ Push Success: {branch_name}"
 
@@ -247,11 +284,9 @@ def git_push(branch_name: str = None) -> str:
             if is_protected:
                 return f"❌ Push Failed: Remote is ahead. Please 'git_pull' first. (Force push blocked on {branch_name})"
 
-            # 🔥 Force Push for Feature Branch
             logger.warning(f"⚠️ Non-fast-forward detected. Force pushing to {branch_name}...")
             try:
-                force_cmd = f"git -c credential.helper= push -f -u origin {branch_name}"
-                run_git_cmd(force_cmd, cwd=workspace)
+                run_git_cmd(f"git push -f -u origin {branch_name}", cwd=workspace)
                 return f"✅ Push Success (Forced): {branch_name} updated."
             except Exception as fe:
                 return f"❌ Force Push Failed: {fe}"
@@ -264,11 +299,10 @@ def git_push(branch_name: str = None) -> str:
 def git_pull(branch_name: str = None) -> str:
     workspace = settings.AGENT_WORKSPACE
     try:
-        # ✅ Check Current Branch (ถ้าไม่ส่ง branch_name มา)
         if not branch_name:
             branch_name = run_git_cmd("git branch --show-current", cwd=workspace)
 
-        run_git_cmd(f"git -c credential.helper= pull origin {branch_name} --no-rebase", cwd=workspace)
+        run_git_cmd(f"git pull origin {branch_name} --no-rebase", cwd=workspace)
         return f"✅ Pull Success"
     except Exception as e:
         return f"❌ Pull Error: {e}"
@@ -285,13 +319,9 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
         if not shutil.which("gh"):
             return "❌ Error: GitHub CLI ('gh') is not installed."
 
-        # ✅ 1. Determine Head Branch (Source)
-        # ถ้า AI ไม่ส่ง head_branch มา ให้ใช้ Current Branch
         if not head_branch:
             head_branch = run_git_cmd("git branch --show-current", cwd=workspace).strip()
 
-        # ✅ 2. Construct Command
-        # รับค่า base_branch มาจาก Argument (Default='main')
         cmd = f'gh pr create --title "{title}" --body "{body}" --head "{head_branch}" --base "{base_branch}"'
 
         logger.info(f"🔀 Creating PR: {head_branch} -> {base_branch}")
@@ -307,3 +337,17 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
             return f"⚠️ No changes to merge (Skipped creation)."
 
         return f"❌ PR Error: {e}"
+
+
+def git_refresh_auth() -> str:
+    """Re-apply current token to remote URL (use after token rotation or auth errors)."""
+    workspace = settings.AGENT_WORKSPACE
+    try:
+        remote_url = settings.TARGET_REPO_URL
+        auth_url = _get_auth_url(remote_url)
+        run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=workspace)
+        run_git_cmd("git config --unset-all http.extraheader", cwd=workspace, check=False)
+        logger.info("   [Config] http.extraheader cleared (or not set — OK)")
+        return "✅ Auth refreshed — remote URL updated with current token."
+    except Exception as e:
+        return f"❌ Auth refresh failed: {e}"

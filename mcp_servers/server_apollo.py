@@ -73,6 +73,21 @@ mcp = FastMCP("Olympus - Apollo")
 # ==============================================================================
 # Format: { "job_id": {"type": "sync", "status": "running", "result": "..."} }
 JOBS = {}
+JOBS_LOCK = threading.Lock()
+JOB_TTL_SECONDS = 3600
+
+
+def _prune_expired_jobs():
+    now = time.time()
+    with JOBS_LOCK:
+        to_delete = [
+            jid for jid, job in list(JOBS.items())
+            if job.get("status") in ("COMPLETED", "FAILED", "CANCELLED")
+            and now - job.get("_completed_at", now) > JOB_TTL_SECONDS
+        ]
+        for jid in to_delete:
+            JOBS.pop(jid, None)
+
 
 @contextlib.contextmanager
 def redirect_stdout_to_stderr():
@@ -92,29 +107,28 @@ def redirect_stdout_to_stderr():
 def background_worker(job_id: str, action_type: str, args: dict):
     """Worker อเนกประสงค์สำหรับงาน Async"""
     sys.stderr.write(f"▶️ [Worker] Starting {action_type} Job {job_id}\n")
-    JOBS[job_id]["status"] = "RUNNING"
+
+    with JOBS_LOCK:
+        cancel_event = JOBS[job_id]["cancel_event"]
+        JOBS[job_id]["status"] = "RUNNING"
 
     try:
         with redirect_stdout_to_stderr():
             if action_type == "sync_ticket":
                 result = sync_ticket_to_knowledge_base(args['issue_key'])
             elif action_type == "sync_recent":
-                # ✅ เรียกฟังก์ชัน sync ตามช่วงเวลาที่เราคุยกัน
                 result = sync_recent_tickets(args['hours'])
             elif action_type == "sync_codebase":
-                # โยนค่าที่ได้ไปให้ Apollo Agent จัดการ
                 result = sync_codebase_to_graph(
                     epic_key=args.get('epic_key', "SCRUM-32"),
                     target_directory=args.get('target_directory')
                 )
             elif action_type == "sync_code_file":
-                # รัน sync สำหรับ code file เดียว
                 result = run_code_file_sync(
                     file_path=args['file_path'],
                     epic_key=args.get('epic_key', "SCRUM-32")
                 )
             elif action_type == "sync_recent_code":
-                # รัน sync สำหรับโค้ดที่เพิ่งถูกแก้
                 result = run_recent_code_sync(
                     repo_path=args['repo_path'],
                     hours=args.get('hours', 24),
@@ -123,13 +137,24 @@ def background_worker(job_id: str, action_type: str, args: dict):
             else:
                 result = "Unknown Action"
 
-        JOBS[job_id]["status"] = "COMPLETED"
-        JOBS[job_id]["result"] = result
+        if cancel_event.is_set():
+            sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
+            return
+
+        with JOBS_LOCK:
+            JOBS[job_id]["status"] = "COMPLETED"
+            JOBS[job_id]["result"] = result
+            JOBS[job_id]["_completed_at"] = time.time()
         sys.stderr.write(f"✅ [Worker] Job {job_id} ({action_type}) Finished.\n")
 
     except Exception as e:
-        JOBS[job_id]["status"] = "FAILED"
-        JOBS[job_id]["error"] = str(e)
+        if cancel_event.is_set():
+            sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled.\n")
+            return
+        with JOBS_LOCK:
+            JOBS[job_id]["status"] = "FAILED"
+            JOBS[job_id]["error"] = str(e)
+            JOBS[job_id]["_completed_at"] = time.time()
         sys.stderr.write(f"❌ [Worker] Job {job_id} Failed: {e}\n")
 
 # ==============================================================================
@@ -146,14 +171,16 @@ def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") 
     """
     job_id = f"code-{str(uuid.uuid4())[:6]}"
 
-    JOBS[job_id] = {
-        "type": "sync_codebase",
-        "target": epic_key,
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "type": "sync_codebase",
+            "target": epic_key,
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
-    # 🚀 ส่งงานเข้า Background Thread
     thread = threading.Thread(
         target=background_worker,
         args=(job_id, "sync_codebase", {
@@ -246,15 +273,16 @@ def sync_jira_ticket(issue_key: str) -> str:
     """
     job_id = str(uuid.uuid4())[:8]
 
-    # สร้าง Job Slot
-    JOBS[job_id] = {
-        "type": "sync_ticket",
-        "target": issue_key,
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "type": "sync_ticket",
+            "target": issue_key,
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
-    # Fire Thread
     thread = threading.Thread(
         target=background_worker,
         args=(job_id, "sync_ticket", {"issue_key": issue_key})
@@ -270,26 +298,53 @@ def sync_jira_ticket(issue_key: str) -> str:
     )
 
 @mcp.tool()
-def check_job_status(job_id: str) -> str: # 🟢 [FIX 2] เพิ่ม Tool นี้กลับเข้ามา
+def check_job_status(job_id: str) -> str:
     """
     Check the status of a background job (e.g., Sync Jira) using its Job ID.
     """
-    job = JOBS.get(job_id)
-    if not job:
-        return f"❌ Job ID {job_id} not found."
-
-    status = job["status"]
+    _prune_expired_jobs()
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return f"❌ Job ID {job_id} not found."
+        status = job["status"]
+        start_time = job.get("start_time", "")
+        result = job.get("result")
+        error = job.get("error")
 
     if status == "RUNNING":
-        return f"⏳ Job {job_id} is still running... (Started at {job['start_time']})"
-
+        return f"⏳ Job {job_id} is still running... (Started at {start_time})"
     elif status == "COMPLETED":
-        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{job.get('result')}"
-
+        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}"
     elif status == "FAILED":
-        return f"❌ Job {job_id} FAILED.\nError: {job.get('error')}"
+        return f"❌ Job {job_id} FAILED.\nError: {error}"
+    elif status == "CANCELLED":
+        return f"🚫 Job {job_id} was cancelled."
 
     return f"Job {job_id} status: {status}"
+
+
+@mcp.tool()
+def cancel_job(job_id: str) -> str:
+    """
+    Request cancellation of a running Apollo background job.
+    The current sync step will finish before the job stops (best-effort cancellation).
+
+    Args:
+        job_id: The Job ID returned by any async tool (sync_jira_ticket, sync_codebase_async, etc.).
+    """
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return f"❌ Job ID {job_id} not found."
+        status = job["status"]
+        if status in ("COMPLETED", "FAILED", "CANCELLED"):
+            return f"⚠️ Job {job_id} is already {status}. Nothing to cancel."
+        job["cancel_event"].set()
+        job["status"] = "CANCELLED"
+        job["_completed_at"] = time.time()
+
+    return f"🚫 Cancellation requested for Job {job_id}. The current step will finish, then the job will stop."
 
 @mcp.tool()
 def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
@@ -302,14 +357,16 @@ def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
     """
     job_id = f"codefile-{str(uuid.uuid4())[:6]}"
 
-    JOBS[job_id] = {
-        "type": "sync_code_file",
-        "target": file_path,
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "type": "sync_code_file",
+            "target": file_path,
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
-    # 🚀 ส่งงานเข้า Background Thread
     thread = threading.Thread(
         target=background_worker,
         args=(job_id, "sync_code_file", {
@@ -340,12 +397,15 @@ def sync_recent_code_updates(repo_path: str, hours: int = 24, epic_key: str = "S
     """
     job_id = f"recentcode-{str(uuid.uuid4())[:6]}"
 
-    JOBS[job_id] = {
-        "type": "sync_recent_code",
-        "target": f"Last {hours}h in {repo_path}",
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "type": "sync_recent_code",
+            "target": f"Last {hours}h in {repo_path}",
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
     thread = threading.Thread(
         target=background_worker,
@@ -375,14 +435,16 @@ def sync_recent_updates(hours: int = 24) -> str:
     """
     job_id = f"batch-{str(uuid.uuid4())[:6]}"
 
-    JOBS[job_id] = {
-        "type": "sync_recent",
-        "hours": hours,
-        "status": "PENDING",
-        "start_time": time.strftime("%H:%M:%S")
-    }
+    cancel_event = threading.Event()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "type": "sync_recent",
+            "hours": hours,
+            "status": "PENDING",
+            "start_time": time.strftime("%H:%M:%S"),
+            "cancel_event": cancel_event,
+        }
 
-    # ส่งงานเข้า Background Thread
     thread = threading.Thread(
         target=background_worker,
         args=(job_id, "sync_recent", {"hours": hours})

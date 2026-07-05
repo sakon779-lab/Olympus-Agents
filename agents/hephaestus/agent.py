@@ -16,40 +16,19 @@ except ImportError:
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
+from core.utils import DualLogger
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
 from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file
-from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull
+from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Hephaestus] %(message)s')
 logger = logging.getLogger("Hephaestus")
-
-# ==============================================================================
-# 📝 DUAL LOGGER CLASS (New Feature!)
-# ==============================================================================
-class DualLogger:
-    """
-    Writes output to BOTH the terminal (stdout) and a log file simultaneously.
-    """
-    def __init__(self, filename):
-        self.terminal = sys.stdout
-        self.log_file = open(filename, "a", encoding="utf-8")
-
-    def write(self, message):
-        self.terminal.write(message)
-        self.log_file.write(message)
-        self.log_file.flush()  # Ensure real-time saving
-
-    def flush(self):
-        self.terminal.flush()
-        self.log_file.flush()
-
-    def close(self):
-        self.log_file.close()
 
 
 # ==============================================================================
@@ -201,9 +180,15 @@ def main():
 4. **PHASE 4: CONTAINERIZE**:
    - Create `Dockerfile` (Python 3.11-slim) and `docker-compose.yml`.
    - Run `docker-compose up -d --build` -> `docker-compose ps`. 
-5. **PHASE 5: DELIVERY**: 
+5. **PHASE 5: DELIVERY**:
    - Final test: YOU MUST run `run_command("pytest")` to execute ALL tests in the directory.
    - `git_commit` -> `git_push` -> `create_pr` -> `task_complete`.
+
+*** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
+- **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
+  Call `git_refresh_auth()` -> retry push/pull immediately.
+- **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
+  Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
 
 *** 🛡️ FILE EDITING & OPERATIONS PROTOCOL ***
 **A. TOOL SELECTION STRATEGY**
@@ -393,7 +378,8 @@ def install_package(package_name: str) -> str:
 TOOLS = {
     "get_jira_issue": get_jira_issue, "list_files": list_files, "read_file": read_file,
     "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
-    "git_push": git_push, "git_pull": git_pull, "create_pr": create_pr, "write_file": write_file,
+    "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
+    "create_pr": create_pr, "write_file": write_file,
     "append_file": append_file, "run_command": run_sandbox_command, "install_package": install_package
 }
 
@@ -459,9 +445,14 @@ TOOL_SCHEMAS = {
     },
     "git_pull": {
         "required": [],
-        "optional": ["branch_name"], # มี default value = None
+        "optional": ["branch_name"],
         "file_path": False,
         "description": "Pulls latest changes."
+    },
+    "git_refresh_auth": {
+        "required": [],
+        "file_path": False,
+        "description": "Re-applies GitHub token. Use when push/pull fails with auth/credentials error."
     },
     "create_pr": {
         "required": ["title"],
@@ -538,96 +529,8 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
 
 
 # ==============================================================================
-# 🧩 HELPER FUNCTIONS
-# ==============================================================================
-
-import re
-import ast
-import json
-import sys  # เพิ่ม import sys เพื่อใช้ print stderr
-
-
-def sanitize_json_input(raw_text):
-    # 1. Markdown Cleanup
-    clean_text = re.sub(r'^```json\s*', '', raw_text, flags=re.MULTILINE)
-    clean_text = re.sub(r'^```\s*', '', clean_text, flags=re.MULTILINE)
-    clean_text = re.sub(r'```$', '', clean_text, flags=re.MULTILINE)
-
-    # 2. Triple Quote Fix
-    def fix_triple_quotes(match):
-        content = match.group(1).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
-        return f'"{content}"'
-
-    clean_text = re.sub(r'"""(.*?)"""', fix_triple_quotes, clean_text, flags=re.DOTALL)
-
-    clean_text = clean_text.strip()
-
-    # 3. 🚀 Single Quote Auto-Fix (Python Dict -> JSON)
-    try:
-        # เทคนิค: แปลง Boolean/Null ให้เป็น Python
-        py_compatible_text = clean_text.replace("true", "True").replace("false", "False").replace("null", "None")
-
-        # ลอง Parse
-        parsed = ast.literal_eval(py_compatible_text)
-
-        if isinstance(parsed, (dict, list)):
-            return json.dumps(parsed)
-
-    except Exception as e:
-        # ⚠️ DEBUG: ปริ้นท์ออกมาดูว่าทำไม AST ถึงพัง (ช่วยได้เยอะมากตอนแก้บั๊ก)
-        print(f"⚠️ [Sanitize] AST Parse Failed: {e}", file=sys.stderr)
-        # print(f"⚠️ [Sanitize] Problematic Text: {clean_text[:100]}...", file=sys.stderr)
-        pass
-
-    # 4. Fallback: Regex Fix (ใช้เฉพาะตอนจำเป็นจริงๆ)
-    # ข้อควรระวัง: Regex นี้อาจทำลาย string ที่มี " ซ้อนอยู่ข้างใน
-    clean_text = re.sub(r"(?<=[\{\[\,\:])\s*'(?![s\w])", ' "', clean_text)
-    clean_text = re.sub(r"(?<![s\w])'\s*(?=[\}\]\,\:])", '" ', clean_text)
-
-    return clean_text
-
-
-def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
-    results = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(text):
-        try:
-            search = re.search(r"\{", text[pos:])
-            if not search: break
-            start_index = pos + search.start()
-            obj, end_index = decoder.raw_decode(text, idx=start_index)
-            if isinstance(obj, dict) and "action" in obj: results.append(obj)
-            pos = end_index
-        except:
-            pos += 1
-    if not results:
-        try:
-            matches = re.findall(r"(\{.*?\})", text, re.DOTALL)
-            for match in matches:
-                try:
-                    clean = match.replace("true", "True").replace("false", "False").replace("null", "None")
-                    obj = ast.literal_eval(clean)
-                    if isinstance(obj, dict) and "action" in obj: results.append(obj)
-                except:
-                    continue
-        except:
-            pass
-    return results
-
-
-# ==============================================================================
 # 🚀 MAIN LOOP
 # ==============================================================================
-import json
-import re
-import os
-import sys
-import uuid
-from datetime import datetime
-
-
-# (สมมติว่า imports และ functions อื่นๆ ครบถ้วนแล้ว)
 
 def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
     if settings.CURRENT_AGENT_NAME != "Hephaestus":
@@ -673,13 +576,9 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
             # --- LLM Query ---
             try:
-                response = query_qwen(history)
-                if isinstance(response, dict):
-                    content = response.get('message', {}).get('content', '') or response.get('content', '')
-                else:
-                    content = str(response)
-            except Exception as e:
-                print(f"❌ Error querying LLM: {e}")
+                content = query_qwen_with_retry(history, model=settings.get_model_for("Hephaestus"))
+            except LLMQueryError as e:
+                print(f"❌ LLM query failed after retries: {e}")
                 return
 
             print(f"🤖 Hephaestus: {content[:100]}...")
