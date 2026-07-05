@@ -16,7 +16,7 @@ except ImportError:
 
 # ✅ Core Configuration & LLM
 from core.config import settings
-from core.llm_client import query_qwen
+from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
@@ -575,34 +575,10 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
             print(f"\n🔄 Thinking (Step {step + 1})...")
 
             # --- LLM Query ---
-            content = None
-            last_error = None
-            for attempt in range(3):
-                try:
-                    response = query_qwen(history, model=settings.get_model_for("Hephaestus"))
-                    if isinstance(response, dict):
-                        candidate = response.get('message', {}).get('content', '') or response.get('content', '')
-                    else:
-                        candidate = str(response)
-                except Exception as e:
-                    last_error = str(e)
-                    print(f"❌ Error querying LLM (attempt {attempt + 1}/3): {e}")
-                    if attempt < 2:
-                        time.sleep(5 * (attempt + 1))
-                    continue
-
-                if candidate.strip().startswith("Error:"):
-                    last_error = candidate.strip()
-                    print(f"⚠️ LLM transport error (attempt {attempt + 1}/3): {last_error}")
-                    if attempt < 2:
-                        time.sleep(5 * (attempt + 1))
-                    continue
-
-                content = candidate
-                break
-
-            if content is None:
-                print(f"❌ LLM query failed after 3 attempts: {last_error}")
+            try:
+                content = query_qwen_with_retry(history, model=settings.get_model_for("Hephaestus"))
+            except LLMQueryError as e:
+                print(f"❌ LLM query failed after retries: {e}")
                 return
 
             print(f"🤖 Hephaestus: {content[:100]}...")

@@ -176,3 +176,43 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
             return f"Error: {str(e)}"
 
     return "Error: Failed to connect after retries"
+
+
+class LLMQueryError(Exception):
+    """query_qwen ล้มเหลวครบทุก attempt (ทั้ง exception และ error string)"""
+
+
+def query_qwen_with_retry(messages: list, max_attempts: int = 3, **kwargs) -> str:
+    """
+    Wrapper รอบ query_qwen สำหรับ agent loop:
+    query_qwen รายงาน transport failure (404, timeout, connection refused)
+    เป็น string "Error: ..." แทนการ raise — ต้องเช็คทั้งสองแบบ
+
+    Retry สูงสุด max_attempts ครั้ง พร้อม backoff 5s, 10s, ...
+    คืน content เมื่อสำเร็จ / raise LLMQueryError เมื่อล้มเหลวครบทุกครั้ง
+    """
+    last_error = None
+    for attempt in range(max_attempts):
+        try:
+            response = query_qwen(messages, **kwargs)
+            if isinstance(response, dict):
+                content = response.get('message', {}).get('content', '') or response.get('content', '')
+            else:
+                content = str(response)
+        except Exception as e:
+            last_error = str(e)
+            logger.error(f"❌ Error querying LLM (attempt {attempt + 1}/{max_attempts}): {e}")
+            if attempt < max_attempts - 1:
+                time.sleep(5 * (attempt + 1))
+            continue
+
+        if content.strip().startswith("Error:"):
+            last_error = content.strip()
+            logger.warning(f"⚠️ LLM transport error (attempt {attempt + 1}/{max_attempts}): {last_error}")
+            if attempt < max_attempts - 1:
+                time.sleep(5 * (attempt + 1))
+            continue
+
+        return content
+
+    raise LLMQueryError(last_error or "Unknown LLM error")
