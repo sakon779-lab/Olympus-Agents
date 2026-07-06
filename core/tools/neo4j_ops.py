@@ -246,9 +246,10 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
         logging.getLogger("Neo4jOps").error(f"❌ Code Graph Search Error: {e}")
         return f"❌ Code Graph Search Error: {e}"
 
-def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
+def search_test_cases_by_vector(query_text: str, top_k: int = 5, issue_key: str = None) -> str:
     """
     ค้นหา Test Case และ Test Script ใน Graph ด้วย AI Vector Semantic Search
+    issue_key (optional): จำกัดผลเฉพาะ TC ที่ VALIDATES ticket นั้น — กัน match ข้ามโปรเจกต์
     """
     try:
         query_embedding = get_text_embedding(query_text)
@@ -257,17 +258,22 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
                                "message": "Query embedding is empty (embedding service unavailable?)"})
 
         # size() guard: ข้าม embedding ที่ว่างหรือมิติไม่ตรง (ข้อมูลเสียจาก sync เก่า) แทนที่จะพังทั้ง query
-        search_query = """
+        ticket_filter = ""
+        if issue_key:
+            ticket_filter = "AND (tc)-[:VALIDATES]->(:JiraTicket {issue_key: $issue_key})"
+
+        search_query = f"""
         MATCH (tc:TestCase)
         WHERE tc.embedding IS NOT NULL AND size(tc.embedding) = size($query_embedding)
+        {ticket_filter}
         WITH tc, vector.similarity.cosine(tc.embedding, $query_embedding) AS score
         WHERE score > 0.60
 
         OPTIONAL MATCH (ts:TestScript)-[:IMPLEMENTS]->(tc)
 
-        RETURN 
-            tc.tc_id AS tc_id, 
-            tc.title AS title, 
+        RETURN
+            tc.tc_id AS tc_id,
+            tc.title AS title,
             tc.is_automated AS is_automated,
             ts.name AS robot_script,
             score
@@ -278,7 +284,8 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
         driver = get_neo4j_driver()  # สมมติว่าใน neo4j_ops.py มีฟังก์ชันนี้อยู่แล้ว
         results = []
         with driver.session() as session:
-            records = session.run(search_query, query_embedding=query_embedding, top_k=top_k)
+            records = session.run(search_query, query_embedding=query_embedding, top_k=top_k,
+                                  issue_key=issue_key)
             for record in records:
                 results.append({
                     "TestCase_ID": record["tc_id"],

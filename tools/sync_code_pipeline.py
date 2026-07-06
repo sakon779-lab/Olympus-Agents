@@ -23,7 +23,8 @@ logger = logging.getLogger("SyncPipeline")
 # ========================= CODE INGESTOR FUNCTIONS =========================
 class PythonCodeVisitor(ast.NodeVisitor):
     def __init__(self, file_path, source_code, epic_key):
-        self.file_path = str(file_path)
+        # resolve เป็น absolute เสมอ — path แบบ relative ทำให้ MERGE สร้าง node ซ้ำ (node_id คนละค่า ไฟล์เดียวกัน)
+        self.file_path = str(Path(file_path).resolve())
         self.source_code = source_code
         self.epic_key = epic_key
         self.extracted_data = []
