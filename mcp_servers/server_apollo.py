@@ -58,7 +58,8 @@ try:
     # ✅ เพิ่ม Import ฟังก์ชันสาย QA เข้ามา
     from core.tools.neo4j_ops import (
         search_test_cases_by_vector,
-        get_ticket_automation_coverage
+        get_ticket_automation_coverage,
+        trace_code_impact
     )
     # ✅ เพิ่ม Import ฟังก์ชันสำหรับ single file sync
     from tools.sync_code_pipeline import run_code_file_sync, run_recent_code_sync
@@ -241,16 +242,32 @@ def consult_technical_architecture(question: str) -> str:
 # ==============================================================================
 
 @mcp.tool()
-def consult_qa_test_cases(query_text: str) -> str:
+def consult_qa_test_cases(query_text: str, issue_key: str = None) -> str:
     """
     Ask Apollo's QA Manager to find Test Cases or Test Scripts.
     USE THIS TOOL FOR: Semantic search for QA test designs (CSV), Robot Framework scripts,
     or finding test scenarios related to specific concepts (e.g., 'payment failure').
+    issue_key (optional): pass a Jira key (e.g. 'SCRUM-30') to restrict results to that
+    ticket's test cases only — always use it when the user names a ticket.
     """
     try:
-        return search_test_cases_by_vector(query_text)
+        return search_test_cases_by_vector(query_text, issue_key=issue_key)
     except Exception as e:
         return f"❌ QA Search Error: {str(e)}"
+
+@mcp.tool()
+def trace_code_impact_analysis(target: str, top_k: int = 5) -> str:
+    """
+    Ask Apollo to trace the real dependency graph for impact analysis.
+    USE THIS TOOL FOR: "What breaks if I change X?", "Who calls X?", "Which tests guard X?",
+    "Which code implements SCRUM-30?" — walks actual CALLS/IMPLEMENTS/VALIDATES edges
+    (exact graph traversal, not semantic search).
+    target: a function/class name, a keyword (e.g. 'checkout'), or a Jira ticket key (e.g. 'SCRUM-30').
+    """
+    try:
+        return trace_code_impact(target, top_k=top_k)
+    except Exception as e:
+        return f"❌ Impact Trace Error: {str(e)}"
 
 @mcp.tool()
 def check_test_automation_coverage(issue_key: str) -> str:

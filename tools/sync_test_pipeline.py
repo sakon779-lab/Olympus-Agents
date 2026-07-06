@@ -63,6 +63,8 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
                                      f"Aborting sync — no partial data written."}
 
                 test_cases.append({
+                    # tc_id (เช่น TC-001) ซ้ำกันทุก ticket — ต้องมี tc_uid ผูก issue_key ไม่งั้น MERGE จะพ่วง node ข้าม ticket
+                    "tc_uid": f"{issue_key}::{tc_id}",
                     "tc_id": tc_id,
                     "title": description,
                     "test_type": test_type,
@@ -82,12 +84,13 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
     WITH ticket
 
     UNWIND $test_cases AS tc_data
-    MERGE (tc:TestCase {tc_id: tc_data.tc_id})
-    SET tc.title = tc_data.title,
+    MERGE (tc:TestCase {tc_uid: tc_data.tc_uid})
+    SET tc.tc_id = tc_data.tc_id,
+        tc.title = tc_data.title,
         tc.test_type = tc_data.test_type,
         tc.raw_text = tc_data.raw_text,
         tc.embedding = tc_data.embedding,
-        tc.is_automated = coalesce(tc.is_automated, false), 
+        tc.is_automated = coalesce(tc.is_automated, false),
         tc.updated_at = timestamp()
 
     MERGE (tc)-[:VALIDATES]->(ticket)
@@ -95,7 +98,7 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
 
     cleanup_query = """
     MATCH (tc:TestCase)-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
-    WHERE NOT tc.tc_id IN $valid_tc_ids
+    WHERE tc.tc_uid IS NULL OR NOT tc.tc_id IN $valid_tc_ids
     DETACH DELETE tc
     """
 
@@ -177,8 +180,13 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
             if tc_id:
                 valid_tc_ids.append(tc_id)
                 embedding = get_text_embedding(chunk_text)
+                if not embedding:
+                    return {"success": False,
+                            "error": f"Embedding failed for {tc_id} (embedding service unavailable?). "
+                                     f"Aborting sync — no partial data written."}
 
                 robot_scripts.append({
+                    "tc_uid": f"{issue_key}::{tc_id}",
                     "tc_id": tc_id,
                     "name": tc_name,
                     "file_path": robot_file_path,
@@ -198,9 +206,10 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
     upsert_query = """
     UNWIND $robot_scripts AS script
 
-    MATCH (tc:TestCase {tc_id: script.tc_id})-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
+    MATCH (tc:TestCase {tc_uid: script.tc_uid})-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
 
-    MERGE (ts:TestScript {tc_id: script.tc_id, file_path: script.file_path})
+    MERGE (ts:TestScript {tc_uid: script.tc_uid, file_path: script.file_path})
+    SET ts.tc_id = script.tc_id
     SET ts.name = script.name,
         ts.raw_text = script.chunk_text,
         ts.embedding = script.embedding,
