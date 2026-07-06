@@ -296,6 +296,74 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
     except Exception as e:
         return json.dumps({"status": "Error", "message": str(e)})
 
+def trace_code_impact(target: str, top_k: int = 5) -> str:
+    """
+    Impact Analysis แบบ deterministic: ไล่เส้นความสัมพันธ์ใน Graph ตรงๆ
+    (CALLS ขาเข้า/ขาออก, IMPLEMENTS ticket, VALIDATES test case)
+    ไม่พึ่ง vector similarity — แม่นกว่าสำหรับคำถาม "แก้ X แล้วกระทบอะไร"
+
+    target: ชื่อ function/class/keyword หรือ Jira ticket key (เช่น SCRUM-30)
+    """
+    import re as _re
+
+    ticket_match = _re.fullmatch(r"[A-Z]+-\d+", target.strip().upper())
+
+    if ticket_match:
+        seed_clause = "MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target})"
+        params = {"target": target.strip().upper(), "top_k": top_k}
+    else:
+        seed_clause = """
+        MATCH (seed:CodeNode)
+        WHERE toLower(seed.name) CONTAINS toLower($target)
+           OR toLower(coalesce(seed.ai_summary, '')) CONTAINS toLower($target)
+        """
+        params = {"target": target.strip(), "top_k": top_k}
+
+    search_query = seed_clause + """
+    WITH DISTINCT seed LIMIT $top_k
+    OPTIONAL MATCH (caller:CodeNode)-[:CALLS]->(seed)
+    OPTIONAL MATCH (up2:CodeNode)-[:CALLS]->(caller)
+    OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
+    OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
+    OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(jt:JiraTicket)
+      WHERE jt.issue_key = t.id
+    RETURN seed.name AS name,
+           seed.type AS type,
+           seed.file_path AS file_path,
+           left(coalesce(seed.ai_summary, ''), 150) AS summary,
+           collect(DISTINCT caller.name + '  [' + caller.file_path + ']') AS called_by,
+           collect(DISTINCT up2.name) AS upstream_2hop,
+           collect(DISTINCT callee.name) AS calls_to,
+           collect(DISTINCT t.id) AS tickets,
+           collect(DISTINCT tc.tc_id + ': ' + coalesce(tc.title, '')) AS test_cases
+    """
+
+    try:
+        results_text = []
+        driver = get_neo4j_driver()
+        with driver.session() as session:
+            for rec in session.run(search_query, **params):
+                doc = (f"🎯 Impact Node: {rec['name']} ({rec['type']}) — {rec['file_path']}\n"
+                       f"📖 {rec['summary']}\n"
+                       f"👆 Called by (จุดที่พังถ้าแก้): {', '.join(rec['called_by']) or 'None'}\n"
+                       f"👆👆 Upstream 2-hop: {', '.join(rec['upstream_2hop']) or 'None'}\n"
+                       f"👇 It calls: {', '.join(rec['calls_to']) or 'None'}\n"
+                       f"💼 Implements Tickets: {', '.join(rec['tickets']) or 'None'}\n"
+                       f"🧪 Test Cases guarding: {', '.join(rec['test_cases']) or 'None'}\n"
+                       f"---")
+                results_text.append(doc)
+        driver.close()
+
+        if not results_text:
+            return (f"❌ No CodeNode found for '{target}'. "
+                    f"Try a different keyword, or sync the codebase first if this code is new.")
+        return f"🕸️ Dependency Trace for '{target}':\n" + "\n".join(results_text)
+
+    except Exception as e:
+        logger.error(f"❌ Impact Trace Error: {e}")
+        return f"❌ Impact Trace Error: {e}"
+
+
 def get_ticket_automation_coverage(issue_key: str) -> str:
     """
     ตรวจสอบเปอร์เซ็นต์ Automation Coverage ของ Jira Ticket

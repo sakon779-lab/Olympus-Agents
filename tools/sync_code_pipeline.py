@@ -55,6 +55,9 @@ class PythonCodeVisitor(ast.NodeVisitor):
         })
         self.generic_visit(node)
 
+    # async def ใช้ node คนละชนิด (AsyncFunctionDef) — ไม่ผูกไว้จะทำให้ endpoint FastAPI หายจาก graph ทั้งหมด
+    visit_AsyncFunctionDef = visit_FunctionDef
+
     def visit_ClassDef(self, node):
         docstring = ast.get_docstring(node)
         self.extracted_data.append({

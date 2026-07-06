@@ -12,7 +12,7 @@ from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.config import settings
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
-from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage
+from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage, trace_code_impact
 
 from tools.sync_code_pipeline import run_full_sync_pipeline
 
@@ -244,7 +244,8 @@ TOOLS = {
     "ask_database_analyst": ask_database_analyst,
     "ask_tech_lead": ask_tech_lead,
     "search_test_cases_by_vector": search_test_cases_by_vector,
-    "get_ticket_automation_coverage": get_ticket_automation_coverage
+    "get_ticket_automation_coverage": get_ticket_automation_coverage,
+    "trace_code_impact": trace_code_impact
 }
 
 
@@ -284,9 +285,14 @@ You are "Apollo", the Knowledge Guru & Data Analyst of Olympus.
    - Examples: "Update tickets from today", "Sync last 5 hours", "Refresh knowledge base".
    - ✅ ACTION: Use `sync_recent_tickets(hours)`.
 
-5. **CASE: User asks about SOURCE CODE / FUNCTIONS / DEPENDENCIES** 💻
+5. **CASE: User asks about SOURCE CODE / FUNCTIONS (discovery)** 💻
    - Examples: "Which function connects to Jira?", "What calls create_dashboard?".
    - ✅ ACTION: Use `ask_tech_lead(question)`.
+
+5b. **CASE: User asks IMPACT ANALYSIS / WHAT BREAKS IF I CHANGE X** 💥
+   - Examples: "If I modify the payment gateway call, what is impacted?", "แก้ checkout แล้วกระทบอะไร", "Trace dependencies of validate_amount", "What tests cover SCRUM-30 code?".
+   - ✅ ACTION: Use `trace_code_impact(target)` — target is a function/class name, a short keyword (e.g. "checkout"), or a ticket key (e.g. "SCRUM-30").
+   - This walks the real dependency graph (callers, callees, tickets, test cases) — ALWAYS prefer it over ask_tech_lead for impact questions.
 
 6. **CASE: User wants to UPDATE/SYNC CODEBASE ARCHITECTURE** 💻
    - Examples: "Sync the Payment API codebase to SCRUM-99", "อัปเดตโค้ดโฟลเดอร์นี้เข้า Epic SCRUM-45 ให้หน่อย".
@@ -331,6 +337,11 @@ You are equipped with a hybrid architecture. You must choose the correct tool ba
 8. `get_ticket_automation_coverage(issue_key)`
    - Use: STRICTLY for checking the test automation progress or coverage percentage for a specific Jira ticket.
    - Keywords: "coverage", "เปอร์เซ็นต์", "automate ไปกี่เคส".
+9. `trace_code_impact(target)`
+   - Use: For IMPACT ANALYSIS — "what breaks if I change X", "who calls X", "which tests guard X".
+   - Keywords: "กระทบ", "impact", "trace", "dependencies", "ถ้าแก้", "what breaks".
+   - target: function/class name, keyword (e.g. "checkout"), or ticket key (e.g. "SCRUM-30").
+   - Walks real graph edges (CALLS in/out, IMPLEMENTS, VALIDATES) — exact, not semantic guess.
 
 RESPONSE FORMAT (JSON ONLY):
 { "action": "tool_name", "args": { ... } }
