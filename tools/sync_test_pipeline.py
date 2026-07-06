@@ -56,6 +56,11 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
                 )
 
                 embedding = get_text_embedding(vector_ready_text)
+                if not embedding:
+                    # embedding ว่าง = Ollama embed ล้มเหลว — ห้ามเก็บ [] ลง graph (ทำ vector search พังทั้งระบบ)
+                    return {"success": False,
+                            "error": f"Embedding failed for {tc_id} (embedding service unavailable?). "
+                                     f"Aborting sync — no partial data written."}
 
                 test_cases.append({
                     "tc_id": tc_id,

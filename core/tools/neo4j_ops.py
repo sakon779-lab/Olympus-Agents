@@ -15,6 +15,8 @@ def get_neo4j_driver():
 
 def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
     """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา"""
+    if not question_embedding:
+        return "❌ Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
     # คำสั่ง Cypher ผสมผสาน: หา Vector ที่ใกล้เคียง -> วิ่งไปหา Ticket -> วิ่งไปหา Component
     search_query = """
@@ -167,6 +169,8 @@ def sync_ticket_to_graph(ticket_data: dict) -> bool:
 
 def search_code_graph(question_embedding: list, question_text: str = "", top_k: int = 5) -> str:
     """ค้นหาข้อมูลโครงสร้างโค้ดแบบ Hybrid (List Concatenation)"""
+    if not question_embedding:
+        return "❌ Code Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
     search_query = """
     // 1. ตะกร้า Vector (หาความหมาย)
@@ -248,10 +252,14 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
     """
     try:
         query_embedding = get_text_embedding(query_text)
+        if not query_embedding:
+            return json.dumps({"status": "Error",
+                               "message": "Query embedding is empty (embedding service unavailable?)"})
 
+        # size() guard: ข้าม embedding ที่ว่างหรือมิติไม่ตรง (ข้อมูลเสียจาก sync เก่า) แทนที่จะพังทั้ง query
         search_query = """
         MATCH (tc:TestCase)
-        WHERE tc.embedding IS NOT NULL
+        WHERE tc.embedding IS NOT NULL AND size(tc.embedding) = size($query_embedding)
         WITH tc, vector.similarity.cosine(tc.embedding, $query_embedding) AS score
         WHERE score > 0.60
 

@@ -13,7 +13,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter, Language
 # Import internal modules
 
 from core.config import settings
-from core.llm_client import query_qwen, get_text_embedding
+from core.llm_client import query_qwen_with_retry, get_text_embedding
 
 # ตั้งค่า Logger
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s: %(message)s')
@@ -87,8 +87,11 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
         exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules", ".idea", "chroma_db", "logs", "pg_data", "Lib", "site-packages"}
 
     files_to_parse = []
-    
+
     if os.path.isfile(target_path):
+        if any(excluded in Path(target_path).parts for excluded in exclude_dirs):
+            logger.info(f"⏭️ Skipping excluded path: {target_path}")
+            return []
         files_to_parse.append(Path(target_path))
     elif os.path.isdir(target_path):
         root_path = Path(target_path)
@@ -148,13 +151,7 @@ def summarize_code_node(node: dict) -> str:
 
     try:
         logger.info(f"🧠 กำลังให้ AI สรุป {node_type}: {name}...")
-        response = query_qwen(messages, temperature=0.1)
-
-        if isinstance(response, dict):
-            summary = response.get('message', {}).get('content', '') or response.get('content', '')
-        else:
-            summary = str(response)
-
+        summary = query_qwen_with_retry(messages, temperature=0.1)
         return summary.strip()
 
     except Exception as e:
@@ -235,6 +232,10 @@ def ingest_code_to_graph(nodes_data: list):
             # 🌟 [FIX] ปรับลดเหลือ 2000 เพื่อให้รอดแน่ๆ (โมเดลส่วนใหญ่รับได้สบาย)
             safe_summary = summary[:2000] if summary else ""
             embedding = get_text_embedding(safe_summary) if safe_summary else []
+            # embedding ว่าง = embed ล้มเหลว — เก็บ null แทน [] เพื่อไม่ให้ vector search พัง
+            if not embedding:
+                logger.warning(f"⚠️ Embedding failed for node {data['name']}, storing null embedding")
+                embedding = None
             
             node_id = f"{data['file_path']}::{data['name']}"
             epic_key = data.get("epic_key", "SCRUM-32")
@@ -387,8 +388,7 @@ def ask_llm_to_match(code_name, code_summary, candidates) -> list:
     ]
 
     try:
-        response = query_qwen(messages, temperature=0.1)
-        raw_text = response.get('message', {}).get('content', '') if isinstance(response, dict) else str(response)
+        raw_text = query_qwen_with_retry(messages, temperature=0.1)
 
         if '<!DOCTYPE html>' in raw_text or 'Cloudflare' in raw_text or 'Bad gateway' in raw_text:
             logger.error(f"❌ LLM returned HTML error page instead of JSON for {code_name}")
