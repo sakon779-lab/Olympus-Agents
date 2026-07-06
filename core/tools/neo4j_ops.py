@@ -15,6 +15,8 @@ def get_neo4j_driver():
 
 def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
     """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา"""
+    if not question_embedding:
+        return "❌ Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
     # คำสั่ง Cypher ผสมผสาน: หา Vector ที่ใกล้เคียง -> วิ่งไปหา Ticket -> วิ่งไปหา Component
     search_query = """
@@ -167,6 +169,8 @@ def sync_ticket_to_graph(ticket_data: dict) -> bool:
 
 def search_code_graph(question_embedding: list, question_text: str = "", top_k: int = 5) -> str:
     """ค้นหาข้อมูลโครงสร้างโค้ดแบบ Hybrid (List Concatenation)"""
+    if not question_embedding:
+        return "❌ Code Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
     search_query = """
     // 1. ตะกร้า Vector (หาความหมาย)
@@ -248,10 +252,14 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
     """
     try:
         query_embedding = get_text_embedding(query_text)
+        if not query_embedding:
+            return json.dumps({"status": "Error",
+                               "message": "Query embedding is empty (embedding service unavailable?)"})
 
+        # size() guard: ข้าม embedding ที่ว่างหรือมิติไม่ตรง (ข้อมูลเสียจาก sync เก่า) แทนที่จะพังทั้ง query
         search_query = """
         MATCH (tc:TestCase)
-        WHERE tc.embedding IS NOT NULL
+        WHERE tc.embedding IS NOT NULL AND size(tc.embedding) = size($query_embedding)
         WITH tc, vector.similarity.cosine(tc.embedding, $query_embedding) AS score
         WHERE score > 0.60
 
@@ -287,6 +295,74 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5) -> str:
 
     except Exception as e:
         return json.dumps({"status": "Error", "message": str(e)})
+
+def trace_code_impact(target: str, top_k: int = 5) -> str:
+    """
+    Impact Analysis แบบ deterministic: ไล่เส้นความสัมพันธ์ใน Graph ตรงๆ
+    (CALLS ขาเข้า/ขาออก, IMPLEMENTS ticket, VALIDATES test case)
+    ไม่พึ่ง vector similarity — แม่นกว่าสำหรับคำถาม "แก้ X แล้วกระทบอะไร"
+
+    target: ชื่อ function/class/keyword หรือ Jira ticket key (เช่น SCRUM-30)
+    """
+    import re as _re
+
+    ticket_match = _re.fullmatch(r"[A-Z]+-\d+", target.strip().upper())
+
+    if ticket_match:
+        seed_clause = "MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target})"
+        params = {"target": target.strip().upper(), "top_k": top_k}
+    else:
+        seed_clause = """
+        MATCH (seed:CodeNode)
+        WHERE toLower(seed.name) CONTAINS toLower($target)
+           OR toLower(coalesce(seed.ai_summary, '')) CONTAINS toLower($target)
+        """
+        params = {"target": target.strip(), "top_k": top_k}
+
+    search_query = seed_clause + """
+    WITH DISTINCT seed LIMIT $top_k
+    OPTIONAL MATCH (caller:CodeNode)-[:CALLS]->(seed)
+    OPTIONAL MATCH (up2:CodeNode)-[:CALLS]->(caller)
+    OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
+    OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
+    OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(jt:JiraTicket)
+      WHERE jt.issue_key = t.id
+    RETURN seed.name AS name,
+           seed.type AS type,
+           seed.file_path AS file_path,
+           left(coalesce(seed.ai_summary, ''), 150) AS summary,
+           collect(DISTINCT caller.name + '  [' + caller.file_path + ']') AS called_by,
+           collect(DISTINCT up2.name) AS upstream_2hop,
+           collect(DISTINCT callee.name) AS calls_to,
+           collect(DISTINCT t.id) AS tickets,
+           collect(DISTINCT tc.tc_id + ': ' + coalesce(tc.title, '')) AS test_cases
+    """
+
+    try:
+        results_text = []
+        driver = get_neo4j_driver()
+        with driver.session() as session:
+            for rec in session.run(search_query, **params):
+                doc = (f"🎯 Impact Node: {rec['name']} ({rec['type']}) — {rec['file_path']}\n"
+                       f"📖 {rec['summary']}\n"
+                       f"👆 Called by (จุดที่พังถ้าแก้): {', '.join(rec['called_by']) or 'None'}\n"
+                       f"👆👆 Upstream 2-hop: {', '.join(rec['upstream_2hop']) or 'None'}\n"
+                       f"👇 It calls: {', '.join(rec['calls_to']) or 'None'}\n"
+                       f"💼 Implements Tickets: {', '.join(rec['tickets']) or 'None'}\n"
+                       f"🧪 Test Cases guarding: {', '.join(rec['test_cases']) or 'None'}\n"
+                       f"---")
+                results_text.append(doc)
+        driver.close()
+
+        if not results_text:
+            return (f"❌ No CodeNode found for '{target}'. "
+                    f"Try a different keyword, or sync the codebase first if this code is new.")
+        return f"🕸️ Dependency Trace for '{target}':\n" + "\n".join(results_text)
+
+    except Exception as e:
+        logger.error(f"❌ Impact Trace Error: {e}")
+        return f"❌ Impact Trace Error: {e}"
+
 
 def get_ticket_automation_coverage(issue_key: str) -> str:
     """
