@@ -86,19 +86,23 @@ def ask_database_analyst(question: str) -> str:
         # 2. ดึง Schema
         database_schema = app_db.get_table_info()
 
-        # 3. Setup Prompt (ตามที่คุณขอมาเป๊ะๆ)
+        # 3. Setup Prompt — ReAct หลายรอบ: Inspect ก่อนได้ แล้วต้องเดินต่อจนถึง Final Answer
         forced_prompt = (
             f"Role: You are an Intelligent SQL Data Analyst.\n"
             f"Goal: Answer the user's question accurately using the PostgreSQL database.\n\n"
             f" LIVE DATABASE SCHEMA:\n"
             f"{database_schema}\n\n"
             f" CRITICAL INSTRUCTIONS:\n"
-            f"1. **Output**: You MUST output the SQL query in the 'Action Input' field.\n"
-            f"2. **Format**: You MUST use the standard ReAct format:\n"
+            f"1. **Format**: You MUST use the standard ReAct format, ONE action per turn:\n"
             f"   Thought: [Your reasoning]\n"
             f"   Action: sql_db_query\n"
             f"   Action Input: [SQL Query ONLY]\n"
-            f"3. **No Chatting**: Do not start with 'Here is the query'. Start directly with 'Thought:'.\n\n"
+            f"   After each query you will receive an Observation with the result.\n"
+            f"2. **Termination**: When (and only when) you have the data to answer the question,\n"
+            f"   reply with:\n"
+            f"   Final Answer: [direct answer to the user's question, with the numbers]\n"
+            f"   Do NOT stop at an exploratory query — keep going until you can compute the answer.\n"
+            f"3. **No Chatting**: Start directly with 'Thought:' (or 'Final Answer:' when done).\n"
             f"4. **NO MARKDOWN**: Do NOT wrap the SQL in ```sql ... ``` or ` ... `. \n"
             f"   - WRONG: ```sql SELECT * FROM table ``` \n"
             f"   - RIGHT: SELECT * FROM table \n\n"
@@ -106,7 +110,7 @@ def ask_database_analyst(question: str) -> str:
             f"1. **Analyze Intent**: Does the user want to Count? List? Sum? or Check details?\n"
             f"2. **Identify Table**: Look for the most relevant table based on keywords.\n"
             f"3. **Inspect Data (Crucial)**: Run `SELECT DISTINCT column FROM table LIMIT 10` first if filtering by text.\n"
-            f"4. **Execute Final Query**: Generate the specific SQL.\n\n"
+            f"4. **Execute Final Query**: Generate the specific SQL, then give the Final Answer.\n\n"
             f"Question: {question}\n\n"
             f"Let's think step by step.\n"
         )
@@ -115,52 +119,68 @@ def ask_database_analyst(question: str) -> str:
             {"role": "user", "content": forced_prompt}
         ]
 
-        # 4. ให้ AI คิด (ใช้ query_qwen ที่เสถียร)
-        logger.info(" Generating SQL Plan...")
-        raw_response = query_qwen_with_retry(messages, temperature=0.1)
+        MAX_SQL_STEPS = 5
+        last_query, last_result = "", ""
 
-        # 5. Parser: แกะ SQL ออกมาจาก ReAct Format
-        # เราต้องเขียน Logic แกะเองเพราะไม่ได้ใช้ LangChain Agent Executor แล้ว
-        sql_query = ""
+        for sql_step in range(MAX_SQL_STEPS):
+            logger.info(f" Analyst step {sql_step + 1}/{MAX_SQL_STEPS}...")
+            raw_response = query_qwen_with_retry(messages, temperature=0.1)
 
-        # พยายามหาบรรทัด Action Input:
-        match = re.search(r"Action Input:\s*(.*)", raw_response, re.DOTALL | re.IGNORECASE)
-        if match:
-            sql_query = match.group(1).strip()
-        else:
-            # Fallback: ถ้าหา Action Input ไม่เจอ ให้ลองหาคำว่า SELECT
-            logger.warning(" ReAct format mismatch, trying to find raw SQL...")
-            sql_matches = re.findall(r"(SELECT\s.*)", raw_response, re.DOTALL | re.IGNORECASE)
-            if sql_matches:
-                sql_query = sql_matches[-1]  # เอาตัวสุดท้ายที่น่าจะเป็นคำตอบ
+            # ✅ จบงาน: LLM สรุปคำตอบแล้ว
+            final_match = re.search(r"Final Answer:\s*(.*)", raw_response, re.DOTALL | re.IGNORECASE)
+            if final_match:
+                final_answer = final_match.group(1).strip()
+                query_line = f" **Query**: `{last_query}`\n" if last_query else ""
+                return (
+                    f" **Database Analysis Result**:\n"
+                    f"--------------------------------\n"
+                    f"{query_line}"
+                    f" **Answer**: {final_answer}"
+                )
+
+            # แกะ SQL จาก ReAct format (ตัดที่ขึ้นบรรทัด Observation/Thought ถัดไป ถ้า LLM เผลอแถม)
+            sql_query = ""
+            match = re.search(r"Action Input:\s*(.*?)(?:\n\s*(?:Observation|Thought|Action)\b|$)",
+                              raw_response, re.DOTALL | re.IGNORECASE)
+            if match:
+                sql_query = match.group(1).strip()
             else:
-                return f" Could not extract SQL from response:\n{raw_response}"
+                # Fallback: ถ้าหา Action Input ไม่เจอ ให้ลองหาคำว่า SELECT
+                logger.warning(" ReAct format mismatch, trying to find raw SQL...")
+                sql_matches = re.findall(r"(SELECT\s.*)", raw_response, re.DOTALL | re.IGNORECASE)
+                if sql_matches:
+                    sql_query = sql_matches[-1]
+                else:
+                    return f" Could not extract SQL from response:\n{raw_response}"
 
-        # 6. Cleaning (เผื่อ AI ดื้อใส่ Markdown มา)
-        if "```" in sql_query:
-            sql_query = sql_query.replace("```sql", "").replace("```", "").strip()
+            # Cleaning (เผื่อ AI ดื้อใส่ Markdown มา)
+            if "```" in sql_query:
+                sql_query = sql_query.replace("```sql", "").replace("```", "").strip()
+            sql_query = sql_query.split(";")[0]
 
-        # ลบ comment ท้ายบรรทัด (ถ้ามี)
-        sql_query = sql_query.split(";")[0]
+            logger.info(f" Executing SQL: {sql_query}")
+            try:
+                result_str = str(app_db.run(sql_query))
+            except Exception as sql_err:
+                result_str = f"SQL Execution Error: {sql_err}"
 
-        logger.info(f" Executing SQL: {sql_query}")
+            # ตัด Observation ไม่ให้บวม (กัน SELECT * ทั้งตาราง)
+            if len(result_str) > 3000:
+                result_str = result_str[:3000] + "\n...[TRUNCATED]..."
 
-        # 7. รัน SQL จริง
-        try:
-            result_str = app_db.run(sql_query)
+            last_query, last_result = sql_query, result_str
+            messages.append({"role": "assistant", "content": raw_response})
+            messages.append({"role": "user", "content": f"Observation: {result_str}\n\n"
+                                                        f"Continue. Reply with the next Thought/Action, "
+                                                        f"or 'Final Answer:' if you can now answer the question."})
 
-            # จัด Format คำตอบให้สวยงาม
-            final_output = (
-                f" **Database Analysis Result**:\n"
-                f"--------------------------------\n"
-                f" **Thought**: {raw_response.split('Action')[0].replace('Thought:', '').strip()}\n"
-                f" **Query**: `{sql_query}`\n"
-                f" **Answer**: {result_str}"
-            )
-            return final_output
-
-        except Exception as sql_err:
-            return f" SQL Execution Error: {sql_err}\nQuery was: {sql_query}"
+        # ครบโควตาแล้วยังไม่ Final Answer — คืนผล query ล่าสุดพร้อมบอกตรงๆ
+        return (
+            f" **Database Analysis Result** (reached {MAX_SQL_STEPS}-step limit without a final summary):\n"
+            f"--------------------------------\n"
+            f" **Last Query**: `{last_query}`\n"
+            f" **Last Result**: {last_result}"
+        )
 
     except Exception as e:
         logger.error(f" Critical Analyst Error: {e}")
