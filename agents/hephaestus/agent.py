@@ -706,8 +706,18 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                     "If you made changes, did you forget to 'git push'?\n"
                                     "If this is just analysis, please use mode='analysis'."
                                 )
-                            elif not source_files and (config_files or test_files):
-                                print("⚠️ Note: Only config/test files changed. Assuming infrastructure/testing task.")
+                            elif test_files and not source_files:
+                                # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง
+                                # เหลือแต่ test → gate เดิมปล่อยผ่านเป็น "infra task" → PR ไม่มีโค้ดจริง)
+                                validation_error = (
+                                    "❌ REJECTED: You changed TEST files but NO source files (src/ or app/).\n"
+                                    "For a code/bugfix task this means your actual fix is MISSING from the source.\n"
+                                    "👉 Verify the source file (e.g. src/main.py) really contains your change "
+                                    "(read it back), then git_commit + git_push again.\n"
+                                    "Do NOT complete with tests-only."
+                                )
+                            elif config_files and not source_files:
+                                print("⚠️ Note: Only config files changed. Assuming infrastructure task.")
 
                             elif not is_main and not validation_error:
                                 pr_check = run_sandbox_command(f"gh pr list --head {current_branch}", cwd=workspace)
