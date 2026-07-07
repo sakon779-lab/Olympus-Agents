@@ -59,7 +59,8 @@ try:
     from core.tools.neo4j_ops import (
         search_test_cases_by_vector,
         get_ticket_automation_coverage,
-        trace_code_impact
+        trace_code_impact,
+        get_test_results
     )
     # ✅ เพิ่ม Import ฟังก์ชันสำหรับ single file sync
     from tools.sync_code_pipeline import run_code_file_sync, run_recent_code_sync
@@ -268,6 +269,19 @@ def trace_code_impact_analysis(target: str, top_k: int = 5) -> str:
         return trace_code_impact(target, top_k=top_k)
     except Exception as e:
         return f"❌ Impact Trace Error: {str(e)}"
+
+@mcp.tool()
+def check_test_execution_results(issue_key: str, limit: int = 3) -> str:
+    """
+    Ask Apollo for actual TEST EXECUTION RESULTS of a Jira ticket (from Jenkins CI runs).
+    USE THIS TOOL FOR: "Did SCRUM-30's tests pass?", "latest run results", "which TC failed and why",
+    pass/fail history with build numbers and error messages.
+    NOT for test design or coverage percentage — use consult_qa_test_cases / check_test_automation_coverage.
+    """
+    try:
+        return get_test_results(issue_key, limit=limit)
+    except Exception as e:
+        return f"❌ Test Results Error: {str(e)}"
 
 @mcp.tool()
 def check_test_automation_coverage(issue_key: str) -> str:

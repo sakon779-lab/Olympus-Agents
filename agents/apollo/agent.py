@@ -12,7 +12,7 @@ from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.config import settings
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
-from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage, trace_code_impact
+from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage, trace_code_impact, get_test_results
 
 from tools.sync_code_pipeline import run_full_sync_pipeline
 from tools.sync_jira_pipeline import sync_ticket_to_knowledge_base, sync_recent_tickets
@@ -61,7 +61,8 @@ def get_db_connection():
                 _CACHED_DB = SQLDatabase.from_uri(
                     settings.DATABASE_URI,
                     sample_rows_in_table_info=0,
-                    include_tables=['jira_knowledge']
+                    # test_runs/test_case_results มาจาก tools/sync_test_results.py (Jenkins push)
+                    include_tables=['jira_knowledge', 'test_runs', 'test_case_results']
                 )
     return _CACHED_DB
 
@@ -277,7 +278,8 @@ TOOLS = {
     "trace_code_impact": trace_code_impact,
     "sync_ticket": sync_ticket_to_knowledge_base,
     "sync_recent_tickets": sync_recent_tickets,
-    "sync_codebase_to_graph": sync_codebase_to_graph
+    "sync_codebase_to_graph": sync_codebase_to_graph,
+    "get_test_results": get_test_results
 }
 
 
@@ -355,6 +357,11 @@ You are equipped with a hybrid architecture. You must choose the correct tool ba
    - Keywords: "กระทบ", "impact", "trace", "dependencies", "ถ้าแก้", "what breaks".
    - target: function/class name, keyword (e.g. "checkout"), or ticket key (e.g. "SCRUM-30").
    - Walks real graph edges (CALLS in/out, IMPLEMENTS, VALIDATES) — exact, not semantic guess.
+10. `get_test_results(issue_key)`
+   - Use: STRICTLY for TEST EXECUTION RESULTS — pass/fail of actual runs from Jenkins CI.
+   - Keywords: "ผลรัน", "ผลเทส", "test result", "pass", "fail", "รอบล่าสุด", "build".
+   - Returns the latest runs (build number, when, per-TC status, error messages).
+   - NOT for test design/coverage — use search_test_cases_by_vector or get_ticket_automation_coverage for those.
 
 RESPONSE FORMAT (JSON ONLY):
 { "action": "tool_name", "args": { ... } }
