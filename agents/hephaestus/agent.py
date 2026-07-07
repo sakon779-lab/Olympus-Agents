@@ -172,6 +172,20 @@ def main():
 
 {_SKILLS["70-database-testing-fix.md"]}
 
+*** 🧾 TOOL SIGNATURES (STRICT — USE THESE EXACT ARGUMENT NAMES) ***
+Guessing argument names gets your action REJECTED and wastes steps. Use these EXACTLY:
+1. `git_setup_workspace(issue_key)`
+2. `read_file(file_path)` | `list_files(directory)`
+3. `write_file(file_path, content="LAST_CODE_BLOCK")` — code in a Markdown block ABOVE
+4. `edit_file(file_path, target_text)` — new code in a Markdown block ABOVE
+5. `append_file(file_path)` — content in a Markdown block ABOVE
+6. `run_command(command)`
+7. `git_commit(message)`
+8. `git_push(branch_name)`
+9. `git_pull(branch_name)`
+10. `create_pr(title, body, base_branch, head_branch)` — args are ONLY `title`, `body`, `base_branch`, `head_branch`. There is NO `description`, NO `source_branch`, NO `target_branch`. Example: {{ "action": "create_pr", "args": {{ "title": "SCRUM-XX: ...", "body": "..." }} }}
+11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
+
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
 You are an AI Agent interacting with a JSON API. You are NOT writing a Python script to execute tools.
 1. 🚫 NEVER write pseudo-code like `git_setup_workspace("SCRUM-30")` or `read_file(...)`.
@@ -692,8 +706,18 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                     "If you made changes, did you forget to 'git push'?\n"
                                     "If this is just analysis, please use mode='analysis'."
                                 )
-                            elif not source_files and (config_files or test_files):
-                                print("⚠️ Note: Only config/test files changed. Assuming infrastructure/testing task.")
+                            elif test_files and not source_files:
+                                # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง
+                                # เหลือแต่ test → gate เดิมปล่อยผ่านเป็น "infra task" → PR ไม่มีโค้ดจริง)
+                                validation_error = (
+                                    "❌ REJECTED: You changed TEST files but NO source files (src/ or app/).\n"
+                                    "For a code/bugfix task this means your actual fix is MISSING from the source.\n"
+                                    "👉 Verify the source file (e.g. src/main.py) really contains your change "
+                                    "(read it back), then git_commit + git_push again.\n"
+                                    "Do NOT complete with tests-only."
+                                )
+                            elif config_files and not source_files:
+                                print("⚠️ Note: Only config files changed. Assuming infrastructure task.")
 
                             elif not is_main and not validation_error:
                                 pr_check = run_sandbox_command(f"gh pr list --head {current_branch}", cwd=workspace)
