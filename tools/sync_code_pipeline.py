@@ -41,9 +41,17 @@ class PythonCodeVisitor(ast.NodeVisitor):
         for child in ast.walk(node):
             if isinstance(child, ast.Call):
                 if isinstance(child.func, ast.Name):
-                    calls.append(child.func.id)
+                    call_name = child.func.id
                 elif isinstance(child.func, ast.Attribute):
-                    calls.append(child.func.attr)
+                    call_name = child.func.attr
+                else:
+                    continue
+                # FastAPI Depends(get_db): การเรียกจริงคือ get_db — เก็บ 'Depends' อย่างเดียว
+                # จะทำให้ dependency หายจาก call graph
+                if call_name == "Depends" and child.args and isinstance(child.args[0], ast.Name):
+                    calls.append(child.args[0].id)
+                else:
+                    calls.append(call_name)
 
         self.extracted_data.append({
             "type": "function",
@@ -61,6 +69,10 @@ class PythonCodeVisitor(ast.NodeVisitor):
 
     def visit_ClassDef(self, node):
         docstring = ast.get_docstring(node)
+        # ผูก class -> method เป็นเส้น CALLS: method ที่ framework เรียกให้ (เช่น Pydantic
+        # @field_validator) ไม่มีใครเรียกตรงๆ ใน AST — ถ้าไม่ผูกไว้ impact trace จะมองว่า orphan
+        method_names = [child.name for child in node.body
+                        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))]
         self.extracted_data.append({
             "type": "class",
             "name": node.name,
@@ -68,7 +80,7 @@ class PythonCodeVisitor(ast.NodeVisitor):
             "epic_key": self.epic_key,
             "docstring": docstring.strip() if docstring else "",
             "code_snippet": f"class {node.name}: ...",
-            "calls": []
+            "calls": method_names
         })
         self.generic_visit(node)
 

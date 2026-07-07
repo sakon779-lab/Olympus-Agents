@@ -178,6 +178,34 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
     return "Error: Failed to connect after retries"
 
 
+def warmup_ollama(model: str = None, timeout: int = 480) -> bool:
+    """
+    บังคับโหลด model ขึ้น VRAM ล่วงหน้า (num_predict=1)
+    Pod ใหม่ครั้งแรกต้องโหลด ~18GB ซึ่งเกิน timeout 120s ของ query_qwen —
+    ถ้าไม่ warm-up ทุก agent/MCP tool จะ timeout วน 3 attempts ทั้งที่ pod ปกติดี
+    เรียกตอน start ของ runner/MCP server — ล้มเหลวได้เงียบๆ (ไม่ block งานจริง)
+    """
+    model_name = model or settings.MODEL_NAME
+    try:
+        logger.info(f"🔥 Warming up {model_name} at {settings.OLLAMA_BASE_URL} ...")
+        payload = {
+            "model": model_name,
+            "messages": [{"role": "user", "content": "ok"}],
+            "stream": False,
+            "options": {"num_predict": 1}
+        }
+        resp = requests.post(f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload, timeout=timeout)
+        if resp.status_code == 200:
+            load_s = resp.json().get("load_duration", 0) / 1e9
+            logger.info(f"🔥 Warmup done: {model_name} ready (load {load_s:.1f}s)")
+            return True
+        logger.warning(f"⚠️ Warmup got HTTP {resp.status_code}: {resp.text[:150]}")
+        return False
+    except Exception as e:
+        logger.warning(f"⚠️ Warmup failed for {model_name}: {e}")
+        return False
+
+
 class LLMQueryError(Exception):
     """query_qwen ล้มเหลวครบทุก attempt (ทั้ง exception และ error string)"""
 

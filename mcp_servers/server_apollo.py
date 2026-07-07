@@ -477,4 +477,16 @@ def sync_recent_updates(hours: int = 24) -> str:
 
 # 5. Run Server
 if __name__ == "__main__":
+    # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
+    # (daemon thread เพื่อไม่ block MCP stdio initialization)
+    try:
+        from core.config import settings as _settings
+        from core.llm_client import warmup_ollama
+        threading.Thread(
+            target=lambda: warmup_ollama(_settings.get_model_for("Apollo")),
+            daemon=True
+        ).start()
+    except Exception as _warmup_err:
+        print(f"⚠️ Warmup thread failed to start: {_warmup_err}", file=sys.stderr)
+
     mcp.run()

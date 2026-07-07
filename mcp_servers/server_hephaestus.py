@@ -215,4 +215,15 @@ def cancel_task(job_id: str) -> str:
 
 
 if __name__ == "__main__":
+    # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
+    try:
+        from core.config import settings as _settings
+        from core.llm_client import warmup_ollama
+        threading.Thread(
+            target=lambda: warmup_ollama(_settings.get_model_for("Hephaestus")),
+            daemon=True
+        ).start()
+    except Exception as _warmup_err:
+        sys.stderr.write(f"⚠️ Warmup thread failed to start: {_warmup_err}\n")
+
     mcp.run()
