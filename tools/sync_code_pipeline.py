@@ -450,6 +450,12 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
                 logger.info(f"\n🔄 [{i + 1}/{len(unmapped_nodes)}] กำลังวิเคราะห์โค้ด: {name}")
 
                 candidates = find_candidate_tickets(session, embedding, top_k=4)
+
+                # กรอง candidate ให้อยู่ project เดียวกับ epic (เช่น SCRUM-*) — vector search
+                # เคยลาก ticket ข้ามโปรเจกต์ (WM-*) มาแล้ว LLM จับคู่ผิด
+                project_prefix = epic_key.split("-")[0] + "-"
+                candidates = [c for c in candidates if str(c.get("ticket_id", "")).startswith(project_prefix)]
+
                 if not candidates:
                     logger.warning(f"⚠️ ไม่พบตั๋วที่ใกล้เคียงสำหรับ {name}")
                     continue

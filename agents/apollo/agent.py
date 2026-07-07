@@ -15,6 +15,7 @@ from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
 from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage, trace_code_impact
 
 from tools.sync_code_pipeline import run_full_sync_pipeline
+from tools.sync_jira_pipeline import sync_ticket_to_knowledge_base, sync_recent_tickets
 
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Apollo] %(message)s')
@@ -239,13 +240,24 @@ def ask_tech_lead(question: str) -> str:
 # ==============================================================================
 # 🧩 TOOLS REGISTRY
 # ==============================================================================
+def sync_codebase_to_graph(epic_key: str, target_directory: str) -> str:
+    """Wrapper ให้ signature ตรงกับที่ system prompt โฆษณาไว้ (case 6)"""
+    run_full_sync_pipeline(target_directory, epic_key)
+    return f"✅ Codebase sync completed for {target_directory} (Epic: {epic_key})"
+
+
+# หมายเหตุ: sync_ticket/sync_recent_tickets เคยหลุดจาก registry ตอน refactor (4c62082)
+# ทำให้ prompt โฆษณา tool ที่ loop เรียกไม่ได้ — ห้ามลบออกโดยไม่แก้ prompt ให้ตรงกัน
 TOOLS = {
     "ask_guru": ask_guru,
     "ask_database_analyst": ask_database_analyst,
     "ask_tech_lead": ask_tech_lead,
     "search_test_cases_by_vector": search_test_cases_by_vector,
     "get_ticket_automation_coverage": get_ticket_automation_coverage,
-    "trace_code_impact": trace_code_impact
+    "trace_code_impact": trace_code_impact,
+    "sync_ticket": sync_ticket_to_knowledge_base,
+    "sync_recent_tickets": sync_recent_tickets,
+    "sync_codebase_to_graph": sync_codebase_to_graph
 }
 
 
