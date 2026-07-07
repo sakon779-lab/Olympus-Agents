@@ -172,6 +172,20 @@ def main():
 
 {_SKILLS["70-database-testing-fix.md"]}
 
+*** 🧾 TOOL SIGNATURES (STRICT — USE THESE EXACT ARGUMENT NAMES) ***
+Guessing argument names gets your action REJECTED and wastes steps. Use these EXACTLY:
+1. `git_setup_workspace(issue_key)`
+2. `read_file(file_path)` | `list_files(directory)`
+3. `write_file(file_path, content="LAST_CODE_BLOCK")` — code in a Markdown block ABOVE
+4. `edit_file(file_path, target_text)` — new code in a Markdown block ABOVE
+5. `append_file(file_path)` — content in a Markdown block ABOVE
+6. `run_command(command)`
+7. `git_commit(message)`
+8. `git_push(branch_name)`
+9. `git_pull(branch_name)`
+10. `create_pr(title, body, base_branch, head_branch)` — args are ONLY `title`, `body`, `base_branch`, `head_branch`. There is NO `description`, NO `source_branch`, NO `target_branch`. Example: {{ "action": "create_pr", "args": {{ "title": "SCRUM-XX: ...", "body": "..." }} }}
+11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
+
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
 You are an AI Agent interacting with a JSON API. You are NOT writing a Python script to execute tools.
 1. 🚫 NEVER write pseudo-code like `git_setup_workspace("SCRUM-30")` or `read_file(...)`.
