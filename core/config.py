@@ -62,9 +62,10 @@ class Settings(BaseSettings):
     # =========================================================
     # ☁️ REMOTE CONFIG (สำหรับ Chat / Inference - ตัวเก่งแต่หนัก)
     # =========================================================
-    # URL ของ RunPod (หรือ Cloud อื่นๆ)
-    # OLLAMA_BASE_URL: str = "http://localhost:11434" # กรณีรัน Local ทั้งหมด
-    OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "https://9gjwsbc50f6jyt-11434.proxy.runpod.net")
+    # URL ของ RunPod (หรือ Cloud อื่นๆ) — ตั้งผ่าน .env เท่านั้น
+    # default = localhost เพราะ RunPod URL เปลี่ยนทุกครั้งที่สร้าง pod ใหม่ — เคย hardcode ไว้
+    # แล้วตอนรันจาก dir ที่ไม่มี .env มันเงียบๆ ยิง URL ตายแล้ว (404/timeout ทุก call)
+    OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
     # Default model (fallback สำหรับทุก agent ที่ไม่ได้ set override)
     MODEL_NAME: str = os.getenv("MODEL_NAME", "qwen3-coder:30b")
