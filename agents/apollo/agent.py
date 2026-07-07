@@ -62,7 +62,10 @@ def get_db_connection():
                     settings.DATABASE_URI,
                     sample_rows_in_table_info=0,
                     # test_runs/test_case_results มาจาก tools/sync_test_results.py (Jenkins push)
-                    include_tables=['jira_knowledge', 'test_runs', 'test_case_results']
+                    # jira_status_history/ticket_cycle_times มาจาก tools/sync_status_history.py
+                    include_tables=['jira_knowledge', 'test_runs', 'test_case_results',
+                                    'jira_status_history', 'ticket_cycle_times'],
+                    view_support=True  # ticket_cycle_times เป็น VIEW
                 )
     return _CACHED_DB
 
