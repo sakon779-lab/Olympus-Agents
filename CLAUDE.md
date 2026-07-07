@@ -107,11 +107,15 @@ from agents.hephaestus.agent import run_hephaestus_task
 
 This determines `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_model_for()`, and `is_qa_agent`.
 
-### Athena: Structured Rows + Skill Files
+### Skill Files (ALL agents)
+
+- **Every agent's business rules live in `agents/<agent>/skills/*.md`** — edit rules there, not in `agent.py`. The code keeps only protocol sections (tool signatures, content delivery format, output format) because they are coupled to the parser and TOOLS registry.
+- Two composition styles: Athena joins all skills in filename order at one insertion point; Apollo/Artemis/Hephaestus insert each file at its original prompt position via `_SKILLS["<filename>"]` (keyed dict) — the assembled prompt is byte-identical to the pre-refactor prompt.
+- After changing any skill file or prompt logic, run: `python evals/test_prompt_assembly.py` (no LLM, checks all agents) — and for Athena also `python evals/run_athena_eval.py` (real LLM, stubbed Jira/git).
+
+### Athena: Structured Rows
 
 - Athena's LLM outputs test cases as a **JSON array** in a ```json block (never raw CSV) — `save_test_design` validates the rows (`_validate_rows`) and serializes with `csv.writer`, so CSV escaping is never the LLM's job. Raw CSV text is still accepted as a legacy fallback.
-- Athena's QA business rules live in `agents/athena/skills/*.md`, loaded in filename order at import time and composed into the system prompt. **Edit rules there, not in `agent.py`** — the code keeps only protocol sections (tool signatures, content delivery format, workflow).
-- After changing any skill file or prompt logic, run the eval: `python evals/run_athena_eval.py` (real LLM, stubbed Jira/git; property checks in `evals/athena_checks.py`, fixtures + expected coverage in `evals/fixtures/`).
 
 ### Model Configuration
 
