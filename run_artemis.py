@@ -24,5 +24,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python run_artemis.py \"Test SCRUM-26\"")
     else:
+        # โหลด model ขึ้น VRAM ก่อน — pod ใหม่ cold start เกิน timeout ของ query_qwen
+        from core.llm_client import warmup_ollama
+        warmup_ollama(settings.get_model_for("Artemis"))
+
         task = sys.argv[1]
         run_artemis_task(task)

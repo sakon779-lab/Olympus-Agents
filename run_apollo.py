@@ -25,5 +25,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python run_apollo.py \"Sync SCRUM-26\"")
     else:
+        # โหลด model ขึ้น VRAM ก่อน — pod ใหม่ cold start เกิน timeout ของ query_qwen
+        from core.llm_client import warmup_ollama
+        warmup_ollama(settings.get_model_for("Apollo"))
+
         task = sys.argv[1]
         run_apollo_task(task)

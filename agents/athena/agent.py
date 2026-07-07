@@ -335,7 +335,8 @@ def _load_skill_files() -> str:
         for fname in sorted(os.listdir(skills_dir)):
             if fname.endswith(".md"):
                 with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
-                    text = f.read().strip()
+                    # normalize CRLF — git autocrlf บน Windows อาจแปลงไฟล์ตอน checkout
+                    text = f.read().replace("\r\n", "\n").strip()
                     if text:
                         sections.append(text)
     if not sections:

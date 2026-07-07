@@ -140,7 +140,7 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
     # 🟢 [LAZY LOAD]
     from core.tools.jira_ops import get_jira_issue
     from core.tools.knowledge_ops import save_knowledge
-    from core.llm_client import query_qwen, get_text_embedding  # ✅ โหลด Tool สำหรับทำ Vector
+    from core.llm_client import query_qwen_with_retry, get_text_embedding  # ✅ โหลด Tool สำหรับทำ Vector
 
     logger.info(f"🔄 Syncing Ticket to Databases: {issue_key}")
 
@@ -207,13 +207,7 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
                 return json.dumps(obj, ensure_ascii=False, indent=2)
             return str(obj) if obj else "-"
 
-        llm_response = query_qwen(extraction_prompt)
-
-        # Handle Response Type
-        if isinstance(llm_response, dict):
-            content_text = llm_response.get('content', '') or llm_response.get('message', {}).get('content', '')
-        else:
-            content_text = str(llm_response)
+        content_text = query_qwen_with_retry(extraction_prompt)
 
         # 🛡️ Safety Clean
         content_text = content_text.strip()
