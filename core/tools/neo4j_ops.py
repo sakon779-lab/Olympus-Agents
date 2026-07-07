@@ -371,6 +371,52 @@ def trace_code_impact(target: str, top_k: int = 5) -> str:
         return f"❌ Impact Trace Error: {e}"
 
 
+def get_test_results(issue_key: str, limit: int = 3) -> str:
+    """
+    ดึงผลรัน test ล่าสุดของ Jira Ticket จาก graph (TestRun -[:EXECUTED]-> TestCase)
+    ข้อมูลมาจาก Jenkins/Robot ผ่าน tools/sync_test_results.py (push model)
+    limit: จำนวนรอบรันล่าสุดที่ต้องการ (default 3 — พอเห็น trend)
+    """
+    query = """
+    MATCH (run:TestRun)-[e:EXECUTED]->(tc:TestCase)-[:VALIDATES]->(:JiraTicket {issue_key: $issue_key})
+    WITH run, collect({tc_id: tc.tc_id, title: tc.title, status: e.status,
+                       duration_s: e.duration_s, error: e.error_message}) AS results
+    ORDER BY run.started_at DESC
+    LIMIT $limit
+    RETURN run.run_id AS run_id, run.source AS source, run.build_number AS build,
+           run.started_at AS started_at, run.log_url AS log_url,
+           run.passed AS run_passed, run.failed AS run_failed, results
+    """
+    try:
+        driver = get_neo4j_driver()
+        runs = []
+        with driver.session() as session:
+            for rec in session.run(query, issue_key=issue_key, limit=limit):
+                ticket_results = rec["results"]
+                passed = sum(1 for r in ticket_results if r["status"] == "PASS")
+                runs.append({
+                    "run_id": rec["run_id"],
+                    "source": rec["source"],
+                    "build": rec["build"],
+                    "started_at": rec["started_at"],
+                    "log_url": rec["log_url"],
+                    "ticket_passed": f"{passed}/{len(ticket_results)}",
+                    "results": [
+                        {k: v for k, v in r.items() if v is not None}
+                        for r in sorted(ticket_results, key=lambda x: x["tc_id"] or "")
+                    ],
+                })
+        driver.close()
+
+        if not runs:
+            return json.dumps({"status": "Not Found",
+                               "message": f"No test execution results recorded for {issue_key} yet. "
+                                          f"Run the Jenkins regression job first."})
+        return json.dumps({"status": "Success", "issue": issue_key, "runs": runs}, default=str)
+    except Exception as e:
+        return json.dumps({"status": "Error", "message": str(e)})
+
+
 def get_ticket_automation_coverage(issue_key: str) -> str:
     """
     ตรวจสอบเปอร์เซ็นต์ Automation Coverage ของ Jira Ticket
