@@ -113,7 +113,8 @@ def _load_skills() -> dict:
         for fname in os.listdir(skills_dir):
             if fname.endswith(".md"):
                 with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
-                    skills[fname] = f.read().strip()
+                    # normalize CRLF — git autocrlf บน Windows อาจแปลงไฟล์ตอน checkout
+                    skills[fname] = f.read().replace("\r\n", "\n").strip()
     if not skills:
         raise RuntimeError(f"No skill files found in {skills_dir} — Artemis cannot build its system prompt.")
     return skills
