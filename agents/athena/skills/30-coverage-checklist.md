@@ -15,6 +15,6 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
 7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
 
 ⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
-   - Use SQL in PreRequisites/Post-Assertions/Teardown for setup and verification.
+   - Use SQL in PreRequisites/Post-Assertions/Teardown ONLY for endpoints that read/write the DB (see core rule 5). For a stateless endpoint (no DB interaction) leave PreRequisites=`Mock: None`, Post-Assertions=`None`, Teardown=`None`.
    - Use HTTP mock definitions (e.g., WireMock) in PreRequisites for external service simulations.
    - Do NOT design test cases that require manual steps, browser interaction, or race conditions.

@@ -24,10 +24,16 @@
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {'detail': 'amount is required'}
    - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
 
-5. **POST-ASSERTIONS & TEARDOWN (MANDATORY)**:
-   - EVERY test must verify database states in `Post-Assertions` and clean up in `Teardown`.
-   - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
-   - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
+5. **POST-ASSERTIONS & TEARDOWN (CONDITIONAL — DECIDE PER ENDPOINT)**:
+   - **FIRST ask: does this endpoint actually READ or WRITE the database?** Check the Jira spec — does it persist/query data (e.g. checkout creates an order, registration inserts a user)?
+   - **STATEFUL endpoint (touches DB)** → verify DB state in `Post-Assertions` and clean up in `Teardown` with SQL:
+     - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
+     - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
+   - **STATELESS endpoint (pure computation/validation, NO DB read/write — e.g. password-strength check, string reverse, greeting)** → there is NOTHING to seed, verify, or clean up in the DB:
+     - `PreRequisites` = `Mock: None` (do NOT INSERT users/rows for an endpoint that never touches them)
+     - `Post-Assertions` = `None`
+     - `Teardown` = `None`
+     - ❌ NEVER add `INSERT INTO users`, `SELECT count(*) ... -> Expected: N`, or `DELETE FROM ...` to a test whose endpoint never touches that table — it is meaningless and breaks the Robot runner.
    - **NON-EXISTENT ID RULE**: For "entity not found" test cases, use `<non_existent_integer_id>` as a placeholder — Artemis will resolve it to a value guaranteed not to exist in the database at runtime.
    - ✅ GOOD: `Call POST /api/v1/checkout with JSON {'user_id': <non_existent_integer_id>, ...}`
    - NEVER INSERT `<non_existent_integer_id>` in PreRequisites — the whole point is that this ID must NOT exist. A "not found" test needs NO insert for that entity (and nothing to tear down for it).
