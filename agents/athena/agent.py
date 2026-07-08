@@ -359,9 +359,9 @@ You MUST use these exact argument names:
 2. `git_setup_workspace(issue_key)`
 3. `save_test_design(filename, content)`
 4. `git_commit(message)`
-5. `git_push(branch_name)`
-6. `create_pr(title, body)`
-7. `git_pull(branch_name)` (Use if push fails)
+5. `git_push()` — call with NO arguments. It auto-detects and pushes the CURRENT branch that git_setup_workspace created. NEVER pass a branch name — guessing one (e.g. "feature/SCRUM-29") fails with "src refspec does not match any".
+6. `create_pr(title, body)` — auto-detects the current branch as the PR head. Do NOT pass a branch.
+7. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
 
 *** ⚡ CONTENT DELIVERY RULE (CRITICAL — DO NOT VIOLATE) ***
 NEVER put the test cases inside the action's `content` field, and NEVER output raw CSV text.
@@ -395,9 +395,10 @@ The action JSON MUST contain ONLY `filename`. Put ALL test cases in ONE {JSON_BL
   1. Call `git_refresh_auth()` to re-apply the token.
   2. Retry the push/pull immediately.
 - **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
-  1. Call `git_pull(branch_name)` to sync changes.
-  2. Call `git_push(branch_name)` AGAIN to retry.
+  1. Call `git_pull()` to sync changes.
+  2. Call `git_push()` AGAIN to retry.
   3. Only then, proceed to `create_pr`.
+- **NEVER** pass a branch name to `git_push`/`git_pull`/`create_pr`. The branch is already created and checked out by `git_setup_workspace`; these tools auto-detect it.
 
 *** ⚡ WORKFLOW (STRICT ORDER) ***
 1. `get_jira_issue` -> Wait for result.
