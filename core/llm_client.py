@@ -1,5 +1,6 @@
 import requests
 import json
+import os
 import time
 import logging
 import socket
@@ -113,7 +114,9 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
         "messages": messages,
         "stream": True,
         "options": {
-            "num_ctx": 64000,
+            # 32k (override ได้ผ่าน NUM_CTX env) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
+            # prompt ใหญ่สุดของ agent (Hephaestus) ~15k tokens จึงเหลือ headroom พอ
+            "num_ctx": int(os.getenv("NUM_CTX", "32000")),
             "num_predict": -1,
             "temperature": temperature,
             "top_k": 40,
