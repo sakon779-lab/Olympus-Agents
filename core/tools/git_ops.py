@@ -264,6 +264,17 @@ def git_push(branch_name: str = None) -> str:
         if not branch_name:
             return "❌ Error: Could not detect current branch. Please provide branch_name."
 
+    # 🛡️ 1.5 กัน push branch เปล่า: เคยมี agent save ไฟล์แล้วข้าม git_commit → push สำเร็จแบบหลอก
+    # (branch ว่าง) → create_pr ตายด้วย "No commits between ..." วนจน max steps
+    try:
+        dirty = run_git_cmd("git status --porcelain", cwd=workspace).strip()
+    except Exception:
+        dirty = ""
+    if dirty:
+        return ("❌ Push Aborted: You have UNCOMMITTED changes:\n"
+                f"{dirty[:400]}\n"
+                "👉 Call git_commit(message) FIRST, then git_push again.")
+
     # 2. Safety Check
     is_protected = branch_name in ["main", "master", "production"]
 
@@ -322,6 +333,21 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
         if not head_branch:
             head_branch = run_git_cmd("git branch --show-current", cwd=workspace).strip()
 
+        # 🛡️ Pre-check: branch ต้องมี commit เทียบ base ก่อน (กัน "No commits between" วนตาย)
+        try:
+            ahead = run_git_cmd(f"git log --oneline origin/{base_branch}..HEAD", cwd=workspace).strip()
+        except Exception:
+            ahead = "unknown"
+        if ahead == "":
+            try:
+                dirty = run_git_cmd("git status --porcelain", cwd=workspace).strip()
+            except Exception:
+                dirty = ""
+            hint = ("You have UNCOMMITTED changes — call git_commit(message) first, then git_push, then create_pr."
+                    if dirty else
+                    "Make/commit your changes first (git_commit), then git_push, then create_pr.")
+            return f"❌ PR Error: Branch '{head_branch}' has NO commits ahead of {base_branch}. {hint}"
+
         cmd = f'gh pr create --title "{title}" --body "{body}" --head "{head_branch}" --base "{base_branch}"'
 
         logger.info(f"🔀 Creating PR: {head_branch} -> {base_branch}")
@@ -329,13 +355,20 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
 
         return f"✅ PR Created: {output}"
 
+    except subprocess.CalledProcessError as e:
+        # str(CalledProcessError) ไม่มี stderr — ต้องรวมเองไม่งั้น agent เห็นแค่ "exit status 1"
+        detail = f"{e.output or ''} {e.stderr or ''}".strip()
+        error_msg = f"{e} {detail}".lower()
+        if "already exists" in error_msg:
+            return f"⚠️ PR already exists (Skipped creation)."
+        if "no commits between" in error_msg:
+            return (f"❌ PR Error: No commits between {base_branch} and {head_branch}. "
+                    f"Call git_commit(message) first, then git_push, then create_pr.")
+        return f"❌ PR Error: {e}. Details: {detail[:300]}"
     except Exception as e:
         error_msg = str(e).lower()
         if "already exists" in error_msg:
             return f"⚠️ PR already exists (Skipped creation)."
-        if "no commits between" in error_msg:
-            return f"⚠️ No changes to merge (Skipped creation)."
-
         return f"❌ PR Error: {e}"
 
 
