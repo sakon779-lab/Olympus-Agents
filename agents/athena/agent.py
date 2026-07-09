@@ -285,7 +285,12 @@ TOOL_SCHEMAS = {
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:
-        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
+        # บอกรายการ tool ที่มีจริง — กัน agent วนเดาชื่อ tool มั่ว (git_add, shell_command ฯลฯ)
+        return {"success": False,
+                "output": (f"Error: Unknown tool '{tool_name}'. The ONLY valid tools are: "
+                           f"{', '.join(sorted(TOOLS.keys()))}. "
+                           f"Note: git_commit already stages ALL files (no git_add needed); "
+                           f"git_push takes no arguments.")}
 
     # ✅ Schema Validation Logic
     if tool_name in TOOL_SCHEMAS:
@@ -493,6 +498,8 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             {"role": "user", "content": task}
         ]
 
+        pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
+
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
@@ -551,6 +558,18 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
                 # ✅ แก้ไขจุดที่ทำให้ Result เป็น None
                 if action == "task_complete":
+                    # 🛡️ DoD gate: เคยเกิด agent หลุด chat mode แล้วจบงานปลอมทั้งที่ยังไม่ push/PR
+                    if not pr_created:
+                        print("🚫 blocked task_complete: no successful create_pr yet")
+                        step_outputs.append(
+                            "❌ REJECTED: You have NOT created a Pull Request yet — the task is NOT done.\n"
+                            "Your commit exists only locally. Do EXACTLY this, one action per turn:\n"
+                            "1. { \"action\": \"git_push\", \"args\": {} }   (no branch name — it auto-detects)\n"
+                            "2. { \"action\": \"create_pr\", \"args\": { \"title\": \"...\", \"body\": \"...\" } }\n"
+                            "3. Only after PR Created succeeds, call task_complete.\n"
+                            "Do NOT invent other tools. Do NOT give manual instructions — YOU must run the actions."
+                        )
+                        continue
                     task_finished = True
                     # ถ้า AI ส่ง args ว่างมา ให้พยายามดึง content ก่อนหน้ามาเป็น summary
                     result_summary = args.get("summary") or args.get("result")
@@ -584,6 +603,10 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                 # Execute with Schema Validation
                 res_data = execute_tool_dynamic(action, args)
                 result_for_ai = res_data["output"]
+
+                # 🛡️ DoD gate tracking
+                if action == "create_pr" and res_data.get("success"):
+                    pr_created = True
 
                 print(f"📄 Result: {str(result_for_ai)[:300]}...")
                 step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
