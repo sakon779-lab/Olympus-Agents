@@ -94,6 +94,16 @@ def _validate_rows(rows: list) -> list:
         if "JSON contains" not in expected:
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
 
+        # TESTTYPE ↔ EXPECTED consistency (เคยหลุด: คาด 200 แต่ติดป้าย Negative)
+        has_2xx = bool(re.search(r"HTTP 2\d\d", expected))
+        has_err = bool(re.search(r"HTTP [45]\d\d", expected))
+        if test_type == "Negative" and has_2xx and not has_err:
+            errors.append(f"[{case_id}] TestType='Negative' but ExpectedResult is a success (2xx). "
+                          f"Per TESTTYPE RULE it must be 'Positive' — and Description must not say 'returns error'.")
+        elif test_type == "Positive" and has_err and not has_2xx:
+            errors.append(f"[{case_id}] TestType='Positive' but ExpectedResult is an error (4xx/5xx). "
+                          f"Per TESTTYPE RULE it must be 'Negative'.")
+
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
         seen_ids.add(case_id)
