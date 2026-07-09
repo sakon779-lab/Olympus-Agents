@@ -10,7 +10,9 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
    - Timeout: PreRequisites MUST use `Mock POST ... to delay response 30000ms (simulate timeout)` — NEVER use a success response mock for a timeout test
    - Malformed/unexpected JSON response body
 5. **Idempotency** — if the operation creates or modifies data, call the same API twice with identical input and verify the second call does not create a duplicate or corrupt state.
-6. **Input Validation (Malicious Payloads)** — test that the API rejects SQL injection and XSS strings with HTTP 400 and does NOT reflect them in the response body.
+6. **Input Validation (Malicious Payloads)** — send SQL injection and XSS strings, but the expected result MUST follow the endpoint's OWN spec (spec-first, do NOT blanket-expect 400):
+   - If the field has format/type rules the payload violates (e.g., numeric id, enum) → expect the spec's error (usually 400) and assert the payload is NOT reflected in the response body.
+   - If the field accepts ANY non-empty string (e.g., a password-strength checker, text echo) → a malicious string is a VALID input: expect the spec's normal success response (e.g., 200 with computed result), and assert the payload is NOT echoed back unescaped and nothing is executed.
    Example payload: `'; DROP TABLE users;--` or `<script>alert(1)</script>`
 7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
 
