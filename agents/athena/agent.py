@@ -775,23 +775,9 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                         step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
                         continue
 
-                    # 🧮 Machine-check the derivation worksheet before accepting the save —
-                    # จับ arithmetic/consistency slips ที่ model เขียนลง worksheet เองแล้วไม่เห็น
-                    ws_errors = _validate_worksheet(content)
-                    if ws_errors:
-                        print(f"🚫 Worksheet validation failed ({len(ws_errors)} error(s)).")
-                        error_list = "\n".join(f"  - {e}" for e in ws_errors)
-                        step_outputs.append(
-                            f"❌ Worksheet Validation Failed ({len(ws_errors)} error(s)). "
-                            f"Your derivation worksheet contradicts itself — the rows were NOT saved.\n"
-                            f"{error_list}\n"
-                            f"Fix the worksheet lines AND the affected rows, then call save_test_design "
-                            f"again with the corrected worksheet + full JSON block."
-                        )
-                        continue
-
-                    # 🧾 Rules-as-code: ถ้า response มี ```python rules block ให้ exec แล้วใช้เป็น
-                    # authority ตรวจ expected values ของทุก row (เลขจากเครื่อง ไม่ใช่จากหัว model)
+                    # 🧾 GATE 1 — Rules-as-code (authority หลัก): exec กฎที่ model เขียนจาก ticket
+                    # แล้วตรวจ expected values ของทุก row ด้วยการรันจริง (เลขจากเครื่อง ไม่ใช่หัว model)
+                    # ผ่านเมื่อไหร่ rows ถูกยืนยันแล้ว — worksheet เป็นแค่ rationale ไม่ต้อง audit ซ้ำ
                     rules_code = _extract_rules_block(content)
                     if rules_code:
                         rc_rows, _ = _parse_rows(args.get("content", ""))
@@ -808,6 +794,22 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                             )
                             continue
                         print("🧾 Rules-as-code check passed — expected values verified by execution.")
+                    else:
+                        # 🧮 GATE 1 (fallback เมื่อไม่มี rules block) — machine-check worksheet
+                        # จับ arithmetic/consistency slips ที่ model เขียนเองแล้วไม่เห็น
+                        ws_errors = _validate_worksheet(content)
+                        if ws_errors:
+                            print(f"🚫 Worksheet validation failed ({len(ws_errors)} error(s)).")
+                            error_list = "\n".join(f"  - {e}" for e in ws_errors)
+                            step_outputs.append(
+                                f"❌ Worksheet Validation Failed ({len(ws_errors)} error(s)). "
+                                f"Your derivation worksheet contradicts itself — the rows were NOT saved.\n"
+                                f"{error_list}\n"
+                                f"Fix the worksheet lines AND the affected rows, then call save_test_design "
+                                f"again with the corrected worksheet + full JSON block. Better: include a "
+                                f"rules-as-code block so the machine computes the values for you."
+                            )
+                            continue
 
                 print(f"🔧 Executing: {action}")
 
