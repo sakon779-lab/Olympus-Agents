@@ -628,7 +628,15 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                 print(f"\n✅ TASK COMPLETE.")  # 🟢 เปลี่ยนตามที่ขอ
                 return final_result  # 🟢 คืนค่าออกไปให้ Worker เก็บลง JOBS
 
-            history.append({"role": "assistant", "content": content})
+            # 🧹 History hygiene: เทิร์นที่ไม่ใช่ save_test_design เก็บเฉพาะ action ที่รันจริง
+            # model เคยเจน worksheet มโนต่อท้าย action ก่อนอ่าน ticket (5 กฎ/"Very Strong"/score 8)
+            # ถ้าเก็บ full response ข้อความมโนจะค้างใน context และถูก "transcribe" ในเทิร์น save
+            # (เทิร์น save เก็บเต็ม — worksheet + rows คือ derivation จริงที่ต้องใช้อ้างอิง)
+            if action != "save_test_design":
+                assistant_record = json.dumps({"action": action, "args": args}, ensure_ascii=False)
+            else:
+                assistant_record = content
+            history.append({"role": "assistant", "content": assistant_record})
             history.append({"role": "user", "content": "\n".join(step_outputs)})
 
         print("❌ FAILED: Max steps reached.")
