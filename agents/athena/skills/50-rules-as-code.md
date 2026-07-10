@@ -24,4 +24,4 @@ HOW THE SYSTEM USES IT:
 CONSTRAINTS:
 - Pure computation only: no imports except `re`/`math`, no file/network/OS access, no exec/eval.
 - Keep it under ~30 lines. One function, plus asserts.
-- With a rules block present, worksheet lines may stay SHORT (input-choice rationale; spell-and-count only for inputs whose length matters) — the arithmetic authority is the code, so do NOT hand-derive every score twice.
+- The rules block is checked FIRST and is the ONLY arithmetic authority. With a rules block present, the worksheet is NOT audited — write it as a few short lines of input-choice rationale (which scenario each case covers) and do NOT hand-derive scores/labels/messages at all; put your effort into translating the ticket's rules into the function correctly.
