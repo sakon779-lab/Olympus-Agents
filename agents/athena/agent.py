@@ -111,6 +111,83 @@ def _validate_rows(rows: list) -> list:
     return errors
 
 
+_WORKSHEET_LINE_RE = re.compile(r'^\s*(TC-\d+)\s*\|\s*input="(.*?)"\s*\|')
+_WORKSHEET_RULE_RE = re.compile(r'\bR(\d+):(PASS|FAIL)\(([^)]*)\)')
+_WORKSHEET_CHARS_RE = re.compile(r'(\d+)\s*chars?\b')
+
+
+def _validate_worksheet(response_text: str) -> list:
+    """Machine-check the derivation worksheet lines (generic — no business rules).
+    เช็คเฉพาะตรรกะภายในที่เครื่องตรวจแทน model ได้:
+      1. ความยาว input ที่อ้าง (N chars) ต้องเท่า len() จริง — model นับตัวอักษรพลาดประจำ
+      2. score ต้องเท่าจำนวน PASS ในบรรทัดเดียวกัน
+      3. จำนวน messages ต้องเท่าจำนวน FAIL ในบรรทัดเดียวกัน
+      4. กฎ threshold เดียวกัน: ช่วงความยาวที่ PASS กับ FAIL ต้องแยกจากกัน
+         (เคยเกิด R1:PASS(4 chars) ทั้งที่บรรทัดอื่น R1:FAIL(7 chars) — เป็นไปไม่ได้)
+    คืน list ของ error strings (ว่าง = ผ่าน). บรรทัดที่ parse ไม่ได้จะถูกข้าม ไม่นับเป็น error."""
+    errors = []
+    rule_lengths = {}  # rule_id -> {"PASS": [len...], "FAIL": [len...]} เฉพาะ annotation ที่ระบุ chars
+    for line in response_text.splitlines():
+        m = _WORKSHEET_LINE_RE.match(line)
+        if not m:
+            continue
+        case_id, input_str = m.group(1), m.group(2)
+        real_len = len(input_str)
+        rules = _WORKSHEET_RULE_RE.findall(line)
+        if not rules:
+            continue
+        passes = sum(1 for _, verdict, _ in rules if verdict == "PASS")
+        fails = len(rules) - passes
+
+        for rule_id, verdict, note in rules:
+            cm = _WORKSHEET_CHARS_RE.search(note)
+            if cm:
+                claimed = int(cm.group(1))
+                if claimed != real_len:
+                    errors.append(
+                        f"[{case_id}] claims {claimed} chars but input=\"{input_str}\" is "
+                        f"actually {real_len} characters — recount and re-evaluate the rule."
+                    )
+                rule_lengths.setdefault(rule_id, {"PASS": [], "FAIL": []})[verdict].append(
+                    (case_id, real_len)
+                )
+
+        sm = re.search(r'\bscore\s*=\s*(\d+)', line)
+        if sm and int(sm.group(1)) != passes:
+            errors.append(
+                f"[{case_id}] score={sm.group(1)} but the line marks {passes} rule(s) PASS — "
+                f"score MUST equal the number of PASSes."
+            )
+
+        mm = re.search(r'messages\s*=\s*(\[.*\])\s*$', line)
+        if mm:
+            try:
+                msgs = ast.literal_eval(mm.group(1))
+                if isinstance(msgs, list) and len(msgs) != fails:
+                    errors.append(
+                        f"[{case_id}] has {len(msgs)} message(s) but {fails} rule(s) FAIL — "
+                        f"exactly one message per FAILED rule (a PASSED rule never adds a message)."
+                    )
+            except (ValueError, SyntaxError):
+                pass
+
+    for rule_id, buckets in rule_lengths.items():
+        if buckets["PASS"] and buckets["FAIL"]:
+            min_pass = min(buckets["PASS"], key=lambda x: x[1])
+            max_pass = max(buckets["PASS"], key=lambda x: x[1])
+            min_fail = min(buckets["FAIL"], key=lambda x: x[1])
+            max_fail = max(buckets["FAIL"], key=lambda x: x[1])
+            separable = min_pass[1] > max_fail[1] or max_pass[1] < min_fail[1]
+            if not separable:
+                errors.append(
+                    f"[R{rule_id}] contradictory length verdicts: PASS at {min_pass[1]} chars "
+                    f"({min_pass[0]}) but FAIL at {max_fail[1]} chars ({max_fail[0]}) — a length "
+                    f"threshold cannot pass a shorter input and fail a longer one. Re-read the "
+                    f"ticket's threshold and re-evaluate EVERY length verdict against it."
+                )
+    return errors
+
+
 def _rows_to_csv(rows: list) -> str:
     """Serialize structured rows to CSV text — csv.writer handles all quoting/escaping."""
     buf = io.StringIO()
@@ -606,6 +683,21 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                     elif "content" not in args or len(str(args.get("content", ""))) < 10:
                         print("⚠️ Warning: No test case content found in markdown.")
                         step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
+                        continue
+
+                    # 🧮 Machine-check the derivation worksheet before accepting the save —
+                    # จับ arithmetic/consistency slips ที่ model เขียนลง worksheet เองแล้วไม่เห็น
+                    ws_errors = _validate_worksheet(content)
+                    if ws_errors:
+                        print(f"🚫 Worksheet validation failed ({len(ws_errors)} error(s)).")
+                        error_list = "\n".join(f"  - {e}" for e in ws_errors)
+                        step_outputs.append(
+                            f"❌ Worksheet Validation Failed ({len(ws_errors)} error(s)). "
+                            f"Your derivation worksheet contradicts itself — the rows were NOT saved.\n"
+                            f"{error_list}\n"
+                            f"Fix the worksheet lines AND the affected rows, then call save_test_design "
+                            f"again with the corrected worksheet + full JSON block."
+                        )
                         continue
 
                 print(f"🔧 Executing: {action}")
