@@ -117,7 +117,9 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
             # 32k (override ได้ผ่าน NUM_CTX env) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
             # prompt ใหญ่สุดของ agent (Hephaestus) ~15k tokens จึงเหลือ headroom พอ
             "num_ctx": int(os.getenv("NUM_CTX", "32000")),
-            "num_predict": -1,
+            # cap กัน degeneration loop ปั่น output ไม่หยุด (Athena เคยไล่ boundary +1 char ถึง TC-088)
+            # เทิร์นที่ยาวสุดโดยชอบธรรม (worksheet + CSV 12 เคส) ~5-6k tokens — 8k เหลือ headroom
+            "num_predict": int(os.getenv("NUM_PREDICT", "8000")),
             "temperature": temperature,
             "top_k": 40,
             "top_p": 0.85,

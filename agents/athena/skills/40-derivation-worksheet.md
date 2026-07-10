@@ -1,15 +1,20 @@
 *** 🧮 DERIVATION WORKSHEET (MANDATORY when expected values are COMPUTED) ***
 Applies whenever the spec COMPUTES the expected response from rules: scores, totals, discounts, threshold→label mappings, per-rule feedback messages. Computed values guessed "in your head" slip roughly once per file — deriving them in writing is NOT optional.
 
+**⏰ TIMING (CRITICAL)**: The worksheet appears ONLY in the SAME response as the `save_test_design` action — i.e. AFTER the `get_jira_issue` result is already in your context. On every other turn your response is the single action JSON and NOTHING else. NEVER write a worksheet before you have read the ticket: a rule table written from memory is a hallucination, and every value derived from it is wrong.
+
 Write the worksheet as PLAIN TEXT lines (NO code fences — the only fenced block in your response is the JSON rows block) BEFORE the action JSON, then transcribe it into the JSON block.
 
-**STEP 1 — Copy the spec's rule table once, verbatim:**
+**STEP 1 — Copy the spec's rule table once, verbatim FROM THE TICKET TEXT in your context:**
 Rules: R1 <condition> | R2 <condition> | ...
 Labels: <score range> => "<exact label>" | ...
 Messages (EXACT spec strings, in quotes): R1 fail => "<exact string>" | R2 fail => "<exact string>" | ...
-(Use the actual rules/labels/strings of THIS ticket — never labels remembered from other projects.)
+- Every rule, label, and message MUST be traceable to a line of the ticket. If the ticket defines 4 rules, the table has EXACTLY 4 — do NOT add rules (e.g. a lowercase rule) or labels (e.g. "Very Strong") remembered from other password specs. When in doubt, re-read the ticket result above in the conversation.
 
-**STEP 2 — One worksheet line per test case, evaluating EVERY rule against the ACTUAL input:**
+**STEP 2 — One worksheet line per FINAL test case, evaluating EVERY rule against the ACTUAL input:**
+- The worksheet has EXACTLY as many lines as the test cases you will output — typically 8-15. It is a derivation of your chosen cases, NOT an exploration.
+- ⛔ NEVER enumerate incremental variations (inputs that grow one character at a time, sweeping every length). For a boundary, TWO cases are enough: one just below the boundary and one at/above it.
+- If you notice yourself writing a third consecutive line with the same PASS/FAIL pattern and score, STOP — those cases are redundant; keep one and move on.
 TC-003 | input=Password1 | R1:PASS(9 chars) R2:PASS(has 1) R3:PASS(has P) R4:FAIL(no char from spec set) | score=3 | label=Medium | messages=["Add a special character"]
 - For character-set rules, check the input character-by-character against the spec's EXACT set. A rule passes ONLY if a listed character is literally present — e.g. if the set is `!@#$%^&*`, then `'`, `;`, `-`, space do NOT count.
 - `messages` lists the exact spec string for each FAILED rule, in spec order. A PASSED rule NEVER contributes a message (if the length rule passed, the "too short" message CANNOT appear for that case).
