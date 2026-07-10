@@ -191,6 +191,93 @@ def _validate_worksheet(response_text: str) -> list:
     return errors
 
 
+_RULES_BANNED = ("import os", "import sys", "import subprocess", "import socket", "import shutil",
+                 "__import__", "open(", "exec(", "eval(", "compile(", "input(", "globals(",
+                 "requests", "urllib", "pathlib")
+
+
+def _extract_rules_block(text: str) -> str:
+    """คืน ```python block สุดท้ายจาก response (rules-as-code) — ว่าง = ไม่มี"""
+    blocks = re.findall(r"```python\s*\n(.*?)```", text, re.DOTALL)
+    return blocks[-1].strip() if blocks else ""
+
+
+def _parse_payload(steps: str):
+    """ดึง JSON payload จากข้อความ Steps (Python-literal style) — None = parse ไม่ได้"""
+    m = re.search(r"with JSON\s*(\{.*\})\s*$", str(steps))
+    if not m:
+        return None
+    literal = m.group(1).replace(": null", ": None").replace(":null", ": None")
+    try:
+        obj = ast.literal_eval(literal)
+        return obj if isinstance(obj, dict) else None
+    except (ValueError, SyntaxError):
+        return None
+
+
+def _parse_expected_json(expected_result: str):
+    """ดึง dict จาก 'JSON contains {...}' ใน ExpectedResult — None = ไม่มี/parse ไม่ได้"""
+    m = re.search(r"JSON contains\s*(\{.*\})", str(expected_result))
+    if not m:
+        return None
+    try:
+        obj = ast.literal_eval(m.group(1))
+        return obj if isinstance(obj, dict) else None
+    except (ValueError, SyntaxError):
+        return None
+
+
+def _run_rules_check(rules_code: str, rows: list) -> list:
+    """Rules-as-code: exec โค้ดกฎที่ model เขียนจาก ticket แล้วใช้เป็น authority ตรวจทุก row.
+    generic 100% — กฎถูกเขียนใหม่จาก ticket ทุกครั้ง ไม่มี business rule ในระบบ
+    คืน list ของ error strings (ว่าง = ผ่าน)"""
+    lowered = rules_code.lower()
+    for banned in _RULES_BANNED:
+        if banned in lowered:
+            return [f"rules code contains forbidden construct '{banned}' — the rules function must "
+                    f"be pure computation (no imports except re/math, no I/O)."]
+
+    namespace = {}
+    try:
+        exec(rules_code, namespace)  # noqa: S102 — sandboxed-by-convention, banned-token guarded
+    except AssertionError as e:
+        return [f"rules code FAILED its own worked-example assert: {e or '(no message)'} — your "
+                f"expected() contradicts an example given in the ticket. Re-read the ticket's rules "
+                f"and fix the function (NOT the assert)."]
+    except Exception as e:
+        return [f"rules code crashed while loading: {type(e).__name__}: {e}"]
+
+    expected_fn = namespace.get("expected")
+    if not callable(expected_fn):
+        return ["rules code must define a function named `expected(payload)` — none found."]
+
+    errors = []
+    for row in rows:
+        case_id = row.get("CaseID", "?")
+        payload = _parse_payload(row.get("Steps", ""))
+        row_expected = _parse_expected_json(row.get("ExpectedResult", ""))
+        if payload is None or row_expected is None:
+            continue  # multi-step/ไม่มี JSON — นอกขอบเขตการตรวจ
+        try:
+            computed = expected_fn(payload)
+        except Exception as e:
+            errors.append(
+                f"[{case_id}] expected() raised {type(e).__name__} for payload {payload!r} — "
+                f"handle error-contract inputs inside the function (return the error dict or None)."
+            )
+            continue
+        if computed is None or not isinstance(computed, dict):
+            continue  # model ประกาศว่า row นี้อยู่นอกกฎ (เช่น error contract)
+        for key in row_expected:
+            if key in computed and computed[key] != row_expected[key]:
+                errors.append(
+                    f"[{case_id}] {key}: your row says {row_expected[key]!r} but your own rules "
+                    f"function computes {computed[key]!r} for payload {payload!r} — transcribe the "
+                    f"computed value into the row (ExpectedResult AND Description)."
+                )
+    return errors
+
+
 def _rows_to_csv(rows: list) -> str:
     """Serialize structured rows to CSV text — csv.writer handles all quoting/escaping."""
     buf = io.StringIO()
@@ -702,6 +789,25 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                             f"again with the corrected worksheet + full JSON block."
                         )
                         continue
+
+                    # 🧾 Rules-as-code: ถ้า response มี ```python rules block ให้ exec แล้วใช้เป็น
+                    # authority ตรวจ expected values ของทุก row (เลขจากเครื่อง ไม่ใช่จากหัว model)
+                    rules_code = _extract_rules_block(content)
+                    if rules_code:
+                        rc_rows, _ = _parse_rows(args.get("content", ""))
+                        rc_errors = _run_rules_check(rules_code, rc_rows or [])
+                        if rc_errors:
+                            print(f"🚫 Rules-as-code check failed ({len(rc_errors)} error(s)).")
+                            error_list = "\n".join(f"  - {e}" for e in rc_errors)
+                            step_outputs.append(
+                                f"❌ Rules-As-Code Check Failed ({len(rc_errors)} error(s)). "
+                                f"The rows were NOT saved.\n{error_list}\n"
+                                f"Correct the rows (or the rules function if IT misreads the ticket), "
+                                f"then call save_test_design again with the SAME format: rules block + "
+                                f"full JSON block."
+                            )
+                            continue
+                        print("🧾 Rules-as-code check passed — expected values verified by execution.")
 
                 print(f"🔧 Executing: {action}")
 
