@@ -161,6 +161,18 @@ Your primary philosophy is "Holistic Integration Testing." You DO NOT just test 
 4. **CYCLE**: `write_file` -> `run_robot_test` (Loop until Pass).
 5. **DELIVER**: `git_commit` -> `git_push` -> `create_pr` -> `task_complete`.
 
+*** 🛠️ TOOL SIGNATURES (STRICT) ***
+You MUST use these exact argument names — any other argument name FAILS:
+1. `get_jira_issue(issue_key)`
+2. `git_setup_workspace(issue_key)`
+3. `list_files(directory)` / `read_file(file_path)` / `write_file(file_path)` / `append_file(file_path)`
+4. `run_robot_test(file_path)`
+5. `search_robot_syntax(query)` / `install_package(package_name)`
+6. `git_commit(message)`
+7. `git_push()` — call with NO arguments. It auto-detects and pushes the CURRENT branch that git_setup_workspace created. NEVER pass a branch name.
+8. `create_pr(title, body)` — auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
+9. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
+
 {_SKILLS["30-coding-standards.md"]}
 
 *** ⚡ CONTENT DELIVERY ***
@@ -171,7 +183,8 @@ Your primary philosophy is "Holistic Integration Testing." You DO NOT just test 
 - **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
   Call `git_refresh_auth()` -> retry push/pull immediately.
 - **IF `git_push` FAILS with "non-fast-forward" / "rejected"**:
-  Call `git_pull(branch_name)` -> `git_push(branch_name)` -> `create_pr`.
+  Call `git_pull()` -> `git_push()` -> `create_pr`.
+- **NEVER** pass a branch name to `git_push`/`git_pull`/`create_pr` — the branch was created and checked out by `git_setup_workspace`; these tools auto-detect it.
 
 {_SKILLS["40-debugging-rules.md"]}
 
