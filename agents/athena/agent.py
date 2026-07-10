@@ -156,7 +156,10 @@ def _validate_worksheet(response_text: str) -> list:
         if sm and int(sm.group(1)) != passes:
             errors.append(
                 f"[{case_id}] score={sm.group(1)} but the line marks {passes} rule(s) PASS — "
-                f"score MUST equal the number of PASSes."
+                f"score MUST equal the number of PASSes. Set score={passes}, re-derive the label "
+                f"for score={passes} from your STEP 1 threshold table (do NOT keep the old label), "
+                f"and update this case's row (ExpectedResult AND Description) to the new score/label. "
+                f"If you intended a different scenario, change the INPUT instead of the arithmetic."
             )
 
         mm = re.search(r'messages\s*=\s*(\[.*\])\s*$', line)
