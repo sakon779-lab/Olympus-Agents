@@ -29,3 +29,5 @@ TC-003 | input=Password1 | R1:PASS(9 chars) R2:PASS(has 1) R3:PASS(has P) R4:FAI
 - `Description` must name the same input and the same outcome as that case's worksheet line.
 
 Cases with NO computed values (fixed error contract, constant response) do not need a worksheet line.
+
+**🤖 THE WORKSHEET IS MACHINE-CHECKED.** When you call `save_test_design`, the system re-counts every input's real length, verifies score = number of PASSes, verifies one message per FAIL, and cross-checks that the same length rule never PASSes a shorter input while FAILing a longer one. Any mismatch rejects the save with the exact contradictions listed — so write every worksheet line as if it will be audited, because it will be.
