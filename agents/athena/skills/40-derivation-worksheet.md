@@ -17,6 +17,8 @@ Messages (EXACT spec strings, in quotes): R1 fail => "<exact string>" | R2 fail 
 - If you notice yourself writing a third consecutive line with the same PASS/FAIL pattern and score, STOP — those cases are redundant; keep one and move on.
 TC-003 | input=Password1 | R1:PASS(9 chars) R2:PASS(has 1) R3:PASS(has P) R4:FAIL(no char from spec set) | score=3 | label=Medium | messages=["Add a special character"]
 - For character-set rules, check the input character-by-character against the spec's EXACT set. A rule passes ONLY if a listed character is literally present — e.g. if the set is `!@#$%^&*`, then `'`, `;`, `-`, space do NOT count.
+- For threshold rules, write the FULL comparison with both numbers, then judge: `len=8, rule >=8: 8 >= 8 -> PASS`. The boundary value PASSES a `>=`/`<=` rule and FAILS a strict `>`/`<` rule — deciding PASS/FAIL from a "feeling" about the length is how boundary cases go wrong.
+- Compute the score by COUNTING the PASSes explicitly at the end of the line: `passes: R1,R4 -> score=2`. The score MUST equal the number of rules marked PASS on that same line, and `messages` MUST have exactly one entry per FAIL — if score + message-count != total rules, the line contradicts itself: redo it.
 - `messages` lists the exact spec string for each FAILED rule, in spec order. A PASSED rule NEVER contributes a message (if the length rule passed, the "too short" message CANNOT appear for that case).
 - The label comes ONLY from the spec's threshold table in STEP 1 — recompute it from the score, do not guess.
 
