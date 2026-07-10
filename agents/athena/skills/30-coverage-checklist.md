@@ -15,6 +15,7 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
    - If the field accepts ANY non-empty string (e.g., a password-strength checker, text echo) → a malicious string is a VALID input: expect the spec's normal success response (e.g., 200 with computed result), and assert the payload is NOT echoed back unescaped and nothing is executed.
    Example payload: `'; DROP TABLE users;--` or `<script>alert(1)</script>`
 7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
+8. **Enumerated Error Contract** — if the ticket enumerates distinct invalid inputs (e.g., null value, missing field, empty string, whitespace-only), create ONE test case PER enumerated input, even when several share the same status code or message. They exercise different code paths (validation vs parsing) and are NOT duplicates.
 
 ⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
    - Use SQL in PreRequisites/Post-Assertions/Teardown ONLY for endpoints that read/write the DB (see core rule 5). For a stateless endpoint (no DB interaction) leave PreRequisites=`Mock: None`, Post-Assertions=`None`, Teardown=`None`.
