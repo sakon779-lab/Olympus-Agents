@@ -1,3 +1,4 @@
+import re
 import requests
 import logging
 import json
@@ -96,6 +97,103 @@ def create_dashboard_from_sql(title: str, sql_query: str, panel_type: str = "tim
     except Exception as e:
         logger.error(f"❌ Exception in create_dashboard: {e}")
         return {"success": False, "error": str(e)}
+
+
+_SCHEMA_DOC = """Analytics tables (PostgreSQL, read-only):
+- test_runs(run_id, source, build_number, started_at timestamptz, duration_s, total, passed, failed, skipped)
+    one row per test execution (e.g. a Jenkins build). run_id like 'jenkins-6'.
+- test_case_results(run_id, tc_id, issue_key, test_name, status, duration_s, error_message)
+    one row per test case per run. status is 'PASS' or 'FAIL'. issue_key like 'SCRUM-29'.
+- jira_knowledge(issue_key, issue_type, parent_key, summary, status, story_point, assignee)
+    tickets and design/deploy records. Design rows end in '-DESIGN', deploy rows in '-DEPLOY'.
+- project_daily_metrics(snapshot_date date, project_key, category, metric_name, metric_value)
+    time-series metrics snapshots."""
+
+_SQL_FORBIDDEN = ("insert", "update", "delete", "drop", "alter", "truncate",
+                  "grant", "create", "--", ";--", "/*")
+
+
+def _is_readonly_sql(sql: str) -> bool:
+    s = sql.strip().lower().rstrip(";")
+    if not s.startswith("select") and not s.startswith("with"):
+        return False
+    return not any(bad in s for bad in _SQL_FORBIDDEN)
+
+
+def _validate_sql(sql: str) -> tuple:
+    """Run the query (wrapped + LIMIT) to prove it executes. Returns (ok, error)."""
+    import psycopg2
+    try:
+        conn = psycopg2.connect(host=settings.DB_HOST, port=settings.DB_PORT,
+                                dbname=settings.DB_NAME, user=settings.DB_USER,
+                                password=settings.DB_PASSWORD, connect_timeout=8)
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM ({sql.rstrip(';')}) AS _probe LIMIT 1")
+        cur.fetchall()
+        cur.close()
+        conn.close()
+        return True, ""
+    except Exception as e:
+        return False, str(e).strip()
+
+
+def create_dashboard_from_request(request: str, dashboard_uid=None) -> dict:
+    """NL → dashboard. The LLM writes a read-only SQL + picks a panel type from the
+    request and the schema; the SQL is guarded (read-only) and EXECUTED to prove it
+    works before the dashboard is created. Retries with the DB error on failure."""
+    from core.llm_client import query_qwen
+
+    history = [
+        {"role": "system", "content":
+            "You turn a dashboard request into ONE JSON object: "
+            "{\"title\": str, \"panel_type\": one of [timeseries, barchart, stat, table], "
+            "\"sql\": a single read-only PostgreSQL SELECT}. "
+            "Use ONLY these tables/columns. For timeseries, the first column must be a time "
+            "column aliased as \"time\". No prose outside the JSON.\n\n" + _SCHEMA_DOC},
+        {"role": "user", "content": f"Dashboard request: {request}"},
+    ]
+    last_err = "no attempts"
+    for attempt in range(3):
+        resp = query_qwen(history, temperature=0.0, think=False, timeout=90)
+        if resp.startswith("Error:"):
+            return {"success": False, "error": f"LLM unavailable: {resp}"}
+        m = re.search(r"\{.*\}", resp, re.DOTALL)
+        if not m:
+            last_err = "model did not return JSON"
+            history += [{"role": "assistant", "content": resp},
+                        {"role": "user", "content": "Return ONLY the JSON object."}]
+            continue
+        try:
+            spec = json.loads(m.group(0))
+        except json.JSONDecodeError as e:
+            last_err = f"bad JSON: {e}"
+            history += [{"role": "assistant", "content": resp},
+                        {"role": "user", "content": f"JSON parse error: {e}. Resend valid JSON."}]
+            continue
+
+        sql = str(spec.get("sql", "")).strip()
+        if not _is_readonly_sql(sql):
+            last_err = "SQL is not a plain read-only SELECT"
+            history += [{"role": "assistant", "content": resp},
+                        {"role": "user", "content": "SQL must be a single read-only SELECT. Rewrite it."}]
+            continue
+        ok, err = _validate_sql(sql)
+        if not ok:
+            last_err = err
+            history += [{"role": "assistant", "content": resp},
+                        {"role": "user", "content": f"That SQL failed to run: {err}\nFix it (check "
+                                                    f"table/column names against the schema) and resend the JSON."}]
+            continue
+
+        # validated → create the dashboard
+        return create_dashboard_from_sql(
+            title=spec.get("title", request)[:120],
+            sql_query=sql,
+            panel_type=spec.get("panel_type", "table"),
+            description=f"Auto-generated from request: {request}",
+            dashboard_uid=dashboard_uid,
+        )
+    return {"success": False, "error": f"could not produce a valid dashboard query after retries: {last_err}"}
 
 
 # --- สำหรับเทสระบบ ---

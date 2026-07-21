@@ -226,6 +226,26 @@ def consult_database_stats(question: str) -> str:
         return f"❌ Analyst Error: {str(e)}"
 
 @mcp.tool()
+def create_dashboard(request: str) -> str:
+    """
+    Create or update a Grafana dashboard from a plain-language request.
+    USE THIS FOR: visualizing the knowledge base — test pass-rate, coverage, story
+    points, effort, PRs over time. Apollo writes read-only SQL over the analytics
+    tables, EXECUTES it to prove it works, then builds the dashboard and returns the URL.
+
+    Args:
+        request: e.g. "bar chart of pass vs fail per run", "story points per ticket".
+    """
+    try:
+        from core.tools.grafana_ops import create_dashboard_from_request
+        res = create_dashboard_from_request(request)
+        if res.get("success"):
+            return f"✅ {res.get('message')}\n📊 {res.get('url')}\nuid: {res.get('dashboard_uid')}"
+        return f"❌ Could not create dashboard: {res.get('error')}"
+    except Exception as e:
+        return f"❌ Dashboard Error: {str(e)}"
+
+@mcp.tool()
 def consult_technical_architecture(question: str) -> str:
     """
     Ask Apollo's Tech Lead.
