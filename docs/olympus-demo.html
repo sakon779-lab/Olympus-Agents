@@ -314,9 +314,10 @@
 
 <header class="hero">
   <div class="eyebrow">Multi-Agent AI System · Local LLM</div>
-  <h1>AI สี่ตัว ทำงาน dev<br>ตั้งแต่ตั๋ว Jira <span class="accent">จนเทสผ่าน</span></h1>
-  <p class="lede">แก้โค้ด → ออกแบบเทส → เขียนเทสอัตโนมัติ → รันจริงบน Jenkins — โดย <b>ไม่มีมนุษย์เขียนค่าใดๆ แม้แต่ตัวเดียว</b> ทุกตัวเลขในไฟล์เทสมาจาก AI ที่รันบนเครื่องเช่า GPU ตัวเดียว</p>
+  <h1>AI หกตัว ทำงาน dev<br>ตั้งแต่ตั๋ว Jira <span class="accent">จนเทสผ่าน</span></h1>
+  <p class="lede">ออกแบบสเปค → แก้โค้ด → ออกแบบเทส → deploy → เขียนเทสอัตโนมัติ → รันจริงบน Jenkins — โดย <b>ไม่มีมนุษย์เขียนค่าใดๆ แม้แต่ตัวเดียว</b> ทุกตัวเลขในไฟล์เทสมาจาก AI ที่รันบนเครื่องเช่า GPU ตัวเดียว</p>
   <div class="stats">
+    <div class="stat"><div class="num">6</div><div class="lbl">AI agents ครบสาย dev→deploy→test</div></div>
     <div class="stat"><div class="num">15/15</div><div class="lbl">test cases ที่ AI ออกแบบเอง ถูกทุกค่า</div></div>
     <div class="stat"><div class="num">32/32</div><div class="lbl">regression ผ่านหมดบน Jenkins</div></div>
     <div class="stat"><div class="num">0</div><div class="lbl">ค่าที่มนุษย์ป้อนให้</div></div>
@@ -432,10 +433,11 @@
       <div class="need"><div class="n-h">ask_apollo() tool</div><div class="n-w">ให้ agent query Apollo ผ่าน HTTP แทนแตะ DB ตรง</div></div>
     </div>
 
-    <h4>Agent ที่วางแผนเพิ่ม</h4>
+    <h4>Agent ที่เพิ่มแล้ว (สร้างเสร็จ + ใช้งานใน Mode 2)</h4>
+    <p class="sub" style="margin:0 0 10px;font-size:13.5px">สองตัวนี้เคยเป็น "แผน" ในเวอร์ชันก่อน — ตอนนี้สร้างจริงและ verified แล้ว ทำงานใน Mode 2 (Claude คุม) ได้เลย ส่วน A2A (ให้มัน trigger กันเองผ่าน event) ยังเป็น roadmap</p>
     <div class="planned">
-      <div class="pagent" style="--pa-c: #c9a0dc"><div class="p-name">Prometheus <span class="greek">SA · forethought</span></div><div class="p-role">แปลงตั๋วกำกวม → technical design contract ที่ตรวจได้ (schema, error contract, edge cases) ให้ Hephaestus เหลือแค่ implement · review ที่ design = จุด leverage สูงสุด</div></div>
-      <div class="pagent" style="--pa-c: #6fa8dc"><div class="p-name">Hermes <span class="greek">Deploy · ผู้ส่งสาร</span></div><div class="p-role">แยกออกจาก Hephaestus — รับ webhook ตอน PR merge → build → deploy QA → ส่งสัญญาณให้ Artemis</div></div>
+      <div class="pagent" style="--pa-c: #c9a0dc"><div class="p-name">Prometheus <span class="greek">SA · forethought · ✅ built</span></div><div class="p-role">แปลงตั๋วกำกวม → Design Contract ที่ตรวจด้วยเครื่อง (rules-as-code oracle) → publish เข้า Apollo + Jira sub-ticket. verified: SCRUM-29 rules-as-code ตรง API 10/10</div></div>
+      <div class="pagent" style="--pa-c: #6fa8dc"><div class="p-name">Hermes <span class="greek">Deploy · ผู้ส่งสาร · ✅ built</span></div><div class="p-role">deploy merged main → QA env แยก (:8001) → smoke test ด้วย contract → signal Artemis. Deterministic + LLM self-heal. verified: smoke 3/3, 72B วินิจฉัย db-race เอง</div></div>
     </div>
   </div>
 </section>
@@ -575,12 +577,18 @@ const agents = [
   { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ', role:'Data hub — เทพพยากรณ์',
     desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสามฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j (กราฟความสัมพันธ์) + ChromaDB (vector), ผลเทสจาก Jenkins ลง PostgreSQL + Neo4j — แล้วเปิดให้ทั้งคนและ agent ตัวอื่นถามแทนที่จะไปแตะฐานข้อมูลตรงๆ',
     real:'เขียนผล jenkins-6 (15/15) ลง Postgres+Neo4j แล้วตอบ "SCRUM-29 coverage เท่าไหร่" ได้จากกราฟ' },
+  { id:'prometheus', name:'Prometheus', c:'#c9a0dc', what:'สถาปนิก · ออกแบบสเปค', role:'Solution Architect — เทพแห่งการมองล่วงหน้า',
+    desc:'อ่านตั๋วกำกวม → แปลงเป็น Design Contract ที่ตรวจได้ด้วยเครื่อง (endpoint, schema, error contract, worked examples + rules-as-code) → publish เข้า Apollo + สร้าง Jira sub-ticket ให้ Hephaestus กับ Athena ยึดสเปคเดียวกัน',
+    real:'contract SCRUM-29: rules-as-code ตรง API จริง 10/10, สร้าง Jira SCRUM-36 link กับ SCRUM-29 อัตโนมัติ' },
   { id:'hep', name:'Hephaestus', c:'var(--hep)', what:'ช่างตีเหล็ก · แก้โค้ด', role:'Developer agent — เทพช่าง',
-    desc:'อ่านตั๋ว → แก้โค้ด Python จริง → รัน pytest กับ DB in-memory → commit → push → เปิด Pull Request เองครบวงจร',
+    desc:'อ่าน design contract (ผ่าน ask_apollo) → แก้โค้ด Python จริง → รัน pytest กับ DB in-memory → commit → push → เปิด Pull Request เองครบวงจร',
     real:'แก้ error handler ให้ตอบ "Password is required" ตาม spec → PR merged & deployed' },
   { id:'athena', name:'Athena', c:'var(--athena)', what:'ปัญญา · ออกแบบเทส', role:'Test designer — เทพีปัญญา',
     desc:'อ่านตั๋วแล้วออกแบบ test cases: เลือก input เอง คำนวณค่าคาดหวังเองทุกตัว ผ่าน guardrail 3 ชั้นก่อนได้ commit — ตัวที่เคี่ยวที่สุดในทีม',
     real:'รอบสุดท้าย: 15 เคส ถูกทุกค่าเมื่อเทียบกับ API จริง โดยไม่มีใครบอกคำตอบ' },
+  { id:'hermes', name:'Hermes', c:'#6fa8dc', what:'ผู้ส่งสาร · deploy', role:'Deploy agent — เทพเจ้าผู้ส่งสาร',
+    desc:'แยก deploy ออกจาก dev workspace: sync merged main → ยก QA env แยก (:8001, DB จริง) → smoke test ด้วย worked_examples จาก contract → ส่ง deploy signal ให้ Artemis. Deterministic แต่พอ fail มี LLM วินิจฉัย+กู้เอง',
+    real:'deploy SCRUM-29 → smoke 3/3 ผ่าน; ตอน db-race, 72B วินิจฉัยว่า transient + เสนอ fix ตรงกับที่คนแก้ → retry เอง' },
   { id:'artemis', name:'Artemis', c:'var(--artemis)', what:'นายพราน · เขียนเทส', role:'Test automation — เทพีล่าสัตว์',
     desc:'แปลง test design (CSV) เป็นโค้ด Robot Framework แล้วรันกับ API จริงจนผ่านครบทุกเคสก่อนถึงยอม commit — เคยเทสตก 3 รอบแล้วไล่แก้โค้ดตัวเองจนเขียว',
     real:'suite 15 เคส: assert ทั้ง status, score, strength และ feedback ทีละข้อความ' },
@@ -616,6 +624,12 @@ const mcpServers = [
     { t: 'check_test_execution_results', req: { issue_key: 'SCRUM-29' },
       res: { run_id: 'jenkins-6', total: 15, passed: 15, failed: 0, log_url: '.../job/Olympus-QA-Regression/6/' } },
   ]},
+  { name: 'olympus-prometheus', c: '#c9a0dc', tools: [
+    { t: 'start_design_async', req: { issue_key: 'SCRUM-29' },
+      res: { job_id: 'sa_430e7362', status: 'started', message: 'Prometheus is drafting the Design Contract — rules-as-code oracle armed' } },
+    { t: 'check_design_status', req: { job_id: 'sa_430e7362' },
+      res: { status: 'completed', result: 'Contract published to Apollo (SCRUM-29-DESIGN) + Jira Subtask SCRUM-36 created — worked-examples verified by rules-as-code' } },
+  ]},
   { name: 'olympus-hephaestus', c: 'var(--hep)', tools: [
     { t: 'assign_task_async', req: { task: 'Implement SCRUM-29 error contract' },
       res: { job_id: 'dev_8a1f2c44', status: 'started', message: 'Hephaestus is coding in background — poll with check_task_status' } },
@@ -629,6 +643,12 @@ const mcpServers = [
       res: { status: 'completed', result: 'PR Created: qa-automation-repo/pull/50 — 15 cases, all values machine-verified' } },
     { t: 'cancel_qa_job', req: { job_id: 'qa_3f919dcc' },
       res: { cancelled: true, message: 'Cancel event set — job will stop at next step' } },
+  ]},
+  { name: 'olympus-hermes', c: '#6fa8dc', tools: [
+    { t: 'start_deploy_async', req: { issue_key: 'SCRUM-29' },
+      res: { job_id: 'dep_7f3b', status: 'started', message: 'Hermes is deploying merged main to the QA env (:8001)' } },
+    { t: 'check_deploy_status', req: { job_id: 'dep_7f3b' },
+      res: { status: 'completed', result: 'DEPLOYED to :8001 — smoke test 3/3 vs design contract, deploy signal recorded for Artemis' } },
   ]},
   { name: 'olympus-artemis', c: 'var(--artemis)', tools: [
     { t: 'start_test_automation_async', req: { task: 'Automate SCRUM-29 from test_designs/SCRUM-29.csv' },
