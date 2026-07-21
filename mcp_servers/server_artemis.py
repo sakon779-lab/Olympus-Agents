@@ -119,6 +119,19 @@ def start_test_automation_async(issue_key: str) -> str:
     Args:
         issue_key: The Jira Ticket ID (e.g., SCRUM-26). Make sure 'start_qa_design_async' (Athena) is done first!
     """
+    # 🚪 DEPLOY GATE — Artemis tests the deployed QA env, so it needs Hermes's deploy
+    # signal first (PLAN.md: wait for CSV + deploy). Bypass with ARTEMIS_SKIP_DEPLOY_GATE=true.
+    if os.getenv("ARTEMIS_SKIP_DEPLOY_GATE", "false").lower() != "true":
+        try:
+            from core.tools.apollo_client import deploy_gate_status
+            ok, detail = deploy_gate_status(issue_key)
+            if not ok:
+                return (f"⛔ Deploy gate not met for {issue_key}: {detail}.\n"
+                        f"Run Hermes (start_deploy_async) to bring up the QA env, then retry — "
+                        f"or set ARTEMIS_SKIP_DEPLOY_GATE=true to test against whatever is at BASE_API_URL.")
+        except Exception as e:
+            sys.stderr.write(f"⚠️ deploy-gate check errored (allowing): {e}\n")
+
     job_id = str(uuid.uuid4())[:8]
 
     cancel_event = threading.Event()

@@ -131,6 +131,24 @@ def record_deploy_signal(issue_key: str, env_url: str, status: str = "deployed")
     return f"✅ Deploy signal recorded: {issue_key}-DEPLOY ({status} @ {env_url})"
 
 
+def deploy_gate_status(issue_key: str) -> tuple:
+    """Artemis's deploy gate: is the QA env for this ticket up (Hermes signalled)?
+    Returns (ok: bool, detail: str). Reads the <TICKET>-DEPLOY signal from the KB."""
+    issue_key = issue_key.strip().upper()
+    m = re.search(r"[A-Z]+-\d+", issue_key)
+    if m:
+        issue_key = m.group(0)
+    from core.tools.knowledge_ops import get_knowledge_from_sql
+    data = get_knowledge_from_sql(f"{issue_key}-DEPLOY")
+    if data and ("deployed" in data.lower() or "800" in data):
+        env = "http://localhost:8001"
+        mm = re.search(r"http://\S+", data)
+        if mm:
+            env = mm.group(0).rstrip(".")
+        return True, f"deployed @ {env}"
+    return False, f"no deploy signal for {issue_key} — run Hermes deploy first"
+
+
 def ask_apollo(question: str) -> str:
     """Query Apollo's knowledge base — requirements AND design contracts.
 
