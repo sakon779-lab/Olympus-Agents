@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     ARTEMIS_MODEL: str = os.getenv("ARTEMIS_MODEL", "")
     ATHENA_MODEL: str = os.getenv("ATHENA_MODEL", "")
     APOLLO_MODEL: str = os.getenv("APOLLO_MODEL", "")
+    PROMETHEUS_MODEL: str = os.getenv("PROMETHEUS_MODEL", "")
 
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
     TEMPERATURE: float = 0.2
@@ -102,6 +103,7 @@ class Settings(BaseSettings):
             "Artemis": self.ARTEMIS_MODEL,
             "Athena": self.ATHENA_MODEL,
             "Apollo": self.APOLLO_MODEL,
+            "Prometheus": self.PROMETHEUS_MODEL,
         }.get(agent_name, "")
         return override or self.MODEL_NAME
 
