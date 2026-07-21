@@ -10,6 +10,7 @@ Pipeline: sync workspace to origin/main -> bring up the QA docker stack (payment
 import os
 import re
 import sys
+import json
 import time
 import subprocess
 import logging
@@ -79,8 +80,102 @@ def _healthcheck(timeout_s: int = 150) -> bool:
     return False
 
 
+def _smoke_test(issue_key: str) -> tuple:
+    """Angle 2 — contract-driven smoke test (deterministic). Pull the design contract
+    from Apollo and replay its worked_examples against the freshly deployed QA API,
+    using the contract as a deploy-time oracle. Returns (ok, report)."""
+    from core.tools.apollo_client import get_design_contract
+    contract = get_design_contract(issue_key)
+    if not contract:
+        return True, "no design contract in Apollo — smoke test skipped"
+    endpoints = contract.get("endpoints") or []
+    examples = contract.get("worked_examples") or []
+    if not endpoints or not examples:
+        return True, "contract has no endpoint/worked_examples — smoke test skipped"
+
+    ep = endpoints[0]
+    url = QA_URL + ep.get("path", "/")
+    session = make_session()
+    lines, passed = [], 0
+    for i, w in enumerate(examples):
+        payload, expected = w.get("input"), w.get("expected")
+        try:
+            r = session.request(ep.get("method", "POST"), url, json=payload, timeout=8)
+            body = r.json() if r.text else {}
+        except Exception as e:
+            lines.append(f"  BAD ex[{i}] {payload!r}: request error {e}")
+            continue
+        if isinstance(expected, dict) and "status" in expected:  # error-contract example
+            ok = r.status_code == expected["status"] and all(
+                body.get(k) == v for k, v in (expected.get("body") or {}).items())
+        else:  # success example
+            ok = r.status_code == 200 and all(body.get(k) == v for k, v in (expected or {}).items())
+        if ok:
+            passed += 1
+        else:
+            lines.append(f"  BAD ex[{i}] {payload!r}: got {r.status_code} {body}, expected {expected}")
+    total = len(examples)
+    report = f"smoke test {passed}/{total} worked-examples pass against {QA_URL}"
+    if lines:
+        report += "\n" + "\n".join(lines)
+    return passed == total, report
+
+
+def _diagnose_failure(stage: str, error_text: str, workspace: str) -> dict:
+    """Angle 1 — LLM failure diagnosis (brain-on-demand). Gather container logs + the
+    compose file and ask the model for a structured root-cause + fix + whether a retry
+    might help. Returns {root_cause, category, fix, retry_recommended}."""
+    logs = ""
+    try:
+        res = subprocess.run(["docker", "compose", "-p", QA_PROJECT, "-f", QA_COMPOSE,
+                              "logs", "--tail", "40", "api"],
+                             cwd=workspace, capture_output=True, text=True, timeout=30)
+        logs = ((res.stdout or "") + (res.stderr or ""))[-1500:]
+    except Exception:
+        pass
+    compose_txt = ""
+    try:
+        with open(os.path.join(workspace, QA_COMPOSE), encoding="utf-8") as f:
+            compose_txt = f.read()[:1500]
+    except Exception:
+        pass
+
+    from core.llm_client import query_qwen
+    prompt = [
+        {"role": "system", "content":
+            "You are a DevOps engineer diagnosing a failed container deploy. Reply with ONE "
+            "JSON object only: {\"root_cause\": str, \"category\": one of "
+            "[transient, config, code, unknown], \"fix\": str, \"retry_recommended\": bool}. "
+            "category=transient means a plain retry will likely succeed (e.g. a dependency "
+            "was not ready yet). No prose outside the JSON."},
+        {"role": "user", "content":
+            f"Deploy failed at stage: {stage}\nError: {error_text}\n\n"
+            f"--- container logs (tail) ---\n{logs}\n\n--- {QA_COMPOSE} ---\n{compose_txt}"},
+    ]
+    default = {"root_cause": "undiagnosed", "category": "unknown",
+               "fix": "inspect logs manually", "retry_recommended": False}
+    try:
+        resp = query_qwen(prompt, temperature=0.0, think=False, timeout=90)
+        if resp.startswith("Error:"):
+            default["fix"] = f"LLM unavailable ({resp[:60]})"
+            return default
+        m = re.search(r"\{.*\}", resp, re.DOTALL)
+        if m:
+            d = json.loads(m.group(0))
+            return {**default, **{k: d.get(k, default[k]) for k in default}}
+    except Exception as e:
+        default["fix"] = f"diagnosis parse failed: {e}"
+    return default
+
+
+def _fmt_diag(d: dict) -> str:
+    return (f"   🧠 Diagnosis: {d.get('root_cause')} [{d.get('category')}]\n"
+            f"   🔧 Fix: {d.get('fix')}")
+
+
 def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
-    """Deploy merged main to the QA env and signal Artemis. Deterministic — no LLM."""
+    """Deploy merged main to the QA env, smoke-test it against the design contract, and
+    signal Artemis. Deterministic pipeline + LLM brain-on-demand on failure (self-heal)."""
     log_filename = os.path.join("logs", "hermes", f"job_{job_id or issue_key}.log")
     os.makedirs(os.path.dirname(log_filename), exist_ok=True)
     original_stdout = sys.stdout
@@ -91,33 +186,58 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
         print(f"📅 Time: {datetime.now()} | Ticket: {issue_key}")
         print("=" * 50)
 
-        # 1. sync
-        try:
-            ws, sha = _sync_to_main(issue_key)
-            print(f"✅ Synced workspace to origin/main @ {sha}")
-        except Exception as e:
-            logger.exception("sync failed")
-            return f"❌ Deploy FAILED at sync: {e}"
+        max_attempts = 2
+        for attempt in range(max_attempts):
+            last = attempt == max_attempts - 1
 
-        # 2. deploy
-        ok, log_tail = _deploy_qa(ws)
-        if not ok:
-            return f"❌ Deploy FAILED bringing up QA stack:\n{log_tail}"
-        print("✅ QA stack up (payment_qa)")
+            # 1. sync
+            try:
+                ws, sha = _sync_to_main(issue_key)
+                print(f"✅ Synced workspace to origin/main @ {sha}")
+            except Exception as e:
+                logger.exception("sync failed")
+                return f"❌ Deploy FAILED at sync: {e}"
 
-        # 3. healthcheck
-        if not _healthcheck():
-            return f"❌ Deploy up but health-check FAILED — {QA_URL}{QA_HEALTH_PATH} never returned 200."
-        print(f"✅ Health-check OK: {QA_URL}")
+            # 2. bring up QA stack
+            ok, log_tail = _deploy_qa(ws)
+            if not ok:
+                diag = _diagnose_failure("stack-up", log_tail, ws)
+                if diag.get("retry_recommended") and not last:
+                    print(f"⚠️ Stack-up failed (transient). {_fmt_diag(diag)}\n🔁 Retrying...")
+                    time.sleep(5)
+                    continue
+                return f"❌ Deploy FAILED bringing up QA stack:\n{log_tail}\n{_fmt_diag(diag)}"
+            print("✅ QA stack up (payment_qa)")
 
-        # 4. signal Artemis (via Apollo KB)
-        from core.tools.apollo_client import record_deploy_signal
-        sig = record_deploy_signal(issue_key, QA_URL, status="deployed")
-        print(f"📡 {sig}")
+            # 3. health-check
+            if not _healthcheck():
+                diag = _diagnose_failure("health-check", f"{QA_URL}{QA_HEALTH_PATH} never returned 200", ws)
+                if diag.get("retry_recommended") and not last:
+                    print(f"⚠️ Health-check failed (transient). {_fmt_diag(diag)}\n🔁 Retrying...")
+                    time.sleep(5)
+                    continue
+                return f"❌ Deploy up but health-check FAILED.\n{_fmt_diag(diag)}"
+            print(f"✅ Health-check OK: {QA_URL}")
 
-        return (f"✅ DEPLOYED {issue_key} to QA env @ {QA_URL} (main @ {sha}).\n"
-                f"   {sig}\n"
-                f"   Artemis can now run against {QA_URL} (gate: deploy signal + test CSV).")
+            # 4. contract-driven smoke test (angle 2)
+            smoke_ok, smoke_report = _smoke_test(issue_key)
+            print(f"{'✅' if smoke_ok else '❌'} {smoke_report}")
+            if not smoke_ok:
+                # a smoke failure = the deployed code disagrees with the design contract → NOT transient
+                diag = _diagnose_failure("smoke-test", smoke_report, ws)
+                return (f"❌ Deployed but SMOKE TEST FAILED — the running API disagrees with the "
+                        f"design contract:\n{smoke_report}\n{_fmt_diag(diag)}")
+
+            # 5. signal Artemis (via Apollo KB)
+            from core.tools.apollo_client import record_deploy_signal
+            sig = record_deploy_signal(issue_key, QA_URL, status="deployed")
+            print(f"📡 {sig}")
+
+            return (f"✅ DEPLOYED {issue_key} to QA env @ {QA_URL} (main @ {sha}).\n"
+                    f"   {smoke_report.splitlines()[0]}\n   {sig}\n"
+                    f"   Artemis can now run against {QA_URL} (gate: deploy signal + test CSV).")
+
+        return "❌ Deploy FAILED after retries."
     finally:
         if 'original_stdout' in locals():
             sys.stdout = original_stdout

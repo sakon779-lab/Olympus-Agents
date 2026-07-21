@@ -84,6 +84,25 @@ def publish_design_contract(issue_key: str) -> str:
     return msg
 
 
+def get_design_contract(issue_key: str) -> dict:
+    """Fetch the parsed Design Contract dict for a ticket from the KB, or None.
+    Used by Hermes to smoke-test a deploy against the contract's worked examples."""
+    issue_key = issue_key.strip().upper().replace("-DESIGN", "")
+    from knowledge_base.database import SessionLocal
+    from knowledge_base.models import JiraKnowledge
+    session = SessionLocal()
+    try:
+        rec = session.query(JiraKnowledge).filter(
+            JiraKnowledge.issue_key == f"{issue_key}-DESIGN").first()
+        if rec and rec.technical_spec:
+            return json.loads(rec.technical_spec)
+    except (ValueError, Exception):
+        logger.warning(f"get_design_contract({issue_key}) failed to parse")
+    finally:
+        session.close()
+    return None
+
+
 def record_deploy_signal(issue_key: str, env_url: str, status: str = "deployed") -> str:
     """Record a deploy signal in the KB as '<TICKET>-DEPLOY' (Hermes → Artemis gate).
 
