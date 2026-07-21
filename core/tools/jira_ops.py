@@ -99,23 +99,20 @@ def _text_to_adf(text: str) -> dict:
 
 
 def _jira_api(method: str, url: str, payload: dict = None):
-    """Raw Jira REST call via urllib (NOT requests) — bypasses the global network_fix
-    monkey-patch that injects browser sec-fetch headers, which makes Jira's XSRF guard
-    reject state-changing POST/PUT (403 XSRF check failed). Returns (status, parsed_body)."""
-    import urllib.request
-    import urllib.error
-    import base64
-    token = base64.b64encode(f"{settings.JIRA_EMAIL}:{settings.JIRA_API_TOKEN}".encode()).decode()
-    data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Accept": "application/json", "Content-Type": "application/json",
-        "X-Atlassian-Token": "no-check", "Authorization": f"Basic {token}"})
+    """Jira REST call. Plain requests is fine now that network_fix no longer injects
+    browser navigation headers globally; X-Atlassian-Token: no-check disables the XSRF
+    guard for state-changing writes. Returns (status, parsed_body)."""
+    auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
+    headers = {"Accept": "application/json", "Content-Type": "application/json",
+               "X-Atlassian-Token": "no-check"}
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            raw = r.read().decode()
-            return r.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()[:300]
+        r = requests.request(method, url, json=payload, headers=headers, auth=auth, timeout=30)
+        raw = r.text
+        try:
+            body = r.json() if raw else {}
+        except ValueError:
+            body = raw[:300]
+        return r.status_code, body
     except Exception as e:
         return -1, str(e)
 

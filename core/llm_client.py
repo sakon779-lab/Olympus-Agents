@@ -5,9 +5,14 @@ import time
 import logging
 import socket
 import core.network_fix
+from core.network_fix import make_session
 from core.config import settings
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
+
+# RunPod/Cloudflare LLM proxy sits behind a UA bot filter → browser session.
+# Embeddings hit localhost (harmless to share the same session).
+_SESSION = make_session(browser=True)
 
 # ✅ Setup Logger
 logger = logging.getLogger("LLM_Client")
@@ -68,8 +73,7 @@ def get_text_embedding(text: str, model: str = None) -> list:
             text = text[:8192]
 
         # ใช้ Session ที่ถูก patch ด้วย network_fix
-        session = requests.Session()
-        response = session.post(
+        response = _SESSION.post(
             f"{local_ollama_url}/api/embed",
             json={"model": target_model, "input": text, "options": {"num_ctx": 2048}}
         )
@@ -135,7 +139,7 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
         try:
             logger.debug("⏳ Sending request... (Waiting for headers)")
 
-            with requests.post(api_url, json=payload, stream=True, timeout=timeout) as response:
+            with _SESSION.post(api_url, json=payload, stream=True, timeout=timeout) as response:
                 if response.status_code != 200:
                     error_msg = f"Error: Server returned {response.status_code} - {response.text}"
                     logger.error(error_msg)
@@ -199,7 +203,7 @@ def warmup_ollama(model: str = None, timeout: int = 480) -> bool:
             "stream": False,
             "options": {"num_predict": 1}
         }
-        resp = requests.post(f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload, timeout=timeout)
+        resp = _SESSION.post(f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload, timeout=timeout)
         if resp.status_code == 200:
             load_s = resp.json().get("load_duration", 0) / 1e9
             logger.info(f"🔥 Warmup done: {model_name} ready (load {load_s:.1f}s)")
