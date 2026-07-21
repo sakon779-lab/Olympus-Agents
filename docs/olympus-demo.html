@@ -423,14 +423,15 @@
       <div class="tier"><div class="t-n">3</div><div class="t-body"><b>คนที่ปุ่ม merge</b><span class="t-tag">circuit breaker</span><br>อย่างน้อยช่วงแรก เก็บคนไว้ที่ด่านสุดท้าย</div></div>
     </div>
 
-    <h4>ของใหม่ที่ต้องเพิ่ม (ที่ยังไม่มี)</h4>
+    <h4>ความคืบหน้าสู่ A2A — รากฐานสร้างแล้ว เหลือตัวจุดชนวน</h4>
+    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Mode 3 <b style="color:var(--gold)">ยังไม่ครบ</b>: กลไก<b>ประสานงาน</b> (agents อ่านผลกันผ่าน Apollo + gate) ทำแล้ว — แต่ agents ยัง<b>ไม่ trigger กันเอง</b> (ยังรัน Mode 2, Claude คุม)</p>
     <div class="needs">
-      <div class="need"><div class="n-h">Timeout · retry · dead-letter</div><div class="n-w">circuit breaker ที่วันนี้คนกด kill เอง ต้องทำให้ explicit</div></div>
-      <div class="need"><div class="n-h">Idempotency</div><div class="n-w">event ยิงซ้ำได้ — merge 1 ครั้งต้องไม่ deploy 2 หน</div></div>
-      <div class="need"><div class="n-h">Event bus / shared state</div><div class="n-w">Redis Streams / NATS — file flag ได้แค่ช่วง POC</div></div>
-      <div class="need"><div class="n-h">Observability / tracing</div><div class="n-w">ไม่มีคนเฝ้า = ต้องตามได้ว่างานค้าง node ไหน</div></div>
-      <div class="need"><div class="n-h">Reviewer endpoint</div><div class="n-w">ที่อยู่ให้ agent เรียก review ชั้น 2</div></div>
-      <div class="need"><div class="n-h">ask_apollo() tool</div><div class="n-w">ให้ agent query Apollo ผ่าน HTTP แทนแตะ DB ตรง</div></div>
+      <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ ask_apollo()</div><div class="n-w">Hephaestus/Athena query Apollo ได้ design contract + requirement</div></div>
+      <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Artemis deploy gate</div><div class="n-w">รอ deploy signal จาก Hermes ก่อน test — coordination ผ่าน shared state ทำแล้ว</div></div>
+      <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Idempotency (บางส่วน)</div><div class="n-w">Jira sub-ticket / deploy สร้างซ้ำไม่ได้ (upsert)</div></div>
+      <div class="need"><div class="n-h">🔲 Event bus / auto-trigger</div><div class="n-w">PR merge → auto Hermes; deploy done → auto Artemis (ยัง Claude สั่งเอง)</div></div>
+      <div class="need"><div class="n-h">🔲 HTTP endpoints + agent cards</div><div class="n-w">/.well-known/agent.json ให้ agents เรียกกันเองแทน MCP</div></div>
+      <div class="need"><div class="n-h">🔲 Timeout · dead-letter · reviewer node</div><div class="n-w">circuit breaker + review node เมื่อไม่มีคนเฝ้า</div></div>
     </div>
 
     <h4>Agent ที่เพิ่มแล้ว (สร้างเสร็จ + ใช้งานใน Mode 2)</h4>
@@ -574,9 +575,9 @@ const agents = [
   { id:'jira', name:'Jira', c:'var(--gold)', what:'ตั๋วงาน', role:'จุดเริ่มต้น — requirement จากมนุษย์',
     desc:'ทุกอย่างเริ่มจากตั๋ว Jira ธรรมดา: อธิบาย feature, กฎการให้คะแนน, ข้อความ error ที่ต้องการ เขียนครั้งเดียว ที่เหลือ AI อ่านเอง',
     real:'SCRUM-29: Password Strength Checker — 4 กฎ, 3 ระดับ, error contract 4 แบบ' },
-  { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ', role:'Data hub — เทพพยากรณ์',
-    desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสามฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j (กราฟความสัมพันธ์) + ChromaDB (vector), ผลเทสจาก Jenkins ลง PostgreSQL + Neo4j — แล้วเปิดให้ทั้งคนและ agent ตัวอื่นถามแทนที่จะไปแตะฐานข้อมูลตรงๆ',
-    real:'เขียนผล jenkins-6 (15/15) ลง Postgres+Neo4j แล้วตอบ "SCRUM-29 coverage เท่าไหร่" ได้จากกราฟ' },
+  { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ + รายงาน', role:'Data hub + Reporting — เทพพยากรณ์',
+    desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสามฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j + ChromaDB, ผลเทสลง PostgreSQL — เปิดให้ทั้งคนและ agent ถามผ่าน ask_apollo. และเป็นหน้ารายงาน: สร้าง Grafana dashboard จากภาษาคน (LLM เขียน SQL → validate รันจริง → POST)',
+    real:'ตอบ "SCRUM-29 coverage เท่าไหร่" จากกราฟ + สร้าง dashboard "pass-rate ต่อ ticket" จากคำสั่งเดียว (LLM เขียน GROUP BY เอง)' },
   { id:'prometheus', name:'Prometheus', c:'#c9a0dc', what:'สถาปนิก · ออกแบบสเปค', role:'Solution Architect — เทพแห่งการมองล่วงหน้า',
     desc:'อ่านตั๋วกำกวม → แปลงเป็น Design Contract ที่ตรวจได้ด้วยเครื่อง (endpoint, schema, error contract, worked examples + rules-as-code) → publish เข้า Apollo + สร้าง Jira sub-ticket ให้ Hephaestus กับ Athena ยึดสเปคเดียวกัน',
     real:'contract SCRUM-29: rules-as-code ตรง API จริง 10/10, สร้าง Jira SCRUM-36 link กับ SCRUM-29 อัตโนมัติ' },
@@ -623,6 +624,8 @@ const mcpServers = [
       res: { answer: 'SCRUM-29 มี 15 test cases, รอบล่าสุด jenkins-6 ผ่าน 15/15, automation coverage 100%' } },
     { t: 'check_test_execution_results', req: { issue_key: 'SCRUM-29' },
       res: { run_id: 'jenkins-6', total: 15, passed: 15, failed: 0, log_url: '.../job/Olympus-QA-Regression/6/' } },
+    { t: 'create_dashboard', req: { request: 'pass rate percentage per ticket' },
+      res: { success: true, message: 'LLM wrote SQL (GROUP BY + CASE), validated against Postgres, dashboard created', url: 'http://localhost:3000/d/ea23a5cf/pass-rate-percentage-per-issue-key' } },
   ]},
   { name: 'olympus-prometheus', c: '#c9a0dc', tools: [
     { t: 'start_design_async', req: { issue_key: 'SCRUM-29' },
