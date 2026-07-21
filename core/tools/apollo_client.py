@@ -21,7 +21,7 @@ logger = logging.getLogger("ApolloClient")
 # path เดียวกับที่ Prometheus เขียน contract (คำนวณอิสระ เลี่ยง circular import)
 DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
 
-_TICKET_RE = re.compile(r"[A-Z]+-\d+")
+_TICKET_RE = re.compile(r"[A-Z]+-\d+(?:-(?:DESIGN|DEPLOY))?")
 
 
 def publish_design_contract(issue_key: str) -> str:
@@ -84,6 +84,34 @@ def publish_design_contract(issue_key: str) -> str:
     return msg
 
 
+def record_deploy_signal(issue_key: str, env_url: str, status: str = "deployed") -> str:
+    """Record a deploy signal in the KB as '<TICKET>-DEPLOY' (Hermes → Artemis gate).
+
+    Artemis's gate can read this via ask_apollo to confirm the QA env is up before
+    running tests (the second of its two gates alongside the test CSV).
+    """
+    import time
+    issue_key = issue_key.strip().upper().replace("-DEPLOY", "")
+    from core.tools.knowledge_ops import save_knowledge
+    payload = {"issue_key": issue_key, "env_url": env_url, "status": status,
+               "signalled_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    try:
+        save_knowledge(
+            issue_key=f"{issue_key}-DEPLOY",
+            summary=f"Deploy signal — {issue_key} {status} at {env_url}",
+            status=status,
+            business_logic=f"QA environment for {issue_key} is {status} at {env_url}",
+            technical_spec=json.dumps(payload, indent=2, ensure_ascii=False),
+            test_scenarios="",
+            issue_type="Deploy",
+            parent_key=issue_key,
+        )
+    except Exception as e:
+        logger.exception("record_deploy_signal failed")
+        return f"❌ Failed to record deploy signal: {e}"
+    return f"✅ Deploy signal recorded: {issue_key}-DEPLOY ({status} @ {env_url})"
+
+
 def ask_apollo(question: str) -> str:
     """Query Apollo's knowledge base — requirements AND design contracts.
 
@@ -100,7 +128,10 @@ def ask_apollo(question: str) -> str:
     results = []
     seen = set()
     for key in keys:
-        for k in (key, f"{key}-DESIGN") if not key.endswith("-DESIGN") else (key,):
+        # a bare ticket key pulls its requirement + the linked design & deploy records;
+        # an explicit suffixed key (…-DESIGN / …-DEPLOY) is looked up as-is.
+        variants = (key,) if key.endswith(("-DESIGN", "-DEPLOY")) else (key, f"{key}-DESIGN", f"{key}-DEPLOY")
+        for k in variants:
             if k in seen:
                 continue
             seen.add(k)
