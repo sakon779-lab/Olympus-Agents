@@ -392,8 +392,11 @@ def save_test_design(filename: str, content) -> str:
 # 🧩 TOOL REGISTRY & SCHEMAS (Added)
 # ==============================================================================
 
+from core.tools.apollo_client import ask_apollo
+
 TOOLS = {
     "get_jira_issue": get_jira_issue,
+    "ask_apollo": ask_apollo,
     "list_files": list_files,
     "read_file": read_file,
     "git_setup_workspace": git_setup_workspace,

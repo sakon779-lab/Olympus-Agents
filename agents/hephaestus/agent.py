@@ -303,8 +303,10 @@ def install_package(package_name: str) -> str:
 # ==============================================================================
 # 🧩 TOOLS REGISTRY
 # ==============================================================================
+from core.tools.apollo_client import ask_apollo
+
 TOOLS = {
-    "get_jira_issue": get_jira_issue, "list_files": list_files, "read_file": read_file,
+    "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
     "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
     "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr, "write_file": write_file,
@@ -317,6 +319,12 @@ TOOL_SCHEMAS = {
         "required": ["issue_key"],
         "file_path": False,
         "description": "Fetches details of a JIRA issue."
+    },
+    "ask_apollo": {
+        "required": ["question"],
+        "file_path": False,
+        "description": "Ask Apollo's knowledge base for a ticket's requirement AND its design contract "
+                       "(name the ticket key, e.g. 'design contract for SCRUM-29')."
     },
     "git_setup_workspace": {
         "required": ["issue_key"],
