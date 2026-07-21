@@ -1,0 +1,111 @@
+"""Apollo client — the shared read/write door to the knowledge base.
+
+Phase 2 of the SA pipeline:
+- `publish_design_contract`  : Prometheus stores its Design Contract into Apollo's KB
+  (Postgres jira_knowledge) under key "<TICKET>-DESIGN", linked to the parent ticket.
+- `ask_apollo`               : Hephaestus / Athena query the KB (requirement + design)
+  instead of reading Jira/Neo4j/DB directly.
+
+This keeps Apollo as the single knowledge boundary. In Mode 2 these are direct calls;
+under A2A they become HTTP calls to Apollo without changing the agents.
+"""
+import os
+import re
+import json
+import logging
+
+from core.config import settings
+
+logger = logging.getLogger("ApolloClient")
+
+# path เดียวกับที่ Prometheus เขียน contract (คำนวณอิสระ เลี่ยง circular import)
+DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
+
+_TICKET_RE = re.compile(r"[A-Z]+-\d+")
+
+
+def publish_design_contract(issue_key: str) -> str:
+    """Store Prometheus's saved Design Contract into Apollo's knowledge base.
+
+    Reads design_contracts/<issue_key>.json and upserts it as "<issue_key>-DESIGN"
+    (parent = <issue_key>) so Hephaestus and Athena can retrieve it via ask_apollo.
+
+    Args:
+        issue_key: the PARENT Jira ticket the contract was designed for (e.g. SCRUM-29)
+    """
+    issue_key = issue_key.strip().upper().replace("-DESIGN", "")
+    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{issue_key}.json")
+    if not os.path.exists(json_path):
+        return (f"❌ No design contract found at {json_path}. "
+                f"Call save_design_contract for {issue_key} first.")
+
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            contract = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        return f"❌ Could not read design contract: {e}"
+
+    from core.tools.knowledge_ops import save_knowledge
+
+    design_key = f"{issue_key}-DESIGN"
+    summary = f"Design Contract — {contract.get('summary', issue_key)}"
+    try:
+        save_knowledge(
+            issue_key=design_key,
+            summary=summary,
+            status="Designed",
+            business_logic=contract.get("summary", ""),
+            technical_spec=json.dumps(contract, indent=2, ensure_ascii=False),
+            test_scenarios="",
+            issue_type="Design",
+            parent_key=issue_key,
+        )
+    except Exception as e:
+        logger.exception("publish_design_contract failed")
+        return f"❌ Failed to store contract in Apollo KB: {e}"
+
+    return (f"✅ Design Contract published to Apollo KB as '{design_key}' (linked to {issue_key}).\n"
+            f"   Hephaestus & Athena can now retrieve it via ask_apollo(\"{design_key}\") "
+            f"or ask_apollo(\"design contract for {issue_key}\").")
+
+
+def ask_apollo(question: str) -> str:
+    """Query Apollo's knowledge base — requirements AND design contracts.
+
+    Mentioning a ticket key (e.g. SCRUM-29) returns that ticket's knowledge; the linked
+    design contract "<TICKET>-DESIGN" is included automatically. Falls back to semantic
+    search when no key is present.
+
+    Args:
+        question: a natural-language question, ideally naming the ticket key.
+    """
+    from core.tools.knowledge_ops import get_knowledge_from_sql
+
+    keys = _TICKET_RE.findall(question.upper())
+    results = []
+    seen = set()
+    for key in keys:
+        for k in (key, f"{key}-DESIGN") if not key.endswith("-DESIGN") else (key,):
+            if k in seen:
+                continue
+            seen.add(k)
+            data = get_knowledge_from_sql(k)
+            if data:
+                results.append(data.strip())
+
+    if results:
+        return "\n---\n".join(results)
+
+    # semantic fallback (best-effort)
+    try:
+        from core.llm_client import get_text_embedding
+        from core.tools.neo4j_ops import search_knowledge_graph
+        vec = get_text_embedding(question)
+        if vec:
+            graph = search_knowledge_graph(vec, top_k=3)
+            if graph and graph.strip():
+                return f"🔎 Relevant context:\n{graph}"
+    except Exception as e:
+        logger.warning(f"ask_apollo semantic fallback failed: {e}")
+
+    return "❓ No matching knowledge found. Name the ticket key (e.g. SCRUM-29) in your question."

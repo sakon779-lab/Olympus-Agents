@@ -219,9 +219,12 @@ def save_design_contract(filename: str, content) -> str:
             f"   Next: publish to Apollo (KB + linked Jira sub-ticket) — then Hephaestus & Athena consume it.")
 
 
+from core.tools.apollo_client import publish_design_contract
+
 TOOLS = {
     "get_jira_issue": get_jira_issue,
     "save_design_contract": save_design_contract,
+    "publish_design_contract": publish_design_contract,
 }
 
 
@@ -280,7 +283,11 @@ You are "Prometheus", the Solution Architect of the Olympus agent team. You turn
 Use these EXACT argument names:
 1. `get_jira_issue(issue_key)`
 2. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
-3. `task_complete(summary)`
+3. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
+4. `task_complete(summary)`
+
+*** ⚡ WORKFLOW ORDER ***
+get_jira_issue -> save_design_contract (until it passes) -> publish_design_contract -> task_complete
 
 *** ⚡ CORRECT FORMAT ***
 {{ "action": "save_design_contract", "args": {{ "filename": "SCRUM-29.json" }} }}
@@ -331,6 +338,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
             {"role": "user", "content": task},
         ]
         contract_saved = False
+        contract_published = False
         final_result = "Prometheus finished without an explicit summary."
 
         for step in range(max_steps):
@@ -364,8 +372,16 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
                     history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
                     history.append({"role": "user", "content":
                         "❌ REJECTED: no design contract saved yet. Call save_design_contract "
-                        "(with the JSON block) FIRST, then task_complete."})
+                        "(with the JSON block) FIRST, then publish_design_contract, then task_complete."})
                     print("🚫 blocked task_complete: no contract saved yet")
+                    continue
+                if not contract_published:
+                    history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
+                    history.append({"role": "user", "content":
+                        "❌ REJECTED: the contract is saved but NOT published. Call "
+                        "publish_design_contract(issue_key) so Hephaestus and Athena can consume it, "
+                        "then task_complete."})
+                    print("🚫 blocked task_complete: contract not published yet")
                     continue
                 final_result = args.get("summary") or args.get("result") or final_result
                 print(f"\n✅ TASK COMPLETE.")
@@ -386,6 +402,8 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
             result_for_ai = res["output"]
             if action == "save_design_contract" and res.get("success"):
                 contract_saved = True
+            if action == "publish_design_contract" and res.get("success"):
+                contract_published = True
             print(f"📄 Result: {str(result_for_ai)[:300]}...")
 
             # non-save turns: เก็บเฉพาะ action ที่รันจริง (กัน mid-turn hallucination ปนใน history)
