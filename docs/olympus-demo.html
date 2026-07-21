@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+</head>
+<body>
+<title>Olympus Agents — AI ทำงาน dev ครบวงจร</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1015;
+    --panel: #151a21;
+    --panel-2: #1b222c;
+    --line: #2a3340;
+    --text: #e9e4d8;
+    --muted: #9aa3ad;
+    --gold: #d9a441;
+    --gold-dim: #8a6a2f;
+    --apollo: #e8b84b;
+    --hep: #e07a5f;
+    --athena: #7fb069;
+    --artemis: #6fc2b0;
+    --pass: #4caf7d;
+    --fail: #e05c5c;
+    --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+    --sans: "Segoe UI", "Leelawadee UI", Tahoma, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--sans); line-height: 1.65; font-size: 16.5px;
+  }
+  main { max-width: 1060px; margin: 0 auto; padding: 0 24px 96px; }
+  section { padding-top: 72px; }
+
+  /* nav */
+  nav {
+    position: sticky; top: 0; z-index: 50; display: flex; gap: 4px; align-items: center;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line); padding: 10px 24px; overflow-x: auto;
+  }
+  nav .brand { font-family: var(--mono); font-size: 13px; letter-spacing: 2px; color: var(--gold); margin-right: 16px; white-space: nowrap; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: 14px; padding: 6px 12px;
+    border-radius: 4px; white-space: nowrap;
+  }
+  nav a:hover, nav a:focus-visible { color: var(--text); background: var(--panel-2); outline: none; }
+
+  /* hero */
+  header.hero { padding: 92px 24px 20px; max-width: 1060px; margin: 0 auto; }
+  .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 3px; color: var(--gold); text-transform: uppercase; }
+  h1 {
+    font-size: clamp(40px, 7vw, 74px); line-height: 1.04; margin: 14px 0 18px;
+    font-weight: 750; letter-spacing: -1px; text-wrap: balance;
+  }
+  h1 .accent { color: var(--gold); }
+  .lede { font-size: 20px; color: var(--muted); max-width: 42em; text-wrap: balance; }
+  .lede b { color: var(--text); font-weight: 600; }
+  .stats { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 34px; }
+  .stat {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 14px 22px; min-width: 150px;
+  }
+  .stat .num { font-family: var(--mono); font-size: 30px; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .stat .lbl { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+  h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.4px; text-wrap: balance; }
+  .sub { color: var(--muted); margin: 0 0 26px; max-width: 46em; }
+  .sub b { color: var(--text); }
+
+  /* pipeline */
+  .flow { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; row-gap: 18px; }
+  .node {
+    background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--node-c, var(--gold));
+    border-radius: 6px; padding: 12px 16px; cursor: pointer; min-width: 128px; flex: 1;
+    text-align: left; color: var(--text); font-family: var(--sans); font-size: 15px; transition: background .15s, border-color .15s;
+  }
+  .node:hover, .node:focus-visible { background: var(--panel-2); outline: none; }
+  .node.active { background: var(--panel-2); border-color: var(--node-c, var(--gold)); }
+  .node .who { font-weight: 700; font-size: 16px; color: var(--node-c, var(--gold)); }
+  .node .what { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .arrow { display: flex; align-items: center; padding: 0 8px; color: var(--gold-dim); font-family: var(--mono); font-size: 18px; user-select: none; }
+  .detail {
+    margin-top: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 22px 26px; border-top: 2px solid var(--detail-c, var(--gold));
+  }
+  .detail h3 { margin: 0 0 4px; font-size: 20px; color: var(--detail-c, var(--gold)); }
+  .detail .role { color: var(--muted); font-size: 14px; margin-bottom: 12px; }
+  .detail p { margin: 8px 0; }
+  .detail .real { font-family: var(--mono); font-size: 13.5px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; margin-top: 12px; color: var(--artemis); overflow-x: auto; }
+
+  /* claude layer */
+  .conductor {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 9%, var(--panel)), var(--panel));
+    border: 1px solid var(--gold-dim); border-radius: 8px; padding: 22px 26px; margin-bottom: 14px;
+  }
+  .conductor .c-title { font-size: 19px; font-weight: 750; }
+  .conductor .c-title .mono { font-family: var(--mono); color: var(--gold); }
+  .conductor p { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+  .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .role-card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; }
+  .role-card h3 { margin: 0 0 6px; font-size: 16px; }
+  .role-card h3 .r-no { font-family: var(--mono); font-size: 11px; color: var(--gold); letter-spacing: 2px; display: block; margin-bottom: 4px; }
+  .role-card p { margin: 0; font-size: 14px; color: var(--muted); }
+  .principle {
+    margin: 18px 0; padding: 18px 24px; border-left: 3px solid var(--gold);
+    background: var(--panel); border-radius: 0 6px 6px 0; font-size: 17px;
+  }
+  .principle b { color: var(--gold); }
+  .cycle { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 20px; }
+  .cycle .step {
+    font-family: var(--mono); font-size: 13px; background: var(--panel-2); border: 1px solid var(--line);
+    padding: 8px 14px; border-radius: 20px; color: var(--text); white-space: nowrap;
+  }
+  .cycle .c-arrow { color: var(--gold-dim); font-family: var(--mono); }
+  .cycle .loopback { color: var(--gold); font-family: var(--mono); font-size: 15px; }
+
+  /* mcp console */
+  .mcp-grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+  @media (max-width: 760px) { .mcp-grid { grid-template-columns: 1fr; } }
+  .mcp-list { display: flex; flex-direction: column; gap: 10px; }
+  .mcp-server { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+  .mcp-server .s-name { font-family: var(--mono); font-size: 12.5px; color: var(--srv-c, var(--gold)); letter-spacing: 0.5px; margin-bottom: 8px; }
+  .mcp-tool {
+    display: block; width: 100%; text-align: left; font-family: var(--mono); font-size: 13px;
+    background: transparent; border: none; border-radius: 4px; color: var(--muted);
+    padding: 6px 10px; cursor: pointer;
+  }
+  .mcp-tool:hover, .mcp-tool:focus-visible { background: var(--panel-2); color: var(--text); outline: none; }
+  .mcp-tool.active { background: var(--panel-2); color: var(--srv-c, var(--gold)); }
+  .console {
+    background: #0a0d11; border: 1px solid var(--line); border-radius: 6px; padding: 20px 22px;
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.7; overflow-x: auto; min-height: 260px;
+  }
+  .console .lbl-line { color: var(--muted); font-size: 11.5px; letter-spacing: 2px; margin: 14px 0 4px; }
+  .console .lbl-line:first-child { margin-top: 0; }
+  .console pre { margin: 0; white-space: pre; color: var(--text); }
+  .console .k { color: var(--artemis); }
+  .console .v { color: var(--apollo); }
+  .console .hint { color: var(--muted); font-size: 12.5px; margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+
+  /* journey */
+  .runs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .run-btn {
+    font-family: var(--mono); font-size: 13.5px; padding: 8px 14px; border-radius: 4px;
+    background: var(--panel); color: var(--muted); border: 1px solid var(--line); cursor: pointer;
+    transition: background .15s;
+  }
+  .run-btn:hover, .run-btn:focus-visible { color: var(--text); background: var(--panel-2); outline: none; }
+  .run-btn.active { color: var(--bg); background: var(--gold); border-color: var(--gold); font-weight: 700; }
+  .bars { display: flex; gap: 10px; align-items: flex-end; height: 150px; margin: 26px 0 6px; }
+  .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; cursor: pointer; }
+  .bar { width: 100%; max-width: 90px; border-radius: 3px 3px 0 0; background: var(--gold-dim); transition: background .15s, outline .15s; min-height: 4px; }
+  .bar-wrap.active .bar, .bar-wrap:hover .bar { background: var(--gold); }
+  .bar-wrap.perfect .bar { background: var(--pass); }
+  .bar-pct { font-family: var(--mono); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar-lbl { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .run-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 22px 26px; margin-top: 16px; }
+  .run-detail h3 { margin: 0 0 10px; font-size: 19px; }
+  .run-detail h3 .score { font-family: var(--mono); color: var(--gold); }
+  .fail-line { color: var(--fail); }
+  .fix-line { color: var(--athena); }
+  .run-detail .tag { display: inline-block; font-family: var(--mono); font-size: 11.5px; letter-spacing: 1px; padding: 2px 10px; border-radius: 20px; border: 1px solid var(--line); color: var(--muted); margin-bottom: 12px; }
+
+  /* gates */
+  .gates { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .gate { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 20px 22px; }
+  .gate .g-no { font-family: var(--mono); font-size: 12px; color: var(--gold); letter-spacing: 2px; }
+  .gate h3 { margin: 6px 0 8px; font-size: 17.5px; }
+  .gate p { margin: 0; font-size: 14.5px; color: var(--muted); }
+
+  /* results table */
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12.5px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; font-family: var(--mono); font-size: 12.5px; padding: 2px 12px; border-radius: 20px; font-weight: 700; }
+  .pill.pass { background: color-mix(in srgb, var(--pass) 18%, transparent); color: var(--pass); }
+  .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+
+  /* playground */
+  .play {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 30px;
+    border-top: 2px solid var(--gold);
+  }
+  .play input {
+    width: 100%; font-family: var(--mono); font-size: 20px; padding: 14px 18px;
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  }
+  .play input:focus { outline: 2px solid var(--gold); border-color: transparent; }
+  .meter { display: flex; gap: 6px; margin: 18px 0 10px; }
+  .meter span { flex: 1; height: 10px; border-radius: 3px; background: var(--panel-2); transition: background .2s; }
+  .verdict { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .verdict .strength { font-size: 26px; font-weight: 750; }
+  .verdict .score-txt { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .fb { margin: 12px 0 0; padding: 0; list-style: none; font-family: var(--mono); font-size: 14.5px; }
+  .fb li { color: var(--fail); padding: 3px 0; }
+  .fb li::before { content: "✗ "; }
+  .fb li.ok { color: var(--pass); }
+  .fb li.ok::before { content: "✓ "; }
+  .play .note { font-size: 13.5px; color: var(--muted); margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+
+  /* modes */
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .mode {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 22px 24px;
+    display: flex; flex-direction: column;
+  }
+  .mode.future { border-style: dashed; border-color: var(--gold-dim); background: transparent; }
+  .mode-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+  .mode-no { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: var(--muted); }
+  .badge { font-family: var(--mono); font-size: 11px; letter-spacing: 1px; padding: 3px 11px; border-radius: 20px; font-weight: 700; white-space: nowrap; }
+  .badge.live { background: color-mix(in srgb, var(--pass) 18%, transparent); color: var(--pass); }
+  .badge.soon { background: color-mix(in srgb, var(--gold) 14%, transparent); color: var(--gold); border: 1px dashed var(--gold-dim); }
+  .mode h3 { margin: 2px 0 4px; font-size: 20px; }
+  .mode .drives { font-size: 13px; color: var(--gold); font-family: var(--mono); margin-bottom: 12px; }
+  .mode.future .drives { color: var(--gold-dim); }
+  .mode p { margin: 0 0 12px; font-size: 14.5px; color: var(--muted); }
+  .mode p b { color: var(--text); }
+  .mode .ex {
+    margin-top: auto; font-family: var(--mono); font-size: 12.5px; color: var(--muted);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 9px 12px; overflow-x: auto;
+  }
+  .mode.future .ex { background: transparent; }
+  .base-note {
+    margin-top: 16px; text-align: center; font-size: 14px; color: var(--muted);
+    padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  }
+  .base-note b { color: var(--gold); }
+
+  /* cost / value */
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
+  .layer {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px 26px;
+    border-top: 3px solid var(--layer-c, var(--gold));
+  }
+  .layer .l-tag { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: var(--layer-c, var(--gold)); text-transform: uppercase; }
+  .layer h3 { margin: 8px 0 4px; font-size: 22px; }
+  .layer .price { font-family: var(--mono); font-size: 14px; color: var(--muted); margin-bottom: 16px; }
+  .layer .price b { color: var(--text); }
+  .layer ul { margin: 0; padding: 0; list-style: none; }
+  .layer li { font-size: 14.5px; color: var(--muted); padding: 5px 0 5px 22px; position: relative; }
+  .layer li::before { content: "▸"; position: absolute; left: 2px; color: var(--layer-c, var(--gold)); }
+  .layer li b { color: var(--text); }
+
+  /* token bar: proportion of work vs where the money is */
+  .tokenbar-wrap { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 22px 26px; }
+  .tokenbar-wrap h3 { margin: 0 0 4px; font-size: 17px; }
+  .tokenbar-wrap .cap { font-size: 13.5px; color: var(--muted); margin: 0 0 18px; }
+  .tbar { display: flex; height: 40px; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+  .tbar .seg { display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 12px; color: var(--bg); font-weight: 700; overflow: hidden; white-space: nowrap; transition: filter .15s; cursor: default; }
+  .tbar .seg:hover { filter: brightness(1.12); }
+  .tlegend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .tlegend .li { display: flex; align-items: center; gap: 7px; }
+  .tlegend .dot { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+  .verdict-strip {
+    margin-top: 16px; padding: 16px 22px; background: color-mix(in srgb, var(--gold) 8%, var(--panel));
+    border: 1px solid var(--gold-dim); border-radius: 6px; font-size: 15.5px;
+  }
+  .verdict-strip b { color: var(--gold); }
+
+  /* insights */
+  .insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .insight { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 22px 24px; }
+  .insight h3 { margin: 0 0 8px; font-size: 17px; color: var(--gold); }
+  .insight p { margin: 0; font-size: 14.5px; color: var(--muted); }
+  .insight p b { color: var(--text); }
+
+  footer { max-width: 1060px; margin: 60px auto 0; padding: 26px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; font-family: var(--mono); }
+</style>
+
+<nav>
+  <span class="brand">OLYMPUS</span>
+  <a href="#pipeline">Pipeline</a>
+  <a href="#claude">Claude</a>
+  <a href="#mcp">MCP</a>
+  <a href="#modes">โหมด</a>
+  <a href="#journey">เส้นทาง</a>
+  <a href="#gates">Guardrails</a>
+  <a href="#results">ผลลัพธ์</a>
+  <a href="#play">ลองเล่น</a>
+  <a href="#cost">ความคุ้มค่า</a>
+  <a href="#insights">บทเรียน</a>
+</nav>
+
+<header class="hero">
+  <div class="eyebrow">Multi-Agent AI System · Local LLM</div>
+  <h1>AI สี่ตัว ทำงาน dev<br>ตั้งแต่ตั๋ว Jira <span class="accent">จนเทสผ่าน</span></h1>
+  <p class="lede">แก้โค้ด → ออกแบบเทส → เขียนเทสอัตโนมัติ → รันจริงบน Jenkins — โดย <b>ไม่มีมนุษย์เขียนค่าใดๆ แม้แต่ตัวเดียว</b> ทุกตัวเลขในไฟล์เทสมาจาก AI ที่รันบนเครื่องเช่า GPU ตัวเดียว</p>
+  <div class="stats">
+    <div class="stat"><div class="num">15/15</div><div class="lbl">test cases ที่ AI ออกแบบเอง ถูกทุกค่า</div></div>
+    <div class="stat"><div class="num">32/32</div><div class="lbl">regression ผ่านหมดบน Jenkins</div></div>
+    <div class="stat"><div class="num">0</div><div class="lbl">ค่าที่มนุษย์ป้อนให้</div></div>
+  </div>
+</header>
+
+<main>
+
+<section id="pipeline">
+  <h2>Pipeline — ใครทำอะไร</h2>
+  <p class="sub">ตั้งชื่อตามเทพกรีก แต่ละตัวคือ LLM agent ที่มีเครื่องมือของตัวเอง <b>กดที่แต่ละตัวเพื่อดูรายละเอียด</b></p>
+  <div class="flow" id="flow"></div>
+  <div class="detail" id="agent-detail"></div>
+</section>
+
+<section id="claude">
+  <h2>ทำงานร่วมกับ Claude ยังไง</h2>
+  <p class="sub">ระบบมีสองชั้น: <b>ชั้นล่างคือ agents ที่รันบน LLM local</b> ทำงานปริมาณมากราคาถูก — <b>ชั้นบนคือ Claude Code</b> ทำหน้าที่เหมือนหัวหน้าทีมที่ไม่ลงมือเขียนงานแทนใคร</p>
+
+  <div class="conductor">
+    <div class="c-title"><span class="mono">Claude Code</span> — วาทยกร ไม่ใช่นักดนตรี</div>
+    <p>สั่งงาน เฝ้าดู ตรวจรับ และ "อัپเกรดตัว agent" เมื่อเจอจุดอ่อน — ตลอดโปรเจกต์นี้ Claude แก้ skill/validator ของ agents ไป 17 ชุด (PR #9–25) แต่<b style="color:var(--text)">ไม่เคยเขียน test case แทน Athena แม้แต่แถวเดียว</b></p>
+  </div>
+
+  <div class="roles">
+    <div class="role-card"><h3><span class="r-no">ROLE 1</span>Orchestrator</h3><p>ปล่อยงานเข้า pipeline, เฝ้า log แบบ background, รู้จังหวะฆ่างานที่วนลูปไม่จบ — มนุษย์ไม่ต้องนั่งเฝ้า</p></div>
+    <div class="role-card"><h3><span class="r-no">ROLE 2</span>Reviewer</h3><p>Audit ทุก PR เทียบกับ API จริงรายเคส แล้วกล้า reject — ปฏิเสธไป 5 ฉบับพร้อมตารางหลักฐาน ก่อนจะยอม merge ฉบับที่สะอาดจริง</p></div>
+    <div class="role-card"><h3><span class="r-no">ROLE 3</span>Agent Engineer</h3><p>เมื่อ agent พลาด — ไม่แก้คำตอบให้ แต่แก้ "ความสามารถ": เพิ่มกฎใน skill, เขียน validator, ปรับ protocol ให้พลาดแบบเดิมไม่ได้อีก</p></div>
+    <div class="role-card"><h3><span class="r-no">ROLE 4</span>Debugger</h3><p>ไล่ปัญหาที่ไม่รู้ล่วงหน้าว่าอยู่ชั้นไหน — จาก LLM หลอน ไปจน CSP header ของ Jenkins ที่ทำหน้า report เปิดไม่ขึ้น</p></div>
+  </div>
+
+  <div class="principle">หลักที่ยึดทั้งโปรเจกต์: <b>"อย่าทำแทน — จงทำให้ agent เก่งขึ้น"</b><br><span style="font-size:14.5px;color:var(--muted)">ถ้า Claude เขียนเทสแทน ระบบจะเก่งเท่าเดิมตลอดไป แต่ถ้าแก้ตัว agent ทุกโปรเจกต์ถัดไปได้ประโยชน์ทันที</span></div>
+
+  <div class="cycle">
+    <span class="step">ปล่อย agent รัน</span><span class="c-arrow">→</span>
+    <span class="step">audit ผลเทียบของจริง</span><span class="c-arrow">→</span>
+    <span class="step">reject + หลักฐาน</span><span class="c-arrow">→</span>
+    <span class="step">เพิ่มยามในตัว agent</span><span class="c-arrow">→</span>
+    <span class="step">รันใหม่</span>
+    <span class="loopback">↺ วนจน 100%</span>
+  </div>
+</section>
+
+<section id="mcp">
+  <h2>MCP Server — ประตูที่ Claude ใช้คุยกับ agents</h2>
+  <p class="sub">ทุก agent มี <b>MCP server</b> ของตัวเอง (มาตรฐานเปิดของ Anthropic) ทำให้ Claude "เห็น" agent เป็นเครื่องมือที่เรียกได้เลย — สั่งงานแบบ async: ยิงงาน ได้ job_id กลับมา แล้วค่อยตามผล <b>กด tool ด้านซ้ายเพื่อดูตัวอย่างเรียกจริง</b></p>
+  <div class="mcp-grid">
+    <div class="mcp-list" id="mcp-list"></div>
+    <div class="console" id="console"></div>
+  </div>
+</section>
+
+<section id="modes">
+  <h2>โหมดการทำงาน — ใครเป็นคนสั่ง</h2>
+  <p class="sub">Agent ชุดเดียวกันเป๊ะ ขับได้หลายแบบ — <b>สิ่งที่เปลี่ยนคือ "ตัวสั่งการ" ไม่ใช่ตัว agent</b> ลูกค้าเลือกได้ว่าจะเอาคนคุม เอา Claude คุม หรือปล่อยอัตโนมัติ โดยไม่ต้องสร้าง agent ใหม่</p>
+  <div class="modes">
+    <div class="mode">
+      <div class="mode-head"><span class="mode-no">MODE 1</span><span class="badge live">ใช้ได้จริง</span></div>
+      <h3>คนสั่งเอง</h3>
+      <div class="drives">คน → MCP tools</div>
+      <p>เปิด Claude Desktop แล้วหยิบ agent ใช้ทีละชิ้น หรือถาม Apollo ตรงๆ — เหมาะกับงาน ad-hoc และงานถาม-ตอบ <b>คนเลือกเองว่าจะเรียกตัวไหน ตอนไหน</b></p>
+      <div class="ex">"Athena ออกแบบเทส SCRUM-31 ที"<br>"Apollo — SCRUM-29 coverage เท่าไหร่"</div>
+    </div>
+    <div class="mode">
+      <div class="mode-head"><span class="mode-no">MODE 2</span><span class="badge live">ใช้ได้จริง</span></div>
+      <h3>Claude Code คุมทั้งสาย</h3>
+      <div class="drives">Claude Code → MCP tools</div>
+      <p>ขับ end-to-end ตั้งแต่ Jira ยันเทสผ่าน: ปล่อยงาน เฝ้าผล review PR reject เอง แก้ตัว agent เอง <b>คนแค่เปิดดูผล</b> — คือแบบที่ทำทั้งวันนี้</p>
+      <div class="ex">"จัดการ SCRUM-29 ให้จบ ตั้งแต่แก้โค้ดถึง Jenkins เขียว"</div>
+    </div>
+    <div class="mode future">
+      <div class="mode-head"><span class="mode-no">MODE 3</span><span class="badge soon">Roadmap · ยังไม่ทำ</span></div>
+      <h3>Agent คุยกันเอง (A2A)</h3>
+      <div class="drives">agent → agent · ไม่มีคน/Claude</div>
+      <p>Event-driven: agent ประกาศความสามารถผ่าน <b>/.well-known/agent.json</b> แล้วเรียกกันเองผ่าน HTTP เช่น PR merge → Deploy Agent → ส่งสัญญาณ Artemis เอง — ปลายทางของสถาปัตยกรรมนี้</p>
+      <div class="ex">GET /olympus/artemis/.well-known/agent.json<br># วางแผนไว้ใน PLAN.md — ยังไม่ได้ build</div>
+    </div>
+  </div>
+  <div class="base-note">ทั้งสามโหมดยืนบนฐานเดียวกัน: <b>agent = ความสามารถ · orchestrator = ใครหยิบไปใช้</b> — แยกสองอย่างนี้ออกจากกันได้ คือเหตุผลที่ระบบขยายได้โดยไม่ต้องเขียนใหม่</div>
+</section>
+
+<section id="journey">
+  <h2>เส้นทางกว่าจะได้ 100%</h2>
+  <p class="sub">โจทย์: ให้ AI อ่านตั๋ว Jira แล้วออกแบบ test cases เอง คำนวณค่าคาดหวังเองทุกตัว — แต่ละรอบที่พลาด เราไม่แก้คำตอบให้ แต่<b>สร้าง "ยาม" ตัวใหม่ในระบบ</b> แล้วให้มันลองใหม่ กดดูแต่ละรอบ</p>
+  <div class="bars" id="bars"></div>
+  <div class="run-detail" id="run-detail"></div>
+</section>
+
+<section id="gates">
+  <h2>Guardrails — ทำไมเชื่อผลลัพธ์ได้</h2>
+  <p class="sub">หลักการเดียวที่ค้นพบซ้ำๆ ตลอดโปรเจกต์: <b>AI น่าเชื่อถือเมื่อมี "กรรมการ" อยู่ในลูป</b> ไม่ใช่เมื่อ model ใหญ่ขึ้น</p>
+  <div class="gates">
+    <div class="gate">
+      <div class="g-no">GATE 1</div>
+      <h3>Rules-as-Code</h3>
+      <p>AI แปลกฎในตั๋วเป็นฟังก์ชัน Python สั้นๆ แล้ว<b style="color:var(--text)">เครื่องรันฟังก์ชันนั้น</b>ตรวจทุกค่าที่ AI เขียน — เลขจากการ execute ไม่ใช่จากความรู้สึกของ model</p>
+    </div>
+    <div class="gate">
+      <div class="g-no">GATE 2</div>
+      <h3>Worksheet Check</h3>
+      <p>AI ต้องแสดงวิธีคิดเป็นบรรทัด แล้วเครื่องตรวจตรรกะ: นับความยาว input ซ้ำด้วย Python, score ต้องเท่าจำนวนกฎที่ผ่าน, ห้ามขัดแย้งกันเองข้ามบรรทัด</p>
+    </div>
+    <div class="gate">
+      <div class="g-no">GATE 3</div>
+      <h3>Run จริง + Review จริง</h3>
+      <p>เทสทุกตัวถูกรันกับ API จริงก่อน commit, ทุก PR ถูก audit เทียบผลจริงรายเคส — PR ที่มีค่าผิดแม้ตัวเดียวถูก reject พร้อมหลักฐาน (ปฏิเสธไป 5 ฉบับ)</p>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <h2>ผลลัพธ์จริงจาก Jenkins build ล่าสุด</h2>
+  <p class="sub">รัน Robot Framework ทั้ง regression กับ API ที่ deploy จริง แล้วผลไหลเข้า Postgres + Neo4j อัตโนมัติ</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Ticket</th><th>Feature</th><th>เคส</th><th>ผ่าน</th><th>สถานะ</th></tr></thead>
+      <tbody>
+        <tr><td class="num">SCRUM-26</td><td>Checkout API</td><td class="num">3</td><td class="num">3</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">SCRUM-28</td><td>Order Query</td><td class="num">4</td><td class="num">4</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">SCRUM-29</td><td>Password Strength Checker <span style="color:var(--gold)">← งานรอบนี้</span></td><td class="num">15</td><td class="num">15</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">SCRUM-30</td><td>Checkout Validation</td><td class="num">9</td><td class="num">9</td><td><span class="pill pass">PASS</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="sub" style="margin-top:14px">ตั๋วอื่นยังเขียวหมด = การแก้ SCRUM-29 ไม่ทำ feature เก่าพัง (no regression)</p>
+</section>
+
+<section id="play">
+  <h2>ลองเล่นของจริง</h2>
+  <p class="sub">นี่คือ feature ที่ agent ทั้งสายช่วยกันสร้างและทดสอบ — <b>Password Strength Checker</b> ตาม spec ในตั๋ว Jira เป๊ะๆ พิมพ์รหัสผ่านดูเลย</p>
+  <div class="play">
+    <label for="pw" style="font-size:14px;color:var(--muted);display:block;margin-bottom:8px">POST /check-password</label>
+    <input id="pw" type="text" autocomplete="off" spellcheck="false" placeholder="พิมพ์รหัสผ่านตรงนี้…">
+    <div class="meter" id="meter"><span></span><span></span><span></span><span></span></div>
+    <div class="verdict">
+      <span class="strength" id="strength">—</span>
+      <span class="score-txt" id="score-txt">score 0 / 4</span>
+    </div>
+    <ul class="fb" id="fb"></ul>
+    <div class="note">กฎจากตั๋ว Jira: ยาว ≥ 8 ตัว · มีตัวเลข · มีตัวพิมพ์ใหญ่ · มีอักขระพิเศษ (!@#$%^&amp;*) — อย่างละ +1 คะแนน | 0–1 = Weak, 2–3 = Medium, 4 = Strong<br>ตรงนี้แหละที่ AI เคยนับ "8 ตัว" เป็น "สั้นเกิน" จนต้องสร้าง gate ให้เครื่องนับแทน</div>
+  </div>
+</section>
+
+<section id="cost">
+  <h2>ความคุ้มค่า — จ่าย token ตรงไหน</h2>
+  <p class="sub">หัวใจของการออกแบบต้นทุน: <b>ให้ของถูกทำงานเยอะ ให้ของแพงทำงานที่ตัดสินใจ</b> — งานที่ปริมาณมากและซ้ำ ปล่อยให้ local LLM, งานที่ต้องคิดและตัดสินใจ ค่อยใช้ Claude</p>
+
+  <div class="split">
+    <div class="layer" style="--layer-c: var(--athena)">
+      <div class="l-tag">ชั้นล่าง · ปริมาณ</div>
+      <h3>Local LLM</h3>
+      <div class="price">qwen2.5:72b บน GPU เช่า · <b>เหมาเป็นชั่วโมง (~$2/ชม.) ไม่คิดตาม token</b></div>
+      <ul>
+        <li><b>เจน test cases</b> รอบละหลายพัน token</li>
+        <li><b>เขียนโค้ด Robot Framework</b> แล้วรัน-แก้-รันใหม่</li>
+        <li>รอบแก้ตัวเอง 4–6 รอบต่องาน — ยิ่งวนยิ่งคุ้ม เพราะไม่คิดต่อ token</li>
+        <li>embedding + sync ความรู้ (รัน local ฟรี)</li>
+      </ul>
+      <div style="margin-top:14px;font-size:13.5px;color:var(--pass)">✓ นี่คือที่ที่ token ควรถูกเผา</div>
+    </div>
+    <div class="layer" style="--layer-c: var(--gold)">
+      <div class="l-tag">ชั้นบน · การตัดสินใจ</div>
+      <h3>Claude Code</h3>
+      <div class="price">แพงต่อ token · <b>ใช้เฉพาะจุดที่ราคาต่างแล้วผลต่าง</b></div>
+      <ul>
+        <li><b>วินิจฉัย root cause</b> ที่ต้องไล่หลายชั้น (AI หลอน → CSP header)</li>
+        <li><b>เขียน guardrail เป็นโค้ด</b> — จ่ายครั้งเดียว ยกระดับ agent ถาวร</li>
+        <li><b>review ที่มีอำนาจ reject</b> — กันงานเสียหลุดออกไป</li>
+        <li>ตัดสินใจเชิงสถาปัตยกรรม (เช่น "ใช้ rules-as-code")</li>
+      </ul>
+      <div style="margin-top:14px;font-size:13.5px;color:var(--gold)">✓ ของแพง คุ้มเมื่อทำงานที่ของถูกทำไม่ได้</div>
+    </div>
+  </div>
+
+  <div class="tokenbar-wrap">
+    <h3>ถ้าวัดเป็นปริมาณงานทั้งโปรเจกต์</h3>
+    <p class="cap">งานส่วนใหญ่ (แถบยาว) รันบน local ราคาถูก — Claude ใช้ token น้อยกว่ามาก แต่คือจุดที่เปลี่ยนผลลัพธ์</p>
+    <div class="tbar" id="tbar"></div>
+    <div class="tlegend" id="tlegend"></div>
+    <div class="verdict-strip">ถ้าใช้ model ถูกกว่าทั้งหมด งาน mechanics คงเสร็จเท่ากัน — แต่จุดหักเห 3–4 จุด (จับ AI หลอน, เลือก rules-as-code, แก้ CSP) คือที่ที่<b>ราคาต่างแล้วผลต่างจริง</b> และเป็นสิ่งที่ทำให้ demo นี้มี "เรื่องเล่า" ไม่ใช่แค่มี pipeline</div>
+  </div>
+</section>
+
+<section id="insights">
+  <h2>สามบทเรียนที่ได้จริง</h2>
+  <div class="insights">
+    <div class="insight">
+      <h3>ให้เครื่องทำเลข ให้ AI ทำความเข้าใจ</h3>
+      <p>LLM มองข้อความเป็น token ไม่ใช่ตัวอักษร — นับ 8 ตัวอักษรยังพลาดได้ แต่ตีความ requirement เก่งมาก ทางแก้ไม่ใช่ prompt ที่ดุกว่า แต่คือ<b>ให้ AI เขียนกฎเป็นโค้ด แล้วเครื่องคำนวณแทน</b> — 15 เคสหรือ 500 เคสก็แม่นเท่ากัน</p>
+    </div>
+    <div class="insight">
+      <h3>งานแปลนิ่งกว่างานสร้าง</h3>
+      <p>Artemis (แปลง CSV → โค้ดเทส) เสถียรแทบไม่ต้องดูแล เพราะ<b>รันเทสจริงแล้วเห็น pass/fail ทันที</b> — ส่วน Athena (คิดเทสจากศูนย์) ต้องสร้างกรรมการเทียมให้ 3 ชั้นถึงจะแตะ 100%</p>
+    </div>
+    <div class="insight">
+      <h3>Model ใหญ่ช่วยเรื่องวินัย ไม่ใช่เรื่องเลข</h3>
+      <p>เทียบกันตรงๆ: 32B ดีสุด 73% / 72B ดีสุด 85% เมื่อไม่มี guardrail — <b>ทั้งคู่ยังคำนวณพลาด</b> ตัวที่พาไป 100% คือสถาปัตยกรรม ไม่ใช่ขนาด model</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  qwen2.5:72b @ RunPod · Ollama · Robot Framework · Jenkins · PostgreSQL · Neo4j · ChromaDB — orchestrated by Claude Code
+</footer>
+
+<script>
+// ---------- pipeline ----------
+const agents = [
+  { id:'jira', name:'Jira', c:'var(--gold)', what:'ตั๋วงาน', role:'จุดเริ่มต้น — requirement จากมนุษย์',
+    desc:'ทุกอย่างเริ่มจากตั๋ว Jira ธรรมดา: อธิบาย feature, กฎการให้คะแนน, ข้อความ error ที่ต้องการ เขียนครั้งเดียว ที่เหลือ AI อ่านเอง',
+    real:'SCRUM-29: Password Strength Checker — 4 กฎ, 3 ระดับ, error contract 4 แบบ' },
+  { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ', role:'Data hub — เทพพยากรณ์',
+    desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสามฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j (กราฟความสัมพันธ์) + ChromaDB (vector), ผลเทสจาก Jenkins ลง PostgreSQL + Neo4j — แล้วเปิดให้ทั้งคนและ agent ตัวอื่นถามแทนที่จะไปแตะฐานข้อมูลตรงๆ',
+    real:'เขียนผล jenkins-6 (15/15) ลง Postgres+Neo4j แล้วตอบ "SCRUM-29 coverage เท่าไหร่" ได้จากกราฟ' },
+  { id:'hep', name:'Hephaestus', c:'var(--hep)', what:'ช่างตีเหล็ก · แก้โค้ด', role:'Developer agent — เทพช่าง',
+    desc:'อ่านตั๋ว → แก้โค้ด Python จริง → รัน pytest กับ DB in-memory → commit → push → เปิด Pull Request เองครบวงจร',
+    real:'แก้ error handler ให้ตอบ "Password is required" ตาม spec → PR merged & deployed' },
+  { id:'athena', name:'Athena', c:'var(--athena)', what:'ปัญญา · ออกแบบเทส', role:'Test designer — เทพีปัญญา',
+    desc:'อ่านตั๋วแล้วออกแบบ test cases: เลือก input เอง คำนวณค่าคาดหวังเองทุกตัว ผ่าน guardrail 3 ชั้นก่อนได้ commit — ตัวที่เคี่ยวที่สุดในทีม',
+    real:'รอบสุดท้าย: 15 เคส ถูกทุกค่าเมื่อเทียบกับ API จริง โดยไม่มีใครบอกคำตอบ' },
+  { id:'artemis', name:'Artemis', c:'var(--artemis)', what:'นายพราน · เขียนเทส', role:'Test automation — เทพีล่าสัตว์',
+    desc:'แปลง test design (CSV) เป็นโค้ด Robot Framework แล้วรันกับ API จริงจนผ่านครบทุกเคสก่อนถึงยอม commit — เคยเทสตก 3 รอบแล้วไล่แก้โค้ดตัวเองจนเขียว',
+    real:'suite 15 เคส: assert ทั้ง status, score, strength และ feedback ทีละข้อความ' },
+  { id:'jenkins', name:'Jenkins', c:'var(--gold)', what:'CI · ตัดสิน', role:'กรรมการสุดท้าย',
+    desc:'รัน regression ทั้งหมดตามรอบเวลา แล้ว sync ผลเข้า Postgres + Neo4j ให้ Apollo ตอบสถิติได้ — มนุษย์แค่เปิดดูรายงาน',
+    real:'build ล่าสุด: 32/32 PASS ทุก feature' },
+];
+const flow = document.getElementById('flow');
+agents.forEach((a, i) => {
+  if (i > 0) { const ar = document.createElement('div'); ar.className = 'arrow'; ar.textContent = '›'; flow.appendChild(ar); }
+  const b = document.createElement('button');
+  b.className = 'node'; b.style.setProperty('--node-c', a.c); b.dataset.id = a.id;
+  b.innerHTML = `<div class="who">${a.name}</div><div class="what">${a.what}</div>`;
+  b.addEventListener('click', () => selectAgent(a.id));
+  flow.appendChild(b);
+});
+function selectAgent(id) {
+  const a = agents.find(x => x.id === id);
+  document.querySelectorAll('.node').forEach(n => n.classList.toggle('active', n.dataset.id === id));
+  const d = document.getElementById('agent-detail');
+  d.style.setProperty('--detail-c', a.c);
+  d.innerHTML = `<h3>${a.name}</h3><div class="role">${a.role}</div><p>${a.desc}</p><div class="real">ของจริง: ${a.real}</div>`;
+}
+selectAgent('athena');
+
+// ---------- mcp console ----------
+const mcpServers = [
+  { name: 'olympus-apollo', c: 'var(--apollo)', tools: [
+    { t: 'sync_jira_ticket', req: { issue_key: 'SCRUM-29' },
+      res: { synced: true, ticket: 'SCRUM-29', graph_nodes: 12, vector_chunks: 8, message: 'Requirement synced to Neo4j + ChromaDB' } },
+    { t: 'consult_knowledge_base', req: { query: 'SCRUM-29 test coverage เป็นยังไง' },
+      res: { answer: 'SCRUM-29 มี 15 test cases, รอบล่าสุด jenkins-6 ผ่าน 15/15, automation coverage 100%' } },
+    { t: 'check_test_execution_results', req: { issue_key: 'SCRUM-29' },
+      res: { run_id: 'jenkins-6', total: 15, passed: 15, failed: 0, log_url: '.../job/Olympus-QA-Regression/6/' } },
+  ]},
+  { name: 'olympus-hephaestus', c: 'var(--hep)', tools: [
+    { t: 'assign_task_async', req: { task: 'Implement SCRUM-29 error contract' },
+      res: { job_id: 'dev_8a1f2c44', status: 'started', message: 'Hephaestus is coding in background — poll with check_task_status' } },
+    { t: 'check_task_status', req: { job_id: 'dev_8a1f2c44' },
+      res: { status: 'completed', result: 'PR Created: payment/pull/54 — pytest 12 passed (in-memory DB)' } },
+  ]},
+  { name: 'olympus-athena', c: 'var(--athena)', tools: [
+    { t: 'start_qa_design_async', req: { task: 'Design test cases for SCRUM-29' },
+      res: { job_id: 'qa_3f919dcc', status: 'started', message: 'Athena is designing — rules-as-code gate armed' } },
+    { t: 'check_qa_status', req: { job_id: 'qa_3f919dcc' },
+      res: { status: 'completed', result: 'PR Created: qa-automation-repo/pull/50 — 15 cases, all values machine-verified' } },
+    { t: 'cancel_qa_job', req: { job_id: 'qa_3f919dcc' },
+      res: { cancelled: true, message: 'Cancel event set — job will stop at next step' } },
+  ]},
+  { name: 'olympus-artemis', c: 'var(--artemis)', tools: [
+    { t: 'start_test_automation_async', req: { task: 'Automate SCRUM-29 from test_designs/SCRUM-29.csv' },
+      res: { job_id: 'rf_bf271a67', status: 'started', message: 'Artemis is writing Robot Framework suite' } },
+    { t: 'check_test_status', req: { job_id: 'rf_bf271a67' },
+      res: { status: 'completed', result: '15/15 PASS against live API — PR Created: qa-automation-repo/pull/51' } },
+  ]},
+];
+const mcpList = document.getElementById('mcp-list');
+const consoleEl = document.getElementById('console');
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function jsonHtml(obj) {
+  const body = Object.entries(obj).map(([k, v]) =>
+    `  <span class="k">"${esc(k)}"</span>: <span class="v">${esc(JSON.stringify(v))}</span>`).join(',\n');
+  return `{\n${body}\n}`;
+}
+function showTool(srvName, tool) {
+  document.querySelectorAll('.mcp-tool').forEach(b =>
+    b.classList.toggle('active', b.dataset.key === srvName + '/' + tool.t));
+  consoleEl.innerHTML =
+    `<div class="lbl-line">CLAUDE → ${esc(srvName)}</div>` +
+    `<pre>${esc(tool.t)}(${jsonHtml(tool.req)})</pre>` +
+    `<div class="lbl-line">RESPONSE</div>` +
+    `<pre>${jsonHtml(tool.res)}</pre>` +
+    `<div class="hint">ทุก server เป็น FastMCP (Python) — งานหนักรันเป็น background job มี job_id, ตามสถานะได้, ยกเลิกกลางทางได้ และ job ที่จบแล้วถูกเก็บกวาดอัตโนมัติ</div>`;
+}
+mcpServers.forEach(srv => {
+  const box = document.createElement('div');
+  box.className = 'mcp-server'; box.style.setProperty('--srv-c', srv.c);
+  box.innerHTML = `<div class="s-name">▣ ${srv.name}</div>`;
+  srv.tools.forEach(tool => {
+    const b = document.createElement('button');
+    b.className = 'mcp-tool'; b.textContent = tool.t; b.dataset.key = srv.name + '/' + tool.t;
+    b.addEventListener('click', () => showTool(srv.name, tool));
+    box.appendChild(b);
+  });
+  mcpList.appendChild(box);
+});
+showTool('olympus-athena', mcpServers[2].tools[0]);
+
+// ---------- journey ----------
+const runs = [
+  { lbl:'run 13–14', pct:0, score:'0%', title:'มโนสเปคทั้งชุด',
+    fail:'ยังไม่ทันอ่านตั๋ว ก็เขียนกฎจากความจำ: แต่งกฎขึ้นมา 5 ข้อ, ระดับ "Very Strong", คะแนนเต็ม 8 — ทั้งที่ตั๋วมีแค่ 4 กฎ เต็ม 4',
+    fix:'ยามใหม่: ทิ้งข้อความที่ AI เผลอเขียนก่อนได้ข้อมูลจริงออกจากความจำของมัน (history hygiene) + จำกัดความยาวคำตอบกันเพ้อไม่หยุด' },
+  { lbl:'run 15', pct:67, score:'8/12', title:'อ่านตั๋วถูกแล้ว แต่เลขหลุด',
+    fail:'กฎครบ ข้อความเป๊ะ — แต่ password ยาว 8 ตัวพอดี ถูกตัดสินว่า "สั้นเกิน" ทั้ง 3 เคส (กฎคือ ≥ 8)',
+    fix:'ยามใหม่: บังคับเขียนการเปรียบเทียบเต็มๆ "8 ≥ 8 → ผ่าน" ห้ามตัดสินจากความรู้สึก' },
+  { lbl:'run 16', pct:73, score:'11/15', title:'นับตัวอักษรของตัวเองผิด',
+    fail:'ตั้งใจแต่ง password "สั้นๆ" แต่แต่งออกมายาว 8 ตัวพอดี แถมใส่ตัวพิมพ์ใหญ่เองแล้วบอกว่าไม่มี',
+    fix:'ยามใหม่: บังคับสะกดทีละตัวพร้อมนับ S(1) h(2) o(3)… — แล้วให้เครื่องนับซ้ำอีกรอบ' },
+  { lbl:'run 18 · 72B', pct:85, score:'11/13', title:'อัپเกรด model — วินัยดีขึ้น เลขยังพลาด',
+    fail:'เปลี่ยนเป็น model ใหญ่ 72B: ทำงานเป็นขั้นตอนเรียบร้อยขึ้นมาก แต่ยังเขียน "4 chars" แล้วตัดสินว่าผ่านกฎ ≥ 8',
+    fix:'ยามใหม่: เครื่องตรวจ worksheet — score ต้องเท่าจำนวนกฎที่ผ่าน, ห้าม "ผ่านที่ 4 ตัวแต่ตกที่ 7 ตัว"' },
+  { lbl:'run 20', pct:93, score:'14/15', title:'เกือบแล้ว — เหลือจุดที่ตรวจไม่ถึง',
+    fail:'พลาดเคสเดียว: ตัดสินความยาวผิดแบบที่ในกระดาษทดดูสมเหตุสมผล (ขัดแย้งกับความจริง ไม่ได้ขัดแย้งกับตัวเอง)',
+    fix:'ยามสุดท้าย: Rules-as-Code — AI แปลกฎเป็นโค้ด Python แล้วเครื่อง execute ตรวจทุกค่าจริงๆ' },
+  { lbl:'run 21', pct:100, score:'15/15', title:'ถูกทุกค่า โดยไม่มีใครบอกคำตอบ', perfect:true,
+    fail:'—',
+    fix:'ทุกเลขในไฟล์ผ่านการ "รันจริง" ก่อนออกจากบ้าน: ฟังก์ชันกฎที่ AI เขียนเอง ตรวจงานที่ AI ออกแบบเอง แล้วผล audit กับ API จริงตรงกัน 100%' },
+];
+const bars = document.getElementById('bars');
+runs.forEach((r, i) => {
+  const w = document.createElement('div');
+  w.className = 'bar-wrap' + (r.perfect ? ' perfect' : ''); w.dataset.i = i;
+  w.setAttribute('role', 'button'); w.tabIndex = 0;
+  w.innerHTML = `<div class="bar-pct">${r.pct}%</div><div class="bar" style="height:${Math.max(r.pct, 3)}%"></div><div class="bar-lbl">${r.lbl}</div>`;
+  const go = () => selectRun(i);
+  w.addEventListener('click', go);
+  w.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  bars.appendChild(w);
+});
+function selectRun(i) {
+  const r = runs[i];
+  document.querySelectorAll('.bar-wrap').forEach(w => w.classList.toggle('active', +w.dataset.i === i));
+  document.getElementById('run-detail').innerHTML =
+    `<div class="tag">${r.lbl}</div>
+     <h3>${r.title} <span class="score">· ${r.score}</span></h3>
+     ${r.fail !== '—' ? `<p class="fail-line">✗ พลาดตรงไหน: ${r.fail}</p>` : ''}
+     <p class="fix-line">✚ ${r.perfect ? 'ทำไมถึงเชื่อได้' : 'สร้างยามตัวใหม่'}: ${r.fix}</p>`;
+}
+selectRun(5);
+
+// ---------- token / value bar ----------
+const tokenSegs = [
+  { lbl: 'Local LLM — เจน + รันเทส', pct: 78, c: 'var(--athena)' },
+  { lbl: 'Local — sync/embed', pct: 8, c: 'var(--artemis)' },
+  { lbl: 'Claude — ตัดสินใจ + guardrail', pct: 14, c: 'var(--gold)' },
+];
+const tbar = document.getElementById('tbar');
+const tlegend = document.getElementById('tlegend');
+tokenSegs.forEach(s => {
+  const seg = document.createElement('div');
+  seg.className = 'seg'; seg.style.flexBasis = s.pct + '%'; seg.style.background = s.c;
+  seg.textContent = s.pct + '%'; seg.title = s.lbl;
+  tbar.appendChild(seg);
+  const li = document.createElement('div');
+  li.className = 'li';
+  li.innerHTML = `<span class="dot" style="background:${s.c}"></span>${s.lbl}`;
+  tlegend.appendChild(li);
+});
+
+// ---------- playground: SCRUM-29 spec ตรงตาม implementation จริง ----------
+const rules = [
+  { test: pw => pw.length >= 8, msg: 'Password is too short', ok: 'ยาว ≥ 8 ตัวอักษร' },
+  { test: pw => /\d/.test(pw), msg: 'Add a number', ok: 'มีตัวเลข' },
+  { test: pw => /[A-Z]/.test(pw), msg: 'Add an uppercase letter', ok: 'มีตัวพิมพ์ใหญ่' },
+  { test: pw => /[!@#$%^&*]/.test(pw), msg: 'Add a special character', ok: 'มีอักขระพิเศษ' },
+];
+const meterEls = document.querySelectorAll('#meter span');
+const strengthEl = document.getElementById('strength');
+const scoreEl = document.getElementById('score-txt');
+const fbEl = document.getElementById('fb');
+const colors = { Weak: 'var(--fail)', Medium: 'var(--gold)', Strong: 'var(--pass)' };
+document.getElementById('pw').addEventListener('input', e => {
+  const pw = e.target.value;
+  if (!pw) {
+    strengthEl.textContent = '—'; strengthEl.style.color = 'var(--text)';
+    scoreEl.textContent = 'score 0 / 4'; fbEl.innerHTML = '';
+    meterEls.forEach(m => m.style.background = 'var(--panel-2)');
+    return;
+  }
+  const results = rules.map(r => ({ ...r, pass: r.test(pw) }));
+  const score = results.filter(r => r.pass).length;
+  const strength = score <= 1 ? 'Weak' : score <= 3 ? 'Medium' : 'Strong';
+  strengthEl.textContent = strength;
+  strengthEl.style.color = colors[strength];
+  scoreEl.textContent = `score ${score} / 4`;
+  meterEls.forEach((m, i) => m.style.background = i < score ? colors[strength] : 'var(--panel-2)');
+  fbEl.innerHTML = results.map(r =>
+    r.pass ? `<li class="ok">${r.ok}</li>` : `<li>${r.msg}</li>`
+  ).join('');
+});
+</script>
+
+</body>
+</html>
