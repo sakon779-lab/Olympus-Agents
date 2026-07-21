@@ -230,6 +230,32 @@
   }
   .base-note b { color: var(--gold); }
 
+  /* a2a blueprint */
+  .blueprint { margin-top: 16px; border: 1px dashed var(--gold-dim); border-radius: 8px; padding: 26px 28px; background: color-mix(in srgb, var(--gold) 4%, transparent); }
+  .blueprint .bp-tag { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: var(--gold); text-transform: uppercase; }
+  .blueprint h3 { margin: 8px 0 16px; font-size: 21px; }
+  .blueprint h4 { margin: 26px 0 10px; font-size: 15px; color: var(--gold); letter-spacing: 0.3px; }
+  .bp-flow { font-family: var(--mono); font-size: 12.5px; line-height: 1.85; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; overflow-x: auto; white-space: pre; }
+  .bp-flow .ev { color: var(--athena); }
+  .bp-flow .ag { color: var(--gold); }
+  .bp-flow .br { color: var(--muted); }
+  .tiers { display: flex; flex-direction: column; gap: 10px; }
+  .tier { display: flex; gap: 14px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; }
+  .tier .t-n { font-family: var(--mono); font-size: 22px; font-weight: 700; color: var(--gold); line-height: 1; flex-shrink: 0; width: 26px; }
+  .tier .t-body { font-size: 14px; color: var(--muted); }
+  .tier .t-body b { color: var(--text); }
+  .tier .t-tag { font-family: var(--mono); font-size: 11px; padding: 1px 8px; border-radius: 10px; background: var(--panel-2); color: var(--muted); margin-left: 6px; }
+  .tier.auto .t-tag { color: var(--pass); }
+  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .need { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 13px 16px; }
+  .need .n-h { font-weight: 700; font-size: 14px; }
+  .need .n-w { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .planned { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .pagent { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--pa-c, var(--gold)); border-radius: 6px; padding: 14px 16px; }
+  .pagent .p-name { font-weight: 700; color: var(--pa-c, var(--gold)); }
+  .pagent .p-name .greek { font-family: var(--mono); font-size: 12px; color: var(--muted); font-weight: 400; }
+  .pagent .p-role { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
   /* cost / value */
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
@@ -370,6 +396,43 @@
     </div>
   </div>
   <div class="base-note">ทั้งสามโหมดยืนบนฐานเดียวกัน: <b>agent = ความสามารถ · orchestrator = ใครหยิบไปใช้</b> — แยกสองอย่างนี้ออกจากกันได้ คือเหตุผลที่ระบบขยายได้โดยไม่ต้องเขียนใหม่</div>
+
+  <div class="blueprint">
+    <div class="bp-tag">ถ้าทำ Mode 3 — พิมพ์เขียว A2A</div>
+    <h3>Event-driven: agent trigger กันเอง ไม่มีคนกลาง</h3>
+    <div class="bp-flow"><span class="ag">PR merged</span> ──(webhook)──► <span class="ag">Deploy Agent</span> ──build+deploy──► <span class="ev">event: deploy.done</span>
+                                                        │
+<span class="ag">Athena</span> เขียน CSV เสร็จ ──► <span class="ev">event: design.ready</span> ──►  <span class="br">[ Gate / Join ]</span>
+                                                        │ ครบ 2 สัญญาณ
+                                                        ▼
+                                                   <span class="ag">Artemis</span> รันเทส
+                                                        │
+                                     ครบผ่าน ──► <span class="ev">event: verified</span>   /   ตกหรือวนเกิน N ──► <span class="br">escalate</span></div>
+
+    <h4>เมื่อไม่มี Claude คุม — ใครทำ Review?</h4>
+    <p class="sub" style="margin:0 0 12px;font-size:14px">คำตอบ: ไม่ได้เอา Claude ออก แต่ <b>ลดจากวาทยกร เหลือเป็น 1 node เฉพาะทาง</b> — review แบ่ง 3 ชั้น</p>
+    <div class="tiers">
+      <div class="tier auto"><div class="t-n">1</div><div class="t-body"><b>กรรมการในตัว agent</b><span class="t-tag">อัตโนมัติ · ฟรี</span><br>rules-as-code · validators · "รันเทสจริงก่อน commit" — ของที่สร้างวันนี้ เดินทางไปกับ agent → verify ตัวเองได้โดยไม่ต้องมี Claude นี่คือสะพานจาก Mode 2 → 3</div></div>
+      <div class="tier"><div class="t-n">2</div><div class="t-body"><b>Reviewer node</b><span class="t-tag">เรียกเมื่อจำเป็น</span><br>งานตัดสินที่เขียนเป็นกฎไม่ได้ (design ครอบคลุมพอมั้ย) — <b>Claude เป็น node นี้ได้ ในฐานะผู้ถูกเรียก ไม่ใช่ตัวคุมทั้งวง</b> จ่าย token เฉพาะจุด</div></div>
+      <div class="tier"><div class="t-n">3</div><div class="t-body"><b>คนที่ปุ่ม merge</b><span class="t-tag">circuit breaker</span><br>อย่างน้อยช่วงแรก เก็บคนไว้ที่ด่านสุดท้าย</div></div>
+    </div>
+
+    <h4>ของใหม่ที่ต้องเพิ่ม (ที่ยังไม่มี)</h4>
+    <div class="needs">
+      <div class="need"><div class="n-h">Timeout · retry · dead-letter</div><div class="n-w">circuit breaker ที่วันนี้คนกด kill เอง ต้องทำให้ explicit</div></div>
+      <div class="need"><div class="n-h">Idempotency</div><div class="n-w">event ยิงซ้ำได้ — merge 1 ครั้งต้องไม่ deploy 2 หน</div></div>
+      <div class="need"><div class="n-h">Event bus / shared state</div><div class="n-w">Redis Streams / NATS — file flag ได้แค่ช่วง POC</div></div>
+      <div class="need"><div class="n-h">Observability / tracing</div><div class="n-w">ไม่มีคนเฝ้า = ต้องตามได้ว่างานค้าง node ไหน</div></div>
+      <div class="need"><div class="n-h">Reviewer endpoint</div><div class="n-w">ที่อยู่ให้ agent เรียก review ชั้น 2</div></div>
+      <div class="need"><div class="n-h">ask_apollo() tool</div><div class="n-w">ให้ agent query Apollo ผ่าน HTTP แทนแตะ DB ตรง</div></div>
+    </div>
+
+    <h4>Agent ที่วางแผนเพิ่ม</h4>
+    <div class="planned">
+      <div class="pagent" style="--pa-c: #c9a0dc"><div class="p-name">Prometheus <span class="greek">SA · forethought</span></div><div class="p-role">แปลงตั๋วกำกวม → technical design contract ที่ตรวจได้ (schema, error contract, edge cases) ให้ Hephaestus เหลือแค่ implement · review ที่ design = จุด leverage สูงสุด</div></div>
+      <div class="pagent" style="--pa-c: #6fa8dc"><div class="p-name">Hermes <span class="greek">Deploy · ผู้ส่งสาร</span></div><div class="p-role">แยกออกจาก Hephaestus — รับ webhook ตอน PR merge → build → deploy QA → ส่งสัญญาณให้ Artemis</div></div>
+    </div>
+  </div>
 </section>
 
 <section id="journey">
