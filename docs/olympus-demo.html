@@ -399,15 +399,20 @@
 
   <div class="blueprint">
     <div class="bp-tag">ถ้าทำ Mode 3 — พิมพ์เขียว A2A</div>
-    <h3>Event-driven: agent trigger กันเอง ไม่มีคนกลาง</h3>
-    <div class="bp-flow"><span class="ag">PR merged</span> ──(webhook)──► <span class="ag">Deploy Agent</span> ──build+deploy──► <span class="ev">event: deploy.done</span>
-                                                        │
-<span class="ag">Athena</span> เขียน CSV เสร็จ ──► <span class="ev">event: design.ready</span> ──►  <span class="br">[ Gate / Join ]</span>
-                                                        │ ครบ 2 สัญญาณ
-                                                        ▼
-                                                   <span class="ag">Artemis</span> รันเทส
-                                                        │
-                                     ครบผ่าน ──► <span class="ev">event: verified</span>   /   ตกหรือวนเกิน N ──► <span class="br">escalate</span></div>
+    <h3>Event-driven ตั้งแต่ requirement — agent trigger กันเอง ไม่มีคนกลาง</h3>
+    <div class="bp-flow">Jira ticket ──► <span class="ag">Apollo</span> sync ──► <span class="ev">event: requirements.ready</span>
+   │
+   ▼
+<span style="color:#c9a0dc">Prometheus</span> (SA) เขียน design contract ──► <span class="br">[ Review design ]</span> ──► <span class="ev">event: spec.ready</span>
+   │
+   ├──► <span class="ag">Hephaestus</span>: code → PR → <span class="br">[ Review ]</span> → merge → <span style="color:#6fa8dc">Hermes</span> deploy → <span class="ev">event: deploy.done</span>
+   ├──► <span class="ag">Athena</span>: ออกแบบเทส (CSV) ──► <span class="ev">event: testcsv.ready</span>
+   │
+   ▼
+<span class="br">[ Gate / Join ]</span> รอครบ 2 สัญญาณ (deploy.done + testcsv.ready)
+   │
+   ▼
+<span class="ag">Artemis</span> รันเทส ──► ครบผ่าน: <span class="ev">event: verified</span>   /   ตก·วนเกิน N ──► <span class="br">escalate</span></div>
 
     <h4>เมื่อไม่มี Claude คุม — ใครทำ Review?</h4>
     <p class="sub" style="margin:0 0 12px;font-size:14px">คำตอบ: ไม่ได้เอา Claude ออก แต่ <b>ลดจากวาทยกร เหลือเป็น 1 node เฉพาะทาง</b> — review แบ่ง 3 ชั้น</p>
