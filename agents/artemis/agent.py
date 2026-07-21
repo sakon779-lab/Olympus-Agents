@@ -242,6 +242,18 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         logger.info(f"📋 Task: {task}")
         logger.info(f"==================================================\n")
 
+        # 🚪 DEPLOY GATE — test the deployed QA env, so require Hermes's deploy signal first.
+        if os.getenv("ARTEMIS_SKIP_DEPLOY_GATE", "false").lower() != "true":
+            m = re.search(r"[A-Z]+-\d+", task or "")
+            if m:
+                from core.tools.apollo_client import deploy_gate_status
+                ok, detail = deploy_gate_status(m.group(0))
+                if not ok:
+                    logger.warning(f"⛔ Deploy gate not met: {detail}")
+                    return (f"⛔ Deploy gate not met for {m.group(0)}: {detail}. Run Hermes deploy "
+                            f"first, or set ARTEMIS_SKIP_DEPLOY_GATE=true.")
+                logger.info(f"✅ Deploy gate OK: {detail}")
+
         history = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": task}
