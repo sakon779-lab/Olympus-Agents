@@ -173,9 +173,55 @@ def _fmt_diag(d: dict) -> str:
             f"   🔧 Fix: {d.get('fix')}")
 
 
+def _go_no_go(issue_key: str, workspace: str) -> tuple:
+    """Angle 3 — pre-deploy go/no-go gate. The DECISION is deterministic (blocks only on
+    hard facts); the LLM is an ADVISOR that flags regression risk but never hard-blocks,
+    so deploys stay predictable. Returns (proceed, report)."""
+    from core.tools.git_ops import run_git_cmd
+
+    # deterministic block: is the ticket's change actually merged onto main?
+    try:
+        log = run_git_cmd("git log -30 --oneline", cwd=workspace)
+    except Exception as e:
+        return True, f"GO (could not read git log: {e})"  # don't block on infra hiccup
+    if issue_key.upper() not in log.upper():
+        return False, (f"HOLD — no merged commit mentioning {issue_key} on main. Nothing to "
+                       f"deploy for this ticket (is the PR merged?).")
+
+    # LLM advisory (never blocks): does the change touch anything the contract marks out-of-scope?
+    advisory = ""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        contract = get_design_contract(issue_key) or {}
+        oos = contract.get("out_of_scope") or []
+        commit = run_git_cmd(f'git log -1 --format=%H -i --grep={issue_key}', cwd=workspace).strip()
+        changed = run_git_cmd(f"git show --stat --format= {commit}", cwd=workspace) if commit else ""
+        if oos and changed:
+            from core.llm_client import query_qwen
+            prompt = [
+                {"role": "system", "content":
+                    "You are a release reviewer. Given files a change touched and a list of things "
+                    "that must NOT change (out-of-scope), reply with ONE JSON: "
+                    "{\"risk\": one of [none, low, high], \"note\": short reason}. Advisory only."},
+                {"role": "user", "content": f"Out-of-scope (must not change):\n{oos}\n\n"
+                                            f"Files changed by {issue_key}:\n{changed[:1200]}"},
+            ]
+            resp = query_qwen(prompt, temperature=0.0, think=False, timeout=60)
+            if not resp.startswith("Error:"):
+                mm = re.search(r"\{.*\}", resp, re.DOTALL)
+                if mm:
+                    d = json.loads(mm.group(0))
+                    if d.get("risk") in ("low", "high"):
+                        advisory = f"⚠️ {d.get('risk')} regression risk — {d.get('note')}"
+    except Exception:
+        pass  # advisory is best-effort; never blocks
+
+    return True, "GO" + (f"  ({advisory})" if advisory else "")
+
+
 def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
     """Deploy merged main to the QA env, smoke-test it against the design contract, and
-    signal Artemis. Deterministic pipeline + LLM brain-on-demand on failure (self-heal)."""
+    signal Artemis. Deterministic pipeline + LLM brain-on-demand (self-heal + advisory gate)."""
     log_filename = os.path.join("logs", "hermes", f"job_{job_id or issue_key}.log")
     os.makedirs(os.path.dirname(log_filename), exist_ok=True)
     original_stdout = sys.stdout
@@ -197,6 +243,13 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             except Exception as e:
                 logger.exception("sync failed")
                 return f"❌ Deploy FAILED at sync: {e}"
+
+            # 1.5 go/no-go gate — deterministic block + LLM advisory (once, first attempt only)
+            if attempt == 0 and os.getenv("HERMES_SKIP_GATE", "false").lower() != "true":
+                proceed, gate_report = _go_no_go(issue_key, ws)
+                print(f"🚦 Go/No-Go: {gate_report}")
+                if not proceed:
+                    return f"⛔ {gate_report}"
 
             # 2. bring up QA stack
             ok, log_tail = _deploy_qa(ws)
