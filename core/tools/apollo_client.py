@@ -64,9 +64,24 @@ def publish_design_contract(issue_key: str) -> str:
         logger.exception("publish_design_contract failed")
         return f"❌ Failed to store contract in Apollo KB: {e}"
 
-    return (f"✅ Design Contract published to Apollo KB as '{design_key}' (linked to {issue_key}).\n"
-            f"   Hephaestus & Athena can now retrieve it via ask_apollo(\"{design_key}\") "
-            f"or ask_apollo(\"design contract for {issue_key}\").")
+    msg = (f"✅ Design Contract published to Apollo KB as '{design_key}' (linked to {issue_key}).\n"
+           f"   Hephaestus & Athena can now retrieve it via ask_apollo(\"{design_key}\") "
+           f"or ask_apollo(\"design contract for {issue_key}\").")
+
+    # mirror to a linked Jira Subtask (idempotent — updates existing, best-effort so KB never blocks on Jira)
+    from core.tools.jira_ops import create_or_update_design_subtask
+    subtask_summary = f"Design Contract: {contract.get('summary', issue_key)}"
+    jira_res = create_or_update_design_subtask(
+        parent_key=issue_key,
+        summary=subtask_summary,
+        body_text=json.dumps(contract, indent=2, ensure_ascii=False),
+    )
+    if jira_res.get("success"):
+        msg += (f"\n   🎫 Jira Subtask {jira_res['action']}: {jira_res['key']} — {jira_res['url']} "
+                f"(traceable under {issue_key}).")
+    else:
+        msg += f"\n   ⚠️ Jira subtask mirror skipped: {jira_res.get('error')} (KB copy is authoritative)."
+    return msg
 
 
 def ask_apollo(question: str) -> str:
