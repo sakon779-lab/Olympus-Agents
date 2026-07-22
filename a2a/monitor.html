@@ -91,7 +91,7 @@ async function tick(){
    const kb=await (await fetch('/kb/stats')).json();
    const el=document.getElementById('kb-stats');
    if(kb.available){const c=kb.counts||{};
-    var html=[['tickets','Tickets'],['code','Code'],['test_cases','TestCases'],['keywords','Keywords']]
+    var html=[['tickets','Tickets'],['code','Code'],['test_cases','TestCases'],['test_runs','TestRuns'],['keywords','Keywords']]
      .map(function(p){return '<span class="kb"><b>'+(c[p[0]]!=null?c[p[0]]:0)+'</b>'+p[1]+'</span>';}).join('');
     var lr=kb.latest_run;
     if(lr&&lr.total){var ok=lr.passed===lr.total;var col=ok?'var(--pass)':'var(--fail)';

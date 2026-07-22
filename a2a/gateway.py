@@ -90,6 +90,7 @@ def kb_stats():
     MATCH (t:Ticket)       RETURN 'tickets'    AS k, count(t)  AS c
     UNION ALL MATCH (c:CodeNode)    RETURN 'code'       AS k, count(c)  AS c
     UNION ALL MATCH (tc:TestCase)   RETURN 'test_cases' AS k, count(tc) AS c
+    UNION ALL MATCH (r:TestRun)     RETURN 'test_runs'  AS k, count(r)  AS c
     UNION ALL MATCH (rk:RobotKeyword) RETURN 'keywords' AS k, count(rk) AS c
     """
     # most-recent Jenkins/Robot run — the QA line's latest verdict
