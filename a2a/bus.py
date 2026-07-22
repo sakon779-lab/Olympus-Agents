@@ -1,0 +1,91 @@
+"""A2A event bus — the trigger substrate that lets agents fire each other without a
+central orchestrator (Mode 3).
+
+An event is a small dict: {type, payload, id, ts}. Handlers subscribe to an event type;
+when an event is emitted each handler runs in its own daemon thread with bounded retry.
+A handler may RETURN follow-up events, which are emitted back onto the bus — that chaining
+is what makes the pipeline self-driving. Handlers that fail every retry are moved to a
+dead-letter log (never silently dropped).
+
+Deliberately dependency-light (stdlib only): in-process pub/sub + capped in-memory logs.
+A production build swaps this for Redis Streams / NATS behind the same emit()/subscribe()
+surface — the choreography and agents don't change.
+"""
+import time
+import uuid
+import threading
+import logging
+import traceback
+
+logger = logging.getLogger("A2A.bus")
+
+
+def make_event(event_type: str, payload: dict = None) -> dict:
+    return {"type": event_type, "payload": payload or {},
+            "id": uuid.uuid4().hex[:8], "ts": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+class EventBus:
+    def __init__(self, max_attempts: int = 3, backoff_s: float = 3.0, log_cap: int = 500):
+        self._handlers = {}          # event_type -> [callable]
+        self._lock = threading.Lock()
+        self.max_attempts = max_attempts
+        self.backoff_s = backoff_s
+        self.log = []                # recent events (capped)
+        self.dead_letter = []        # events that exhausted retries
+        self._log_cap = log_cap
+
+    def subscribe(self, event_type: str, handler):
+        """Register handler(event) -> optional list[event] for an event type."""
+        with self._lock:
+            self._handlers.setdefault(event_type, []).append(handler)
+        logger.info(f"subscribed {getattr(handler, '__name__', handler)} -> '{event_type}'")
+
+    def _record(self, event: dict, status: str, extra: dict = None):
+        entry = {**event, "status": status}
+        if extra:
+            entry.update(extra)
+        with self._lock:
+            self.log.append(entry)
+            if len(self.log) > self._log_cap:
+                self.log = self.log[-self._log_cap:]
+
+    def emit(self, event: dict) -> dict:
+        """Fan the event out to its handlers (each in a daemon thread). Returns the event."""
+        with self._lock:
+            handlers = list(self._handlers.get(event["type"], []))
+        self._record(event, "emitted", {"handlers": len(handlers)})
+        logger.info(f"emit {event['type']} ({event['id']}) -> {len(handlers)} handler(s)")
+        if not handlers:
+            self._record(event, "no-handler")
+        for h in handlers:
+            threading.Thread(target=self._run_handler, args=(h, event), daemon=True).start()
+        return event
+
+    def _run_handler(self, handler, event: dict):
+        name = getattr(handler, "__name__", str(handler))
+        last_err = None
+        for attempt in range(self.max_attempts):
+            try:
+                follow_ups = handler(event) or []
+                self._record(event, "handled", {"handler": name, "attempt": attempt + 1})
+                for fu in follow_ups:
+                    self.emit(fu)
+                return
+            except Exception as e:
+                last_err = f"{type(e).__name__}: {e}"
+                logger.warning(f"handler {name} failed on {event['type']} "
+                               f"(attempt {attempt + 1}/{self.max_attempts}): {last_err}")
+                if attempt < self.max_attempts - 1:
+                    time.sleep(self.backoff_s * (attempt + 1))
+        # exhausted → dead-letter (never silently dropped)
+        dl = {**event, "handler": name, "error": last_err,
+              "trace": traceback.format_exc()[-600:], "dead_at": time.strftime("%H:%M:%S")}
+        with self._lock:
+            self.dead_letter.append(dl)
+        self._record(event, "dead-letter", {"handler": name, "error": last_err})
+        logger.error(f"DEAD-LETTER {event['type']} via {name}: {last_err}")
+
+
+# process-wide singleton
+BUS = EventBus()
