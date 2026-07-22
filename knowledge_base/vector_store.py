@@ -1,103 +1,86 @@
-import os
+"""Robot Framework keyword vector store — Artemis's semantic memory of RF syntax.
+
+Keywords are stored as :RobotKeyword nodes in Neo4j with a nomic-embed-text embedding
+and searched with vector.similarity.cosine — the same no-index pattern Apollo uses in
+search_test_cases_by_vector. This replaced ChromaDB (2026-07-22): the whole system now
+has a single vector store (Neo4j), so there's no second embedding path to keep in sync.
+
+Public surface is unchanged — add_robot_keyword_to_vector() / search_robot_keywords() —
+so callers (tools/robot_ingestor.py, agents/artemis/agent.py) don't change.
+"""
 import logging
-from typing import List, Dict
 
-from langchain_core.documents import Document
-from core.config import settings
+from core.tools.neo4j_ops import get_neo4j_driver
+from core.llm_client import get_text_embedding
 
-# Setup Path
-CURRENT_FILE_PATH = os.path.abspath(__file__)
-BASE_DIR = os.path.dirname(os.path.dirname(CURRENT_FILE_PATH))  # Olympus-Agents Root
-PERSIST_DIRECTORY = os.path.join(BASE_DIR, "chroma_db")
+logger = logging.getLogger("VectorStore")
 
-# ---------------------------------------------------------
-# ⚡ LAZY LOADING SETUP (แก้ปัญหา Time Out)
-# ---------------------------------------------------------
-# ประกาศตัวแปร Global ไว้เป็น None ก่อน (ยังไม่โหลด)
-_VECTOR_DBS: Dict[str, any] = {}
-_EMBEDDINGS = None
-
-def get_vector_db(collection_name: str = "robot_framework_keywords"):
-    """
-    Init DB แยกตาม Collection (Lazy Load)
-    """
-    global _VECTOR_DBS, _EMBEDDINGS
-
-    if collection_name not in _VECTOR_DBS:
-        logging.info(f"⏳ Initializing Vector DB for collection: {collection_name}...")
-
-        try:
-            from langchain_chroma import Chroma
-            from langchain_ollama import OllamaEmbeddings
-        except ImportError as e:
-            logging.error(f"❌ Critical Import Error: {e}")
-            raise e
-
-        # Init Embeddings แค่ครั้งเดียวพอ
-        if _EMBEDDINGS is None:
-            _EMBEDDINGS = OllamaEmbeddings(
-                model=settings.EMBEDDING_MODEL,
-                base_url=settings.OLLAMA_LOCAL_URL
-            )
-
-        # Init Chroma แยกตามชื่อ Collection
-        _VECTOR_DBS[collection_name] = Chroma(
-            collection_name=collection_name,
-            embedding_function=_EMBEDDINGS,
-            persist_directory=PERSIST_DIRECTORY
-        )
-        logging.info(f"✅ Vector DB Ready for '{collection_name}'!")
-
-    return _VECTOR_DBS[collection_name]
 
 def add_robot_keyword_to_vector(library_name: str, keyword_name: str, arguments: str, doc_string: str):
-    """
-    บันทึก Keyword ของ Robot Framework ลงใน Vector DB
-    """
-    db = get_vector_db("robot_framework_keywords")  # ✅ เรียก Collection ใหม่
-
-    # สร้าง ID แบบไม่ซ้ำกันตามชื่อ Library และ Keyword
+    """Ingest one Robot Framework keyword into Neo4j (idempotent by doc_id)."""
     doc_id = f"{library_name}.{keyword_name}".replace(" ", "_")
+    full_text = (f"Library: {library_name}\n"
+                 f"Keyword: {keyword_name}\n"
+                 f"Arguments: [ {arguments} ]\n"
+                 f"Documentation: {doc_string}")
 
-    # ✂️ จัด Format Text ที่ AI จะอ่าน (Chunking)
-    full_text = f"""
-    Library: {library_name}
-    Keyword: {keyword_name}
-    Arguments: [ {arguments} ]
-    Documentation: {doc_string}
+    embedding = get_text_embedding(full_text)
+    if not embedding:
+        logger.error(f"❌ VECTOR: empty embedding for '{keyword_name}' "
+                     f"(embedding service down?) — skipped")
+        return
+
+    query = """
+    MERGE (kw:RobotKeyword {doc_id: $doc_id})
+    SET kw.library = $library,
+        kw.keyword = $keyword,
+        kw.arguments = $arguments,
+        kw.documentation = $documentation,
+        kw.text = $text,
+        kw.embedding = $embedding,
+        kw.source = 'robot_libdoc'
     """
-
-    doc = Document(
-        page_content=full_text,
-        metadata={
-            "doc_id": doc_id,
-            "library": library_name,
-            "keyword": keyword_name,
-            "source": "robot_libdoc"
-        }
-    )
-
+    driver = get_neo4j_driver()
     try:
-        # เช็คว่าเคยมี Keyword นี้ไหม ถ้ามีให้ลบของเก่าก่อนอัปเดต
-        existing = db.get(where={"doc_id": doc_id})
-        if existing and existing['ids']:
-            db.delete(ids=existing['ids'])
-    except Exception as e:
-        pass
+        with driver.session() as session:
+            session.run(query, doc_id=doc_id, library=library_name, keyword=keyword_name,
+                        arguments=arguments, documentation=doc_string, text=full_text,
+                        embedding=embedding)
+    finally:
+        driver.close()
+    logger.info(f"✅ VECTOR: Ingested Keyword '{keyword_name}' from {library_name}")
 
-    db.add_documents([doc])
-    logging.info(f"✅ VECTOR: Ingested Keyword '{keyword_name}' from {library_name}")
 
 def search_robot_keywords(query: str, k: int = 5):
-    """ฟังก์ชันให้ Arthemis ใช้ค้นหา Keyword เวลาเขียน Code"""
-    db = get_vector_db("robot_framework_keywords")
-    results = db.similarity_search_with_score(query, k=k)
+    """Artemis uses this to find Robot Framework keywords/syntax when writing tests."""
+    query_embedding = get_text_embedding(query)
+    if not query_embedding:
+        return "❌ Keyword search unavailable: embedding service returned nothing (is local Ollama up?)."
 
-    if not results:
+    # scan :RobotKeyword and rank by cosine — same guarded pattern as search_test_cases_by_vector
+    # (size() guard skips any embedding whose dimension doesn't match, rather than crashing)
+    search_query = """
+    MATCH (kw:RobotKeyword)
+    WHERE kw.embedding IS NOT NULL AND size(kw.embedding) = size($query_embedding)
+    WITH kw, vector.similarity.cosine(kw.embedding, $query_embedding) AS score
+    ORDER BY score DESC
+    LIMIT $top_k
+    RETURN kw.text AS text, score
+    """
+    try:
+        driver = get_neo4j_driver()
+        rows = []
+        try:
+            with driver.session() as session:
+                for rec in session.run(search_query, query_embedding=query_embedding, top_k=k):
+                    rows.append(f"--- MATCH (Score: {rec['score']:.2f}) ---\n"
+                                f"{(rec['text'] or '').strip()}\n")
+        finally:
+            driver.close()
+    except Exception as e:
+        logger.error(f"❌ Keyword search error: {e}")
+        return f"❌ Keyword search error: {e}"
+
+    if not rows:
         return "❌ No matching keywords found. Use standard Python/Robot syntax."
-
-    parsed_results = []
-    for doc, score in results:
-        parsed_results.append(f"--- MATCH (Score: {score:.2f}) ---\n{doc.page_content.strip()}\n")
-
-    return "\n".join(parsed_results)
+    return "\n".join(rows)

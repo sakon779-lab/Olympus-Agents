@@ -90,9 +90,6 @@ class Settings(BaseSettings):
     # Model สำหรับแปลงข้อความ (Nomic กินทรัพยากรน้อย รัน local ไหว)
     EMBEDDING_MODEL: str = "nomic-embed-text"
 
-    # Path ที่เก็บ Vector DB
-    CHROMA_DB_DIR: str = os.path.join(os.getcwd(), "chroma_db")
-
     # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================

@@ -569,7 +569,7 @@
 </main>
 
 <footer>
-  qwen2.5:72b @ RunPod · Ollama · Robot Framework · Jenkins · PostgreSQL · Neo4j · ChromaDB — orchestrated by Claude Code
+  qwen2.5:72b @ RunPod · Ollama · Robot Framework · Jenkins · PostgreSQL · Neo4j (graph + vector) · Redis · Docker — orchestrated by Claude Code
 </footer>
 
 <script>
@@ -579,7 +579,7 @@ const agents = [
     desc:'ทุกอย่างเริ่มจากตั๋ว Jira ธรรมดา: อธิบาย feature, กฎการให้คะแนน, ข้อความ error ที่ต้องการ เขียนครั้งเดียว ที่เหลือ AI อ่านเอง',
     real:'SCRUM-29: Password Strength Checker — 4 กฎ, 3 ระดับ, error contract 4 แบบ' },
   { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ + รายงาน', role:'Data hub + Reporting — เทพพยากรณ์',
-    desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสามฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j + ChromaDB, ผลเทสลง PostgreSQL — เปิดให้ทั้งคนและ agent ถามผ่าน ask_apollo. และเป็นหน้ารายงาน: สร้าง Grafana dashboard จากภาษาคน (LLM เขียน SQL → validate รันจริง → POST)',
+    desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสองฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j (graph + vector ในตัวเดียว), ผลเทสลง PostgreSQL — เปิดให้ทั้งคนและ agent ถามผ่าน ask_apollo. และเป็นหน้ารายงาน: สร้าง Grafana dashboard จากภาษาคน (LLM เขียน SQL → validate รันจริง → POST)',
     real:'ตอบ "SCRUM-29 coverage เท่าไหร่" จากกราฟ + สร้าง dashboard "pass-rate ต่อ ticket" จากคำสั่งเดียว (LLM เขียน GROUP BY เอง)' },
   { id:'prometheus', name:'Prometheus', c:'#c9a0dc', what:'สถาปนิก · ออกแบบสเปค', role:'Solution Architect — เทพแห่งการมองล่วงหน้า',
     desc:'อ่านตั๋วกำกวม → แปลงเป็น Design Contract ที่ตรวจได้ด้วยเครื่อง (endpoint, schema, error contract, worked examples + rules-as-code) → publish เข้า Apollo + สร้าง Jira sub-ticket ให้ Hephaestus กับ Athena ยึดสเปคเดียวกัน',
@@ -622,7 +622,7 @@ selectAgent('athena');
 const mcpServers = [
   { name: 'olympus-apollo', c: 'var(--apollo)', tools: [
     { t: 'sync_jira_ticket', req: { issue_key: 'SCRUM-29' },
-      res: { synced: true, ticket: 'SCRUM-29', graph_nodes: 12, vector_chunks: 8, message: 'Requirement synced to Neo4j + ChromaDB' } },
+      res: { synced: true, ticket: 'SCRUM-29', graph_nodes: 12, vector_chunks: 8, message: 'Requirement synced to Neo4j (graph + vector)' } },
     { t: 'consult_knowledge_base', req: { query: 'SCRUM-29 test coverage เป็นยังไง' },
       res: { answer: 'SCRUM-29 มี 15 test cases, รอบล่าสุด jenkins-6 ผ่าน 15/15, automation coverage 100%' } },
     { t: 'check_test_execution_results', req: { issue_key: 'SCRUM-29' },

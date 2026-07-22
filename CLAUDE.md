@@ -31,7 +31,7 @@ MCP servers are launched by the MCP host (Claude Desktop / Claude Code) — not 
 ### Pipeline Flow
 
 ```
-Jira Ticket → Apollo (sync → Neo4j + ChromaDB)
+Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
                   ↓
       Hephaestus ─────────────── Athena      (parallel)
    code → commit → PR      test_design.csv
@@ -77,10 +77,10 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 
 ### Knowledge Base
 
-- **ChromaDB** (`chroma_db/`) — local vector store, lazy-loaded per collection via `get_vector_db(collection_name)`
-- **Neo4j** — graph store for requirements and code relationships
+- **Neo4j** — the single store for BOTH graph (requirements/code relationships) AND vectors. Semantic search runs on node embeddings via `db.index.vector.queryNodes` (Ticket chunks, code chunks) or `vector.similarity.cosine` (test cases, Robot Framework keywords). ChromaDB was fully removed (2026-07-22) — one vector store, no second embedding path to keep in sync.
 - **PostgreSQL** — relational store (payment domain data), managed via docker-compose
-- Embeddings: `nomic-embed-text` running on local Ollama (`OLLAMA_LOCAL_URL`)
+- Embeddings: `nomic-embed-text` running on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`
+- Robot Framework keyword search (Artemis): `knowledge_base/vector_store.py` stores `:RobotKeyword` nodes in Neo4j; re-populate with `python tools/robot_ingestor.py`
 
 ## Critical Patterns
 
