@@ -1,6 +1,12 @@
 import sys
 import os
 
+# Windows console is cp1252 → the emoji prints below crash with UnicodeEncodeError.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 # ====================================================================
 # 💉 1. เชื่อมท่อไปยัง .venv ของโปรเจกต์เป้าหมาย (QA Repo)
 # ====================================================================
