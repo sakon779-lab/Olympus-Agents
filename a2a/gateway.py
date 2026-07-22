@@ -1,0 +1,105 @@
+"""A2A gateway — the HTTP face of the agent mesh (Mode 3).
+
+Serves each agent's card at /agents/{name}/.well-known/agent.json (A2A standard), accepts
+events at POST /events, and turns a GitHub PR-merge webhook into a 'code.merged' event —
+that webhook is the auto-trigger that starts the self-driving chain with no orchestrator.
+Dead-lettered events are inspectable at /events/deadletter.
+
+Run: python run_a2a.py   (uvicorn on :8100)
+"""
+import logging
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from a2a.bus import BUS, make_event
+from a2a.choreography import register_all, CHOREOGRAPHY
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(name)s - %(message)s")
+logger = logging.getLogger("A2A.gateway")
+
+GATEWAY_BASE = "http://localhost:8100"
+
+# A2A agent cards — capabilities + the events each consumes/emits
+AGENT_CARDS = {
+    "prometheus": {"name": "Prometheus", "role": "Solution Architect",
+                   "capabilities": ["design_contract"],
+                   "consumes": ["design.requested"], "emits": ["design.ready"]},
+    "athena": {"name": "Athena", "role": "Test Designer",
+               "capabilities": ["test_design"],
+               "consumes": ["design.ready"], "emits": ["testcsv.ready"]},
+    "hephaestus": {"name": "Hephaestus", "role": "Developer",
+                   "capabilities": ["implement_code", "open_pr"],
+                   "consumes": ["design.ready"], "emits": ["(PR — human merge)"]},
+    "hermes": {"name": "Hermes", "role": "Deploy",
+               "capabilities": ["deploy_qa", "smoke_test"],
+               "consumes": ["code.merged"], "emits": ["deploy.done"]},
+    "artemis": {"name": "Artemis", "role": "Test Automation",
+                "capabilities": ["robot_tests"],
+                "consumes": ["deploy.done"], "emits": ["tests.passed", "tests.failed"]},
+    "apollo": {"name": "Apollo", "role": "Knowledge + Reporting",
+               "capabilities": ["ask", "publish_contract", "deploy_signal", "dashboard"],
+               "consumes": [], "emits": []},
+}
+for _n, _c in AGENT_CARDS.items():
+    _c["endpoint"] = f"{GATEWAY_BASE}/agents/{_n}/tasks"
+
+app = FastAPI(title="Olympus A2A Gateway")
+register_all(BUS)
+
+
+@app.get("/")
+def index():
+    return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
+            "event_types": list(CHOREOGRAPHY),
+            "endpoints": ["/agents", "/agents/{name}/.well-known/agent.json",
+                          "POST /events", "/events", "/events/deadletter",
+                          "POST /webhooks/github"]}
+
+
+@app.get("/agents")
+def list_agents():
+    return {"agents": list(AGENT_CARDS.values())}
+
+
+@app.get("/agents/{name}/.well-known/agent.json")
+def agent_card(name: str):
+    card = AGENT_CARDS.get(name.lower())
+    if not card:
+        return JSONResponse({"error": f"no agent '{name}'"}, status_code=404)
+    return card
+
+
+@app.post("/events")
+async def post_event(request: Request):
+    body = await request.json()
+    etype = body.get("type")
+    if not etype:
+        return JSONResponse({"error": "missing 'type'"}, status_code=400)
+    evt = BUS.emit(make_event(etype, body.get("payload", {})))
+    return {"accepted": True, "event": {"id": evt["id"], "type": evt["type"]}}
+
+
+@app.get("/events")
+def events(limit: int = 50):
+    return {"count": len(BUS.log), "events": BUS.log[-limit:]}
+
+
+@app.get("/events/deadletter")
+def deadletter():
+    return {"count": len(BUS.dead_letter), "dead_letter": BUS.dead_letter}
+
+
+@app.post("/webhooks/github")
+async def github_webhook(request: Request):
+    """PR merged → emit 'code.merged' → auto-triggers Hermes deploy (the entry auto-trigger)."""
+    body = await request.json()
+    pr = body.get("pull_request", {})
+    if body.get("action") == "closed" and pr.get("merged"):
+        import re
+        text = f"{pr.get('title', '')} {pr.get('head', {}).get('ref', '')} {pr.get('body', '')}"
+        m = re.search(r"[A-Z]+-\d+", text)
+        if m:
+            evt = BUS.emit(make_event("code.merged", {"issue_key": m.group(0)}))
+            return {"triggered": "code.merged", "issue_key": m.group(0), "event_id": evt["id"]}
+        return {"ignored": "merged PR but no ticket key found"}
+    return {"ignored": f"action={body.get('action')} merged={pr.get('merged')}"}
