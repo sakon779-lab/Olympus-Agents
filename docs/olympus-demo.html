@@ -392,7 +392,7 @@
       <div class="mode-head"><span class="mode-no">MODE 3</span><span class="badge live">auto-trigger สร้างแล้ว</span></div>
       <h3>Agent คุยกันเอง (A2A)</h3>
       <div class="drives" style="color:var(--athena)">agent → agent · event-driven</div>
-      <p>Event mesh สร้างแล้ว: agent card ที่ <b>/.well-known/agent.json</b>, event bus (retry + dead-letter + chaining), และ GitHub webhook → <b>PR merge = code.merged</b> → Hermes deploy → deploy.done → Artemis เอง — verified: chain เดินเองผ่าน webhook. เหลือ durable backend (Redis/NATS) + live full-chain</p>
+      <p>Event mesh สร้างแล้ว: agent card ที่ <b>/.well-known/agent.json</b>, event bus (retry + dead-letter + chaining), และ GitHub webhook → <b>PR merge = code.merged</b> → Hermes deploy → deploy.done → Artemis เอง — verified: chain เดินเองผ่าน webhook. <b style="color:var(--pass)">durable แล้ว</b>: Redis + gateway ใน Docker (event log รอด restart). เหลือ live full-chain</p>
       <div class="ex">POST /webhooks/github  → code.merged<br>GET /agents/hermes/.well-known/agent.json  ✅ live</div>
     </div>
   </div>
@@ -424,7 +424,7 @@
     </div>
 
     <h4>ความคืบหน้าสู่ A2A — auto-trigger สร้างแล้ว</h4>
-    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Mode 3 <b style="color:var(--pass)">ขยับไปเยอะ</b>: ทั้งกลไกประสานงาน (Apollo + gate) และ<b>ตัวจุดชนวน</b> (event bus + agent cards + webhook) สร้างแล้ว — verified: webhook merged PR → chain เดินเอง เหลือแค่ทำให้ production-grade (durable backend + live full-chain)</p>
+    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Mode 3 <b style="color:var(--pass)">ขยับไปเยอะ</b>: ทั้งกลไกประสานงาน (Apollo + gate) และ<b>ตัวจุดชนวน</b> (event bus + agent cards + webhook) สร้างแล้ว — verified: webhook merged PR → chain เดินเอง · durable backend (Redis + Docker) ทำแล้ว เหลือ live full-chain</p>
     <div class="needs">
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ ask_apollo()</div><div class="n-w">Hephaestus/Athena query Apollo ได้ design contract + requirement</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Artemis deploy gate</div><div class="n-w">รอ deploy signal จาก Hermes ก่อน test — coordination ผ่าน shared state ทำแล้ว</div></div>
@@ -432,7 +432,7 @@
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Event bus + auto-trigger</div><div class="n-w">GitHub webhook → code.merged → Hermes → deploy.done → Artemis (chaining + retry)</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ HTTP endpoints + agent cards</div><div class="n-w">FastAPI gateway :8100, /agents/&lt;name&gt;/.well-known/agent.json</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Dead-letter queue</div><div class="n-w">fail ครบ retry → dead-letter ไม่หายเงียบ (/events/deadletter)</div></div>
-      <div class="need"><div class="n-h">🔲 Durable bus backend</div><div class="n-w">ตอนนี้ in-process — production ใช้ Redis Streams / NATS</div></div>
+      <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Durable bus backend</div><div class="n-w">Redis (AOF) + gateway ใน Docker — event log รอด container restart · verified · fallback in-memory ถ้าไม่มี Redis</div></div>
       <div class="need"><div class="n-h">🔲 Live full-chain run</div><div class="n-w">รัน chain เต็มจริงผ่าน LLM agents ทุกตัว (ต้องเปิด pod)</div></div>
       <div class="need"><div class="n-h">🔲 Reviewer node</div><div class="n-w">review ชั้น 2 เมื่อไม่มีคนเฝ้า</div></div>
     </div>
