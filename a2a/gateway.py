@@ -92,14 +92,29 @@ def kb_stats():
     UNION ALL MATCH (tc:TestCase)   RETURN 'test_cases' AS k, count(tc) AS c
     UNION ALL MATCH (rk:RobotKeyword) RETURN 'keywords' AS k, count(rk) AS c
     """
+    # most-recent Jenkins/Robot run — the QA line's latest verdict
+    q_run = """
+    MATCH (run:TestRun)
+    OPTIONAL MATCH (run)-[e:EXECUTED]->(:TestCase)
+    WITH run, count(e) AS total, sum(CASE WHEN e.status='PASS' THEN 1 ELSE 0 END) AS passed
+    RETURN run.run_id AS run_id, run.source AS source, run.build_number AS build,
+           toString(run.started_at) AS started, total, passed
+    ORDER BY run.started_at DESC LIMIT 1
+    """
     try:
         from neo4j import GraphDatabase
         counts = {}
+        latest_run = None
         with GraphDatabase.driver(uri, auth=(user, pwd)) as driver:
             with driver.session() as session:
                 for rec in session.run(q):
                     counts[rec["k"]] = rec["c"]
-        return {"available": True, "store": "neo4j", "counts": counts}
+                r = session.run(q_run).single()
+                if r:
+                    latest_run = {"run_id": r["run_id"], "source": r["source"],
+                                  "build": r["build"], "started": r["started"],
+                                  "total": r["total"], "passed": r["passed"]}
+        return {"available": True, "store": "neo4j", "counts": counts, "latest_run": latest_run}
     except Exception as e:
         return {"available": False, "error": str(e)[:200]}
 
