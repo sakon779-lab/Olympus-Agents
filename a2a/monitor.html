@@ -72,8 +72,14 @@ async function tick(){
   const ev=await (await fetch('/events?limit=40')).json();
   const dl=await (await fetch('/events/deadletter')).json();
   const evs=ev.events||[];
+  // group log rows by event id (each event logs 'emitted' then later 'handled'/'dead-letter')
+  const byId={};evs.forEach(e=>{(byId[e.id]=byId[e.id]||[]).push(e.status);});
+  const SETTLED=['handled','dead-letter','no-handler'];
+  // an agent is "working" only if its most-recent event is still in flight (emitted, not settled)
   let activeAgent=null;
-  for(let i=evs.length-1;i>=0;i--){const a=EV2AGENT[evs[i].type];if(a&&evs[i].status!=='handled'){activeAgent=a;break;}}
+  for(let i=evs.length-1;i>=0;i--){const e=evs[i],a=EV2AGENT[e.type];if(!a)continue;
+   const settled=(byId[e.id]||[]).some(s=>SETTLED.includes(s));
+   if(!settled){activeAgent=a;break;}}
   const done=new Set();
   evs.forEach(e=>{if(e.status==='handled'&&EV2AGENT[e.type])done.add(EV2AGENT[e.type]);});
   NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
