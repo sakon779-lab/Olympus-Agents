@@ -19,6 +19,8 @@ h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mute
 border-radius:6px;padding:12px 14px;transition:box-shadow .3s,background .3s}
 .node.active{background:var(--panel2);box-shadow:0 0 0 2px var(--c,var(--gold)),0 0 22px -6px var(--c,var(--gold))}
 .node.done{opacity:.92}
+.node .role{font-size:9.5px;letter-spacing:1.2px;text-transform:uppercase;font-weight:700;
+color:var(--c,var(--gold));opacity:.85;margin-bottom:3px}
 .node .n{font-weight:700;color:var(--c,var(--gold));font-size:15px}
 .node .r{font-size:11.5px;color:var(--muted);margin-top:2px}
 .node .s{font-family:var(--mono);font-size:11px;margin-top:8px;padding:2px 8px;border-radius:10px;
@@ -55,17 +57,17 @@ display:inline-block;background:var(--panel2);color:var(--muted)}
 </div>
 </main>
 <script>
-const NODES=[{id:'prometheus',n:'Prometheus',r:'design',c:'var(--prom)'},
-{id:'athena',n:'Athena',r:'test design',c:'var(--athena)'},
-{id:'hephaestus',n:'Hephaestus',r:'code → PR',c:'var(--hep)'},
-{id:'hermes',n:'Hermes',r:'deploy',c:'var(--hermes)'},
-{id:'artemis',n:'Artemis',r:'run tests',c:'var(--artemis)'}];
+const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'design contract',c:'var(--prom)'},
+{id:'athena',n:'Athena',role:'QA · Test Designer',r:'test cases → CSV',c:'var(--athena)'},
+{id:'hephaestus',n:'Hephaestus',role:'Dev · Developer',r:'code → PR',c:'var(--hep)'},
+{id:'hermes',n:'Hermes',role:'DevOps · Deploy',r:'→ QA env :8001',c:'var(--hermes)'},
+{id:'artemis',n:'Artemis',role:'QA · Test Automation',r:'Robot Framework',c:'var(--artemis)'}];
 const EV2AGENT={'design.requested':'prometheus','design.ready':'prometheus','testcsv.ready':'athena',
 'code.merged':'hermes','deploy.done':'hermes','tests.passed':'artemis','tests.failed':'artemis'};
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
 const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
-d.innerHTML='<div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div>';flow.appendChild(d);});
+d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div>';flow.appendChild(d);});
 function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(s==='dead-letter'||s==='no-handler')?'st-bad':'';}
 async function tick(){
  try{
