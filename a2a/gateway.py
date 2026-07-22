@@ -7,6 +7,7 @@ Dead-lettered events are inspectable at /events/deadletter.
 
 Run: python run_a2a.py   (uvicorn on :8100)
 """
+import os
 import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, HTMLResponse
@@ -44,16 +45,36 @@ for _n, _c in AGENT_CARDS.items():
     _c["endpoint"] = f"{GATEWAY_BASE}/agents/{_n}/tasks"
 
 app = FastAPI(title="Olympus A2A Gateway")
-register_all(BUS)
+
+# Choreography = the handlers that auto-drive real agents (Ollama/git/docker). ON by
+# default (bare `python run_a2a.py` on the host). In the slim Docker image it's turned
+# OFF (A2A_CHOREOGRAPHY=off) so the container is a durable event hub + monitor + cards,
+# while the heavy agents keep running on the host where their toolchain lives.
+CHOREOGRAPHY_ON = os.getenv("A2A_CHOREOGRAPHY", "on").lower() not in ("off", "0", "false", "no")
+if CHOREOGRAPHY_ON:
+    register_all(BUS)
+    logger.info("choreography ON — events auto-drive agents")
+else:
+    logger.info("choreography OFF — gateway is a durable event hub + monitor only")
 
 
 @app.get("/")
 def index():
     return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
             "event_types": list(CHOREOGRAPHY),
-            "endpoints": ["/monitor", "/agents", "/agents/{name}/.well-known/agent.json",
+            "store": BUS.store.name, "choreography": "on" if CHOREOGRAPHY_ON else "off",
+            "endpoints": ["/monitor", "/health", "/agents",
+                          "/agents/{name}/.well-known/agent.json",
                           "POST /events", "/events", "/events/deadletter",
                           "POST /webhooks/github"]}
+
+
+@app.get("/health")
+def health():
+    """Liveness + which durable backend is active (used by the Docker healthcheck)."""
+    return {"ok": True, "store": BUS.store.name,
+            "choreography": "on" if CHOREOGRAPHY_ON else "off",
+            "events": len(BUS.log), "dead_letter": len(BUS.dead_letter)}
 
 
 @app.get("/agents")

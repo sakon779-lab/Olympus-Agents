@@ -1,0 +1,50 @@
+# Olympus A2A stack — the always-on nerve centre of the agent mesh.
+#
+#   redis    durable event backbone (AOF persistence → history survives restarts)
+#   gateway  the HTTP face: agent cards, POST/GET /events, /events/deadletter,
+#            the GitHub webhook auto-trigger, and the live /monitor dashboard
+#
+# Choreography (agents that actually run Ollama/git/docker) stays OFF in the container
+# (A2A_CHOREOGRAPHY=off) — those run on the host. This box is the observability + event
+# hub that never has to be started by hand.
+#
+#   docker compose -f docker-compose.a2a.yml up -d --build
+#   → monitor at http://localhost:8100/monitor
+name: olympus_a2a
+
+services:
+  redis:
+    image: redis:7-alpine            # open-source, self-hosted = free (Valkey is a drop-in too)
+    container_name: olympus_redis
+    command: ["redis-server", "--appendonly", "yes"]   # AOF → durable across restarts
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: a2a/Dockerfile
+    container_name: olympus_a2a_gateway
+    depends_on:
+      redis:
+        condition: service_healthy   # never start the gateway before Redis answers
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - A2A_CHOREOGRAPHY=off          # container = durable hub + monitor; agents run on host
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "8100:8100"
+    volumes:
+      - .:/app                        # live code (monitor.html, gateway.py) — no rebuild to edit
+    restart: unless-stopped
+
+volumes:
+  redis_data:

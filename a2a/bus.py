@@ -17,6 +17,8 @@ import threading
 import logging
 import traceback
 
+from a2a.store import make_store
+
 logger = logging.getLogger("A2A.bus")
 
 
@@ -26,14 +28,24 @@ def make_event(event_type: str, payload: dict = None) -> dict:
 
 
 class EventBus:
-    def __init__(self, max_attempts: int = 3, backoff_s: float = 3.0, log_cap: int = 500):
+    def __init__(self, max_attempts: int = 3, backoff_s: float = 3.0, log_cap: int = 500,
+                 store=None):
         self._handlers = {}          # event_type -> [callable]
         self._lock = threading.Lock()
         self.max_attempts = max_attempts
         self.backoff_s = backoff_s
-        self.log = []                # recent events (capped)
-        self.dead_letter = []        # events that exhausted retries
-        self._log_cap = log_cap
+        # durable substrate: Redis if REDIS_URL is set+reachable, else in-memory
+        self.store = store or make_store(log_cap)
+
+    # log / dead_letter read through the store so callers (gateway, monitor) see
+    # durable state without knowing which backend is active.
+    @property
+    def log(self) -> list:
+        return self.store.get_log()
+
+    @property
+    def dead_letter(self) -> list:
+        return self.store.get_dead()
 
     def subscribe(self, event_type: str, handler):
         """Register handler(event) -> optional list[event] for an event type."""
@@ -45,10 +57,7 @@ class EventBus:
         entry = {**event, "status": status}
         if extra:
             entry.update(extra)
-        with self._lock:
-            self.log.append(entry)
-            if len(self.log) > self._log_cap:
-                self.log = self.log[-self._log_cap:]
+        self.store.append_log(entry)
 
     def emit(self, event: dict) -> dict:
         """Fan the event out to its handlers (each in a daemon thread). Returns the event."""
@@ -81,8 +90,7 @@ class EventBus:
         # exhausted → dead-letter (never silently dropped)
         dl = {**event, "handler": name, "error": last_err,
               "trace": traceback.format_exc()[-600:], "dead_at": time.strftime("%H:%M:%S")}
-        with self._lock:
-            self.dead_letter.append(dl)
+        self.store.append_dead(dl)
         self._record(event, "dead-letter", {"handler": name, "error": last_err})
         logger.error(f"DEAD-LETTER {event['type']} via {name}: {last_err}")
 
