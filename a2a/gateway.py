@@ -9,7 +9,7 @@ Run: python run_a2a.py   (uvicorn on :8100)
 """
 import logging
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 
 from a2a.bus import BUS, make_event
 from a2a.choreography import register_all, CHOREOGRAPHY
@@ -51,7 +51,7 @@ register_all(BUS)
 def index():
     return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
             "event_types": list(CHOREOGRAPHY),
-            "endpoints": ["/agents", "/agents/{name}/.well-known/agent.json",
+            "endpoints": ["/monitor", "/agents", "/agents/{name}/.well-known/agent.json",
                           "POST /events", "/events", "/events/deadletter",
                           "POST /webhooks/github"]}
 
@@ -87,6 +87,16 @@ def events(limit: int = 50):
 @app.get("/events/deadletter")
 def deadletter():
     return {"count": len(BUS.dead_letter), "dead_letter": BUS.dead_letter}
+
+
+@app.get("/monitor", response_class=HTMLResponse)
+def monitor():
+    """Live operational view — polls /events + /events/deadletter and shows the pipeline
+    flow, where the work is, and what's dead-lettered."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "monitor.html")
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 @app.post("/webhooks/github")

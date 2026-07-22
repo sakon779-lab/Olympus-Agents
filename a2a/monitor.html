@@ -1,0 +1,95 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Olympus — Live Monitor</title>
+<style>
+:root{--bg:#0d1015;--panel:#151a21;--panel2:#1b222c;--line:#2a3340;--text:#e9e4d8;--muted:#9aa3ad;
+--gold:#d9a441;--pass:#4caf7d;--fail:#e05c5c;--hep:#e07a5f;--athena:#7fb069;
+--artemis:#6fc2b0;--prom:#c9a0dc;--hermes:#6fa8dc;--mono:ui-monospace,Consolas,monospace;}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
+position:sticky;top:0;background:var(--bg);z-index:5}
+header .b{font-family:var(--mono);letter-spacing:2px;color:var(--gold);font-size:14px}
+header .live{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--pass);display:flex;align-items:center;gap:6px}
+header .dot{width:8px;height:8px;border-radius:50%;background:var(--pass);animation:pulse 1.4s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+main{max-width:1100px;margin:0 auto;padding:22px}
+h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:26px 0 12px}
+.flow{display:flex;align-items:stretch;gap:0;flex-wrap:wrap;row-gap:12px}
+.node{flex:1;min-width:120px;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--c,var(--gold));
+border-radius:6px;padding:12px 14px;transition:box-shadow .3s,background .3s}
+.node.active{background:var(--panel2);box-shadow:0 0 0 2px var(--c,var(--gold)),0 0 22px -6px var(--c,var(--gold))}
+.node.done{opacity:.92}
+.node .n{font-weight:700;color:var(--c,var(--gold));font-size:15px}
+.node .r{font-size:11.5px;color:var(--muted);margin-top:2px}
+.node .s{font-family:var(--mono);font-size:11px;margin-top:8px;padding:2px 8px;border-radius:10px;
+display:inline-block;background:var(--panel2);color:var(--muted)}
+.node.active .s{background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c)}
+.node.done .s{background:color-mix(in srgb,var(--pass) 18%,transparent);color:var(--pass)}
+.arrow{display:flex;align-items:center;padding:0 6px;color:var(--line);font-family:var(--mono);font-size:16px}
+.cols{display:grid;grid-template-columns:1fr 340px;gap:16px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
+.feed{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.rw{display:flex;gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12.5px}
+.rw:last-child{border-bottom:0}
+.rw .t{color:var(--muted);font-size:11px;width:62px;flex-shrink:0}
+.rw .ty{color:var(--text);font-weight:600}
+.rw .st{margin-left:auto;font-size:11px;padding:1px 9px;border-radius:9px;background:var(--panel2);color:var(--muted)}
+.st-handled{background:color-mix(in srgb,var(--pass) 18%,transparent)!important;color:var(--pass)!important}
+.st-emitted{background:color-mix(in srgb,var(--gold) 16%,transparent)!important;color:var(--gold)!important}
+.st-bad{background:color-mix(in srgb,var(--fail) 18%,transparent)!important;color:var(--fail)!important}
+.dl{background:var(--panel);border:1px solid var(--fail);border-radius:6px;padding:14px 16px}
+.dl.empty{border-color:var(--line)}
+.dl h3{margin:0 0 8px;font-size:13px;color:var(--fail)}.dl.empty h3{color:var(--muted)}
+.dl .item{font-family:var(--mono);font-size:12px;color:var(--fail);padding:6px 0;border-top:1px solid var(--line)}
+.dl .none{color:var(--muted);font-size:12.5px}
+.hint{color:var(--muted);font-size:12px;margin-top:8px;font-family:var(--mono)}
+</style></head><body>
+<header><span class="b">OLYMPUS · LIVE MONITOR</span>
+<span class="live"><span class="dot"></span>polling /events</span></header>
+<main>
+<h2>Pipeline — งานอยู่ที่ agent ไหน</h2>
+<div class="flow" id="flow"></div>
+<div class="hint" id="cur"></div>
+<div class="cols">
+<div><h2>Event stream</h2><div class="feed" id="feed"></div></div>
+<div><h2>Dead-letter</h2><div id="dl"></div></div>
+</div>
+</main>
+<script>
+const NODES=[{id:'prometheus',n:'Prometheus',r:'design',c:'var(--prom)'},
+{id:'athena',n:'Athena',r:'test design',c:'var(--athena)'},
+{id:'hephaestus',n:'Hephaestus',r:'code → PR',c:'var(--hep)'},
+{id:'hermes',n:'Hermes',r:'deploy',c:'var(--hermes)'},
+{id:'artemis',n:'Artemis',r:'run tests',c:'var(--artemis)'}];
+const EV2AGENT={'design.requested':'prometheus','design.ready':'prometheus','testcsv.ready':'athena',
+'code.merged':'hermes','deploy.done':'hermes','tests.passed':'artemis','tests.failed':'artemis'};
+const flow=document.getElementById('flow');
+NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
+const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
+d.innerHTML='<div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div>';flow.appendChild(d);});
+function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(s==='dead-letter'||s==='no-handler')?'st-bad':'';}
+async function tick(){
+ try{
+  const ev=await (await fetch('/events?limit=40')).json();
+  const dl=await (await fetch('/events/deadletter')).json();
+  const evs=ev.events||[];
+  let activeAgent=null;
+  for(let i=evs.length-1;i>=0;i--){const a=EV2AGENT[evs[i].type];if(a&&evs[i].status!=='handled'){activeAgent=a;break;}}
+  const done=new Set();
+  evs.forEach(e=>{if(e.status==='handled'&&EV2AGENT[e.type])done.add(EV2AGENT[e.type]);});
+  NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
+   nd.classList.remove('active','done');
+   if(x.id===activeAgent){nd.classList.add('active');s.textContent='working…';}
+   else if(done.has(x.id)){nd.classList.add('done');s.textContent='done';}
+   else s.textContent='idle';});
+  const last=evs[evs.length-1];
+  document.getElementById('cur').textContent=last?('ล่าสุด: '+last.type+' ('+last.status+')  ·  ticket '+((last.payload&&last.payload.issue_key)||'—')+'  ·  '+last.ts):'ยังไม่มี event — ยิง webhook หรือ POST /events เพื่อเริ่ม';
+  document.getElementById('feed').innerHTML=evs.slice().reverse().slice(0,20).map(function(e){
+   const key=(e.payload&&e.payload.issue_key)?' · '+e.payload.issue_key:'';
+   return '<div class="rw"><span class="t">'+(e.ts||'').slice(11)+'</span><span class="ty">'+e.type+'</span><span style="color:var(--muted)">'+key+'</span><span class="st '+stCls(e.status)+'">'+e.status+'</span></div>';}).join('')||'<div class="rw"><span style="color:var(--muted)">no events yet</span></div>';
+  const dlbox=document.getElementById('dl');
+  if((dl.count||0)===0){dlbox.className='dl empty';dlbox.innerHTML='<h3>Dead-letter</h3><div class="none">ว่าง — ไม่มี event ที่พังค้าง ✓</div>';}
+  else{dlbox.className='dl';dlbox.innerHTML='<h3>⚠️ '+dl.count+' dead-lettered</h3>'+dl.dead_letter.map(function(d){return '<div class="item">'+d.type+' via '+d.handler+'<br><span style="color:var(--muted)">'+(d.error||'')+'</span></div>';}).join('');}
+ }catch(e){document.getElementById('cur').textContent='gateway ไม่ตอบ: '+e;}
+}
+tick();setInterval(tick,1500);
+</script></body></html>
