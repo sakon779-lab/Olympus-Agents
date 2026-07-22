@@ -75,17 +75,17 @@ async function tick(){
   // group log rows by event id (each event logs 'emitted' then later 'handled'/'dead-letter')
   const byId={};evs.forEach(e=>{(byId[e.id]=byId[e.id]||[]).push(e.status);});
   const SETTLED=['handled','dead-letter','no-handler'];
-  // an agent is "working" only if its most-recent event is still in flight (emitted, not settled)
-  let activeAgent=null;
-  for(let i=evs.length-1;i>=0;i--){const e=evs[i],a=EV2AGENT[e.type];if(!a)continue;
+  const IDLE_MS=30000, now=Date.now();
+  // per agent: its most-recent event → {ticket, settled, age}
+  const st={};
+  for(let i=evs.length-1;i>=0;i--){const e=evs[i],a=EV2AGENT[e.type];if(!a||st[a])continue;
    const settled=(byId[e.id]||[]).some(s=>SETTLED.includes(s));
-   if(!settled){activeAgent=a;break;}}
-  const done=new Set();
-  evs.forEach(e=>{if(e.status==='handled'&&EV2AGENT[e.type])done.add(EV2AGENT[e.type]);});
+   const age=now-Date.parse((e.ts||'').replace(' ','T'));
+   st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:settled,age:age};}
   NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
-   nd.classList.remove('active','done');
-   if(x.id===activeAgent){nd.classList.add('active');s.textContent='working…';}
-   else if(done.has(x.id)){nd.classList.add('done');s.textContent='done';}
+   nd.classList.remove('active','done');const a=st[x.id];
+   if(a&&!a.settled){nd.classList.add('active');s.textContent='● working · '+(a.ticket||'—');}
+   else if(a&&a.settled&&(isNaN(a.age)||a.age<IDLE_MS)){nd.classList.add('done');s.textContent='✓ done · '+(a.ticket||'—');}
    else s.textContent='idle';});
   const last=evs[evs.length-1];
   document.getElementById('cur').textContent=last?('ล่าสุด: '+last.type+' ('+last.status+')  ·  ticket '+((last.payload&&last.payload.issue_key)||'—')+'  ·  '+last.ts):'ยังไม่มี event — ยิง webhook หรือ POST /events เพื่อเริ่ม';
