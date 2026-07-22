@@ -77,6 +77,33 @@ def health():
             "events": len(BUS.log), "dead_letter": len(BUS.dead_letter)}
 
 
+@app.get("/kb/stats")
+def kb_stats():
+    """Live knowledge-base counts — Apollo's substrate (Neo4j). Apollo isn't an event
+    stage, so the monitor shows it as the always-on foundation and tracks what the system
+    *remembers*: tickets, code, test cases, RF keywords. Best-effort — returns
+    available=false if Neo4j is unreachable so the monitor degrades gracefully."""
+    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+    user = os.getenv("NEO4J_USER", "neo4j")
+    pwd = os.getenv("NEO4J_PASSWORD", "password")
+    q = """
+    MATCH (t:Ticket)       RETURN 'tickets'    AS k, count(t)  AS c
+    UNION ALL MATCH (c:CodeNode)    RETURN 'code'       AS k, count(c)  AS c
+    UNION ALL MATCH (tc:TestCase)   RETURN 'test_cases' AS k, count(tc) AS c
+    UNION ALL MATCH (rk:RobotKeyword) RETURN 'keywords' AS k, count(rk) AS c
+    """
+    try:
+        from neo4j import GraphDatabase
+        counts = {}
+        with GraphDatabase.driver(uri, auth=(user, pwd)) as driver:
+            with driver.session() as session:
+                for rec in session.run(q):
+                    counts[rec["k"]] = rec["c"]
+        return {"available": True, "store": "neo4j", "counts": counts}
+    except Exception as e:
+        return {"available": False, "error": str(e)[:200]}
+
+
 @app.get("/agents")
 def list_agents():
     return {"agents": list(AGENT_CARDS.values())}

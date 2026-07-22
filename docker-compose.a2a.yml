@@ -40,6 +40,13 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - A2A_CHOREOGRAPHY=off          # container = durable hub + monitor; agents run on host
       - PYTHONUNBUFFERED=1
+      # /kb/stats reads Apollo's Neo4j on the host (published :7687) for the monitor's
+      # foundation panel. host.docker.internal = the Docker host from inside the container.
+      - NEO4J_URI=bolt://host.docker.internal:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8100:8100"
     volumes:

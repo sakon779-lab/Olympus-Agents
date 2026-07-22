@@ -296,6 +296,26 @@
   .insight p b { color: var(--text); }
 
   footer { max-width: 1060px; margin: 60px auto 0; padding: 26px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; font-family: var(--mono); }
+
+  /* data & knowledge */
+  .kb-stores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 20px 0 26px; }
+  @media (max-width: 720px) { .kb-stores { grid-template-columns: 1fr; } }
+  .kb-store { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--c, var(--gold)); border-radius: 8px; padding: 15px 16px; }
+  .kb-store .tag { font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .kb-store h3 { margin: 3px 0 0; font-size: 16px; color: var(--c, var(--gold)); }
+  .kb-store p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+  .kb-store p b { color: var(--text); }
+  .kb-schema { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; overflow-x: auto; }
+  .kb-grp { margin: 0 0 16px; }
+  .kb-grp:last-child { margin-bottom: 0; }
+  .kb-grp .g-h { font-family: var(--mono); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .kb-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+  .kb-rel .pill { display: inline-block; padding: 2px 11px; border-radius: 12px; font-family: var(--mono); font-size: 12.5px; font-weight: 600; background: color-mix(in srgb, var(--pc, var(--gold)) 15%, transparent); color: var(--pc, var(--gold)); border: 1px solid color-mix(in srgb, var(--pc, var(--gold)) 35%, transparent); }
+  .kb-rel .rel { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .kb-rel .rel b { color: var(--text); font-weight: 600; }
+  .kb-rel .vec { color: var(--artemis); font-size: 11px; font-family: var(--mono); }
+  .kb-note { font-size: 13.5px; color: var(--muted); margin-top: 14px; line-height: 1.6; }
+  .kb-note .mono { color: var(--text); }
 </style>
 
 <nav>
@@ -303,6 +323,7 @@
   <a href="#pipeline">Pipeline</a>
   <a href="#claude">Claude</a>
   <a href="#mcp">MCP</a>
+  <a href="#data">ข้อมูล</a>
   <a href="#modes">โหมด</a>
   <a href="#journey">เส้นทาง</a>
   <a href="#gates">Guardrails</a>
@@ -368,6 +389,38 @@
     <div class="mcp-list" id="mcp-list"></div>
     <div class="console" id="console"></div>
   </div>
+</section>
+
+<section id="data">
+  <h2>ข้อมูล & ความสัมพันธ์ — ระบบ "จำ" อะไรได้บ้าง</h2>
+  <p class="sub">agent ไม่ได้ต่อ DB เอง — อ่าน/เขียนผ่าน <b>Apollo</b> ประตูเดียว เบื้องหลังคือ 2 ฐาน + embedding ตัวเดียวทั้งระบบ <b>ความเด่นคือทุกอย่างผูกกันเป็นกราฟ</b>: ตั๋ว → โค้ดที่ทำมัน → เทสที่คุมมัน → ผลรันจริง</p>
+  <div class="kb-stores">
+    <div class="kb-store" style="--c:var(--apollo)"><span class="tag">graph + vector</span><h3>Neo4j</h3><p>ฐานความรู้หลัก เก็บทั้ง<b>ความสัมพันธ์</b> (ตั๋ว↔โค้ด↔เทส) และ<b>เวกเตอร์</b>ไว้ในโหนดเดียว — ค้นเชิงความหมาย + เดินกราฟหา impact ได้ในที่เดียว <b>(ก่อนหน้านี้แยกเก็บใน ChromaDB — ยุบมารวมแล้ว)</b></p></div>
+    <div class="kb-store" style="--c:var(--athena)"><span class="tag">relational</span><h3>PostgreSQL</h3><p>ข้อมูลโดเมน (payment) + ผลรันเทสจาก Jenkins (<span class="mono" style="font-size:12px">test_runs / test_case_results</span>) — ตัวเลขที่ Grafana เอาไปทำ dashboard</p></div>
+    <div class="kb-store" style="--c:var(--hep)"><span class="tag">local ollama</span><h3>nomic-embed-text</h3><p>แปลงข้อความเป็นเวกเตอร์ รันบนเครื่องเอง (ฟรี ไม่ผ่าน RunPod) — จุดเดียวที่ทั้งระบบใช้ ตั้งแต่ตั๋ว โค้ด เทส ยัน keyword</p></div>
+  </div>
+  <div class="kb-schema">
+    <div class="kb-grp">
+      <div class="g-h">Requirements & Knowledge</div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--gold)">Ticket</span><span class="rel">—<b>HAS_CHUNK</b>→</span><span class="pill" style="--pc:var(--gold)">Chunk</span><span class="vec">🔍 vector</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--gold)">Ticket</span><span class="rel">—<b>IMPACTS</b>→</span><span class="pill" style="--pc:var(--muted)">Component</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--gold)">Ticket</span><span class="rel">—<b>HAS_PARENT / BLOCKS</b>→</span><span class="pill" style="--pc:var(--gold)">Ticket</span></div>
+    </div>
+    <div class="kb-grp">
+      <div class="g-h">Code</div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--hep)">CodeNode</span><span class="rel">—<b>CALLS</b>→</span><span class="pill" style="--pc:var(--hep)">CodeNode</span><span class="rel">(call graph — trace impact)</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--hep)">CodeNode</span><span class="rel">—<b>IMPLEMENTS</b>→</span><span class="pill" style="--pc:var(--gold)">Ticket</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--hep)">CodeNode</span><span class="rel">—<b>HAS_CHUNK</b>→</span><span class="pill" style="--pc:var(--hep)">CodeChunk</span><span class="vec">🔍 vector</span></div>
+    </div>
+    <div class="kb-grp">
+      <div class="g-h">Tests & Results</div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--athena)">TestCase</span><span class="vec">🔍</span><span class="rel">—<b>VALIDATES</b>→</span><span class="pill" style="--pc:var(--gold)">Ticket</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--athena)">TestScript</span><span class="rel">—<b>IMPLEMENTS</b>→</span><span class="pill" style="--pc:var(--athena)">TestCase</span><span class="rel">(.robot ↔ test case)</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--athena)">TestRun</span><span class="rel">—<b>EXECUTED</b>→</span><span class="pill" style="--pc:var(--athena)">TestCase</span><span class="rel">(ผลจาก Jenkins)</span></div>
+      <div class="kb-rel"><span class="pill" style="--pc:var(--artemis)">RobotKeyword</span><span class="vec">🔍 vector · 516 โหนด</span><span class="rel">— คลังคำสั่ง Robot ที่ Artemis ค้นตอนเขียนเทส</span></div>
+    </div>
+  </div>
+  <p class="kb-note">🔍 = โหนดที่มี embedding (ค้นเชิงความหมายได้) · Apollo เปิดให้ query ผ่าน MCP: <span class="mono">consult_knowledge_base</span> · <span class="mono">trace_code_impact</span> · <span class="mono">consult_qa_test_cases</span> · <span class="mono">check_test_execution_results</span> — ทั้งคนและ agent เรียกได้เหมือนกัน</p>
 </section>
 
 <section id="modes">
