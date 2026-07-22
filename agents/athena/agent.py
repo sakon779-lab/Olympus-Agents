@@ -685,7 +685,7 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             try:
                 content = query_qwen_with_retry(
                     history,
-                    model=settings.get_model_for("Athena"),
+                    agent="Athena",
                     temperature=0.0,
                     think=False
                 )

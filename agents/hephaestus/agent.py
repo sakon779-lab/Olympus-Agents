@@ -512,7 +512,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
             # --- LLM Query ---
             try:
-                content = query_qwen_with_retry(history, model=settings.get_model_for("Hephaestus"))
+                content = query_qwen_with_retry(history, agent="Hephaestus")
             except LLMQueryError as e:
                 print(f"❌ LLM query failed after retries: {e}")
                 return

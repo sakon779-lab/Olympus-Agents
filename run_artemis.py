@@ -26,7 +26,7 @@ if __name__ == "__main__":
     else:
         # โหลด model ขึ้น VRAM ก่อน — pod ใหม่ cold start เกิน timeout ของ query_qwen
         from core.llm_client import warmup_ollama
-        warmup_ollama(settings.get_model_for("Artemis"))
+        warmup_ollama(agent_name="Artemis")
 
         task = sys.argv[1]
         run_artemis_task(task)

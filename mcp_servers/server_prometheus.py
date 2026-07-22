@@ -172,7 +172,7 @@ if __name__ == "__main__":
     try:
         from core.llm_client import warmup_ollama
         threading.Thread(
-            target=lambda: warmup_ollama(settings.get_model_for("Prometheus")),
+            target=lambda: warmup_ollama(agent_name="Prometheus"),
             daemon=True
         ).start()
     except Exception as _warmup_err:

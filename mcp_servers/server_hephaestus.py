@@ -220,7 +220,7 @@ if __name__ == "__main__":
         from core.config import settings as _settings
         from core.llm_client import warmup_ollama
         threading.Thread(
-            target=lambda: warmup_ollama(_settings.get_model_for("Hephaestus")),
+            target=lambda: warmup_ollama(agent_name="Hephaestus"),
             daemon=True
         ).start()
     except Exception as _warmup_err:

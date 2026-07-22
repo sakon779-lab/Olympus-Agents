@@ -155,7 +155,7 @@ def _diagnose_failure(stage: str, error_text: str, workspace: str) -> dict:
     default = {"root_cause": "undiagnosed", "category": "unknown",
                "fix": "inspect logs manually", "retry_recommended": False}
     try:
-        resp = query_qwen(prompt, temperature=0.0, think=False, timeout=90)
+        resp = query_qwen(prompt, agent="Hermes", temperature=0.0, think=False, timeout=90)
         if resp.startswith("Error:"):
             default["fix"] = f"LLM unavailable ({resp[:60]})"
             return default
@@ -206,7 +206,7 @@ def _go_no_go(issue_key: str, workspace: str) -> tuple:
                 {"role": "user", "content": f"Out-of-scope (must not change):\n{oos}\n\n"
                                             f"Files changed by {issue_key}:\n{changed[:1200]}"},
             ]
-            resp = query_qwen(prompt, temperature=0.0, think=False, timeout=60)
+            resp = query_qwen(prompt, agent="Hermes", temperature=0.0, think=False, timeout=60)
             if not resp.startswith("Error:"):
                 mm = re.search(r"\{.*\}", resp, re.DOTALL)
                 if mm:

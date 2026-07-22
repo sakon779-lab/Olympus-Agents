@@ -91,17 +91,26 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
-def query_qwen(messages: list, temperature: float = 0.2, model: str = None, timeout: int = 120,
-               think: bool = None) -> str:
+def query_qwen(messages: list, agent: str = None, temperature: float = None, model: str = None,
+               timeout: int = None, think: bool = None, base_url: str = None,
+               num_ctx: int = None, num_predict: int = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
-    model: ถ้าไม่ระบุจะใช้ settings.MODEL_NAME (default fallback)
-    timeout: seconds to wait for response (default 120, Hephaestus ควรใช้ 300)
+
+    agent: ชื่อ agent — resolve config ต่อ agent (model/base_url/temperature/num_ctx/num_predict/timeout)
+           จาก settings.get_llm_config() ถ้าไม่ระบุ ใช้ CURRENT_AGENT_NAME แล้ว fallback global
+    ค่าที่ส่งมาตรงๆ (model, base_url, temperature, timeout, ...) จะ override config ต่อ agent เสมอ
     think: Qwen3 thinking mode — True=enable, False=disable, None=model default
            ปิดสำหรับ structured output (CSV, JSON) เพื่อลด hallucination
     """
-    model_name = model or settings.MODEL_NAME
+    cfg = settings.get_llm_config(agent)
+    model_name  = model or cfg["model"]
+    base_url    = base_url or cfg["base_url"]
+    temperature = cfg["temperature"] if temperature is None else temperature
+    timeout     = timeout or cfg["timeout"]
+    num_ctx     = num_ctx or cfg["num_ctx"]
+    num_predict = num_predict or cfg["num_predict"]
 
     raw_payload = json.dumps(messages, ensure_ascii=False)
     char_count = len(raw_payload)
@@ -109,21 +118,20 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
 
     logger.debug(f"📦 Outgoing Request Size: {char_count:,} chars (~{est_tokens:,} tokens)")
 
-    api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
+    api_url = f"{base_url}/api/chat"
 
-    logger.info(f"📡 Connecting to Ollama at {api_url} | Model: {model_name} | think={think}")
+    logger.info(f"📡 Connecting to Ollama at {api_url} | agent={cfg['agent'] or '-'} | "
+                f"Model: {model_name} | ctx={num_ctx} | think={think}")
 
     payload = {
         "model": model_name,
         "messages": messages,
         "stream": True,
         "options": {
-            # 32k (override ได้ผ่าน NUM_CTX env) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
-            # prompt ใหญ่สุดของ agent (Hephaestus) ~15k tokens จึงเหลือ headroom พอ
-            "num_ctx": int(os.getenv("NUM_CTX", "32000")),
-            # cap กัน degeneration loop ปั่น output ไม่หยุด (Athena เคยไล่ boundary +1 char ถึง TC-088)
-            # เทิร์นที่ยาวสุดโดยชอบธรรม (worksheet + CSV 12 เคส) ~5-6k tokens — 8k เหลือ headroom
-            "num_predict": int(os.getenv("NUM_PREDICT", "8000")),
+            # per-agent num_ctx (default 32k) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
+            "num_ctx": num_ctx,
+            # per-agent num_predict (default 8k) — cap กัน degeneration loop ปั่น output ไม่หยุด
+            "num_predict": num_predict,
             "temperature": temperature,
             "top_k": 40,
             "top_p": 0.85,
@@ -187,23 +195,27 @@ def query_qwen(messages: list, temperature: float = 0.2, model: str = None, time
     return "Error: Failed to connect after retries"
 
 
-def warmup_ollama(model: str = None, timeout: int = 480) -> bool:
+def warmup_ollama(model: str = None, agent_name: str = None, timeout: int = 480) -> bool:
     """
     บังคับโหลด model ขึ้น VRAM ล่วงหน้า (num_predict=1)
     Pod ใหม่ครั้งแรกต้องโหลด ~18GB ซึ่งเกิน timeout 120s ของ query_qwen —
     ถ้าไม่ warm-up ทุก agent/MCP tool จะ timeout วน 3 attempts ทั้งที่ pod ปกติดี
     เรียกตอน start ของ runner/MCP server — ล้มเหลวได้เงียบๆ (ไม่ block งานจริง)
+
+    agent_name: warm ที่ endpoint + model ของ agent นั้น (per-agent base_url) — ควรส่งมาเสมอ
     """
-    model_name = model or settings.MODEL_NAME
+    cfg = settings.get_llm_config(agent_name)
+    model_name = model or cfg["model"]
+    base_url = cfg["base_url"]
     try:
-        logger.info(f"🔥 Warming up {model_name} at {settings.OLLAMA_BASE_URL} ...")
+        logger.info(f"🔥 Warming up {model_name} at {base_url} (agent={cfg['agent'] or '-'}) ...")
         payload = {
             "model": model_name,
             "messages": [{"role": "user", "content": "ok"}],
             "stream": False,
             "options": {"num_predict": 1}
         }
-        resp = _SESSION.post(f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload, timeout=timeout)
+        resp = _SESSION.post(f"{base_url}/api/chat", json=payload, timeout=timeout)
         if resp.status_code == 200:
             load_s = resp.json().get("load_duration", 0) / 1e9
             logger.info(f"🔥 Warmup done: {model_name} ready (load {load_s:.1f}s)")

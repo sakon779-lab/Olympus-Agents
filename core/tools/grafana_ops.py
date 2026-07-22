@@ -154,7 +154,7 @@ def create_dashboard_from_request(request: str, dashboard_uid=None) -> dict:
     ]
     last_err = "no attempts"
     for attempt in range(3):
-        resp = query_qwen(history, temperature=0.0, think=False, timeout=90)
+        resp = query_qwen(history, agent="Apollo", temperature=0.0, think=False, timeout=90)
         if resp.startswith("Error:"):
             return {"success": False, "error": f"LLM unavailable: {resp}"}
         m = re.search(r"\{.*\}", resp, re.DOTALL)

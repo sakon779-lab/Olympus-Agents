@@ -117,19 +117,35 @@ This determines `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_model_for()`, and `is
 
 - Athena's LLM outputs test cases as a **JSON array** in a ```json block (never raw CSV) — `save_test_design` validates the rows (`_validate_rows`) and serializes with `csv.writer`, so CSV escaping is never the LLM's job. Raw CSV text is still accepted as a legacy fallback.
 
-### Model Configuration
+### Model Configuration — per-agent, `.env`-driven (no code change)
 
-Override per-agent model in `.env` without touching code:
+Each agent resolves its **full LLM config independently** via `settings.get_llm_config(agent_name)`:
+`model · base_url · temperature · num_ctx · num_predict · timeout`. Resolution order is
+**per-agent override → global default**. Agents call `query_qwen(history, agent="Athena", ...)`
+(the `agent=` kwarg drives resolution); explicit kwargs (`temperature=`, `timeout=`, …) still win.
+
+Global defaults + per-agent overrides use the pattern `<AGENT>_<PARAM>` (agent name UPPERCASE):
 
 ```env
-MODEL_NAME=qwen3-coder:30b          # default fallback for all agents
-HEPHAESTUS_MODEL=                   # empty = uses MODEL_NAME
-ARTEMIS_MODEL=qwen2.5-coder:14b
+# --- globals (fallback for every agent) ---
+MODEL_NAME=qwen3-coder:30b               # default model
+OLLAMA_BASE_URL=https://...runpod.net    # default inference endpoint
+TEMPERATURE=0.2                          # NUM_CTX / NUM_PREDICT / LLM_TIMEOUT also global
+OLLAMA_LOCAL_URL=http://localhost:11434  # local embeddings only (separate)
+
+# --- per-agent overrides (any subset; empty/absent = use global) ---
 ATHENA_MODEL=qwen2.5:14b
-APOLLO_MODEL=qwen2.5:14b
-OLLAMA_BASE_URL=https://...runpod.net  # remote inference
-OLLAMA_LOCAL_URL=http://localhost:11434 # local embeddings only
+ARTEMIS_MODEL=qwen2.5-coder:14b
+HEPHAESTUS_BASE_URL=https://bigpod-...runpod.net   # heavy agent on its own pod
+HEPHAESTUS_TIMEOUT=300                              # long codegen turns
+ATHENA_NUM_CTX=16000
+HERMES_NUM_PREDICT=2000
 ```
+
+Params overridable per agent: `MODEL`, `BASE_URL`, `TEMPERATURE`, `NUM_CTX`, `NUM_PREDICT`, `TIMEOUT`.
+`get_model_for(agent)` still exists (model only); `get_llm_config(agent)` returns the whole set.
+Note: Athena/Prometheus pin `temperature=0.0` in code (structured-output correctness) — that
+explicit value wins over any `*_TEMPERATURE` env for those two.
 
 ## Roadmap (from PLAN.md)
 

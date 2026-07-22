@@ -264,7 +264,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             try:
-                content = query_qwen_with_retry(history, model=settings.get_model_for("Artemis"))
+                content = query_qwen_with_retry(history, agent="Artemis")
             except LLMQueryError as e:
                 logger.error(f"❌ LLM query failed after retries: {e}")
                 return f"Error: LLM Query Failed - {e}"

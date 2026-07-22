@@ -1,9 +1,15 @@
 import os
 from typing import List
 from pydantic_settings import BaseSettings
+from dotenv import dotenv_values
 
 # หา Path ของ Project Root ให้ชัวร์
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# โหลดค่าใน .env ไว้เผื่ออ่าน per-agent override แบบ dynamic (<AGENT>_<PARAM>) ที่ไม่ได้ประกาศเป็น field
+# pydantic โหลด .env เฉพาะ field ที่ประกาศไว้ — key อย่าง HEPHAESTUS_BASE_URL จึงต้องอ่านเองจากตรงนี้
+_ENV_FILE = os.path.join(BASE_DIR, ".env")
+_ENV_VALUES = dotenv_values(_ENV_FILE) if os.path.exists(_ENV_FILE) else {}
 
 
 class Settings(BaseSettings):
@@ -78,8 +84,15 @@ class Settings(BaseSettings):
     PROMETHEUS_MODEL: str = os.getenv("PROMETHEUS_MODEL", "")
     HERMES_MODEL: str = os.getenv("HERMES_MODEL", "")
 
+    # --- 🎛️ Global LLM tuning defaults (per-agent override ผ่าน <AGENT>_<PARAM> ใน .env) ---
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
-    TEMPERATURE: float = 0.2
+    TEMPERATURE: float = float(os.getenv("TEMPERATURE", "0.2"))
+    # context window — 32k default (64k ทำ KV cache บวมจน pod 32B แฮงค์)
+    NUM_CTX: int = int(os.getenv("NUM_CTX", "32000"))
+    # cap output กัน degeneration loop
+    NUM_PREDICT: int = int(os.getenv("NUM_PREDICT", "8000"))
+    # timeout วินาที (Hephaestus งานหนักควร 300 — ตั้ง HEPHAESTUS_TIMEOUT=300 ใน .env)
+    LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "120"))
 
     # =========================================================
     # 🏠 LOCAL CONFIG (สำหรับ Embedding / Vector DB - ตัวเล็กเร็วๆ)
@@ -105,6 +118,45 @@ class Settings(BaseSettings):
             "Hermes": self.HERMES_MODEL,
         }.get(agent_name, "")
         return override or self.MODEL_NAME
+
+    @staticmethod
+    def _agent_env(agent_name: str, param: str):
+        """อ่าน per-agent override <AGENT>_<PARAM> — env จริงก่อน แล้วค่อย .env file (คืน None ถ้าไม่ตั้ง)"""
+        if not agent_name:
+            return None
+        key = f"{agent_name.upper()}_{param}"
+        val = os.environ.get(key)
+        if val is None:
+            val = _ENV_VALUES.get(key)
+        return val if val not in (None, "") else None
+
+    def get_llm_config(self, agent_name: str = None) -> dict:
+        """คืน config LLM ครบชุดของ agent — เลือกได้อิสระต่อ agent ตามความเหมาะสม/ข้อจำกัด
+
+        ลำดับ resolve: per-agent override (<AGENT>_<PARAM> ใน .env) → global default
+        params: model, base_url, temperature, num_ctx, num_predict, timeout
+        เช่น .env: HEPHAESTUS_BASE_URL=https://bigpod... / ATHENA_TEMPERATURE=0.0 / HERMES_TIMEOUT=600
+        """
+        agent = agent_name or self.CURRENT_AGENT_NAME or ""
+
+        def pick(param, default, cast):
+            raw = self._agent_env(agent, param)
+            if raw is None:
+                return default
+            try:
+                return cast(raw)
+            except (ValueError, TypeError):
+                return default
+
+        return {
+            "agent": agent,
+            "model": self.get_model_for(agent),
+            "base_url": pick("BASE_URL", self.OLLAMA_BASE_URL, str),
+            "temperature": pick("TEMPERATURE", self.TEMPERATURE, float),
+            "num_ctx": pick("NUM_CTX", self.NUM_CTX, int),
+            "num_predict": pick("NUM_PREDICT", self.NUM_PREDICT, int),
+            "timeout": pick("TIMEOUT", self.LLM_TIMEOUT, int),
+        }
 
     @property
     def is_qa_agent(self) -> bool:

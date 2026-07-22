@@ -402,7 +402,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
     for step in range(max_steps):
         print(f"\n🔄 Thinking (Step {step + 1})...")
         try:
-            content = query_qwen_with_retry(history, model=settings.get_model_for("Apollo"))
+            content = query_qwen_with_retry(history, agent="Apollo")
         except LLMQueryError as e:
             print(f"❌ LLM query failed after retries: {e}")
             return f"Error: LLM Query Failed - {e}"

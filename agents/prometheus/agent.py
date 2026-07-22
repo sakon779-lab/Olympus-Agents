@@ -346,7 +346,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
             try:
                 content = query_qwen_with_retry(
                     history,
-                    model=settings.get_model_for("Prometheus"),
+                    agent="Prometheus",
                     temperature=0.0,
                     think=False,
                 )
