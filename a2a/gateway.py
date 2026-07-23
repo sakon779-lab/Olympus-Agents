@@ -168,6 +168,35 @@ def monitor():
         return f.read()
 
 
+@app.get("/token/stats")
+def token_stats():
+    """Live LLM token throughput from agent_token_usage (Postgres). Best-effort — the
+    monitor shows tokens/sec and total spend, filling as agents run."""
+    host = os.getenv("TOKEN_DB_HOST", "host.docker.internal")
+    port = int(os.getenv("TOKEN_DB_PORT", "5432"))
+    name = os.getenv("TOKEN_DB_NAME", "payment_poc")
+    user = os.getenv("TOKEN_DB_USER", "postgres")
+    pwd = os.getenv("TOKEN_DB_PASSWORD", "secretpassword")
+    try:
+        import psycopg2
+        conn = psycopg2.connect(host=host, port=port, dbname=name, user=user,
+                                password=pwd, connect_timeout=4)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(input_tokens+output_tokens),0), "
+                    "COALESCE(SUM(output_tokens),0), "
+                    "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
+                    "FROM agent_token_usage")
+                calls, total, out, tps = cur.fetchone()
+        finally:
+            conn.close()
+        return {"available": True, "calls": int(calls), "total_tokens": int(total),
+                "output_tokens": int(out), "avg_tokens_per_s": float(tps or 0)}
+    except Exception as e:
+        return {"available": False, "error": str(e)[:200]}
+
+
 @app.post("/webhooks/github")
 async def github_webhook(request: Request):
     """PR merged → emit 'code.merged' → auto-triggers Hermes deploy (the entry auto-trigger)."""
