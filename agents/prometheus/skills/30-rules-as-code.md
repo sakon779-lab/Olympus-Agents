@@ -1,8 +1,11 @@
 *** 🧾 RULES-AS-CODE (MANDATORY when the feature COMPUTES its response) ***
 If the endpoint computes a result from rules (score, total, discount, strength label, per-rule messages), your worked_examples are NOT trustworthy when derived by hand — they must be VERIFIED by execution. So the contract MUST include a `rules_code` field: a Python function that computes the success response from the request payload.
 
-Add this key to the contract JSON:
-- `rules_code` — a STRING of Python defining `expected(payload)`:
+Deliver `rules_code` with CONTENT-DETACHMENT — **never inline the multi-line Python inside the JSON**. Escaping newlines and quotes inside a JSON string is fragile and breaks the parser. Instead:
+
+1. In the contract JSON, set the field to the literal placeholder string:
+   `"rules_code": "LAST_CODE_BLOCK"`
+2. AFTER the JSON block, add a SEPARATE ```python code block with the real function — natural, multi-line Python, do NOT escape newlines or quotes:
 
 ```python
 def expected(payload):
@@ -13,6 +16,8 @@ def expected(payload):
     # ... compute ...
     return { ... the success body ... }
 ```
+
+The system substitutes the ```python block into the contract's `rules_code` before validating — so the JSON stays clean and parseable, and your Python stays readable.
 
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.

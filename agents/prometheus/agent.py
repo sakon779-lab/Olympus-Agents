@@ -253,6 +253,27 @@ def extract_contract_block(text: str) -> str:
     return ""
 
 
+def extract_rules_code_block(text: str) -> str:
+    """คืน ```python block ที่นิยาม expected() — rules_code แบบ detached.
+    Content-detachment: โค้ด Python หลายบรรทัดอยู่ใน block แยก ไม่ต้อง escape ใน JSON เลย."""
+    for block in reversed(re.findall(r"```python\s*\n(.*?)```", text, re.DOTALL)):
+        if "def expected" in block:
+            return block.strip()
+    return ""
+
+
+def _parse_contract_str(s: str):
+    """parse contract JSON block -> dict (json ก่อน, ast fallback). None ถ้าพัง."""
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        try:
+            obj = ast.literal_eval(s)
+            return obj if isinstance(obj, dict) else None
+        except (ValueError, SyntaxError):
+            return None
+
+
 # ==============================================================================
 # 🧠 SYSTEM PROMPT
 # ==============================================================================
@@ -303,11 +324,17 @@ get_jira_issue -> save_design_contract (until it passes) -> publish_design_contr
   "business_rules": ["+1 if length >= 8", "..."],
   "edge_cases": ["length exactly 8", "empty string", "'; DROP TABLE users;--"],
   "worked_examples": [{{ "input": {{ "password": "Password1!" }}, "expected": {{ "score": 4, "strength": "Strong", "feedback": [] }} }}],
-  "rules_code": "import re\\ndef expected(payload):\\n    pw = payload.get('password')\\n    if pw is None or str(pw).strip() == '':\\n        return None\\n    checks = [(len(pw) >= 8, 'Password is too short'), (bool(re.search(r'\\\\d', pw)), 'Add a number'), (bool(re.search(r'[A-Z]', pw)), 'Add an uppercase letter'), (bool(re.search(r'[!@#$%^&*]', pw)), 'Add a special character')]\\n    score = sum(ok for ok, _ in checks)\\n    strength = 'Weak' if score <= 1 else 'Medium' if score <= 3 else 'Strong'\\n    return {{'score': score, 'strength': strength, 'feedback': [m for ok, m in checks if not ok]}}",
+  "rules_code": "LAST_CODE_BLOCK",
   "files_to_touch": ["src/main.py check_password handler"],
   "out_of_scope": ["the shared RequestValidationError handler used by /checkout must keep its own messages"]
 }}
 {JSON_BLOCK_END}
+
+*** rules_code — DETACHED CODE BLOCK (never inline in JSON) ***
+In the contract JSON put   "rules_code": "LAST_CODE_BLOCK"   (literal placeholder).
+Then AFTER the JSON block, provide the real Python in a SEPARATE python code block —
+natural multi-line code defining expected(payload); do NOT escape newlines or quotes,
+do NOT put the code inside the JSON. The system substitutes it in automatically.
 
 The `worked_examples` above must AGREE with what `rules_code` computes — the system verifies this on save.
 
@@ -390,7 +417,17 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
             if action == "save_design_contract":
                 detached = extract_contract_block(content)
                 if detached:
-                    args["content"] = detached
+                    # content-detachment for rules_code: the contract JSON stays clean by using
+                    # "rules_code": "LAST_CODE_BLOCK"; the real Python lives in a separate ```python
+                    # block. Substitute it here so no multi-line code is ever escaped inside JSON.
+                    contract_obj = _parse_contract_str(detached)
+                    code = extract_rules_code_block(content)
+                    if isinstance(contract_obj, dict) and code:
+                        rc = str(contract_obj.get("rules_code", "")).strip()
+                        if "def expected" not in rc:  # placeholder / empty → inject the code block
+                            contract_obj["rules_code"] = code
+                            print("🔗 injected rules_code from detached ```python block")
+                    args["content"] = contract_obj if contract_obj is not None else detached
                 elif "content" not in args or len(str(args.get("content", ""))) < 10:
                     history.append({"role": "assistant", "content": content})
                     history.append({"role": "user", "content":
