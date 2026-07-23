@@ -29,6 +29,7 @@ color:var(--c,var(--gold));opacity:.85;margin-bottom:3px}
 display:inline-block;background:var(--panel2);color:var(--muted)}
 .node.active .s{background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c)}
 .node.done .s{background:color-mix(in srgb,var(--pass) 18%,transparent);color:var(--pass)}
+.node .tok{font-family:var(--mono);font-size:10px;color:var(--gold);margin-top:6px;min-height:12px;opacity:.9}
 .arrow{display:flex;align-items:center;padding:0 6px;color:var(--line);font-family:var(--mono);font-size:16px}
 .cols{display:grid;grid-template-columns:1fr 340px;gap:16px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
 .feed{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
@@ -55,12 +56,26 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .foundation .kb{color:var(--muted)}
 .foundation .kb b{color:var(--text);font-size:16px;font-variant-numeric:tabular-nums;margin-right:3px}
 .foundation .kb.run{border-left:1px solid var(--line);padding-left:20px}
+.ctl{display:flex;gap:8px;align-items:center;margin:0 0 14px}
+.ctl input{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 10px;border-radius:6px;width:130px}
+.ctl input:focus{outline:none;border-color:var(--gold)}
+.ctl button{font-family:var(--mono);font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:1px solid var(--line);cursor:pointer;background:var(--panel2);color:var(--text)}
+.ctl .run{background:color-mix(in srgb,var(--pass) 20%,transparent);color:var(--pass);border-color:color-mix(in srgb,var(--pass) 40%,transparent)}
+.ctl .stop{background:color-mix(in srgb,var(--fail) 18%,transparent);color:var(--fail);border-color:color-mix(in srgb,var(--fail) 40%,transparent)}
+.ctl button:disabled{opacity:.35;cursor:not-allowed}
+.ctl .ctl-status{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px}
 </style></head><body>
 <header><span class="b">OLYMPUS · LIVE MONITOR</span>
 <span class="tokrate" id="tokrate"></span>
 <span class="live"><span class="dot"></span>polling /events</span></header>
 <main>
 <h2>Pipeline — งานอยู่ที่ agent ไหน</h2>
+<div class="ctl">
+<input id="ticket" placeholder="SCRUM-37" value="SCRUM-37" spellcheck="false">
+<button id="runbtn" class="run">▶ Run</button>
+<button id="stopbtn" class="stop">■ Stop</button>
+<span class="ctl-status" id="ctlstatus">…</span>
+</div>
 <div class="flow" id="flow"></div>
 <div class="hint" id="cur"></div>
 <div class="foundation" id="apollo">
@@ -85,7 +100,7 @@ const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
 const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
-d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div>';flow.appendChild(d);});
+d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div><div class="tok" id="tok-'+x.id+'"></div>';flow.appendChild(d);});
 function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(s==='dead-letter'||s==='no-handler')?'st-bad':'';}
 async function tick(){
  try{
@@ -109,10 +124,13 @@ async function tick(){
   try{
    const tk=await (await fetch('/token/stats')).json();
    const te=document.getElementById('tokrate');
+   const kfmt=function(n){return n>=1000?(n/1000).toFixed(1)+'k':n;};
    if(tk.available&&tk.calls>0){
-    const kfmt=function(n){return n>=1000?(n/1000).toFixed(1)+'k':n;};
-    te.innerHTML='🔥 <b>'+tk.avg_tokens_per_s+'</b> tok/s · <b>'+kfmt(tk.total_tokens)
-      +'</b> tokens · <b>'+tk.calls+'</b> calls';
+    te.innerHTML='🔥 total <b>'+kfmt(tk.total_tokens)+'</b> tokens · <b>'+tk.calls+'</b> calls';
+    const ba=tk.by_agent||{};
+    NODES.forEach(function(x){var t=document.getElementById('tok-'+x.id);if(!t)return;
+     var a=ba[x.n];
+     t.textContent=a?('🔥 '+kfmt(a.tokens)+' · '+a.tok_s+' t/s'):'';});
    }else{te.textContent='';}
   }catch(e){}
   const evs=ev.events||[];
@@ -142,4 +160,23 @@ async function tick(){
  }catch(e){document.getElementById('cur').textContent='gateway ไม่ตอบ: '+e;}
 }
 tick();setInterval(tick,1500);
+
+// --- self-service controls (call the host engine on :8090; monitor stays a pure dashboard) ---
+const ENGINE='http://localhost:8090';
+const $run=document.getElementById('runbtn'),$stop=document.getElementById('stopbtn'),
+      $ct=document.getElementById('ctlstatus'),$tk=document.getElementById('ticket');
+async function engineStatus(){
+ try{const s=await (await fetch(ENGINE+'/status')).json();
+  if(s.running){$run.disabled=true;$stop.disabled=false;$ct.textContent='● running · '+s.issue_key;$ct.style.color='var(--pass)';}
+  else{$run.disabled=false;$stop.disabled=true;$ct.textContent='idle';$ct.style.color='var(--muted)';}
+ }catch(e){$run.disabled=true;$stop.disabled=true;$ct.textContent='engine offline — run: python run_engine.py';$ct.style.color='var(--fail)';}
+}
+$run.onclick=async function(){
+ const key=($tk.value||'').trim().toUpperCase();
+ try{const r=await fetch(ENGINE+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issue_key:key})});
+  const d=await r.json(); if(!d.ok)$ct.textContent='⚠ '+(d.error||'run failed');}catch(e){$ct.textContent='engine offline — run: python run_engine.py';}
+ engineStatus();
+};
+$stop.onclick=async function(){try{await fetch(ENGINE+'/stop',{method:'POST'});}catch(e){} engineStatus();};
+engineStatus(); setInterval(engineStatus,3000);
 </script></body></html>
