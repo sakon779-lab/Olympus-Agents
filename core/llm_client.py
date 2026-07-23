@@ -170,8 +170,18 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
 
                             if body.get("done", False):
                                 total_duration = body.get("total_duration", 0) / 1e9
-                                tokens = body.get("eval_count", 0)
-                                logger.info(f"🏁 Done in {total_duration:.2f}s (Tokens: {tokens})")
+                                eval_duration = body.get("eval_duration", 0) / 1e9
+                                out_tokens = body.get("eval_count", 0)
+                                in_tokens = body.get("prompt_eval_count", 0)
+                                logger.info(f"🏁 Done in {total_duration:.2f}s "
+                                            f"(in={in_tokens} out={out_tokens} tokens)")
+                                # persist per-call token usage, tagged by agent (best-effort)
+                                try:
+                                    from core.token_usage import record
+                                    record(cfg["agent"], model_name, in_tokens, out_tokens,
+                                           total_duration, eval_duration)
+                                except Exception:
+                                    pass
 
                         except json.JSONDecodeError:
                             continue

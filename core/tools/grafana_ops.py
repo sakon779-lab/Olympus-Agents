@@ -107,7 +107,10 @@ _SCHEMA_DOC = """Analytics tables (PostgreSQL, read-only):
 - jira_knowledge(issue_key, issue_type, parent_key, summary, status, story_point, assignee)
     tickets and design/deploy records. Design rows end in '-DESIGN', deploy rows in '-DEPLOY'.
 - project_daily_metrics(snapshot_date date, project_key, category, metric_name, metric_value)
-    time-series metrics snapshots."""
+    time-series metrics snapshots.
+- agent_token_usage(ts timestamptz, agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s)
+    one row per LLM call. agent like 'Prometheus'/'Athena'/'Themis'. Use for token-spend dashboards
+    (SUM(output_tokens) per agent, tokens/sec = output_tokens/eval_duration_s, cost estimates)."""
 
 _SQL_FORBIDDEN = ("insert", "update", "delete", "drop", "alter", "truncate",
                   "grant", "create", "--", ";--", "/*")
