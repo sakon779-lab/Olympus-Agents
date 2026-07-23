@@ -43,11 +43,11 @@ def on_design_requested(event):
 
 
 def on_design_ready_review(event):
-    """Tier-2 gate: Reviewer judges the Design Contract before any build work starts.
+    """Tier-2 gate: Themis judges the Design Contract before any build work starts.
     APPROVE -> design.approved (fans out to Athena + Hephaestus); REJECT -> design.rejected."""
     key = _key(event)
-    settings.CURRENT_AGENT_NAME = "Reviewer"
-    from agents.reviewer.agent import review_design
+    settings.CURRENT_AGENT_NAME = "Themis"
+    from agents.themis.agent import review_design
     res = review_design(key)
     if res.get("approved"):
         return [make_event("design.approved", {"issue_key": key})]

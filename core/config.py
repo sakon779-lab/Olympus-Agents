@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     APOLLO_MODEL: str = os.getenv("APOLLO_MODEL", "")
     PROMETHEUS_MODEL: str = os.getenv("PROMETHEUS_MODEL", "")
     HERMES_MODEL: str = os.getenv("HERMES_MODEL", "")
-    REVIEWER_MODEL: str = os.getenv("REVIEWER_MODEL", "")
+    THEMIS_MODEL: str = os.getenv("THEMIS_MODEL", "")
 
     # --- 🎛️ Global LLM tuning defaults (per-agent override ผ่าน <AGENT>_<PARAM> ใน .env) ---
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
@@ -117,7 +117,7 @@ class Settings(BaseSettings):
             "Apollo": self.APOLLO_MODEL,
             "Prometheus": self.PROMETHEUS_MODEL,
             "Hermes": self.HERMES_MODEL,
-            "Reviewer": self.REVIEWER_MODEL,
+            "Themis": self.THEMIS_MODEL,
         }.get(agent_name, "")
         return override or self.MODEL_NAME
 

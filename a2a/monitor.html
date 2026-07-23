@@ -71,13 +71,13 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </main>
 <script>
 const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'design contract',c:'var(--prom)'},
-{id:'reviewer',n:'Reviewer',role:'Review · tier-2 gate',r:'approve / reject design',c:'var(--review)'},
+{id:'themis',n:'Themis',role:'Review · tier-2 gate',r:'approve / reject design',c:'var(--review)'},
 {id:'athena',n:'Athena',role:'QA · Test Designer',r:'test cases → CSV',c:'var(--athena)'},
 {id:'hephaestus',n:'Hephaestus',role:'Dev · Developer',r:'code → PR',c:'var(--hep)'},
 {id:'hermes',n:'Hermes',role:'DevOps · Deploy',r:'→ QA env :8001',c:'var(--hermes)'},
 {id:'artemis',n:'Artemis',role:'QA · Test Automation',r:'Robot Framework',c:'var(--artemis)'}];
-const EV2AGENT={'design.requested':'prometheus','design.ready':'reviewer','design.approved':'athena',
-'design.rejected':'reviewer','testcsv.ready':'athena','code.merged':'hermes','deploy.done':'hermes',
+const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':'athena',
+'design.rejected':'themis','testcsv.ready':'athena','code.merged':'hermes','deploy.done':'hermes',
 'tests.passed':'artemis','tests.failed':'artemis'};
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
