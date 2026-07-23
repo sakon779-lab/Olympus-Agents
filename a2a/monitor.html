@@ -3,7 +3,7 @@
 <style>
 :root{--bg:#0d1015;--panel:#151a21;--panel2:#1b222c;--line:#2a3340;--text:#e9e4d8;--muted:#9aa3ad;
 --gold:#d9a441;--pass:#4caf7d;--fail:#e05c5c;--hep:#e07a5f;--athena:#7fb069;
---artemis:#6fc2b0;--prom:#c9a0dc;--hermes:#6fa8dc;--mono:ui-monospace,Consolas,monospace;}
+--artemis:#6fc2b0;--prom:#c9a0dc;--hermes:#6fa8dc;--review:#d98ca8;--mono:ui-monospace,Consolas,monospace;}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
 font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
 header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
@@ -71,12 +71,14 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </main>
 <script>
 const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'design contract',c:'var(--prom)'},
+{id:'reviewer',n:'Reviewer',role:'Review · tier-2 gate',r:'approve / reject design',c:'var(--review)'},
 {id:'athena',n:'Athena',role:'QA · Test Designer',r:'test cases → CSV',c:'var(--athena)'},
 {id:'hephaestus',n:'Hephaestus',role:'Dev · Developer',r:'code → PR',c:'var(--hep)'},
 {id:'hermes',n:'Hermes',role:'DevOps · Deploy',r:'→ QA env :8001',c:'var(--hermes)'},
 {id:'artemis',n:'Artemis',role:'QA · Test Automation',r:'Robot Framework',c:'var(--artemis)'}];
-const EV2AGENT={'design.requested':'prometheus','design.ready':'prometheus','testcsv.ready':'athena',
-'code.merged':'hermes','deploy.done':'hermes','tests.passed':'artemis','tests.failed':'artemis'};
+const EV2AGENT={'design.requested':'prometheus','design.ready':'reviewer','design.approved':'athena',
+'design.rejected':'reviewer','testcsv.ready':'athena','code.merged':'hermes','deploy.done':'hermes',
+'tests.passed':'artemis','tests.failed':'artemis'};
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
 const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
