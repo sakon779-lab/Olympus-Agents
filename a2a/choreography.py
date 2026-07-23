@@ -5,10 +5,14 @@ agent's run function, sets its identity, and RETURNS the follow-up event(s) it p
 so the chain drives itself:
 
     design.requested → Prometheus → design.ready
-    design.ready     → Reviewer (tier-2 gate) → design.approved | design.rejected
+    design.ready     → Themis (tier-2 gate #1: design) → design.approved | design.rejected
     design.approved  → Hephaestus (code→PR) + Athena (test CSV → testcsv.ready)
+    testcsv.ready    → Themis (tier-2 gate #2: tests) → testcsv.approved | testcsv.rejected
     code.merged      → Hermes (deploy)       → deploy.done
     deploy.done      → Artemis (gated tests) → tests.passed / tests.failed
+
+Themis reviews at two auto-gates (design, tests); its third capability — code review —
+is on-demand (needs the diff) and isn't wired into the event chain.
 
 Human stays at the PR-merge boundary (the circuit breaker): Hephaestus opens a PR and the
 chain pauses until 'code.merged' is emitted (by a webhook or a person). Everything else
@@ -86,6 +90,34 @@ def on_design_approved_hephaestus(event):
     return []  # no auto follow-up — PR review is the human circuit breaker
 
 
+def on_testcsv_ready_review(event):
+    """Tier-2 gate #2: Themis judges Athena's test cases against the contract's coverage
+    (every boundary, error case, and worked example exercised)."""
+    key = _key(event)
+    settings.CURRENT_AGENT_NAME = "Themis"
+    from agents.themis.agent import review_tests
+    res = review_tests(key)
+    if res.get("approved"):
+        return [make_event("testcsv.approved", {"issue_key": key})]
+    return [make_event("testcsv.rejected", {"issue_key": key,
+                                            "gaps": res.get("gaps", []),
+                                            "summary": res.get("summary", "")})]
+
+
+def on_testcsv_approved(event):
+    """Test design cleared review — the QA-design branch is verified."""
+    logger.info(f"✅ testcsv.approved for {_key(event)} — test coverage verified by Themis")
+    return []
+
+
+def on_testcsv_rejected(event):
+    """Inadequate test coverage — gaps surfaced (Athena should add the missing cases)."""
+    key = _key(event)
+    payload = event.get("payload", {})
+    logger.warning(f"⛔ testcsv.rejected for {key}: {payload.get('summary')} | gaps={payload.get('gaps')}")
+    return []
+
+
 def on_code_merged(event):
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Hermes"
@@ -108,9 +140,12 @@ def on_deploy_done(event):
 
 CHOREOGRAPHY = {
     "design.requested": [on_design_requested],
-    "design.ready": [on_design_ready_review],                         # tier-2 review gate
+    "design.ready": [on_design_ready_review],                         # Themis gate #1 (design)
     "design.approved": [on_design_approved_athena, on_design_approved_hephaestus],
     "design.rejected": [on_design_rejected],
+    "testcsv.ready": [on_testcsv_ready_review],                       # Themis gate #2 (tests)
+    "testcsv.approved": [on_testcsv_approved],
+    "testcsv.rejected": [on_testcsv_rejected],
     "code.merged": [on_code_merged],
     "deploy.done": [on_deploy_done],
 }
