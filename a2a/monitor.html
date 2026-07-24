@@ -94,7 +94,7 @@ const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'
 {id:'hephaestus',n:'Hephaestus',role:'Dev · Developer',r:'code → PR',c:'var(--hep)'},
 {id:'hermes',n:'Hermes',role:'DevOps · Deploy',r:'→ QA env :8001',c:'var(--hermes)'},
 {id:'artemis',n:'Artemis',role:'QA · Test Automation',r:'Robot Framework',c:'var(--artemis)'}];
-const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':'athena',
+const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':['athena','hephaestus'],
 'design.rejected':'themis','testcsv.ready':'themis','testcsv.approved':'athena','testcsv.rejected':'themis',
 'code.merged':'hermes','deploy.done':'hermes','tests.passed':'artemis','tests.failed':'artemis'};
 const flow=document.getElementById('flow');
@@ -140,10 +140,11 @@ async function tick(){
   const IDLE_MS=30000, now=Date.now();
   // per agent: its most-recent event → {ticket, settled, age}
   const st={};
-  for(let i=evs.length-1;i>=0;i--){const e=evs[i],a=EV2AGENT[e.type];if(!a||st[a])continue;
+  for(let i=evs.length-1;i>=0;i--){const e=evs[i];let ags=EV2AGENT[e.type];if(!ags)continue;
+   if(typeof ags==='string')ags=[ags];              // one event can fan out to parallel agents
    const settled=(byId[e.id]||[]).some(s=>SETTLED.includes(s));
    const age=now-Date.parse((e.ts||'').replace(' ','T'));
-   st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:settled,age:age};}
+   ags.forEach(function(a){if(st[a])return;st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:settled,age:age};});}
   NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
    nd.classList.remove('active','done');const a=st[x.id];
    if(a&&!a.settled){nd.classList.add('active');s.textContent='● working · '+(a.ticket||'—');}
