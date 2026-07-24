@@ -7,9 +7,15 @@
 **2. TEST DATABASE SETUP (SQLITE IN-MEMORY & OVERRIDES)**:
    - You MUST override `get_db` to yield a fresh SQLAlchemy session connected to a real `sqlite:///:memory:` engine.
    - You MUST run `Base.metadata.create_all(bind=engine)` on this in-memory engine before creating the `TestClient`.
+   - ⚠️ **`poolclass=StaticPool` IS MANDATORY, NOT OPTIONAL.** A `sqlite:///:memory:` database lives *inside a single connection* — the default pool hands out a **different** connection (a fresh, EMPTY database) per thread. `TestClient` runs your sync endpoint in a **worker thread**, so without `StaticPool` the endpoint connects to an empty DB and every request dies with `OperationalError: no such table`. `StaticPool` keeps ONE shared connection across all threads, so the tables you create are the tables the endpoint sees. Omitting it is THE most common cause of `no such table` — do not omit it.
    - **MANDATORY PATTERN:**
      ```python
-     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+     from sqlalchemy.pool import StaticPool
+     engine = create_engine(
+         "sqlite:///:memory:",
+         connect_args={"check_same_thread": False},
+         poolclass=StaticPool,          # ← REQUIRED: one shared in-memory DB across threads
+     )
      TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
      Base.metadata.create_all(bind=engine)
 

@@ -7,9 +7,11 @@
 **6. OWN YOUR TYPOS**: If you see `got 'Noneable'`, DO NOT blame Python. Fix your spelling.
 **7. READ BEFORE FIX**: When a traceback points to `src/models.py, line 11`, `read_file` that line FIRST.
 **8. NO GIT ESCAPISM**: 🚫 NEVER use `git stash`, `git checkout .`, or `git clean` to hide from failing tests.
-**9. SYSTEM INTERVENTION OVERRIDE (THE RULE #7 PARADOX)**: 
-   - If the system injects `🛑 SYSTEM INTERVENTION (RULE #7 TRIGGERED)` telling you to "STOP editing <file>", check if the error is a `SyntaxError` or `TypeError` (e.g., `Noneable`) originating from that file.
-   - If yes, **THE SYSTEM'S ASSUMPTION IS WRONG**. You MUST fix the typo in the forbidden source file.
-**10. THE TDD WALL (NO EXCUSES, NO BYPASS)**:
-   - 🛑 ANTI-CHEATING: You MUST run the tests SPECIFICALLY for the new feature (e.g., `tests/test_checkout.py`). Running legacy test files (like `test_main.py`) to fake a 100% pass rate is STRICTLY FORBIDDEN.
-   - You MUST NOT create a `Dockerfile` until the NEW feature's test file has been fully executed and passed.
+**9. SYSTEM INTERVENTION = READ THE DISTILLED ERROR**:
+   - After repeated pytest failures the system injects `🛑 SYSTEM INTERVENTION` containing the *actual* `E ...`/`ERROR`/`FAILED` lines pytest printed. TRUST those lines — they name the real exception (e.g. `NameError` = missing import; `no such table` = missing `StaticPool`; `AssertionError` = your output ≠ the expected value).
+   - Fix the ROOT CAUSE of that specific exception in the correct file. NEVER weaken, loosen, or delete a test assertion to force a green run — the design contract's worked_examples are the oracle.
+**10. STAY IN SCOPE — RUN ONLY YOUR TICKET'S TEST FILE (NO EXCUSES, NO BYPASS)**:
+   - ✅ Validate your work by running the test file YOU created for THIS ticket, by path: `pytest tests/test_<feature>.py -v` (e.g. `pytest tests/test_loyalty.py`). That file passing green is your completion gate.
+   - 🚫 Do NOT run a bare `pytest` and then try to fix RED tests in OTHER feature files (e.g. `test_checkout_validation.py`, `test_password_validation.py`). Those belong to other tickets and were already failing before you started — fixing them is OUT OF SCOPE and wastes your steps. Your only duty toward them is: do not introduce a NEW regression.
+   - 🛑 ANTI-CHEATING: running a legacy/unrelated test file to fake a 100% pass rate is STRICTLY FORBIDDEN.
+   - You MUST NOT create a `Dockerfile` until YOUR feature's test file has been fully executed and passed.
