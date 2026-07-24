@@ -30,6 +30,19 @@
      client = TestClient(app)
      ```
 
+**2b. IF THE APP ENGINE ITSELF IS THE IN-MEMORY ONE (`DATABASE_URL` pattern)**:
+   - `conftest.py` points `DATABASE_URL` at `sqlite:///:memory:`, so `src/main.py`'s OWN engine is what the tests exercise. Then the fix belongs in `src/main.py`, on that engine — a bare `create_engine(DATABASE_URL)` will fail every TestClient request with `no such table` / `objects created in a thread can only be used in that same thread`.
+   - Apply the SQLite args **CONDITIONALLY** so production (Postgres) is untouched:
+     ```python
+     from sqlalchemy.pool import StaticPool
+     url = os.getenv("DATABASE_URL", "postgresql://...")
+     if url.startswith("sqlite"):
+         engine = create_engine(url, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+     else:
+         engine = create_engine(url)
+     ```
+   - ⚠️ PICK ONE in-memory engine. If the app engine is already the sqlite one, do NOT also build a second `create_engine(...)` in the test file, and NEVER duplicate the DB-setup block — the tables you create must live on the SAME engine the endpoint reads, or you get `no such table` again.
+
 **3. DATABASE INITIALIZATION (NO GLOBAL SCOPE)**:
    - 🚫 NEVER put database initialization (e.g., `Base.metadata.create_all(bind=engine)`) at the global scope of `src/main.py`. This causes `Connection refused` during `pytest`.
    - ✅ ALWAYS put initialization logic inside a FastAPI `lifespan` event, OR rely on a separate `init_db.py` script.

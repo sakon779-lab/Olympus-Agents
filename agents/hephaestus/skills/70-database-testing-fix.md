@@ -24,3 +24,9 @@ Base.metadata.create_all(bind=engine)
 
 If tables STILL seem missing after adding StaticPool, check that `create_all` runs on the SAME
 `engine` object your `TestingSessionLocal` / `override_get_db` are bound to — not a second engine.
+
+Same story if the error is `objects created in a thread can only be used in that same thread`:
+that is the missing `check_same_thread=False` (TestClient runs the endpoint in a worker thread).
+And if your app engine in `src/main.py` is the sqlite one (because `DATABASE_URL` points at
+`:memory:`), fix it THERE — conditionally, so prod Postgres is untouched — see skill 30 §2b.
+Never keep two engines / two DB-setup blocks: tables on engine A are invisible to engine B.
