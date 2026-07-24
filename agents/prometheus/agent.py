@@ -112,7 +112,8 @@ def _check_worked_examples(contract: dict) -> list:
 
     fn = ns.get("expected")
     if not callable(fn):
-        return ["rules_code must define a function `expected(...)`."]
+        return ["rules_code must define a function with signature `def expected(payload):` "
+                "(exactly one parameter, a dict)."]
 
     errors = []
     for i, w in enumerate(examples):
@@ -120,18 +121,13 @@ def _check_worked_examples(contract: dict) -> list:
             continue
         payload = w.get("input")
         stated = w.get("expected")
-        if isinstance(stated, dict) and "status" in stated and isinstance(stated["status"], int) and stated["status"] >= 400:
-            continue
         try:
-            if isinstance(payload, dict):
-                try:
-                    computed = fn(**payload)
-                except TypeError:
-                    computed = fn(payload)
-            else:
-                computed = fn(payload)
+            computed = fn(payload)
         except Exception as e:
-            errors.append(f"worked_examples[{i}] rules_code raised {type(e).__name__} on input {payload!r}.")
+            errors.append(
+                f"worked_examples[{i}] rules_code raised {type(e).__name__} on input {payload!r}. "
+                f"`expected(payload)` must take ONE dict and read fields with payload.get(...); "
+                f"do NOT use named parameters — inputs that lack a key must fall through to `return None`.")
             continue
         if computed is None:
             continue  # error-contract case: rules_code opts out

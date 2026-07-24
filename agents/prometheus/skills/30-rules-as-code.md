@@ -19,10 +19,18 @@ def expected(payload):
 
 The system substitutes the ```python block into the contract's `rules_code` before validating — so the JSON stays clean and parseable, and your Python stays readable.
 
+*** ⚠️ TWO NON-NEGOTIABLE RULES ABOUT THE SIGNATURE AND THE EXAMPLES — deviating causes save to fail ***
+
+**(A) The signature is EXACTLY `def expected(payload):` — ONE parameter, a dict.**
+Do NOT write named parameters like `def expected(total_spend):`. Always receive the whole dict and pull fields with `payload.get("field")`. Reason: EVERY worked_example — including error-contract ones whose input carries different keys — is passed to this one function. `payload.get()` returns `None` for any key that example doesn't have, so error inputs flow to `return None` for free. A named parameter crashes with TypeError the moment an example's input lacks that exact key.
+
+**(B) Each worked_example's `input` must be the dict `expected()` actually consumes — the SAME keys `payload.get(...)` reads.**
+If `rules_code` computes from `total_spend`, then every success example's input is `{"total_spend": <number>}` (NOT `{"user_id": 1}` — the user_id→DB→total_spend lookup is upstream of the rule and out of `rules_code`'s scope). For an error-contract example (e.g. user not found), give an input that lacks the computed field (e.g. `{"user_id": 6}`) so `payload.get("total_spend")` is `None` and the function returns `None`.
+
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.
 - Any mismatch rejects the save and shows the computed value — fix the example (or the rule) until they agree.
-- For error-contract inputs, return `None` (the example's status/body is checked by error_contract, not rules_code).
+- For error-contract inputs, `expected()` must `return None` (the example's status/body is checked by error_contract, not rules_code). With signature `def expected(payload)` + `.get()`, this happens automatically.
 
 THIS IS THE POINT OF THE ROLE: once `rules_code` is correct and the worked_examples pass, Athena inherits `rules_code` as the canonical value-authority (she does not re-derive it) and Hephaestus implements code that reproduces it. One reviewed function = both downstream agents aligned.
 
