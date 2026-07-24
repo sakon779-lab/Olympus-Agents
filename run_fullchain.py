@@ -5,7 +5,12 @@ engine: it registers the choreography and runs the agents here on the host (wher
 git, and docker live), writing every event to the SAME Redis the gateway reads — so
 http://localhost:8100/monitor lights up live as the chain drives itself.
 
-    python run_fullchain.py SCRUM-37
+    python run_fullchain.py SCRUM-37                    # full chain (from Prometheus)
+    python run_fullchain.py SCRUM-37 design.approved   # resume: skip Prometheus+Themis, run Athena+Hephaestus
+
+The optional 2nd arg is the ENTRY EVENT — where to start the chain. Resuming only works
+when the artifacts the later stages read already exist (e.g. design.approved needs the
+Design Contract already published in Apollo). Default = design.requested (full run).
 
 The chain runs until it quiesces (pauses at the PR-merge circuit breaker, or finishes),
 then exits.
@@ -30,13 +35,27 @@ os.environ["A2A_CHOREOGRAPHY"] = "on"
 from a2a.bus import BUS, make_event
 from a2a.choreography import register_all
 
+# where the chain can be entered — each maps to the event that kicks off that stage.
+# Resuming assumes the artifacts earlier stages produce already exist (see module docstring).
+ENTRY_POINTS = {
+    "design.requested",  # full: Prometheus → Themis(gate1) → {Athena, Hephaestus} → …
+    "design.approved",   # skip Prometheus+Themis: Athena+Hephaestus on the published contract
+    "testcsv.ready",     # re-run Themis gate2 against the existing test CSV
+    "code.merged",       # skip to Hermes (deploy QA)
+    "deploy.done",       # skip to Artemis (run tests)
+}
+
 if __name__ == "__main__":
     key = sys.argv[1] if len(sys.argv) > 1 else "SCRUM-37"
+    entry = sys.argv[2] if len(sys.argv) > 2 else "design.requested"
+    if entry not in ENTRY_POINTS:
+        print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)
+        sys.exit(2)
     register_all(BUS)
     base_threads = threading.active_count()  # baseline before any handler runs
-    print(f"🚀 Full chain trigger: {key} | Redis store = {BUS.store.name} "
+    print(f"🚀 Full chain: {key} | entry = {entry} | Redis store = {BUS.store.name} "
           f"| base threads = {base_threads}", flush=True)
-    BUS.emit(make_event("design.requested", {"issue_key": key}))
+    BUS.emit(make_event(entry, {"issue_key": key}))
 
     # Handlers run in daemon threads; a long agent run (72B, minutes) emits NO events while
     # working, so quiesce on THREAD activity, not event count. Exit only when no handler
