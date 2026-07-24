@@ -485,7 +485,6 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
     log_filename = os.path.join(logs_dir, f"job_{job_id}.log")
 
     # Setup Dual Logger
-    original_stdout = sys.stdout
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
 
@@ -1005,8 +1004,6 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         print("❌ FAILED: Max steps reached.")
 
     finally:
-        if 'original_stdout' in locals():
-            sys.stdout = original_stdout
         if 'dual_logger' in locals():
             dual_logger.close()
         # 🧹 [เพิ่มส่วนนี้] ให้ระบบ Auto-prune ขยะ Docker อัตโนมัติเมื่อจบงาน

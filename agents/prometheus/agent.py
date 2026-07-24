@@ -350,8 +350,8 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
     log_filename = os.path.join("logs", "prometheus", f"job_{job_id}.log")
     os.makedirs(os.path.dirname(log_filename), exist_ok=True)
 
-    original_stdout = sys.stdout
-    sys.stdout = DualLogger(log_filename)
+    dual_logger = DualLogger(log_filename)
+    sys.stdout = dual_logger
     try:
         print("=" * 50)
         print("🔥 Launching Prometheus (Solution Architect)...")
@@ -454,5 +454,5 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
         print("❌ FAILED: Max steps reached.")
         return "Failed: Maximum steps reached."
     finally:
-        if 'original_stdout' in locals():
-            sys.stdout = original_stdout
+        if 'dual_logger' in locals():
+            dual_logger.close()
