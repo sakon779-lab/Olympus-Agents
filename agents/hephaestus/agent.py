@@ -948,22 +948,31 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 last_edited_file = record['args'].get('file_path', "the source code")
                                 break
 
-                        # เพิ่ม: ถ้า Error เกิดจาก Syntax/Indentation หรือ Pydantic Deprecated ให้ AI โฟกัสแก้ไฟล์เดิม
-                        if "IndentationError" in result_for_ai or "SyntaxError" in result_for_ai or "NameError" in result_for_ai:
-                            warning_msg = (
-                                "\n\n🛑 SYSTEM INTERVENTION:\n"
-                                f"You have failed the tests {consecutive_test_failures} times.\n"
-                                f"👉 Look at the error above! It is a Python Syntax/Indentation error in `{last_edited_file}`.\n"
-                                f"👉 ACTION: You MUST fix the indentation/syntax in `{last_edited_file}` before doing anything else."
-                            )
-                        else:
-                            warning_msg = (
-                                "\n\n🛑 SYSTEM INTERVENTION (RULE #7 TRIGGERED):\n"
-                                f"You have failed the tests {consecutive_test_failures} times in a row!\n"
-                                f"👉 STOP editing `{last_edited_file}`.\n"
-                                "👉 The error is likely in the TEST file expectation, not the code.\n"
-                                "👉 ACTION: Check the TEST file logic and fix the assertion if it's unrealistic."
-                            )
+                        # Surface the ACTUAL pytest error verbatim — never guess a category.
+                        # pytest already names the true cause on its `E   ...` lines and in the
+                        # short summary; distilling those (instead of asserting "it's a syntax
+                        # error") lets the agent fix the real root cause rather than chase a
+                        # hardcoded wrong diagnosis.
+                        _err_lines = []
+                        for _ln in str(result_for_ai).splitlines():
+                            _s = _ln.strip()
+                            if _s.startswith(("E   ", "ERROR ", "FAILED ")):
+                                _err_lines.append(_s)
+                        distilled = "\n".join(dict.fromkeys(_err_lines))[:800]  # dedupe + cap
+                        err_block = ("--- actual pytest error ---\n" + distilled
+                                     if distilled else "Re-read the full pytest output above.")
+                        warning_msg = (
+                            "\n\n🛑 SYSTEM INTERVENTION:\n"
+                            f"pytest has failed {consecutive_test_failures} times in a row. "
+                            "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
+                            f"{err_block}\n"
+                            "👉 Diagnose the specific exception: e.g. a NameError = a missing/renamed import "
+                            "or undefined symbol; an ImportError = wrong module path; an AssertionError = the "
+                            "code's output disagrees with the expected value.\n"
+                            "👉 Fix the real cause in the RIGHT file. Do NOT weaken, loosen, or delete a test "
+                            "assertion just to force a pass — the design contract's worked_examples are the "
+                            f"oracle. (Last file you edited: `{last_edited_file}`.)"
+                        )
                         print(warning_msg)
                         result_for_ai += warning_msg
 
