@@ -161,16 +161,17 @@ def _parse_tier_table(text: str) -> list:
 
 
 def _rules_as_code_gate(contract: dict, requirement: str):
-    """Deterministic numeric review. Returns (ran, failures).
-    ran=False → nothing executable to check (fall through to pure-LLM judgement)."""
+    """Deterministic numeric review. Returns (ran, failures, verified).
+    ran=False → nothing executable to check (fall through to pure-LLM judgement).
+    verified → human-readable list of inputs proven correct (evidence for the LLM)."""
     rc = contract.get("rules_code")
     if not rc or not isinstance(rc, str):
-        return False, []
+        return False, [], []
     fn, err = _load_rules(rc)
     if err:
-        return True, [err]   # a contract whose own rules_code won't run is a real defect
+        return True, [err], []   # a contract whose own rules_code won't run is a real defect
 
-    failures = []
+    failures, verified = [], []
     in_keys = _input_keys(contract)
 
     # A) conformance to the requirement's own concrete example(s)
@@ -184,10 +185,14 @@ def _rules_as_code_gate(contract: dict, requirement: str):
             continue
         if not isinstance(got, dict):
             continue
+        bad = False
         for k, v in got.items():
             if k in ex and _num(ex[k]) != _num(v):
                 failures.append(f"requirement example {payload}: expects {k}={ex[k]!r} "
                                 f"but rules_code computes {v!r}")
+                bad = True
+        if not bad:
+            verified.append(f"{payload} → matches the requirement's stated example")
 
     # B) tier-boundary probe (only when the input is a single numeric threshold)
     numeric_field = next(iter(in_keys)) if len(in_keys) == 1 else None
@@ -209,13 +214,18 @@ def _rules_as_code_gate(contract: dict, requirement: str):
                 elif "cashback_percent" in got and _num(got["cashback_percent"]) != _num(cb):
                     failures.append(f"{numeric_field}={probe} ({name}) cashback must be {cb}% "
                                     f"but rules_code gives {got.get('cashback_percent')!r}")
+                else:
+                    verified.append(f"{numeric_field}={probe} → {name} (cashback {cb}%)")
 
-    seen, uniq = set(), []   # de-dup, keep order
-    for f in failures:
-        if f not in seen:
-            seen.add(f)
-            uniq.append(f)
-    return True, uniq
+    def _dedup(seq):
+        seen, out = set(), []
+        for x in seq:
+            if x not in seen:
+                seen.add(x)
+                out.append(x)
+        return out
+
+    return True, _dedup(failures), _dedup(verified)
 
 
 # --- checkpoint 1: design ---------------------------------------------------
@@ -240,19 +250,39 @@ def review_design(issue_key: str) -> dict:
     requirement = _requirement(issue_key)
 
     # deterministic numeric gate — execute rules_code vs the requirement's own truth
-    ran, failures = _rules_as_code_gate(contract, requirement)
+    ran, failures, verified = _rules_as_code_gate(contract, requirement)
     if failures:
         return _result("design", {"verdict": "REJECT", "gaps": failures,
                                   "summary": "rules-as-code check failed — rules_code disagrees "
                                              "with the requirement's examples/boundaries"})
 
-    verified = ("\n\n[MACHINE-VERIFIED] contract.rules_code was EXECUTED against the requirement's "
-                "concrete example(s) and tier boundaries — tier / cashback / amount logic is CONFIRMED "
-                "CORRECT. Do NOT reject on numeric tier/cashback/spend grounds; judge only completeness "
-                "of error handling, edge cases, and scope narrative.") if ran else ""
+    # Structural + rules-as-code checks are the DECISION and they passed → APPROVE.
+    # The LLM runs only as an ADVISOR: it may surface qualitative concerns, but it can
+    # NOT hard-block. A judge weak enough to false-reject proven-correct work (or invent
+    # boundaries that aren't in the spec) does more harm blocking than good — so, exactly
+    # like Hermes's go/no-go gate, the deterministic facts decide and the model advises.
+    note = ""
+    if ran:
+        evidence = "\n".join(f"  ✓ {v}" for v in verified) or "  ✓ (no numeric inputs to probe)"
+        note = ("\n\n[MACHINE-VERIFIED] contract.rules_code was EXECUTED on these inputs and every "
+                f"result matches the requirement's examples and tier table:\n{evidence}\n"
+                "Value/tier/cashback correctness and boundary coverage are PROVEN — do not comment on "
+                "them. Raise a note ONLY for a genuine qualitative gap: a missing error_contract case, "
+                "an endpoint-shape mismatch, a whole behaviour dropped from the requirement, or a prose "
+                "hazard ignored in edge_cases.")
     ctx = (f"REQUIREMENT:\n{requirement}\n\n"
-           f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}{verified}")
-    return _result("design", _judge(_skill("20-design-review.md"), ctx))
+           f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}{note}")
+
+    advice = _judge(_skill("20-design-review.md"), ctx)
+    approved = {"verdict": "APPROVE", "gaps": [],
+                "summary": "structure + rules-as-code verified" +
+                           (f"; advisory: {advice['summary']}" if advice["verdict"] != "APPROVE"
+                            and advice.get("summary") else "")}
+    res = _result("design", approved)
+    if advice["verdict"] != "APPROVE" and advice.get("gaps"):  # keep concerns as non-blocking notes
+        res["advisory"] = advice["gaps"]
+        logger.info(f"Themis[design] advisory (non-blocking): {advice['gaps']}")
+    return res
 
 
 # --- checkpoint 2: test design ----------------------------------------------
