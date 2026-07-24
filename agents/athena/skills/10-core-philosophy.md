@@ -29,7 +29,7 @@
    - **STATEFUL endpoint (touches DB)** → verify DB state in `Post-Assertions` and clean up in `Teardown` with SQL:
      - ✅ Post-Assertions: Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1
      - ✅ Teardown: Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;
-   - **STATELESS endpoint (pure computation/validation, NO DB read/write — e.g. password-strength check, string reverse, greeting)** → there is NOTHING to seed, verify, or clean up in the DB:
+   - **STATELESS endpoint (pure computation/validation, NO DB read/write — e.g. string reverse, greeting, a value computed purely from the request body)** → there is NOTHING to seed, verify, or clean up in the DB:
      - `PreRequisites` = `Mock: None` (do NOT INSERT users/rows for an endpoint that never touches them)
      - `Post-Assertions` = `None`
      - `Teardown` = `None`
