@@ -17,17 +17,64 @@ review_tests / review_code are on-demand capabilities (MCP tools / direct calls)
 """
 import os
 import re
+import sys
+import time
 import json
 import glob
 import logging
+import functools
+from contextlib import contextmanager
 
 from core.config import settings
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.parser import sanitize_json_input
 from core.tools.apollo_client import get_design_contract
 from core.tools.jira_ops import get_jira_issue
+from core.utils import DualLogger
 
 logger = logging.getLogger("Themis")
+logger.setLevel(logging.INFO)  # ensure INFO verdicts reach our per-review file handler
+                               # regardless of whether an agent already ran basicConfig
+
+_LOG_DIR = os.path.join("logs", "themis")
+
+
+@contextmanager
+def _review_log(checkpoint: str, issue_key: str):
+    """Give a review its own log file under logs/themis/ (like the other agents).
+
+    Themis is logging-based, not print-based, so we do two things for the duration of
+    the review: tee sys.stdout via the (thread-aware) DualLogger — captures the LLM
+    judge's streamed output — and attach a temporary FileHandler to the Themis logger —
+    captures every verdict / rules-as-code / advisory line. Both are torn down after.
+    """
+    os.makedirs(_LOG_DIR, exist_ok=True)
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(_LOG_DIR, f"job_{checkpoint}_{issue_key}_{ts}.log")
+    dual_logger = DualLogger(path)
+    sys.stdout = dual_logger
+    handler = logging.StreamHandler(dual_logger)
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - [Themis] %(message)s"))
+    logger.addHandler(handler)
+    print(f"===== Themis {checkpoint} review: {issue_key} @ {ts} =====")
+    try:
+        yield path
+    finally:
+        logger.removeHandler(handler)
+        dual_logger.close()
+
+
+def _logged(checkpoint: str):
+    """Wrap a review function so its whole run streams into a per-review log file.
+    The ticket key is the first positional arg on every review_* function."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(issue_key, *args, **kwargs):
+            with _review_log(checkpoint, (issue_key or "").strip().upper() or "UNKNOWN"):
+                return fn(issue_key, *args, **kwargs)
+        return wrapper
+    return deco
 
 _SKILLS_DIR = os.path.join(os.path.dirname(__file__), "skills")
 REQUIRED_KEYS = ["endpoints", "success", "error_contract", "business_rules",
@@ -231,6 +278,7 @@ def _rules_as_code_gate(contract: dict, requirement: str):
 
 # --- checkpoint 1: design ---------------------------------------------------
 
+@_logged("design")
 def review_design(issue_key: str) -> dict:
     """Review the published Design Contract against the Jira requirement."""
     issue_key = issue_key.strip().upper()
@@ -303,6 +351,7 @@ def _fetch_test_cases(issue_key: str) -> list:
         driver.close()
 
 
+@_logged("tests")
 def review_tests(issue_key: str) -> dict:
     """Review Athena's test cases against the Design Contract (boundaries, errors, examples)."""
     issue_key = issue_key.strip().upper()
@@ -338,6 +387,7 @@ def review_tests(issue_key: str) -> dict:
 
 # --- checkpoint 3: code ------------------------------------------------------
 
+@_logged("code")
 def review_code(issue_key: str, changes: str) -> dict:
     """Review a code change (diff / summary of edited files) against the Design Contract."""
     issue_key = issue_key.strip().upper()
