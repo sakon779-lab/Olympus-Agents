@@ -91,9 +91,28 @@ def on_design_approved_hephaestus(event):
 
 
 def on_testcsv_ready_review(event):
-    """Tier-2 gate #2: Themis judges Athena's test cases against the contract's coverage
-    (every boundary, error case, and worked example exercised)."""
+    """Tier-2 gate #2: sync Athena's freshly-saved test CSV into the KB, then Themis judges
+    its coverage against the contract (every boundary, error case, worked example exercised).
+
+    The sync is the missing link: Athena writes a CSV + opens a PR, but the reviewer (and later
+    Artemis) read TestCase nodes from Neo4j — so we ingest the CSV here (idempotent upsert +
+    prune of stale cases) before reviewing, otherwise the gate always sees 'no test cases'."""
     key = _key(event)
+    try:
+        import os
+        from tools.sync_test_pipeline import sync_test_pipeline
+        # TEST_DESIGN_DIR is agent-scoped (= AGENT_WORKSPACE/test_designs); the CSV lives in
+        # Athena's workspace, so resolve the path under Athena's identity, not the handler's.
+        settings.CURRENT_AGENT_NAME = "Athena"
+        csv_path = os.path.join(settings.TEST_DESIGN_DIR, f"{key}.csv")
+        sres = sync_test_pipeline(key, csv_path)
+        if sres.get("success"):
+            logger.info(f"📥 synced test cases for {key}: {sres.get('message')}")
+        else:
+            logger.warning(f"test-case sync failed for {key}: {sres.get('error')} (path={csv_path})")
+    except Exception as e:
+        logger.warning(f"test-case sync errored for {key}: {e}")
+
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import review_tests
     res = review_tests(key)

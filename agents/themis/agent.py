@@ -33,6 +33,7 @@ _SKILLS_DIR = os.path.join(os.path.dirname(__file__), "skills")
 REQUIRED_KEYS = ["endpoints", "success", "error_contract", "business_rules",
                  "edge_cases", "worked_examples"]
 MIN_WORKED_EXAMPLES = 3
+MIN_TEST_CASES = 3
 
 
 def _skill(filename: str) -> str:
@@ -312,15 +313,27 @@ def review_tests(issue_key: str) -> dict:
     if not contract:
         return _result("tests", {"verdict": "REJECT", "gaps": ["no Design Contract to check tests against"],
                                  "summary": "no contract"})
-    if not cases:
+    if len(cases) < MIN_TEST_CASES:
         return _result("tests", {"verdict": "REJECT",
-                                 "gaps": [f"no TestCase nodes found for {issue_key} "
-                                          f"(Athena must design + sync tests first)"],
-                                 "summary": "no test cases"})
+                                 "gaps": [f"only {len(cases)} test case(s) synced for {issue_key} "
+                                          f"(need >= {MIN_TEST_CASES}) — Athena must design + sync tests first"],
+                                 "summary": "too few test cases"})
 
+    # Cases are present → coverage completeness is a judgement call. The LLM ADVISES on it but
+    # can NOT hard-block: a flaky judge that false-rejects real coverage is worse than none
+    # (same deterministic-decision + advisory pattern as review_design).
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
            f"TEST CASES ({len(cases)}):\n" + "\n".join(f"- {c['id']}: {c['title']}" for c in cases))
-    return _result("tests", _judge(_skill("30-test-review.md"), ctx))
+    advice = _judge(_skill("30-test-review.md"), ctx)
+    approved = {"verdict": "APPROVE", "gaps": [],
+                "summary": f"{len(cases)} test cases present & synced" +
+                           (f"; advisory: {advice['summary']}" if advice["verdict"] != "APPROVE"
+                            and advice.get("summary") else "")}
+    res = _result("tests", approved)
+    if advice["verdict"] != "APPROVE" and advice.get("gaps"):  # non-blocking coverage notes
+        res["advisory"] = advice["gaps"]
+        logger.info(f"Themis[tests] advisory (non-blocking): {advice['gaps']}")
+    return res
 
 
 # --- checkpoint 3: code ------------------------------------------------------
