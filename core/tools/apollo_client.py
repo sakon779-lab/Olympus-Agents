@@ -149,7 +149,11 @@ def deploy_gate_status(issue_key: str) -> tuple:
     return False, f"no deploy signal for {issue_key} — run Hermes deploy first"
 
 
-def ask_apollo(question: str) -> str:
+def ask_apollo(question: str = None, **kwargs) -> str:
+    if question is None:
+        question = kwargs.get("query") or kwargs.get("issue_key") or kwargs.get("ticket") or ""
+    if not question:
+        return "Error: provide a 'question' argument (e.g. 'design contract for SCRUM-37')"
     """Query Apollo's knowledge base — requirements AND design contracts.
 
     Mentioning a ticket key (e.g. SCRUM-29) returns that ticket's knowledge; the linked

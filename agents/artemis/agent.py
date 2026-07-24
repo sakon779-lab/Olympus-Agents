@@ -228,7 +228,6 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
     log_filename = os.path.join(logs_dir, f"job_{job_id}.log")
 
     # --- 📝 Setup Dual Logger ---
-    original_stdout = sys.stdout
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
 
@@ -346,7 +345,5 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         # --- 📝 Cleanup Dual Logger ตอนจบเสมอ ไม่ว่าจะสำเร็จหรือพัง ---
 
     finally:
-        if 'original_stdout' in locals():
-            sys.stdout = original_stdout
         if 'dual_logger' in locals():
             dual_logger.close()

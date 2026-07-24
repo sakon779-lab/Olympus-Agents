@@ -224,8 +224,8 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
     signal Artemis. Deterministic pipeline + LLM brain-on-demand (self-heal + advisory gate)."""
     log_filename = os.path.join("logs", "hermes", f"job_{job_id or issue_key}.log")
     os.makedirs(os.path.dirname(log_filename), exist_ok=True)
-    original_stdout = sys.stdout
-    sys.stdout = DualLogger(log_filename)
+    dual_logger = DualLogger(log_filename)
+    sys.stdout = dual_logger
     try:
         print("=" * 50)
         print("🪽 Launching Hermes (Deploy)...")
@@ -292,8 +292,8 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
 
         return "❌ Deploy FAILED after retries."
     finally:
-        if 'original_stdout' in locals():
-            sys.stdout = original_stdout
+        if 'dual_logger' in locals():
+            dual_logger.close()
 
 
 def run_hermes_task(task: str, job_id: str = None) -> str:
