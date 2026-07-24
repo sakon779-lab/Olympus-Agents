@@ -134,17 +134,29 @@ async function tick(){
    }else{te.textContent='';}
   }catch(e){}
   const evs=ev.events||[];
-  // group log rows by event id (each event logs 'emitted' then later 'handled'/'dead-letter')
-  const byId={};evs.forEach(e=>{(byId[e.id]=byId[e.id]||[]).push(e.status);});
   const SETTLED=['handled','dead-letter','no-handler'];
+  // Settlement is PER HANDLER, not per event. A fan-out event (design.approved → athena +
+  // hephaestus) logs a SEPARATE 'handled' per handler, each tagged with its handler name
+  // (on_design_approved_athena / …_hephaestus). If we settled the whole event as soon as
+  // ANY handler finished, Athena completing would wrongly dim a still-running Hephaestus.
+  // So: event id → the handler names that have settled, and match per agent.
+  const settledBy={};
+  evs.forEach(function(e){if(SETTLED.includes(e.status)){(settledBy[e.id]=settledBy[e.id]||[]).push((e.handler||'').toLowerCase());}});
+  function agentSettled(eid,agentId,isFanout){
+   const hs=settledBy[eid]; if(!hs||!hs.length)return false;
+   if(!isFanout)return true;                          // single handler → any settle = this agent done
+   const named=hs.filter(function(h){return h;});     // settled entries that carry a handler name
+   if(!named.length)return true;                      // no handler info → fall back to event-level
+   return named.some(function(h){return h.indexOf(agentId)>=0;});   // needs a settle naming THIS agent
+  }
   const IDLE_MS=30000, now=Date.now();
   // per agent: its most-recent event → {ticket, settled, age}
   const st={};
   for(let i=evs.length-1;i>=0;i--){const e=evs[i];let ags=EV2AGENT[e.type];if(!ags)continue;
    if(typeof ags==='string')ags=[ags];              // one event can fan out to parallel agents
-   const settled=(byId[e.id]||[]).some(s=>SETTLED.includes(s));
+   const fanout=ags.length>1;
    const age=now-Date.parse((e.ts||'').replace(' ','T'));
-   ags.forEach(function(a){if(st[a])return;st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:settled,age:age};});}
+   ags.forEach(function(a){if(st[a])return;st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:agentSettled(e.id,a,fanout),age:age};});}
   NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
    nd.classList.remove('active','done');const a=st[x.id];
    if(a&&!a.settled){nd.classList.add('active');s.textContent='● working · '+(a.ticket||'—');}
