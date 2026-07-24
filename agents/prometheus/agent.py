@@ -112,7 +112,7 @@ def _check_worked_examples(contract: dict) -> list:
 
     fn = ns.get("expected")
     if not callable(fn):
-        return ["rules_code must define a function `expected(payload)`."]
+        return ["rules_code must define a function `expected(...)`."]
 
     errors = []
     for i, w in enumerate(examples):
@@ -121,7 +121,13 @@ def _check_worked_examples(contract: dict) -> list:
         payload = w.get("input")
         stated = w.get("expected")
         try:
-            computed = fn(payload)
+            if isinstance(payload, dict):
+                try:
+                    computed = fn(**payload)
+                except TypeError:
+                    computed = fn(payload)
+            else:
+                computed = fn(payload)
         except Exception as e:
             errors.append(f"worked_examples[{i}] rules_code raised {type(e).__name__} on input {payload!r}.")
             continue
