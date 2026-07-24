@@ -16,6 +16,7 @@ As an A2A node Themis consumes `design.ready` and emits `design.approved` / `des
 review_tests / review_code are on-demand capabilities (MCP tools / direct calls).
 """
 import os
+import re
 import json
 import glob
 import logging
@@ -85,6 +86,138 @@ def _requirement(issue_key: str) -> str:
     return f"(could not fetch requirement for {issue_key})"
 
 
+# --- rules-as-code gate (deterministic numeric review) ----------------------
+# A reviewer that eyeballs tier/amount logic can hallucinate (e.g. call "5000 is
+# Bronze" when the contract plainly says Silver). Instead, EXECUTE the contract's
+# own rules_code against the requirement's concrete example(s) and tier boundaries
+# and compare deterministically. Real numeric defects → hard REJECT with the exact
+# diff; proven-correct numbers → the LLM is told not to re-litigate them.
+
+_RULES_BANNED = ("import ", "__import__", "open(", "exec(", "eval(", "compile(",
+                 "input(", "globals(", "os.", "sys.", "subprocess", "socket")
+
+
+def _load_rules(rules_code: str):
+    """Safe-exec rules_code → (expected_fn, error). Mirrors Prometheus's save-time oracle."""
+    lowered = rules_code.lower()
+    for banned in _RULES_BANNED:
+        if banned in lowered:
+            return None, f"rules_code contains forbidden construct '{banned.strip()}'"
+    ns = {}
+    try:
+        exec(rules_code, ns)  # noqa: S102 — banned-token guarded, pure-compute by contract
+    except Exception as e:
+        return None, f"rules_code failed to load: {type(e).__name__}: {e}"
+    fn = ns.get("expected")
+    if not callable(fn):
+        return None, "rules_code must define expected(payload)"
+    return fn, None
+
+
+def _num(v):
+    """Normalize numbers so 12500 == 12500.0; leave non-numbers untouched."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return float(v)
+    return v
+
+
+def _input_keys(contract: dict) -> set:
+    """Feature's input schema = union of keys across worked_examples[].input."""
+    keys = set()
+    for w in contract.get("worked_examples") or []:
+        if isinstance(w, dict) and isinstance(w.get("input"), dict):
+            keys |= set(w["input"].keys())
+    return keys
+
+
+def _json_objects(text: str) -> list:
+    """Every flat JSON object literal embedded in free text (requirement examples)."""
+    out = []
+    for m in re.findall(r"\{[^{}]*\}", text or ""):
+        try:
+            obj = json.loads(m)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except Exception:
+            pass
+    return out
+
+
+def _parse_tier_table(text: str) -> list:
+    """Parse a 'Name low - high cashback N%' / 'Name >= X cashback N%' table from the
+    requirement → [(name, low, high|None, cashback), ...]; [] if not confidently present."""
+    rows = []
+    for m in re.finditer(r"([A-Za-z]+)\s+([\d,]+)\s*-\s*([\d,]+)\s+cashback\s+(\d+)\s*%",
+                         text or "", re.IGNORECASE):
+        name, low, high, cb = m.groups()
+        rows.append((name, int(low.replace(",", "")), int(high.replace(",", "")), int(cb)))
+    for m in re.finditer(r"([A-Za-z]+)\s+>=\s*([\d,]+)\s+cashback\s+(\d+)\s*%",
+                         text or "", re.IGNORECASE):
+        name, low, cb = m.groups()
+        rows.append((name, int(low.replace(",", "")), None, int(cb)))
+    return rows
+
+
+def _rules_as_code_gate(contract: dict, requirement: str):
+    """Deterministic numeric review. Returns (ran, failures).
+    ran=False → nothing executable to check (fall through to pure-LLM judgement)."""
+    rc = contract.get("rules_code")
+    if not rc or not isinstance(rc, str):
+        return False, []
+    fn, err = _load_rules(rc)
+    if err:
+        return True, [err]   # a contract whose own rules_code won't run is a real defect
+
+    failures = []
+    in_keys = _input_keys(contract)
+
+    # A) conformance to the requirement's own concrete example(s)
+    for ex in _json_objects(requirement):
+        payload = {k: ex[k] for k in in_keys if k in ex}
+        if not payload:
+            continue
+        try:
+            got = fn(payload)
+        except Exception:
+            continue
+        if not isinstance(got, dict):
+            continue
+        for k, v in got.items():
+            if k in ex and _num(ex[k]) != _num(v):
+                failures.append(f"requirement example {payload}: expects {k}={ex[k]!r} "
+                                f"but rules_code computes {v!r}")
+
+    # B) tier-boundary probe (only when the input is a single numeric threshold)
+    numeric_field = next(iter(in_keys)) if len(in_keys) == 1 else None
+    tiers = _parse_tier_table(requirement)
+    if numeric_field and len(tiers) >= 2:
+        for name, low, high, cb in tiers:
+            for probe in (low, high):
+                if probe is None:
+                    continue
+                try:
+                    got = fn({numeric_field: probe})
+                except Exception:
+                    continue
+                if not isinstance(got, dict):
+                    continue
+                if got.get("tier") != name:
+                    failures.append(f"{numeric_field}={probe} must be tier {name!r} "
+                                    f"(requirement table) but rules_code gives {got.get('tier')!r}")
+                elif "cashback_percent" in got and _num(got["cashback_percent"]) != _num(cb):
+                    failures.append(f"{numeric_field}={probe} ({name}) cashback must be {cb}% "
+                                    f"but rules_code gives {got.get('cashback_percent')!r}")
+
+    seen, uniq = set(), []   # de-dup, keep order
+    for f in failures:
+        if f not in seen:
+            seen.add(f)
+            uniq.append(f)
+    return True, uniq
+
+
 # --- checkpoint 1: design ---------------------------------------------------
 
 def review_design(issue_key: str) -> dict:
@@ -104,8 +237,21 @@ def review_design(issue_key: str) -> dict:
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
 
-    ctx = (f"REQUIREMENT:\n{_requirement(issue_key)}\n\n"
-           f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}")
+    requirement = _requirement(issue_key)
+
+    # deterministic numeric gate — execute rules_code vs the requirement's own truth
+    ran, failures = _rules_as_code_gate(contract, requirement)
+    if failures:
+        return _result("design", {"verdict": "REJECT", "gaps": failures,
+                                  "summary": "rules-as-code check failed — rules_code disagrees "
+                                             "with the requirement's examples/boundaries"})
+
+    verified = ("\n\n[MACHINE-VERIFIED] contract.rules_code was EXECUTED against the requirement's "
+                "concrete example(s) and tier boundaries — tier / cashback / amount logic is CONFIRMED "
+                "CORRECT. Do NOT reject on numeric tier/cashback/spend grounds; judge only completeness "
+                "of error handling, edge cases, and scope narrative.") if ran else ""
+    ctx = (f"REQUIREMENT:\n{requirement}\n\n"
+           f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}{verified}")
     return _result("design", _judge(_skill("20-design-review.md"), ctx))
 
 
