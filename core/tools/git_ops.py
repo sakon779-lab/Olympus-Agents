@@ -360,7 +360,7 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
         detail = f"{e.output or ''} {e.stderr or ''}".strip()
         error_msg = f"{e} {detail}".lower()
         if "already exists" in error_msg:
-            return f"⚠️ PR already exists (Skipped creation)."
+            return f"✅ PR already exists for this branch — nothing to create, the goal (an open PR) is met."
         if "no commits between" in error_msg:
             return (f"❌ PR Error: No commits between {base_branch} and {head_branch}. "
                     f"Call git_commit(message) first, then git_push, then create_pr.")
@@ -368,7 +368,7 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
     except Exception as e:
         error_msg = str(e).lower()
         if "already exists" in error_msg:
-            return f"⚠️ PR already exists (Skipped creation)."
+            return f"✅ PR already exists for this branch — nothing to create, the goal (an open PR) is met."
         return f"❌ PR Error: {e}"
 
 
