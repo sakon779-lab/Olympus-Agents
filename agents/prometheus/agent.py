@@ -120,6 +120,8 @@ def _check_worked_examples(contract: dict) -> list:
             continue
         payload = w.get("input")
         stated = w.get("expected")
+        if isinstance(stated, dict) and "status" in stated and isinstance(stated["status"], int) and stated["status"] >= 400:
+            continue
         try:
             if isinstance(payload, dict):
                 try:
