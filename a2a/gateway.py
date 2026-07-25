@@ -186,29 +186,27 @@ def token_stats():
                 # day/month boundaries follow the viewer's wall clock, not UTC — otherwise
                 # "today" flips at 07:00 local for a UTC+7 user. Override via DASHBOARD_TZ.
                 cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
-                # "this run" = the latest contiguous burst of token activity. A gap > 5 min
-                # between calls marks a new run, so the boxes reset per chain run without needing
-                # a run_id column. Self-contained in the token table → no event-log/timezone mixing.
+                # "this run" = the most recent chain run, identified EXACTLY by its run_id
+                # (tagged on every token row at kickoff — no timestamp-gap guessing).
                 cur.execute(
-                    "SELECT ts FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS prev "
-                    "FROM agent_token_usage) t "
-                    "WHERE prev IS NULL OR ts - prev > interval '5 minutes' "
-                    "ORDER BY ts DESC LIMIT 1")
+                    "SELECT run_id FROM agent_token_usage "
+                    "WHERE run_id IS NOT NULL ORDER BY ts DESC LIMIT 1")
                 row = cur.fetchone()
-                run_start = row[0] if row else None
+                run_id = row[0] if row else None
 
                 run = {"calls": 0, "total_tokens": 0, "avg_tokens_per_s": 0.0, "by_agent": {}}
-                if run_start is not None:
+                if run_id is not None:
                     cur.execute(
                         "SELECT COUNT(*), COALESCE(SUM(input_tokens+output_tokens),0), "
                         "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
-                        "FROM agent_token_usage WHERE ts >= %s", (run_start,))
+                        "FROM agent_token_usage WHERE run_id = %s", (run_id,))
                     c, t, tps = cur.fetchone()
                     cur.execute(
                         "SELECT agent, COUNT(*), COALESCE(SUM(input_tokens+output_tokens),0), "
                         "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
-                        "FROM agent_token_usage WHERE ts >= %s GROUP BY agent", (run_start,))
+                        "FROM agent_token_usage WHERE run_id = %s GROUP BY agent", (run_id,))
                     run = {"calls": int(c), "total_tokens": int(t), "avg_tokens_per_s": float(tps or 0),
+                           "run_id": run_id,
                            "by_agent": {r[0]: {"calls": int(r[1]), "tokens": int(r[2]),
                                                "tok_s": float(r[3] or 0)} for r in cur.fetchall()}}
 

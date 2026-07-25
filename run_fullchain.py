@@ -52,10 +52,17 @@ if __name__ == "__main__":
         print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)
         sys.exit(2)
     register_all(BUS)
+    # one run id for this whole chain — every agent's token rows are tagged with it, so the
+    # dashboard counts "this run" exactly (no timestamp-gap guessing). Set before emit so all
+    # handler threads (spawned by the bus) inherit it via the process-wide global.
+    import uuid
+    from core.agent_context import set_run_id
+    run_id = uuid.uuid4().hex[:12]
+    set_run_id(run_id)
     base_threads = threading.active_count()  # baseline before any handler runs
-    print(f"🚀 Full chain: {key} | entry = {entry} | Redis store = {BUS.store.name} "
-          f"| base threads = {base_threads}", flush=True)
-    BUS.emit(make_event(entry, {"issue_key": key}))
+    print(f"🚀 Full chain: {key} | entry = {entry} | run_id = {run_id} | "
+          f"Redis store = {BUS.store.name} | base threads = {base_threads}", flush=True)
+    BUS.emit(make_event(entry, {"issue_key": key, "run_id": run_id}))
 
     # Handlers run in daemon threads; a long agent run (72B, minutes) emits NO events while
     # working, so quiesce on THREAD activity, not event count. Exit only when no handler
