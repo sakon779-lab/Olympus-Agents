@@ -178,9 +178,10 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
                                 # persist per-call token usage, tagged by agent (best-effort)
                                 try:
                                     from core.token_usage import record
-                                    from core.agent_context import get_run_id
+                                    from core.agent_context import get_run_id, get_issue_key
                                     record(cfg["agent"], model_name, in_tokens, out_tokens,
-                                           total_duration, eval_duration, run_id=get_run_id())
+                                           total_duration, eval_duration,
+                                           run_id=get_run_id(), issue_key=get_issue_key())
                                 except Exception:
                                     pass
 

@@ -56,9 +56,10 @@ if __name__ == "__main__":
     # dashboard counts "this run" exactly (no timestamp-gap guessing). Set before emit so all
     # handler threads (spawned by the bus) inherit it via the process-wide global.
     import uuid
-    from core.agent_context import set_run_id
+    from core.agent_context import set_run_id, set_issue_key
     run_id = uuid.uuid4().hex[:12]
     set_run_id(run_id)
+    set_issue_key(key)   # token rows tag this → dashboard groups by project (key prefix) or ticket
     base_threads = threading.active_count()  # baseline before any handler runs
     print(f"🚀 Full chain: {key} | entry = {entry} | run_id = {run_id} | "
           f"Redis store = {BUS.store.name} | base threads = {base_threads}", flush=True)

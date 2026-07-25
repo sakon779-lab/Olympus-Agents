@@ -7,6 +7,7 @@ _local = threading.local()
 # thread in the run sees the same id. Set once at chain kickoff (run_fullchain.py).
 _run_lock = threading.Lock()
 _run_id = None
+_issue_key = None   # the ticket this run is for; project = its key prefix (PARK-3 -> "PARK")
 
 def get_agent_name() -> str:
     """Return the current agent name for this thread (default: 'Common')."""
@@ -25,3 +26,14 @@ def set_run_id(run_id) -> None:
     global _run_id
     with _run_lock:
         _run_id = run_id
+
+def get_issue_key():
+    """Current chain's ticket key (process-wide). None outside a run."""
+    return _issue_key
+
+def set_issue_key(issue_key) -> None:
+    """Set the process-wide ticket key — token rows tag it so the dashboard can group by
+    project (its key prefix, e.g. PARK-3 -> PARK) or drill to a single ticket."""
+    global _issue_key
+    with _run_lock:
+        _issue_key = issue_key

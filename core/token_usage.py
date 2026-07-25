@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS agent_token_usage (
     id               SERIAL PRIMARY KEY,
     ts               TIMESTAMPTZ DEFAULT now(),
     run_id           TEXT,
+    issue_key        TEXT,
     agent            TEXT,
     model            TEXT,
     input_tokens     INTEGER,
@@ -27,8 +28,11 @@ CREATE TABLE IF NOT EXISTS agent_token_usage (
     eval_duration_s  REAL
 )
 """
-# add run_id to pre-existing tables (older rows keep NULL — they predate run tracking)
-MIGRATE = "ALTER TABLE agent_token_usage ADD COLUMN IF NOT EXISTS run_id TEXT"
+# add run_id / issue_key to pre-existing tables (older rows keep NULL — they predate tracking).
+# project is derived from issue_key's prefix at query time (split_part(issue_key,'-',1)).
+MIGRATE = ("ALTER TABLE agent_token_usage "
+           "ADD COLUMN IF NOT EXISTS run_id TEXT, "
+           "ADD COLUMN IF NOT EXISTS issue_key TEXT")
 
 
 def _connect():
@@ -51,7 +55,8 @@ def ensure_table():
         conn.close()
 
 
-def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s, run_id=None):
+def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s,
+           run_id=None, issue_key=None):
     """Insert one call's token usage. Best-effort — never raises to the caller."""
     global _ensured
     try:
@@ -64,9 +69,11 @@ def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_dur
                     _ensured = True
                 cur.execute(
                     "INSERT INTO agent_token_usage "
-                    "(run_id, agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    (run_id, agent or "unknown", model, int(input_tokens or 0), int(output_tokens or 0),
+                    "(run_id, issue_key, agent, model, input_tokens, output_tokens, "
+                    "total_duration_s, eval_duration_s) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (run_id, issue_key, agent or "unknown", model,
+                     int(input_tokens or 0), int(output_tokens or 0),
                      float(total_duration_s or 0), float(eval_duration_s or 0)))
         finally:
             conn.close()
