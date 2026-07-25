@@ -74,7 +74,7 @@
   .flow { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; row-gap: 18px; }
   .node {
     background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--node-c, var(--gold));
-    border-radius: 6px; padding: 12px 16px; cursor: pointer; min-width: 128px; flex: 1;
+    border-radius: 6px; padding: 12px 16px; cursor: pointer; flex: 0 0 150px;
     text-align: left; color: var(--text); font-family: var(--sans); font-size: 15px; transition: background .15s, border-color .15s;
   }
   .node:hover, .node:focus-visible { background: var(--panel-2); outline: none; }
@@ -298,7 +298,7 @@
   footer { max-width: 1060px; margin: 60px auto 0; padding: 26px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; font-family: var(--mono); }
 
   /* data & knowledge */
-  .kb-stores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 20px 0 26px; }
+  .kb-stores { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin: 20px 0 26px; }
   @media (max-width: 720px) { .kb-stores { grid-template-columns: 1fr; } }
   .kb-store { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--c, var(--gold)); border-radius: 8px; padding: 15px 16px; }
   .kb-store .tag { font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
@@ -338,10 +338,7 @@
   <h1>AI หกตัว ทำงาน dev<br>ตั้งแต่ตั๋ว Jira <span class="accent">จนเทสผ่าน</span></h1>
   <p class="lede">ออกแบบสเปค → แก้โค้ด → ออกแบบเทส → deploy → เขียนเทสอัตโนมัติ → รันจริงบน Jenkins — โดย <b>ไม่มีมนุษย์เขียนค่าใดๆ แม้แต่ตัวเดียว</b> ทุกตัวเลขในไฟล์เทสมาจาก AI ที่รันบนเครื่องเช่า GPU ตัวเดียว</p>
   <div class="stats">
-    <div class="stat"><div class="num">6</div><div class="lbl">AI agents ครบสาย dev→deploy→test</div></div>
-    <div class="stat"><div class="num">15/15</div><div class="lbl">test cases ที่ AI ออกแบบเอง ถูกทุกค่า</div></div>
-    <div class="stat"><div class="num">32/32</div><div class="lbl">regression ผ่านหมดบน Jenkins</div></div>
-    <div class="stat"><div class="num">0</div><div class="lbl">ค่าที่มนุษย์ป้อนให้</div></div>
+    <div class="stat"><div class="num">7</div><div class="lbl">AI agents ครบสาย dev→deploy→test</div></div>
   </div>
 </header>
 
@@ -397,7 +394,6 @@
   <div class="kb-stores">
     <div class="kb-store" style="--c:var(--apollo)"><span class="tag">graph + vector</span><h3>Neo4j</h3><p>ฐานความรู้หลัก เก็บทั้ง<b>ความสัมพันธ์</b> (ตั๋ว↔โค้ด↔เทส) และ<b>เวกเตอร์</b>ไว้ในโหนดเดียว — ค้นเชิงความหมาย + เดินกราฟหา impact ได้ในที่เดียว <b>(ก่อนหน้านี้แยกเก็บใน ChromaDB — ยุบมารวมแล้ว)</b></p></div>
     <div class="kb-store" style="--c:var(--athena)"><span class="tag">relational</span><h3>PostgreSQL</h3><p>ข้อมูลโดเมน (payment) + ผลรันเทสจาก Jenkins (<span class="mono" style="font-size:12px">test_runs / test_case_results</span>) — ตัวเลขที่ Grafana เอาไปทำ dashboard</p></div>
-    <div class="kb-store" style="--c:var(--hep)"><span class="tag">local ollama</span><h3>nomic-embed-text</h3><p>แปลงข้อความเป็นเวกเตอร์ รันบนเครื่องเอง (ฟรี ไม่ผ่าน RunPod) — จุดเดียวที่ทั้งระบบใช้ ตั้งแต่ตั๋ว โค้ด เทส ยัน keyword</p></div>
   </div>
   <div class="kb-schema">
     <div class="kb-grp">
@@ -637,6 +633,9 @@ const agents = [
   { id:'prometheus', name:'Prometheus', c:'#c9a0dc', what:'สถาปนิก · ออกแบบสเปค', role:'Solution Architect — เทพแห่งการมองล่วงหน้า',
     desc:'อ่านตั๋วกำกวม → แปลงเป็น Design Contract ที่ตรวจได้ด้วยเครื่อง (endpoint, schema, error contract, worked examples + rules-as-code) → publish เข้า Apollo + สร้าง Jira sub-ticket ให้ Hephaestus กับ Athena ยึดสเปคเดียวกัน',
     real:'contract SCRUM-29: rules-as-code ตรง API จริง 10/10, สร้าง Jira SCRUM-36 link กับ SCRUM-29 อัตโนมัติ' },
+  { id:'themis', name:'Themis', c:'#d98ca8', what:'ผู้พิพากษา · ตรวจงาน', role:'Reviewer agent — tier-2 quality gate · เทพีแห่งความยุติธรรม',
+    desc:'ประตูคุณภาพ 2 จุดก่อนปล่อยงานไหลต่อ: ตรวจ Design Contract ของ Prometheus (gate 1) และ test cases ของ Athena (gate 2). เอา rules-as-code รันเลขจริงเป็นตัวตัดสิน, LLM เป็นที่ปรึกษา (ไม่บล็อก), fail closed ถ้าของขาดหรือเลขผิด',
+    real:'จับ contract ที่คำนวณ tier เพี้ยนได้ก่อนถึงมือ dev; อนุมัติเฉพาะงานที่เลขตรงกับ requirement 100%' },
   { id:'hep', name:'Hephaestus', c:'var(--hep)', what:'ช่างตีเหล็ก · แก้โค้ด', role:'Developer agent — เทพช่าง',
     desc:'อ่าน design contract (ผ่าน ask_apollo) → แก้โค้ด Python จริง → รัน pytest กับ DB in-memory → commit → push → เปิด Pull Request เองครบวงจร',
     real:'แก้ error handler ให้ตอบ "Password is required" ตาม spec → PR merged & deployed' },
