@@ -80,7 +80,7 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
 
     # 📌 สร้าง TestCase ครั้งแรกให้ is_automated = false ไว้ก่อน
     upsert_query = """
-    MERGE (ticket:JiraTicket {issue_key: $issue_key})
+    MERGE (ticket:Ticket {id: $issue_key})
     WITH ticket
 
     UNWIND $test_cases AS tc_data
@@ -97,7 +97,7 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
     """
 
     cleanup_query = """
-    MATCH (tc:TestCase)-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
+    MATCH (tc:TestCase)-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
     WHERE tc.tc_uid IS NULL OR NOT tc.tc_id IN $valid_tc_ids
     DETACH DELETE tc
     """
@@ -206,7 +206,7 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
     upsert_query = """
     UNWIND $robot_scripts AS script
 
-    MATCH (tc:TestCase {tc_uid: script.tc_uid})-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
+    MATCH (tc:TestCase {tc_uid: script.tc_uid})-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
 
     MERGE (ts:TestScript {tc_uid: script.tc_uid, file_path: script.file_path})
     SET ts.tc_id = script.tc_id
@@ -223,7 +223,7 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
 
     # Cleanup: ถ้าโดนลบสคริปต์ทิ้ง ต้องปรับให้ TestCase กลับไปเป็น is_automated = false
     cleanup_query = """
-    MATCH (ts:TestScript {file_path: $robot_file_path})-[r:IMPLEMENTS]->(tc:TestCase)-[:VALIDATES]->(ticket:JiraTicket {issue_key: $issue_key})
+    MATCH (ts:TestScript {file_path: $robot_file_path})-[r:IMPLEMENTS]->(tc:TestCase)-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
     WHERE NOT ts.tc_id IN $valid_tc_ids
     SET tc.is_automated = false
     DETACH DELETE ts

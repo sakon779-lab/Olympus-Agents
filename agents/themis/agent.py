@@ -338,7 +338,7 @@ def review_design(issue_key: str) -> dict:
 
 def _fetch_test_cases(issue_key: str) -> list:
     from core.tools.neo4j_ops import get_neo4j_driver
-    q = ("MATCH (tc:TestCase)-[:VALIDATES]->(:JiraTicket {issue_key: $k}) "
+    q = ("MATCH (tc:TestCase)-[:VALIDATES]->(:Ticket {id: $k}) "
          "RETURN tc.tc_id AS id, tc.title AS title ORDER BY tc.tc_id")
     driver = get_neo4j_driver()
     try:

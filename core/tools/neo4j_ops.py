@@ -161,6 +161,11 @@ def sync_ticket_to_graph(ticket_data: dict) -> bool:
     try:
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
+                # one node per ticket: keep :Ticket(id) unique so requirements, tests, and code
+                # all attach to the SAME node (prevents the :Ticket vs :JiraTicket split from
+                # ever recurring). Schema stmt runs in its own tx, before the data write.
+                session.run("CREATE CONSTRAINT ticket_id_unique IF NOT EXISTS "
+                            "FOR (t:Ticket) REQUIRE t.id IS UNIQUE")
                 session.execute_write(_create_graph_nodes, ticket_data)
         return True
     except Exception as e:
@@ -260,7 +265,7 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5, issue_key: str 
         # size() guard: ข้าม embedding ที่ว่างหรือมิติไม่ตรง (ข้อมูลเสียจาก sync เก่า) แทนที่จะพังทั้ง query
         ticket_filter = ""
         if issue_key:
-            ticket_filter = "AND (tc)-[:VALIDATES]->(:JiraTicket {issue_key: $issue_key})"
+            ticket_filter = "AND (tc)-[:VALIDATES]->(:Ticket {id: $issue_key})"
 
         search_query = f"""
         MATCH (tc:TestCase)
@@ -332,8 +337,7 @@ def trace_code_impact(target: str, top_k: int = 5) -> str:
     OPTIONAL MATCH (up2:CodeNode)-[:CALLS]->(caller)
     OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
     OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
-    OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(jt:JiraTicket)
-      WHERE jt.issue_key = t.id
+    OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(t)
     RETURN seed.name AS name,
            seed.type AS type,
            seed.file_path AS file_path,
@@ -378,7 +382,7 @@ def get_test_results(issue_key: str, limit: int = 3) -> str:
     limit: จำนวนรอบรันล่าสุดที่ต้องการ (default 3 — พอเห็น trend)
     """
     query = """
-    MATCH (run:TestRun)-[e:EXECUTED]->(tc:TestCase)-[:VALIDATES]->(:JiraTicket {issue_key: $issue_key})
+    MATCH (run:TestRun)-[e:EXECUTED]->(tc:TestCase)-[:VALIDATES]->(:Ticket {id: $issue_key})
     WITH run, collect({tc_id: tc.tc_id, title: tc.title, status: e.status,
                        duration_s: e.duration_s, error: e.error_message}) AS results
     ORDER BY run.started_at DESC
@@ -422,7 +426,7 @@ def get_ticket_automation_coverage(issue_key: str) -> str:
     ตรวจสอบเปอร์เซ็นต์ Automation Coverage ของ Jira Ticket
     """
     query = """
-    MATCH (tc:TestCase)-[:VALIDATES]->(t:JiraTicket {issue_key: $issue_key})
+    MATCH (tc:TestCase)-[:VALIDATES]->(t:Ticket {id: $issue_key})
     WITH count(tc) AS total_cases,
          sum(CASE WHEN tc.is_automated = true THEN 1 ELSE 0 END) AS automated_cases
     RETURN 
