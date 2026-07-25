@@ -1,0 +1,52 @@
+{
+  "description": "Auto-generated from request: Table of pass rate percentage per issue_key: count PASS vs total from test_case_results grouped by issue_key",
+  "id": null,
+  "panels": [
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "lineWidth": 2
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT issue_key, (COUNT(CASE WHEN status = 'PASS' THEN 1 END) * 100.0 / COUNT(*)) AS pass_rate FROM test_case_results GROUP BY issue_key",
+          "refId": "A"
+        }
+      ],
+      "title": "Pass Rate Percentage per Issue Key",
+      "type": "table"
+    }
+  ],
+  "schemaVersion": 38,
+  "tags": [
+    "ai-generated",
+    "hermes"
+  ],
+  "timezone": "browser",
+  "title": "Pass Rate Percentage per Issue Key",
+  "uid": "ea23a5cf-ef40-40be-b7fa-83bcfe890a20",
+  "version": 1
+}

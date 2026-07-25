@@ -1,0 +1,406 @@
+{
+  "id": null,
+  "panels": [
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 70
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT ROUND(100.0*passed/total,1) AS pass_rate, failed, 'build ' || build_number AS build FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "Latest Jenkins Run",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 60,
+            "lineWidth": 1
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 16,
+        "x": 8,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT run_id, ROUND(100.0*passed/total,1) AS pass_rate FROM test_runs ORDER BY started_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Pass Rate per Build (trend)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "FAIL": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "PASS": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "SKIP": {
+                        "color": "yellow",
+                        "index": 2
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT tc_uid, status, duration_s, LEFT(error_message, 60) AS error FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1) ORDER BY tc_uid;",
+          "refId": "A"
+        }
+      ],
+      "title": "Latest Run — Test Case Results",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 60
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT issue_key, ROUND(100.0 * count(*) FILTER (WHERE status='PASS') / count(*), 1) AS pass_rate FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1) AND issue_key IS NOT NULL GROUP BY issue_key ORDER BY issue_key;",
+          "refId": "A"
+        }
+      ],
+      "title": "Pass Rate per Ticket (latest run)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 18,
+        "y": 14
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT status, count(*) AS tickets FROM jira_knowledge GROUP BY status;",
+          "refId": "A"
+        }
+      ],
+      "title": "Jira Ticket Status",
+      "type": "piechart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 7
+              },
+              {
+                "color": "red",
+                "value": 14
+              }
+            ]
+          },
+          "unit": "d"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 5,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT ROUND(AVG(cycle_days),1) AS avg_cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL;",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Cycle Time (In Progress → Done)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 60
+          },
+          "unit": "d"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 11,
+        "x": 5,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT issue_key, cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL ORDER BY done_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Cycle Time per Ticket (days)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 60
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT TO_CHAR(DATE_TRUNC('week', done_at), 'YYYY-MM-DD') AS week, SUM(story_point) AS sp_done FROM ticket_cycle_times WHERE done_at IS NOT NULL AND story_point IS NOT NULL GROUP BY 1 ORDER BY 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "Velocity: Story Points Done per Week",
+      "type": "barchart"
+    }
+  ],
+  "refresh": "5m",
+  "tags": [
+    "olympus",
+    "qa",
+    "apollo"
+  ],
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "Olympus QA Overview",
+  "uid": "acfa5b5c-3fae-43e9-80a8-849365a41c6f",
+  "version": 3
+}

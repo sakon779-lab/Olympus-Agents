@@ -1,0 +1,52 @@
+{
+  "description": "Auto-generated from request: Bar chart of passed vs failed tests per run_id from test_runs",
+  "id": null,
+  "panels": [
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "lineWidth": 2
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT run_id, passed, failed FROM test_runs",
+          "refId": "A"
+        }
+      ],
+      "title": "Passed vs Failed Tests Per Run",
+      "type": "barchart"
+    }
+  ],
+  "schemaVersion": 38,
+  "tags": [
+    "ai-generated",
+    "hermes"
+  ],
+  "timezone": "browser",
+  "title": "Passed vs Failed Tests Per Run",
+  "uid": "d6918b78-fb7e-4319-8abe-8fdcfb51ba8f",
+  "version": 1
+}

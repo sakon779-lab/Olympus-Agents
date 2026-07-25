@@ -1,0 +1,52 @@
+{
+  "description": "Auto-generated from request: จำนวน ticket แยกตาม status (bar chart) เน้นดูว่า Done มีกี่ใบ",
+  "id": null,
+  "panels": [
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "lineWidth": 2
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT status, COUNT(*) AS count FROM jira_knowledge GROUP BY status ORDER BY status",
+          "refId": "A"
+        }
+      ],
+      "title": "จำนวน Ticket แยกตาม Status",
+      "type": "barchart"
+    }
+  ],
+  "schemaVersion": 38,
+  "tags": [
+    "ai-generated",
+    "hermes"
+  ],
+  "timezone": "browser",
+  "title": "จำนวน Ticket แยกตาม Status",
+  "uid": "65cf0810-f438-4017-baa3-f71020f479d6",
+  "version": 1
+}
