@@ -158,6 +158,33 @@ def deadletter():
     return {"count": len(BUS.dead_letter), "dead_letter": BUS.dead_letter}
 
 
+_LOG_AGENTS = {"prometheus", "themis", "athena", "hephaestus", "hermes", "artemis", "apollo"}
+
+@app.get("/logs/{agent}")
+def agent_log(agent: str, lines: int = 40):
+    """Tail the newest job log for one agent so the monitor can show what it's doing live.
+    The container has the repo bind-mounted (.:/app), so it reads the same files the
+    host agents write. Whitelisted agent names only (no path traversal)."""
+    import os, glob
+    agent = (agent or "").lower()
+    if agent not in _LOG_AGENTS:
+        return {"agent": agent, "error": "unknown agent", "lines": []}
+    base = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs", agent)
+    files = glob.glob(os.path.join(base, "*.log"))
+    if not files:
+        return {"agent": agent, "file": None, "lines": [], "running": False}
+    newest = max(files, key=os.path.getmtime)
+    try:
+        with open(newest, encoding="utf-8", errors="replace") as f:
+            tail = [ln.rstrip("\n") for ln in f.readlines()[-max(1, min(lines, 300)):]]
+    except OSError as e:
+        return {"agent": agent, "file": os.path.basename(newest), "error": str(e)[:120], "lines": []}
+    import time as _t
+    age = _t.time() - os.path.getmtime(newest)
+    return {"agent": agent, "file": os.path.basename(newest), "lines": tail,
+            "age_s": round(age, 1), "running": age < 30}  # written to in last 30s ~ active
+
+
 @app.get("/monitor", response_class=HTMLResponse)
 def monitor():
     """Live operational view — polls /events + /events/deadletter and shows the pipeline

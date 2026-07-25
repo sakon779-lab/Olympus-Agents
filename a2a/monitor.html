@@ -65,6 +65,15 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .ctl .stop{background:color-mix(in srgb,var(--fail) 18%,transparent);color:var(--fail);border-color:color-mix(in srgb,var(--fail) 40%,transparent)}
 .ctl button:disabled{opacity:.35;cursor:not-allowed}
 .ctl .ctl-status{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px}
+.logpanel{margin:14px 0 4px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.lp-head{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+.lp-head b{color:var(--text);text-transform:capitalize}
+.lp-file{color:var(--gold)}
+.lp-age{color:var(--muted);font-size:11px}
+.lp-x{margin-left:auto;cursor:pointer;color:var(--muted);padding:0 4px;font-size:14px}
+.lp-x:hover{color:var(--fail)}
+.rdot{width:8px;height:8px;border-radius:50%;background:var(--pass);display:inline-block;animation:pulse 1.4s infinite}
+.lp-body{margin:0;padding:12px 14px;max-height:340px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--text);white-space:pre-wrap;word-break:break-word}
 </style></head><body>
 <header><span class="b">OLYMPUS · LIVE MONITOR</span>
 <span class="tokrate" id="tokrate"></span>
@@ -79,6 +88,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </div>
 <div class="flow" id="flow"></div>
 <div class="hint" id="cur"></div>
+<div class="logpanel" id="logpanel" style="display:none"></div>
 <div class="foundation" id="apollo">
 <div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Neo4j graph + vector)</span></div>
 <div class="f-stats" id="kb-stats"><span class="kb">โหลด…</span></div>
@@ -101,7 +111,8 @@ const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
 const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
-d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div><div class="tok" id="tok-'+x.id+'"></div>';flow.appendChild(d);});
+d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div><div class="tok" id="tok-'+x.id+'"></div>';
+d.style.cursor='pointer';d.title='คลิกดู log สดของ '+x.n;d.onclick=function(){openLog(x.id);};flow.appendChild(d);});
 function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(s==='dead-letter'||s==='no-handler')?'st-bad':'';}
 async function tick(){
  try{
@@ -175,7 +186,28 @@ async function tick(){
   const dlbox=document.getElementById('dl');
   if((dl.count||0)===0){dlbox.className='dl empty';dlbox.innerHTML='<h3>Dead-letter</h3><div class="none">ว่าง — ไม่มี event ที่พังค้าง ✓</div>';}
   else{dlbox.className='dl';dlbox.innerHTML='<h3>⚠️ '+dl.count+' dead-lettered</h3>'+dl.dead_letter.map(function(d){return '<div class="item">'+d.type+' via '+d.handler+'<br><span style="color:var(--muted)">'+(d.error||'')+'</span></div>';}).join('');}
+  if(logAgent) refreshLog();   // keep the open agent-log tail live
  }catch(e){document.getElementById('cur').textContent='gateway ไม่ตอบ: '+e;}
+}
+
+// --- live agent log: click an agent card to tail its newest job log ---
+let logAgent=null;
+function openLog(a){logAgent=a;document.getElementById('logpanel').style.display='block';refreshLog();}
+function closeLog(){logAgent=null;document.getElementById('logpanel').style.display='none';}
+function escHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+async function refreshLog(){
+ if(!logAgent)return; const a=logAgent;
+ try{
+  const r=await (await fetch('/logs/'+a+'?lines=60')).json();
+  if(a!==logAgent)return;                       // user switched while fetching
+  const lp=document.getElementById('logpanel');
+  const dot=r.running?'<span class="rdot"></span>':'';
+  const age=(r.age_s!=null)?'<span class="lp-age">· '+r.age_s+'s ago</span>':'';
+  const head='<div class="lp-head">'+dot+'<b>'+a+'</b><span class="lp-file">'+(r.file||'no log yet')+'</span>'+age+'<span class="lp-x" onclick="closeLog()">✕</span></div>';
+  const body=(r.lines&&r.lines.length)?r.lines.map(escHtml).join('\n'):escHtml(r.error||'— ยังไม่มี log —');
+  lp.innerHTML=head+'<pre class="lp-body">'+body+'</pre>';
+  const pre=lp.querySelector('.lp-body');if(pre)pre.scrollTop=pre.scrollHeight;   // pin to newest
+ }catch(e){}
 }
 tick();setInterval(tick,1500);
 
