@@ -1,0 +1,16 @@
+apiVersion: 1
+
+# Auto-load every dashboard JSON in the mounted folder on Grafana startup (and every
+# updateIntervalSeconds). Matches by each file's `uid`, so it takes over the existing
+# dashboards rather than duplicating them. allowUiUpdates lets you still tweak in the UI
+# during dev — re-export to the repo afterward so the file stays the source of truth.
+providers:
+  - name: olympus
+    orgId: 1
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false
