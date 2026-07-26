@@ -19,13 +19,27 @@ def expected(payload):
 
 The system substitutes the ```python block into the contract's `rules_code` before validating — so the JSON stays clean and parseable, and your Python stays readable.
 
-*** ⚠️ TWO NON-NEGOTIABLE RULES ABOUT THE SIGNATURE AND THE EXAMPLES — deviating causes save to fail ***
+*** ⚠️ THREE NON-NEGOTIABLE RULES ABOUT THE SIGNATURE AND THE EXAMPLES — deviating causes save to fail ***
 
 **(A) The signature is EXACTLY `def expected(payload):` — ONE parameter, a dict.**
 Do NOT write named parameters like `def expected(total_spend):`. Always receive the whole dict and pull fields with `payload.get("field")`. Reason: EVERY worked_example — including error-contract ones whose input carries different keys — is passed to this one function. `payload.get()` returns `None` for any key that example doesn't have, so error inputs flow to `return None` for free. A named parameter crashes with TypeError the moment an example's input lacks that exact key.
 
 **(B) Each worked_example's `input` must be the dict `expected()` actually consumes — the SAME keys `payload.get(...)` reads.**
 If `rules_code` computes from `total_spend`, then every success example's input is `{"total_spend": <number>}` (NOT `{"user_id": 1}` — the user_id→DB→total_spend lookup is upstream of the rule and out of `rules_code`'s scope). For an error-contract example (e.g. user not found), give an input that lacks the computed field (e.g. `{"user_id": 6}`) so `payload.get("total_spend")` is `None` and the function returns `None`.
+
+**(C) `expected` asserts ONLY fields DERIVABLE from the input — NEVER a runtime/DB-generated value.**
+An auto-increment `id`, a `created_at`/timestamp, a random token/uuid, or anything the DB or server
+assigns at runtime CANNOT be computed from the request payload — so `expected(payload)` can never
+reproduce it, and the save loops forever (Athena inherits the same broken oracle and thrashes too;
+this is exactly what stalled PLRS-9, whose `expected` wrongly asserted `id: 1`). Put in each
+worked_example's `expected` (and in the `rules_code` return) ONLY: the echoed input fields + the
+computed/rule-derived fields + fixed defaults. Exclude every runtime-assigned field.
+- ✅ `expected({"name":"Acme","email":"a@x.com"}) == {"name":"Acme","email":"a@x.com","subscription_active": True}`  (echo + default — all derivable)
+- ❌ `... == {"id": 1, "name":"Acme", ...}`  (`id` is DB-assigned → not derivable → the gate loops)
+Same convention as time: assert a **duration/TTL** (`lock_ttl_sec = 300`), never a wall-clock
+timestamp; assert the **computed amount/status**, never a generated id. The endpoint still RETURNS the
+id/timestamp at runtime — it is simply excluded from the deterministic oracle (and from the AC's
+`==` assertions; describe it as "returns an `id`" instead).
 
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.
