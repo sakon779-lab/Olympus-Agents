@@ -47,6 +47,12 @@ class EventBus:
     def dead_letter(self) -> list:
         return self.store.get_dead()
 
+    def clear(self):
+        """Wipe the event log + dead-letter. Used to reset a stale monitor after a killed run
+        left an agent stuck 'working' (its completion event never fired)."""
+        self.store.clear()
+        logger.info("event log + dead-letter cleared")
+
     def subscribe(self, event_type: str, handler):
         """Register handler(event) -> optional list[event] for an event type."""
         with self._lock:

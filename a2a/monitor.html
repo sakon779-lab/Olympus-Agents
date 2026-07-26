@@ -96,6 +96,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </select>
 <button id="runbtn" class="run">▶ Run</button>
 <button id="stopbtn" class="stop">■ Stop</button>
+<button id="clearbtn" class="sync" title="ล้าง event stream — เคลียร์ status ค้างจาก run ที่ถูก kill (ไม่กระทบงานที่กำลังรัน)">⊘ Clear</button>
 <span class="ctl-status" id="ctlstatus">…</span>
 </div>
 <div class="ctl">
@@ -272,6 +273,10 @@ $run.onclick=async function(){
  engineStatus();
 };
 $stop.onclick=async function(){try{await fetch(ENGINE+'/stop',{method:'POST'});}catch(e){} engineStatus();};
+document.getElementById('clearbtn').onclick=async function(){
+ if(!confirm('ล้าง event stream ทั้งหมด? เคลียร์ status agent ที่ค้าง (จาก run ที่ถูก kill) — ไม่กระทบงานที่กำลังรันจริง')) return;
+ try{await fetch('/events/clear',{method:'POST'});}catch(e){}
+ tick();};
 $sync.onclick=async function(){
  const key=($sk.value||'').trim().toUpperCase();
  $sync.disabled=true;$ss.textContent='🔄 syncing '+key+' …';$ss.style.color='var(--gold)';

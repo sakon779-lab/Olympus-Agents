@@ -158,6 +158,15 @@ def deadletter():
     return {"count": len(BUS.dead_letter), "dead_letter": BUS.dead_letter}
 
 
+@app.post("/events/clear")
+def clear_events():
+    """Reset the monitor: wipe the event stream (+ dead-letter). The agent 'working/idle' badges
+    are derived client-side from the event stream, so a killed run can leave an agent stuck
+    'working' (its completion event never fired) — this clears that stale state."""
+    BUS.clear()
+    return {"cleared": True}
+
+
 _LOG_AGENTS = {"prometheus", "themis", "athena", "hephaestus", "hermes", "artemis", "apollo"}
 
 @app.get("/logs/{agent}")

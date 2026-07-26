@@ -49,6 +49,11 @@ class MemoryStore:
         with self._lock:
             return list(self._dead)
 
+    def clear(self):
+        with self._lock:
+            self._log.clear()
+            self._dead.clear()
+
 
 class RedisStore:
     """Redis-backed lists — durable across restarts (pairs with redis AOF persistence)."""
@@ -74,6 +79,9 @@ class RedisStore:
 
     def get_dead(self) -> list:
         return [json.loads(x) for x in self.r.lrange(self.DEAD_KEY, 0, -1)]
+
+    def clear(self):
+        self.r.delete(self.LOG_KEY, self.DEAD_KEY)
 
 
 def make_store(cap: int = 500):
