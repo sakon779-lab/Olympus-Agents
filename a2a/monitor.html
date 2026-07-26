@@ -100,13 +100,13 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <div class="ctl">
 <input id="syncticket" placeholder="PLRS-8" spellcheck="false">
 <button id="syncbtn" class="sync">⟳ Sync to KB</button>
-<span class="ctl-status" id="syncstatus">Apollo sync · Jira → Neo4j + vector</span>
+<span class="ctl-status" id="syncstatus">Apollo sync · Jira → Postgres + Neo4j + vector</span>
 </div>
 <div class="flow" id="flow"></div>
 <div class="hint" id="cur"></div>
 <div class="logpanel" id="logpanel" style="display:none"></div>
 <div class="foundation" id="apollo">
-<div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Neo4j graph + vector)</span></div>
+<div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Postgres + Neo4j graph + vector)</span></div>
 <div class="f-stats" id="kb-stats"><span class="kb">โหลด…</span></div>
 </div>
 <div class="cols">
@@ -251,7 +251,7 @@ function renderSync(sy){
  else{$sync.disabled=false;
   if(sy.status==='done'){$ss.textContent='✅ synced '+(sy.issue_key||'');$ss.style.color='var(--pass)';}
   else if(sy.status==='error'){$ss.textContent='❌ '+(sy.detail||'sync failed');$ss.style.color='var(--fail)';}
-  else{$ss.textContent='Apollo sync · Jira → Neo4j + vector';$ss.style.color='var(--muted)';}}
+  else{$ss.textContent='Apollo sync · Jira → Postgres + Neo4j + vector';$ss.style.color='var(--muted)';}}
 }
 async function engineStatus(){
  try{const s=await (await fetch(ENGINE+'/status')).json();
