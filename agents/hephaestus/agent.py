@@ -153,6 +153,10 @@ def main():
    - 🎯 **THE "LAST_CODE_BLOCK" RULE**:
      - You MUST ALWAYS write the code in a standard Markdown block.
      - You MUST pass EXACTLY `"LAST_CODE_BLOCK"` as the value for the `content` or `replacement_text` JSON argument.
+   - 🧩 **EXACTLY ONE CODE BLOCK PER MESSAGE (HARD RULE)**:
+     - Your message may contain **only ONE** ```code``` block — the COMPLETE, FINAL content of the ONE file you are writing. That block is what `LAST_CODE_BLOCK` captures.
+     - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
+     - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
    - 🚫 **NO append_file for Source Code**: NEVER use `append_file` to add new endpoints to `src/main.py`. This creates duplicate headers. Use `edit_file`.
    - 🎯 **PRECISION edit_file**: If a line exists multiple times, your `target_text` MUST include the unique context around it.
    - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
@@ -200,6 +204,7 @@ You are an AI Agent interacting with a JSON API. You are NOT writing a Python sc
 
 ✅ FORMAT RULE 2: For file editing (`write_file`, `append_file`, `edit_file`)
 You MUST write the code in a Markdown block FIRST. Then, your JSON MUST pass EXACTLY `"LAST_CODE_BLOCK"` as the content.
+⚠️ EXACTLY ONE code block before the JSON — the complete file. A second block (even a tiny "corrected line") gets the message REJECTED as ambiguous.
 Here is the code:
 {MD_QUOTE}python
 print("Hello World")
