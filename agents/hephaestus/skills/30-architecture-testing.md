@@ -93,3 +93,26 @@
          name: str
          hourly_rate: int
      ```
+
+**8. PYTEST FIXTURES — INJECT AS PARAMETERS, NEVER IMPORT; DON'T REWRITE `conftest.py`**:
+   - ⚠️ A pytest fixture (`client`, `db`, …) is delivered to a test by naming it as a **function
+     PARAMETER** — pytest finds it in `conftest.py` and injects it. You do **NOT** `import` it.
+     - ❌ **WRONG** (causes `AttributeError: 'function' object has no attribute 'post'` — you called
+       the fixture *function* itself, this dead-looped PLRS-4):
+       ```python
+       from tests.conftest import client        # ← never import a fixture
+       def test_create_lot():                    # ← no parameter, so `client` is the raw function
+           response = client.post("/lots", json=...)   # 'function' has no attribute 'post'
+       ```
+     - ✅ **RIGHT** — the fixture name is a parameter; no import:
+       ```python
+       def test_create_lot(client):              # pytest injects the TestClient here
+           response = client.post("/lots", json={...})
+           assert response.status_code == 201
+       ```
+   - 🚫 **The scaffold's `tests/conftest.py` already defines `client`, `db`, and the in-memory schema
+     — do NOT rewrite or edit it.** If a test errors with `'function' object has no attribute ...`,
+     the bug is in **your test file** (missing parameter / stray import), never in conftest. Editing
+     conftest is BLOCKED.
+   - 📋 **Copy the pattern from `tests/test_health.py`** (it already uses the `client` fixture
+     correctly) — mimic exactly how it declares `def test_...(client):` and calls `client.get(...)`.

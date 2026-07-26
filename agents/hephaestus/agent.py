@@ -895,6 +895,31 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             print(f"🚫 Blocked: {msg}")
                             break
 
+                # 🛑 3b. CONFTEST GUARD — the scaffold's tests/conftest.py already wires the fixtures
+                # (client, db, in-memory schema). A "'function' object has no attribute 'post'/'get'"
+                # error is a TEST-FILE bug (the fixture wasn't injected), NOT a conftest bug — so do
+                # NOT let the agent rewrite the working conftest and break it (the PLRS-4 fixture loop
+                # where it patched a correct conftest 5× and never touched the real bug in test_lots.py).
+                if action in ["write_file", "append_file", "edit_file"]:
+                    conftest_path = os.path.join(settings.AGENT_WORKSPACE, "tests", "conftest.py")
+                    if target_file.replace("\\", "/").endswith("tests/conftest.py") and os.path.exists(conftest_path):
+                        msg = (
+                            "❌ BLOCKED: tests/conftest.py already exists — the scaffold provides the fixtures "
+                            "`client`, `db`, and the in-memory schema. Do NOT rewrite or edit it.\n"
+                            "👉 A `'function' object has no attribute 'post'` / `'get'` error is a bug in YOUR "
+                            "TEST FILE, not conftest: a pytest fixture is INJECTED as a test-function PARAMETER, "
+                            "never imported.\n"
+                            "   WRONG:  `from tests.conftest import client`  +  `def test_x():`  +  `client.post(...)`\n"
+                            "   RIGHT:  `def test_x(client):`  +  `client.post(...)`   (no import of the fixture at all)\n"
+                            "👉 Open tests/test_health.py and copy EXACTLY how it uses `client`. Fix your test file "
+                            "to take `client` as a parameter and delete any `from ...conftest import ...` line."
+                        )
+                        step_outputs.append(msg)
+                        history.append({"role": "assistant", "content": content})
+                        history.append({"role": "user", "content": msg})
+                        print("🚫 Blocked: Attempted to modify the scaffold's tests/conftest.py.")
+                        break
+
                 # =========================================================
                 # 🚀 8. EXECUTE
                 # =========================================================
