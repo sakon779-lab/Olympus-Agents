@@ -162,6 +162,32 @@ def create_or_update_design_subtask(parent_key: str, summary: str, body_text: st
     return {"success": False, "error": f"create failed: {status} {body}"}
 
 
+def _adf_to_text(node) -> str:
+    """Flatten a Jira ADF (Atlassian Document Format) node tree to plain text.
+
+    The v3 API returns `description` as an ADF dict; ``str()`` on it leaks the raw
+    ``{'type': 'doc', 'content': [...]}`` JSON to the agent (noisy, wastes context). Text lives in
+    ``{'type': 'text', 'text': ...}`` leaves; block-level nodes get a trailing newline so
+    paragraphs / list items / headings stay separated. A plain string passes through unchanged."""
+    if node is None:
+        return ""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list):
+        return "".join(_adf_to_text(n) for n in node)
+    if not isinstance(node, dict):
+        return str(node)
+    ntype = node.get("type")
+    if ntype == "text":
+        return node.get("text", "")
+    if ntype == "hardBreak":
+        return "\n"
+    inner = _adf_to_text(node.get("content", []))
+    if ntype in {"paragraph", "heading", "blockquote", "codeBlock", "listItem", "rule", "tableRow"}:
+        return inner + "\n"
+    return inner
+
+
 def get_jira_issue(issue_key: str) -> dict:
     """
     Fetches ALL details of a Jira ticket in one go.
@@ -183,7 +209,7 @@ def get_jira_issue(issue_key: str) -> dict:
             # 1. Basic Fields
             summary = fields.get('summary', 'No Summary')
             desc_raw = fields.get('description')
-            description_adf = str(desc_raw) if desc_raw else ""
+            description_text = _adf_to_text(desc_raw) if desc_raw else ""
 
             status_obj = fields.get('status') or {}
             status = status_obj.get('name', 'Unknown') if isinstance(status_obj, dict) else str(status_obj)
@@ -259,7 +285,7 @@ def get_jira_issue(issue_key: str) -> dict:
                 f"PARENT: {parent_key if parent_key else 'None'}\n"
                 f"EPIC: {epic_key if epic_key else 'None'}\n"
                 f"LINKS: {links_text_for_ai}\n"
-                f"REQUIREMENTS: {description_adf}"
+                f"REQUIREMENTS: {description_text}"
             )
 
             # Return ก้อนเดียว ส่งค่าใหม่กลับไปด้วย
@@ -269,7 +295,7 @@ def get_jira_issue(issue_key: str) -> dict:
                 "summary": summary,
                 "status": status,
                 "issue_type": issue_type,
-                "description": description_adf,
+                "description": description_text,
                 "parent_key": parent_key,
                 "issue_links": formatted_links,
                 "assignee": assignee,  # ✅ ส่งกลับไปให้ Database
