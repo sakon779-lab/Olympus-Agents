@@ -140,9 +140,15 @@ def _create_graph_nodes(tx, ticket_data):
         tx.run(query_parent, id=ticket_data['issue_key'], parent_id=ticket_data['parent_key'])
 
     # 3. สร้างเส้นความสัมพันธ์: Issue Links (Blocks, Relates to, ฯลฯ)
-    # ข้อมูลจาก jira_ops จะมาเป็น list of dicts เช่น [{'type': 'Blocks', 'target': 'SCRUM-31'}]
+    # ข้อมูลจาก jira_ops จะมาเป็น list of dicts เช่น [{'type':'blocks','target':'SCRUM-31','direction':'outward'}]
+    #
+    # 1 link = 1 outward edge: ลิงก์ Jira 1 เส้นปรากฏ  2 มุมมอง (outward "blocks" / inward "is blocked
+    # by") บนตั๋วคนละใบ. เขียนเฉพาะ "outward" → ได้ edge เดียวต่อลิงก์ ทิศ blocker→blocked ใช้ชื่อ type
+    # ตาม Jira (BLOCKS/RELATES_TO). "is blocked by" หาได้จากการเดิน edge ย้อนกลับ ไม่ต้องมี edge ซ้ำ.
     for link in ticket_data.get('issue_links', []):
-        # แปลงชื่อความสัมพันธ์ให้อยู่ในรูปแบบตัวพิมพ์ใหญ่คั่นด้วย _ (เช่น "is blocked by" -> "IS_BLOCKED_BY")
+        if link.get('direction') == 'inward':
+            continue  # inward = มุมมองย้อนของ outward บนตั๋วอีกใบ — ข้าม กัน edge ซ้ำ/กลับด้าน
+        # แปลงชื่อความสัมพันธ์ให้อยู่ในรูปแบบตัวพิมพ์ใหญ่คั่นด้วย _ (เช่น "blocks" -> "BLOCKS")
         rel_type = str(link['type']).upper().replace(" ", "_").replace("-", "_")
         target_id = link['target']
 
