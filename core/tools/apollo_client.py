@@ -49,6 +49,18 @@ def publish_design_contract(issue_key: str) -> str:
 
     design_key = f"{issue_key}-DESIGN"
     summary = f"Design Contract — {contract.get('summary', issue_key)}"
+    # ticket_data makes save_knowledge ALSO write the contract into Neo4j (a :Ticket{type:'Design'}
+    # node linked HAS_PARENT -> the real ticket) — not just the relational KB. Without it the two
+    # graph-sync branches in save_knowledge are skipped and the contract never reaches the graph.
+    contract_ticket_data = {
+        "success": True,   # sync_ticket_to_graph short-circuits (returns False) without this
+        "issue_key": design_key,
+        "summary": summary,
+        "status": "Designed",
+        "issue_type": "Design",
+        "parent_key": issue_key,
+        "issue_links": [],
+    }
     try:
         save_knowledge(
             issue_key=design_key,
@@ -59,6 +71,7 @@ def publish_design_contract(issue_key: str) -> str:
             test_scenarios="",
             issue_type="Design",
             parent_key=issue_key,
+            ticket_data=contract_ticket_data,
         )
     except Exception as e:
         logger.exception("publish_design_contract failed")
