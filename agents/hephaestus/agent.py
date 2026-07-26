@@ -167,6 +167,10 @@ def main():
 **B. EDITING RULES (Smart Editing)**
 - **Safety**: `read_file` before `edit_file`. Target text MUST exist exactly.
 - **Escalation**: If `edit_file` fails twice, STOP. Use `write_file` to rewrite the whole file.
+- **Syntax errors → rewrite, don't patch**: If pytest reports a `SyntaxError` / `IndentationError` /
+  "error during collection", the file no longer parses — almost always a bad `edit_file` patch (a
+  stray or unmatched bracket/paren). Do NOT try to fix it with more `edit_file` patches (that usually
+  makes it worse). `read_file` the whole file, then `write_file` the ENTIRE corrected file in one shot.
 
 {_SKILLS["40-troubleshooting.md"]}
 
@@ -977,11 +981,25 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                         distilled = "\n".join(dict.fromkeys(_err_lines))[:800]  # dedupe + cap
                         err_block = ("--- actual pytest error ---\n" + distilled
                                      if distilled else "Re-read the full pytest output above.")
+                        # A SyntaxError / "error during collection" means the file won't even parse —
+                        # almost always a broken edit_file patch (a stray/unmatched bracket). Patching
+                        # further with edit_file tends to make it worse; rewrite the whole file instead.
+                        _res_low = str(result_for_ai).lower()
+                        rewrite_hint = ""
+                        if ("syntaxerror" in _res_low or "indentationerror" in _res_low
+                                or "error during collection" in _res_low):
+                            rewrite_hint = (
+                                f"\n⛔ SYNTAX / COLLECTION error — `{last_edited_file}` does not parse (usually a "
+                                "bad edit_file patch: a stray or unmatched bracket/paren). STOP patching with "
+                                "edit_file — more partial edits make it worse. Re-read the whole file, then REWRITE "
+                                "IT COMPLETELY with ONE `write_file` (a full, valid file). Do NOT send another edit_file.\n"
+                            )
                         warning_msg = (
                             "\n\n🛑 SYSTEM INTERVENTION:\n"
                             f"pytest has failed {consecutive_test_failures} times in a row. "
                             "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
                             f"{err_block}\n"
+                            f"{rewrite_hint}"
                             "👉 Diagnose the specific exception: e.g. a NameError = a missing/renamed import "
                             "or undefined symbol; an ImportError = wrong module path; an AssertionError = the "
                             "code's output disagrees with the expected value.\n"
