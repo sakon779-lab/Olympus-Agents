@@ -736,8 +736,12 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 if "no open pull requests" in pr_check or not pr_check.strip():
                                     validation_error = "❌ REJECTED: Code committed but NO Pull Request (PR) found. Please create a PR first."
 
-                            # DOCKER CHECK
-                            if not validation_error:
+                            # DOCKER CHECK — only when the pilot explicitly wants the DEV agent to
+                            # locally deploy (HEPHAESTUS_REQUIRE_LOCAL_DEPLOY=on). Default OFF: a code
+                            # task's DoD is "tests pass + PR"; the real deploy is Hermes's separate
+                            # stage. Requiring a local docker-compose up here deadlocks the
+                            # unit-test→PR flow (and the TDD wall then blocks the very deploy it demands).
+                            if not validation_error and settings.HEPHAESTUS_REQUIRE_LOCAL_DEPLOY:
                                 has_deployed = False
                                 valid_deploy_actions = ["up", "restart", "start"]
                                 for record in agent_action_history:
@@ -851,10 +855,17 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             if record["role"] == "user" and "Tool Output:" in record["content"]:
                                 content_lower = record["content"].lower()
                                 if "pytest" in content_lower:
-                                    if "failed" in content_lower or "error" in content_lower:
+                                    # Read the pytest SUMMARY, not a stray "error" substring. A passing
+                                    # run's deprecation warning (e.g. "errors.pydantic.dev") contains
+                                    # "error" and must NOT be read as a failure — that false match
+                                    # deadlocked PLRS-4 (6 passed, yet the wall blocked deploy). Real
+                                    # failures show a COUNT: "1 failed" / "2 errors" / "no tests ran".
+                                    if re.search(r"\b\d+\s+(failed|error)", content_lower) or "no tests ran" in content_lower:
                                         last_pytest_status = "failed"
-                                    else:
+                                    elif "passed" in content_lower:
                                         last_pytest_status = "passed"
+                                    else:
+                                        last_pytest_status = "failed"
                                     break
 
                         if last_pytest_status == "failed" or consecutive_test_failures > 0:

@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     # the circuit breaker. Set THEMIS_GATE3_MODE in .env.
     THEMIS_GATE3_MODE: str = os.getenv("THEMIS_GATE3_MODE", "off").strip().lower()
 
+    # Hephaestus Definition-of-Done: require the DEV agent to locally `docker-compose up` and prove a
+    # running container before it may `task_complete`? Default OFF — a code task's DoD is "tests pass
+    # + PR pushed"; the actual deploy is a separate stage (Hermes). Forcing a local deploy here just
+    # deadlocks the unit-test→PR pilot flow (esp. against a scaffold with no runnable stack yet).
+    # Set HEPHAESTUS_REQUIRE_LOCAL_DEPLOY=on in .env to restore the deploy-to-verify gate.
+    HEPHAESTUS_REQUIRE_LOCAL_DEPLOY: bool = os.getenv(
+        "HEPHAESTUS_REQUIRE_LOCAL_DEPLOY", "off").strip().lower() in ("1", "true", "on", "yes")
+
     # --- 🎛️ Global LLM tuning defaults (per-agent override ผ่าน <AGENT>_<PARAM> ใน .env) ---
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
     TEMPERATURE: float = float(os.getenv("TEMPERATURE", "0.2"))
