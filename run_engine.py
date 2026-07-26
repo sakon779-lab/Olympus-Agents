@@ -7,7 +7,8 @@ the manual "launch / kill process" steps, turned into HTTP the monitor can call.
     POST /run   {issue_key, entry?}  -> start the chain (spawn run_fullchain.py); entry = where to
                                         begin (default full run from Prometheus)
     POST /stop               -> kill the running chain (whole process tree)
-    GET  /status             -> {running, issue_key, entry, pid}
+    POST /sync  {issue_key}  -> Apollo-sync a ticket into the KB (Jira -> Neo4j + vector + SQL)
+    GET  /status             -> {running, issue_key, entry, pid, sync:{...}}
     GET  /entries            -> the valid entry points + labels (feeds the monitor's dropdown)
 
 The chain writes events to the shared Redis, so http://localhost:8100/monitor shows it live.
@@ -19,6 +20,7 @@ import sys
 import os
 import re
 import subprocess
+import threading
 import core.network_fix
 
 try:
@@ -33,8 +35,12 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)  # so the /sync worker can import core/tools even if cwd differs
 PY = sys.executable
 STATE = {"proc": None, "issue_key": None, "entry": None}
+# Apollo sync runs IN-PROCESS on a daemon thread (it's a Python function, not a worker script);
+# the heavy Olympus imports are lazy (inside the thread) so the engine stays quick to start.
+SYNC = {"thread": None, "issue_key": None, "status": "idle", "detail": ""}
 
 # Where the chain can be entered — the event that kicks off each stage, with a human label for
 # the monitor dropdown. run_fullchain.py owns the authoritative ENTRY_POINTS set and re-validates
@@ -57,6 +63,25 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 def _alive() -> bool:
     p = STATE["proc"]
     return p is not None and p.poll() is None
+
+
+def _sync_alive() -> bool:
+    t = SYNC["thread"]
+    return t is not None and t.is_alive()
+
+
+def _run_sync(key: str):
+    """Apollo-sync one ticket into the KB (Jira -> Neo4j + vector + SQL). Heavy imports are lazy."""
+    try:
+        from core.config import settings
+        settings.CURRENT_AGENT_NAME = "Apollo"
+        from tools.sync_jira_pipeline import sync_ticket_to_knowledge_base
+        res = sync_ticket_to_knowledge_base(key)
+        SYNC["status"], SYNC["detail"] = "done", str(res)[:200]
+        print(f"📥 synced {key}: {SYNC['detail']}", flush=True)
+    except Exception as e:  # noqa: BLE001 — report any failure back to the monitor, don't crash the engine
+        SYNC["status"], SYNC["detail"] = "error", f"{type(e).__name__}: {e}"
+        print(f"❌ sync {key} failed: {SYNC['detail']}", flush=True)
 
 
 @app.post("/run")
@@ -101,12 +126,32 @@ def stop():
     return {"ok": True, "running": False, "stopped": key}
 
 
+@app.post("/sync")
+async def sync(request: Request):
+    body = await request.json()
+    key = str(body.get("issue_key", "")).strip().upper()
+    if not re.fullmatch(r"[A-Z]+-\d+", key):
+        return JSONResponse({"ok": False, "error": "issue_key must look like PLRS-8"}, status_code=400)
+    if _sync_alive():
+        return JSONResponse({"ok": False, "error": "a sync is already running",
+                             "issue_key": SYNC["issue_key"]}, status_code=409)
+    SYNC.update(issue_key=key, status="running", detail="")
+    SYNC["thread"] = threading.Thread(target=_run_sync, args=(key,), daemon=True)
+    SYNC["thread"].start()
+    print(f"📥 sync {key} started", flush=True)
+    return {"ok": True, "syncing": True, "issue_key": key}
+
+
 @app.get("/status")
 def status():
     return {"running": _alive(),
             "issue_key": STATE["issue_key"] if _alive() else None,
             "entry": STATE["entry"] if _alive() else None,
-            "pid": STATE["proc"].pid if _alive() else None}
+            "pid": STATE["proc"].pid if _alive() else None,
+            "sync": {"running": _sync_alive(),
+                     "issue_key": SYNC["issue_key"],
+                     "status": "running" if _sync_alive() else SYNC["status"],
+                     "detail": SYNC["detail"]}}
 
 
 @app.get("/entries")
@@ -119,5 +164,5 @@ def entries():
 if __name__ == "__main__":
     import uvicorn
     print("🎛️  Olympus Engine on http://localhost:8090", flush=True)
-    print("    POST /run {issue_key, entry?} · POST /stop · GET /status · GET /entries", flush=True)
+    print("    POST /run {issue_key, entry?} · POST /stop · POST /sync {issue_key} · GET /status · GET /entries", flush=True)
     uvicorn.run(app, host="0.0.0.0", port=8090, log_level="warning")

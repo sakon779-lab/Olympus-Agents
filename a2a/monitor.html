@@ -66,6 +66,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .ctl button{font-family:var(--mono);font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:1px solid var(--line);cursor:pointer;background:var(--panel2);color:var(--text)}
 .ctl .run{background:color-mix(in srgb,var(--pass) 20%,transparent);color:var(--pass);border-color:color-mix(in srgb,var(--pass) 40%,transparent)}
 .ctl .stop{background:color-mix(in srgb,var(--fail) 18%,transparent);color:var(--fail);border-color:color-mix(in srgb,var(--fail) 40%,transparent)}
+.ctl .sync{background:color-mix(in srgb,var(--gold) 16%,transparent);color:var(--gold);border-color:color-mix(in srgb,var(--gold) 38%,transparent)}
 .ctl button:disabled{opacity:.35;cursor:not-allowed}
 .ctl .ctl-status{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px}
 .logpanel{margin:14px 0 4px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
@@ -95,6 +96,11 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <button id="runbtn" class="run">▶ Run</button>
 <button id="stopbtn" class="stop">■ Stop</button>
 <span class="ctl-status" id="ctlstatus">…</span>
+</div>
+<div class="ctl">
+<input id="syncticket" placeholder="PLRS-8" spellcheck="false">
+<button id="syncbtn" class="sync">⟳ Sync to KB</button>
+<span class="ctl-status" id="syncstatus">Apollo sync · Jira → Neo4j + vector</span>
 </div>
 <div class="flow" id="flow"></div>
 <div class="hint" id="cur"></div>
@@ -226,7 +232,9 @@ tick();setInterval(tick,1500);
 const ENGINE='http://localhost:8090';
 const $run=document.getElementById('runbtn'),$stop=document.getElementById('stopbtn'),
       $ct=document.getElementById('ctlstatus'),$tk=document.getElementById('ticket'),
-      $entry=document.getElementById('entry');
+      $entry=document.getElementById('entry'),
+      $sync=document.getElementById('syncbtn'),$sk=document.getElementById('syncticket'),
+      $ss=document.getElementById('syncstatus');
 // build the entry dropdown from the engine (one source of truth); the static <option>s are the
 // offline fallback, so only replace them once we actually get a list back.
 async function loadEntries(){
@@ -237,12 +245,21 @@ async function loadEntries(){
    $entry.value=[...$entry.options].some(function(o){return o.value===keep;})?keep:(j.default||$entry.value);
   }}catch(e){/* engine offline — keep the static fallback options */}
 }
+function renderSync(sy){
+ if(!sy){return;}
+ if(sy.running){$sync.disabled=true;$ss.textContent='🔄 syncing '+sy.issue_key+' …';$ss.style.color='var(--gold)';}
+ else{$sync.disabled=false;
+  if(sy.status==='done'){$ss.textContent='✅ synced '+(sy.issue_key||'');$ss.style.color='var(--pass)';}
+  else if(sy.status==='error'){$ss.textContent='❌ '+(sy.detail||'sync failed');$ss.style.color='var(--fail)';}
+  else{$ss.textContent='Apollo sync · Jira → Neo4j + vector';$ss.style.color='var(--muted)';}}
+}
 async function engineStatus(){
  try{const s=await (await fetch(ENGINE+'/status')).json();
   if(s.running){$run.disabled=true;$stop.disabled=false;$entry.disabled=true;
    $ct.textContent='● running · '+s.issue_key+(s.entry&&s.entry!=='design.requested'?' · '+s.entry:'');$ct.style.color='var(--pass)';}
   else{$run.disabled=false;$stop.disabled=true;$entry.disabled=false;$ct.textContent='idle';$ct.style.color='var(--muted)';}
- }catch(e){$run.disabled=true;$stop.disabled=true;$entry.disabled=true;$ct.textContent='engine offline — run: python run_engine.py';$ct.style.color='var(--fail)';}
+  renderSync(s.sync);
+ }catch(e){$run.disabled=true;$stop.disabled=true;$entry.disabled=true;$sync.disabled=true;$ct.textContent='engine offline — run: python run_engine.py';$ct.style.color='var(--fail)';$ss.textContent='';}
 }
 $run.onclick=async function(){
  const key=($tk.value||'').trim().toUpperCase(), entry=$entry.value;
@@ -251,5 +268,13 @@ $run.onclick=async function(){
  engineStatus();
 };
 $stop.onclick=async function(){try{await fetch(ENGINE+'/stop',{method:'POST'});}catch(e){} engineStatus();};
+$sync.onclick=async function(){
+ const key=($sk.value||'').trim().toUpperCase();
+ $sync.disabled=true;$ss.textContent='🔄 syncing '+key+' …';$ss.style.color='var(--gold)';
+ try{const r=await fetch(ENGINE+'/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issue_key:key})});
+  const d=await r.json(); if(!d.ok){$ss.textContent='⚠ '+(d.error||'sync failed');$ss.style.color='var(--fail)';$sync.disabled=false;}}
+ catch(e){$ss.textContent='engine offline';$ss.style.color='var(--fail)';$sync.disabled=false;}
+ engineStatus();
+};
 loadEntries(); engineStatus(); setInterval(engineStatus,3000);
 </script></body></html>
