@@ -57,3 +57,39 @@
 
 **6. EXECUTION & IMPORT SAFETY**:
    - Verify imports exist at the top before using a class.
+
+**7. PYDANTIC 2.x SCHEMAS (`schemas.py`) — EVERY FIELD NEEDS A TYPE ANNOTATION**:
+   - ⚠️ **Pydantic 2.x FAILS TO IMPORT if any attribute in a `BaseModel` lacks a type annotation** —
+     `PydanticUserError: A non-annotated attribute was detected`. That import error breaks
+     `conftest.py` (`from src.main import app`) and every test dies with **exit code 4 (collection
+     error)** — no test even runs. This is a hard blocker, not a test failure; fix the schema first.
+   - **MANDATORY RULES:**
+     - Give **every** field a type: `name: str`, `owner_id: int`, `hourly_rate: int = 40`. NEVER a
+       bare `name = ...` and NEVER leave a stray class name (e.g. a lone `BaseModel` line) in the body.
+     - Optional field: `wall_code: str | None = None` (or `Optional[str] = None`).
+     - Validators are `@field_validator("field")` + `@classmethod` (Pydantic **2.x**), NOT `@validator`.
+     - To serialize a SQLAlchemy row (response models): `model_config = ConfigDict(from_attributes=True)`
+       — NOT the 1.x `class Config: orm_mode = True`.
+   - **CORRECT PATTERN:**
+     ```python
+     from pydantic import BaseModel, Field, field_validator, ConfigDict
+
+     class CreateLotRequest(BaseModel):
+         name: str
+         owner_id: int
+         hourly_rate: int = 40
+         wall_code: str | None = None
+
+         @field_validator("wall_code")
+         @classmethod
+         def _four_digits(cls, v):
+             if v is not None and (not v.isdigit() or len(v) != 4):
+                 raise ValueError("wall_code must be a 4-digit number")
+             return v
+
+     class LotResponse(BaseModel):
+         model_config = ConfigDict(from_attributes=True)  # read straight off a SQLAlchemy object
+         id: int
+         name: str
+         hourly_rate: int
+     ```
