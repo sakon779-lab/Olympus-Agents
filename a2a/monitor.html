@@ -57,6 +57,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .foundation .kb{color:var(--muted)}
 .foundation .kb b{color:var(--text);font-size:16px;font-variant-numeric:tabular-nums;margin-right:3px}
 .foundation .kb.run{border-left:1px solid var(--line);padding-left:20px}
+.foundation .f-tok{margin-left:10px;color:var(--gold);font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums}
 .ctl{display:flex;gap:8px;align-items:center;margin:0 0 14px}
 .ctl input{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 10px;border-radius:6px;width:130px}
 .ctl input:focus{outline:none;border-color:var(--gold)}
@@ -106,7 +107,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <div class="hint" id="cur"></div>
 <div class="logpanel" id="logpanel" style="display:none"></div>
 <div class="foundation" id="apollo">
-<div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Postgres + Neo4j graph + vector)</span></div>
+<div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Postgres + Neo4j graph + vector)</span><span class="f-tok" id="tok-apollo"></span></div>
 <div class="f-stats" id="kb-stats"><span class="kb">โหลด…</span></div>
 </div>
 <div class="cols">
@@ -164,6 +165,9 @@ async function tick(){
     NODES.forEach(function(x){var t=document.getElementById('tok-'+x.id);if(!t)return;
      var a=ba[x.n];
      t.textContent=a?('🔥 '+kfmt(a.tokens)+' · '+a.tok_s+' t/s'):'';});
+    // Apollo works outside chain runs (KB syncs, run_id=NULL) → show its TODAY total instead of per-run
+    var ta=document.getElementById('tok-apollo');
+    if(ta){var av=(day.by_agent||{})['Apollo'];ta.textContent=av?('🔥 '+kfmt(av)+' today'):'';}
    }else{te.textContent='';}
   }catch(e){}
   const evs=ev.events||[];

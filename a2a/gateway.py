@@ -244,10 +244,17 @@ def token_stats():
                     "COALESCE(SUM(input_tokens+output_tokens) FILTER (WHERE ts >= date_trunc('month', now())),0) "
                     "FROM agent_token_usage")
                 day_tok, month_tok = cur.fetchone()
+
+                # per-agent totals for TODAY — so always-on agents (Apollo, whose KB syncs run
+                # outside any chain run_id) can show usage even when they're not in "this run".
+                cur.execute(
+                    "SELECT agent, COALESCE(SUM(input_tokens+output_tokens),0) "
+                    "FROM agent_token_usage WHERE ts >= date_trunc('day', now()) GROUP BY agent")
+                day_by_agent = {r[0]: int(r[1]) for r in cur.fetchall()}
         finally:
             conn.close()
         return {"available": True, "run": run,
-                "day": {"total_tokens": int(day_tok)},
+                "day": {"total_tokens": int(day_tok), "by_agent": day_by_agent},
                 "month": {"total_tokens": int(month_tok)}}
     except Exception as e:
         return {"available": False, "error": str(e)[:200]}
