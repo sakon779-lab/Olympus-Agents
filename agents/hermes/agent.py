@@ -29,10 +29,31 @@ from core.utils import DualLogger
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Hermes] %(message)s')
 logger = logging.getLogger("Hermes")
 
-QA_PROJECT = "payment_qa"
-QA_COMPOSE = "docker-compose.qa.yml"
-QA_URL = "http://localhost:8001"
+QA_COMPOSE_DEFAULT = "docker-compose.qa.yml"
 QA_HEALTH_PATH = "/openapi.json"  # FastAPI serves this → 200 when the app is up
+
+# Per-project QA deploy target, keyed by the Jira key PREFIX (SCRUM-29 → "SCRUM"). Payment stays the
+# default so its deploys are byte-for-byte unchanged; PLRS (and any future project) gets its own block.
+# Every field is overridable via env: HERMES_<PREFIX>_QA_PROJECT / _QA_URL / _QA_COMPOSE — so a new
+# project needs no code change, just a docker-compose.qa.yml in its repo + (optionally) an env override.
+_DEPLOY_TARGETS = {
+    "SCRUM": {"project": "payment_qa", "url": "http://localhost:8001"},
+    "PLRS":  {"project": "plrs_qa",    "url": "http://localhost:8003"},
+}
+_DEFAULT_TARGET = {"project": "payment_qa", "url": "http://localhost:8001"}
+
+
+def _deploy_config(issue_key: str) -> dict:
+    """Resolve the QA deploy target (project name, base URL, compose file, health path) from the
+    ticket's project prefix, with env overrides. Keeps Hermes multi-project instead of payment-only."""
+    prefix = (issue_key or "").split("-")[0].upper()
+    t = _DEPLOY_TARGETS.get(prefix, _DEFAULT_TARGET)
+    return {
+        "project": os.getenv(f"HERMES_{prefix}_QA_PROJECT", t["project"]),
+        "url": os.getenv(f"HERMES_{prefix}_QA_URL", t["url"]).rstrip("/"),
+        "compose": os.getenv(f"HERMES_{prefix}_QA_COMPOSE", QA_COMPOSE_DEFAULT),
+        "health_path": QA_HEALTH_PATH,
+    }
 
 
 def _sync_to_main(issue_key: str) -> tuple:
@@ -49,12 +70,12 @@ def _sync_to_main(issue_key: str) -> tuple:
     return ws, sha
 
 
-def _deploy_qa(workspace: str) -> tuple:
+def _deploy_qa(workspace: str, cfg: dict) -> tuple:
     """Bring up the isolated QA stack from the workspace. Returns (ok, log_tail)."""
-    compose_path = os.path.join(workspace, QA_COMPOSE)
+    compose_path = os.path.join(workspace, cfg["compose"])
     if not os.path.exists(compose_path):
-        return False, f"{QA_COMPOSE} not found in workspace (is it merged to main?)"
-    cmd = ["docker", "compose", "-p", QA_PROJECT, "-f", QA_COMPOSE, "up", "-d", "--build"]
+        return False, f"{cfg['compose']} not found in workspace (is it merged to main?)"
+    cmd = ["docker", "compose", "-p", cfg["project"], "-f", cfg["compose"], "up", "-d", "--build"]
     logger.info(f"🚢 Deploying QA stack: {' '.join(cmd)} (cwd={workspace})")
     try:
         res = subprocess.run(cmd, cwd=workspace, capture_output=True, text=True, timeout=600)
@@ -64,11 +85,11 @@ def _deploy_qa(workspace: str) -> tuple:
     return res.returncode == 0, out[-800:]
 
 
-def _healthcheck(timeout_s: int = 150) -> bool:
+def _healthcheck(cfg: dict, timeout_s: int = 150) -> bool:
     """Poll the QA API until it answers 200 (or timeout)."""
     session = make_session()  # plain — localhost, no spoofing
     deadline = time.time() + timeout_s
-    url = QA_URL + QA_HEALTH_PATH
+    url = cfg["url"] + cfg["health_path"]
     while time.time() < deadline:
         try:
             r = session.get(url, timeout=5)
@@ -80,7 +101,7 @@ def _healthcheck(timeout_s: int = 150) -> bool:
     return False
 
 
-def _smoke_test(issue_key: str) -> tuple:
+def _smoke_test(issue_key: str, cfg: dict) -> tuple:
     """Angle 2 — contract-driven smoke test (deterministic). Pull the design contract
     from Apollo and replay its worked_examples against the freshly deployed QA API,
     using the contract as a deploy-time oracle. Returns (ok, report)."""
@@ -94,7 +115,7 @@ def _smoke_test(issue_key: str) -> tuple:
         return True, "contract has no endpoint/worked_examples — smoke test skipped"
 
     ep = endpoints[0]
-    url = QA_URL + ep.get("path", "/")
+    url = cfg["url"] + ep.get("path", "/")
     session = make_session()
     lines, passed = [], 0
     for i, w in enumerate(examples):
@@ -115,19 +136,19 @@ def _smoke_test(issue_key: str) -> tuple:
         else:
             lines.append(f"  BAD ex[{i}] {payload!r}: got {r.status_code} {body}, expected {expected}")
     total = len(examples)
-    report = f"smoke test {passed}/{total} worked-examples pass against {QA_URL}"
+    report = f"smoke test {passed}/{total} worked-examples pass against {cfg['url']}"
     if lines:
         report += "\n" + "\n".join(lines)
     return passed == total, report
 
 
-def _diagnose_failure(stage: str, error_text: str, workspace: str) -> dict:
+def _diagnose_failure(stage: str, error_text: str, workspace: str, cfg: dict) -> dict:
     """Angle 1 — LLM failure diagnosis (brain-on-demand). Gather container logs + the
     compose file and ask the model for a structured root-cause + fix + whether a retry
     might help. Returns {root_cause, category, fix, retry_recommended}."""
     logs = ""
     try:
-        res = subprocess.run(["docker", "compose", "-p", QA_PROJECT, "-f", QA_COMPOSE,
+        res = subprocess.run(["docker", "compose", "-p", cfg["project"], "-f", cfg["compose"],
                               "logs", "--tail", "40", "api"],
                              cwd=workspace, capture_output=True, text=True, timeout=30)
         logs = ((res.stdout or "") + (res.stderr or ""))[-1500:]
@@ -135,7 +156,7 @@ def _diagnose_failure(stage: str, error_text: str, workspace: str) -> dict:
         pass
     compose_txt = ""
     try:
-        with open(os.path.join(workspace, QA_COMPOSE), encoding="utf-8") as f:
+        with open(os.path.join(workspace, cfg["compose"]), encoding="utf-8") as f:
             compose_txt = f.read()[:1500]
     except Exception:
         pass
@@ -150,7 +171,7 @@ def _diagnose_failure(stage: str, error_text: str, workspace: str) -> dict:
             "was not ready yet). No prose outside the JSON."},
         {"role": "user", "content":
             f"Deploy failed at stage: {stage}\nError: {error_text}\n\n"
-            f"--- container logs (tail) ---\n{logs}\n\n--- {QA_COMPOSE} ---\n{compose_txt}"},
+            f"--- container logs (tail) ---\n{logs}\n\n--- {cfg['compose']} ---\n{compose_txt}"},
     ]
     default = {"root_cause": "undiagnosed", "category": "unknown",
                "fix": "inspect logs manually", "retry_recommended": False}
@@ -227,9 +248,11 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
     try:
+        cfg = _deploy_config(issue_key)  # project-aware QA target (payment default; PLRS etc. via prefix)
         print("=" * 50)
         print("🪽 Launching Hermes (Deploy)...")
         print(f"📅 Time: {datetime.now()} | Ticket: {issue_key}")
+        print(f"🎯 QA target: project={cfg['project']} url={cfg['url']} compose={cfg['compose']}")
         print("=" * 50)
 
         max_attempts = 2
@@ -252,43 +275,43 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                     return f"⛔ {gate_report}"
 
             # 2. bring up QA stack
-            ok, log_tail = _deploy_qa(ws)
+            ok, log_tail = _deploy_qa(ws, cfg)
             if not ok:
-                diag = _diagnose_failure("stack-up", log_tail, ws)
+                diag = _diagnose_failure("stack-up", log_tail, ws, cfg)
                 if diag.get("retry_recommended") and not last:
                     print(f"⚠️ Stack-up failed (transient). {_fmt_diag(diag)}\n🔁 Retrying...")
                     time.sleep(5)
                     continue
                 return f"❌ Deploy FAILED bringing up QA stack:\n{log_tail}\n{_fmt_diag(diag)}"
-            print("✅ QA stack up (payment_qa)")
+            print(f"✅ QA stack up ({cfg['project']})")
 
             # 3. health-check
-            if not _healthcheck():
-                diag = _diagnose_failure("health-check", f"{QA_URL}{QA_HEALTH_PATH} never returned 200", ws)
+            if not _healthcheck(cfg):
+                diag = _diagnose_failure("health-check", f"{cfg['url']}{cfg['health_path']} never returned 200", ws, cfg)
                 if diag.get("retry_recommended") and not last:
                     print(f"⚠️ Health-check failed (transient). {_fmt_diag(diag)}\n🔁 Retrying...")
                     time.sleep(5)
                     continue
                 return f"❌ Deploy up but health-check FAILED.\n{_fmt_diag(diag)}"
-            print(f"✅ Health-check OK: {QA_URL}")
+            print(f"✅ Health-check OK: {cfg['url']}")
 
             # 4. contract-driven smoke test (angle 2)
-            smoke_ok, smoke_report = _smoke_test(issue_key)
+            smoke_ok, smoke_report = _smoke_test(issue_key, cfg)
             print(f"{'✅' if smoke_ok else '❌'} {smoke_report}")
             if not smoke_ok:
                 # a smoke failure = the deployed code disagrees with the design contract → NOT transient
-                diag = _diagnose_failure("smoke-test", smoke_report, ws)
+                diag = _diagnose_failure("smoke-test", smoke_report, ws, cfg)
                 return (f"❌ Deployed but SMOKE TEST FAILED — the running API disagrees with the "
                         f"design contract:\n{smoke_report}\n{_fmt_diag(diag)}")
 
             # 5. signal Artemis (via Apollo KB)
             from core.tools.apollo_client import record_deploy_signal
-            sig = record_deploy_signal(issue_key, QA_URL, status="deployed")
+            sig = record_deploy_signal(issue_key, cfg["url"], status="deployed")
             print(f"📡 {sig}")
 
-            return (f"✅ DEPLOYED {issue_key} to QA env @ {QA_URL} (main @ {sha}).\n"
+            return (f"✅ DEPLOYED {issue_key} to QA env @ {cfg['url']} (main @ {sha}).\n"
                     f"   {smoke_report.splitlines()[0]}\n   {sig}\n"
-                    f"   Artemis can now run against {QA_URL} (gate: deploy signal + test CSV).")
+                    f"   Artemis can now run against {cfg['url']} (gate: deploy signal + test CSV).")
 
         return "❌ Deploy FAILED after retries."
     finally:
