@@ -60,6 +60,9 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .ctl{display:flex;gap:8px;align-items:center;margin:0 0 14px}
 .ctl input{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 10px;border-radius:6px;width:130px}
 .ctl input:focus{outline:none;border-color:var(--gold)}
+.ctl select{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 10px;border-radius:6px;max-width:270px;cursor:pointer}
+.ctl select:focus{outline:none;border-color:var(--gold)}
+.ctl select:disabled{opacity:.45;cursor:not-allowed}
 .ctl button{font-family:var(--mono);font-size:13px;font-weight:700;padding:7px 14px;border-radius:6px;border:1px solid var(--line);cursor:pointer;background:var(--panel2);color:var(--text)}
 .ctl .run{background:color-mix(in srgb,var(--pass) 20%,transparent);color:var(--pass);border-color:color-mix(in srgb,var(--pass) 40%,transparent)}
 .ctl .stop{background:color-mix(in srgb,var(--fail) 18%,transparent);color:var(--fail);border-color:color-mix(in srgb,var(--fail) 40%,transparent)}
@@ -82,6 +85,13 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <h2>Pipeline — งานอยู่ที่ agent ไหน</h2>
 <div class="ctl">
 <input id="ticket" placeholder="SCRUM-37" value="SCRUM-37" spellcheck="false">
+<select id="entry" title="เริ่มที่สเตจไหน">
+ <option value="design.requested">Full chain — Prometheus → …</option>
+ <option value="design.approved">Resume: Athena + Hephaestus</option>
+ <option value="testcsv.ready">Re-run Themis gate 2</option>
+ <option value="code.merged">Skip to Hermes (deploy)</option>
+ <option value="deploy.done">Skip to Artemis (tests)</option>
+</select>
 <button id="runbtn" class="run">▶ Run</button>
 <button id="stopbtn" class="stop">■ Stop</button>
 <span class="ctl-status" id="ctlstatus">…</span>
@@ -214,19 +224,31 @@ tick();setInterval(tick,1500);
 // --- self-service controls (call the host engine on :8090; monitor stays a pure dashboard) ---
 const ENGINE='http://localhost:8090';
 const $run=document.getElementById('runbtn'),$stop=document.getElementById('stopbtn'),
-      $ct=document.getElementById('ctlstatus'),$tk=document.getElementById('ticket');
+      $ct=document.getElementById('ctlstatus'),$tk=document.getElementById('ticket'),
+      $entry=document.getElementById('entry');
+// build the entry dropdown from the engine (one source of truth); the static <option>s are the
+// offline fallback, so only replace them once we actually get a list back.
+async function loadEntries(){
+ try{const j=await (await fetch(ENGINE+'/entries')).json();
+  if(j&&j.entries&&j.entries.length){
+   const keep=$entry.value;
+   $entry.innerHTML=j.entries.map(function(e){return '<option value="'+e.value+'">'+escHtml(e.label)+'</option>';}).join('');
+   $entry.value=[...$entry.options].some(function(o){return o.value===keep;})?keep:(j.default||$entry.value);
+  }}catch(e){/* engine offline — keep the static fallback options */}
+}
 async function engineStatus(){
  try{const s=await (await fetch(ENGINE+'/status')).json();
-  if(s.running){$run.disabled=true;$stop.disabled=false;$ct.textContent='● running · '+s.issue_key;$ct.style.color='var(--pass)';}
-  else{$run.disabled=false;$stop.disabled=true;$ct.textContent='idle';$ct.style.color='var(--muted)';}
- }catch(e){$run.disabled=true;$stop.disabled=true;$ct.textContent='engine offline — run: python run_engine.py';$ct.style.color='var(--fail)';}
+  if(s.running){$run.disabled=true;$stop.disabled=false;$entry.disabled=true;
+   $ct.textContent='● running · '+s.issue_key+(s.entry&&s.entry!=='design.requested'?' · '+s.entry:'');$ct.style.color='var(--pass)';}
+  else{$run.disabled=false;$stop.disabled=true;$entry.disabled=false;$ct.textContent='idle';$ct.style.color='var(--muted)';}
+ }catch(e){$run.disabled=true;$stop.disabled=true;$entry.disabled=true;$ct.textContent='engine offline — run: python run_engine.py';$ct.style.color='var(--fail)';}
 }
 $run.onclick=async function(){
- const key=($tk.value||'').trim().toUpperCase();
- try{const r=await fetch(ENGINE+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issue_key:key})});
+ const key=($tk.value||'').trim().toUpperCase(), entry=$entry.value;
+ try{const r=await fetch(ENGINE+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issue_key:key,entry:entry})});
   const d=await r.json(); if(!d.ok)$ct.textContent='⚠ '+(d.error||'run failed');}catch(e){$ct.textContent='engine offline — run: python run_engine.py';}
  engineStatus();
 };
 $stop.onclick=async function(){try{await fetch(ENGINE+'/stop',{method:'POST'});}catch(e){} engineStatus();};
-engineStatus(); setInterval(engineStatus,3000);
+loadEntries(); engineStatus(); setInterval(engineStatus,3000);
 </script></body></html>
