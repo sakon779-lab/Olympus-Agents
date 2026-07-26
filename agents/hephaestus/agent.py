@@ -986,6 +986,27 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     else:
                         consecutive_test_failures = 0
 
+                    # ⛔ SYNTAX / COLLECTION error → tell the agent to REWRITE THE WHOLE FILE immediately,
+                    # INDEPENDENT of the failure counter. A collection error can appear while the counter
+                    # is still < 2 (it resets on any passing run), so the rewrite guidance below never
+                    # fired for it (PLRS-9: owners.py IndentationError patched into a worse one). A file
+                    # that won't parse is almost always a broken edit_file patch — rewriting beats patching.
+                    _pl = str(result_for_ai).lower()
+                    if ("syntaxerror" in _pl or "indentationerror" in _pl
+                            or "error during collection" in _pl or "importerror while loading conftest" in _pl):
+                        _broken = "the file you just edited"
+                        for record in reversed(agent_action_history):
+                            if record['action'] in ["write_file", "edit_file", "append_file"]:
+                                _broken = record['args'].get('file_path', _broken)
+                                break
+                        result_for_ai += (
+                            f"\n\n⛔ SYNTAX / COLLECTION ERROR — `{_broken}` does not parse (a stray/unmatched "
+                            "bracket or paren, or a bad indent from an edit_file patch). Do NOT send another "
+                            "edit_file — more partial patches make it worse. `read_file` the WHOLE file, then "
+                            "`write_file` the ENTIRE corrected file in one shot."
+                        )
+                        print(f"⛔ Syntax/collection error in {_broken} → advising full rewrite.")
+
                     if consecutive_test_failures >= 2:
                         last_edited_file = "the source code"
                         for record in reversed(agent_action_history):

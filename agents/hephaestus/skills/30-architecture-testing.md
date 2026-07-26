@@ -116,3 +116,19 @@
      conftest is BLOCKED.
    - 📋 **Copy the pattern from `tests/test_health.py`** (it already uses the `client` fixture
      correctly) — mimic exactly how it declares `def test_...(client):` and calls `client.get(...)`.
+
+**9. SELF-CONTAINED / ISOLATED TESTS — UNIQUE DATA PER TEST, DON'T LET ROWS LEAK**:
+   - ⚠️ The in-memory SQLite schema is created **once per session** (`conftest.py`'s session-scoped
+     fixture), so rows a test INSERTs **persist into the next test**. If two tests create a record
+     with the SAME unique field (an `email`, a `wall_code`, a natural key), the second one hits the
+     uniqueness rule and gets **409/400 instead of 201** — a false failure caused by test order, not
+     by the code. (This exactly stalled PLRS-9: two tests both created owner `ops@acme.com`.)
+   - **MANDATORY:** every test provides its OWN data and must not depend on another test's rows:
+     - Use a **DISTINCT unique value per test** — `test_create` → `alice@x.com`, `test_get` →
+       `bob@x.com`, `test_duplicate` → creates its own pair. Never share one email/code across tests.
+     - A test that needs a parent row (e.g. GET /owners/{id} needs an owner) **creates it inside the
+       test first** (`POST /owners`), reads the returned id, then exercises the endpoint under test.
+     - Prefer a **function-scoped fixture** that yields fresh data (or creates + deletes a row) when
+       several tests need the same setup, so each test starts from a known state.
+   - **The duplicate-key case IS a test:** to assert the 409, ONE test creates the value twice on
+     purpose. Every OTHER test must use a value that test never touches.
