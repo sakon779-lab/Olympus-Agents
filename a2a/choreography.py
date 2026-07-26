@@ -8,21 +8,27 @@ so the chain drives itself:
     design.ready     → Themis (tier-2 gate #1: design) → design.approved | design.rejected
     design.approved  → Hephaestus (code→PR) + Athena (test CSV → testcsv.ready)
     testcsv.ready    → Themis (tier-2 gate #2: tests) → testcsv.approved | testcsv.rejected
+    code.ready       → Themis (tier-2 gate #3: code)  → code.reviewed | code.approved/rejected
     code.merged      → Hermes (deploy)       → deploy.done
     deploy.done      → Artemis (gated tests) → tests.passed / tests.failed
 
-Themis reviews at two auto-gates (design, tests); its third capability — code review —
-is on-demand (needs the diff) and isn't wired into the event chain.
+Gate #3 (code review) is OPT-IN via settings.THEMIS_GATE3_MODE (off | advisory | blocking):
+after Hephaestus opens the PR we diff its workspace and, when the mode is on, hand the diff to
+Themis. It's off by default because — unlike gates #1/#2 — code review has no deterministic
+oracle, so the LLM verdict is advice, not a hard gate (see the config comment).
 
 Human stays at the PR-merge boundary (the circuit breaker): Hephaestus opens a PR and the
-chain pauses until 'code.merged' is emitted (by a webhook or a person). Everything else
-flows automatically.
+chain pauses until 'code.merged' is emitted (by a webhook or a person). Gate #3 informs that
+decision; it does not press the merge button. Everything else flows automatically.
 """
 import logging
 from core.config import settings
+from core.tools.git_ops import run_git_cmd
 from a2a.bus import make_event
 
 logger = logging.getLogger("A2A.choreography")
+
+_DIFF_CAP = 12000  # chars of patch carried on the code.ready event (review_code re-caps internally)
 
 
 def _ok(result: str) -> bool:
@@ -80,6 +86,32 @@ def on_design_approved_athena(event):
     return []
 
 
+def _hephaestus_diff(key: str) -> str:
+    """Best-effort: the diff Hephaestus just pushed (its feature branch vs the base branch).
+
+    Read from Hephaestus's own workspace after it opens the PR — so the agent stays unchanged
+    (it doesn't need to 'emit' a diff; we compute it from what it committed). Returns a
+    --stat header + patch (capped), or '' if nothing to review."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        # branch's own changes = merge-base(base, HEAD)..HEAD (three-dot). Try the usual bases.
+        for base in ("origin/main", "origin/master", "main", "master"):
+            stat = run_git_cmd(f"git diff --stat {base}...HEAD", cwd=ws, timeout=30, check=False).strip()
+            if stat:
+                patch = run_git_cmd(f"git diff {base}...HEAD", cwd=ws, timeout=30, check=False)
+                changes = f"branch {branch} vs {base}:\n{stat}\n\n{patch}"
+                if len(changes) > _DIFF_CAP:
+                    changes = changes[:_DIFF_CAP] + "\n… (diff truncated)"
+                return changes
+        logger.warning(f"gate3: no diff found for {key} in {ws} (branch {branch}) — nothing to review")
+        return ""
+    except Exception as e:
+        logger.warning(f"gate3: could not read Hephaestus diff for {key}: {e}")
+        return ""
+
+
 def on_design_approved_hephaestus(event):
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Hephaestus"
@@ -87,7 +119,71 @@ def on_design_approved_hephaestus(event):
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
     run_hephaestus_task(f"Implement {key}. Read the design contract via ask_apollo, code it, "
                         f"run pytest (in-memory DB), commit, push, open a PR.")
-    return []  # no auto follow-up — PR review is the human circuit breaker
+
+    # Gate #3 is opt-in. When enabled, hand the pushed diff to Themis for an automatic code
+    # review; when off, the PR sits at the human circuit breaker exactly as before.
+    mode = settings.THEMIS_GATE3_MODE
+    if mode not in ("advisory", "blocking"):
+        return []  # off (or unknown) → human review is the only gate
+    diff = _hephaestus_diff(key)
+    if not diff:
+        return []  # nothing pushed to review → don't fire the gate on an empty change
+    return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
+
+
+def on_code_ready_review(event):
+    """Tier-2 gate #3: Themis reviews Hephaestus's diff against the Design Contract.
+
+    advisory → always emit code.reviewed carrying the verdict (non-blocking; the human still
+               merges). blocking → APPROVE emits code.approved, REJECT emits code.rejected.
+    Either way the merge button stays with the human — this gate informs, it doesn't merge."""
+    key = _key(event)
+    payload = event.get("payload", {})
+    diff = payload.get("diff", "")
+    mode = payload.get("mode", settings.THEMIS_GATE3_MODE)
+
+    settings.CURRENT_AGENT_NAME = "Themis"
+    from agents.themis.agent import review_code
+    res = review_code(key, diff)
+    approved = res.get("verdict", "").upper() == "APPROVE" or res.get("approved") is True
+
+    if mode == "blocking":
+        if approved:
+            return [make_event("code.approved", {"issue_key": key, "summary": res.get("summary", "")})]
+        return [make_event("code.rejected", {"issue_key": key,
+                                             "gaps": res.get("gaps", []),
+                                             "summary": res.get("summary", "")})]
+    # advisory: record the verdict but never gate the merge
+    return [make_event("code.reviewed", {"issue_key": key,
+                                         "verdict": "APPROVE" if approved else "REJECT",
+                                         "gaps": res.get("gaps", []),
+                                         "summary": res.get("summary", "")})]
+
+
+def on_code_reviewed(event):
+    """Advisory gate-3 verdict — surfaced next to the PR, never blocks the human merge."""
+    key = _key(event)
+    p = event.get("payload", {})
+    if p.get("verdict") == "APPROVE":
+        logger.info(f"✅ code.reviewed for {key}: Themis APPROVES the diff (advisory) — {p.get('summary')}")
+    else:
+        logger.warning(f"⚠️ code.reviewed for {key}: Themis flags the diff (advisory, non-blocking): "
+                       f"{p.get('summary')} | gaps={p.get('gaps')}")
+    return []
+
+
+def on_code_approved(event):
+    """Blocking gate-3 pass — the diff matches the contract; the human can merge with confidence."""
+    logger.info(f"✅ code.approved for {_key(event)} — code verified by Themis (gate 3)")
+    return []
+
+
+def on_code_rejected(event):
+    """Blocking gate-3 fail — the diff diverges from the contract; surfaced so it isn't merged."""
+    key = _key(event)
+    p = event.get("payload", {})
+    logger.warning(f"⛔ code.rejected for {key}: {p.get('summary')} | gaps={p.get('gaps')}")
+    return []
 
 
 def on_testcsv_ready_review(event):
@@ -165,6 +261,10 @@ CHOREOGRAPHY = {
     "testcsv.ready": [on_testcsv_ready_review],                       # Themis gate #2 (tests)
     "testcsv.approved": [on_testcsv_approved],
     "testcsv.rejected": [on_testcsv_rejected],
+    "code.ready": [on_code_ready_review],                             # Themis gate #3 (code, opt-in)
+    "code.reviewed": [on_code_reviewed],
+    "code.approved": [on_code_approved],
+    "code.rejected": [on_code_rejected],
     "code.merged": [on_code_merged],
     "deploy.done": [on_deploy_done],
 }

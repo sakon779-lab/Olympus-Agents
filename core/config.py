@@ -85,6 +85,16 @@ class Settings(BaseSettings):
     HERMES_MODEL: str = os.getenv("HERMES_MODEL", "")
     THEMIS_MODEL: str = os.getenv("THEMIS_MODEL", "")
 
+    # --- 🛡️ Themis gate 3 (auto code review after Hephaestus opens the PR) ---
+    #   off      = no auto review — the PR-merge human circuit breaker only (default, = today)
+    #   advisory = auto-review the diff; the verdict is a NON-blocking note (chain still pauses
+    #              for the human to merge). Safe default when enabling: an LLM code-judge has no
+    #              deterministic oracle (unlike gate 1/2), so it must not hard-block on its own.
+    #   blocking = a REJECT dead-ends the chain (emit code.rejected); APPROVE emits code.approved.
+    # Neither mode can press GitHub's merge button — gate 3 informs the human, it doesn't replace
+    # the circuit breaker. Set THEMIS_GATE3_MODE in .env.
+    THEMIS_GATE3_MODE: str = os.getenv("THEMIS_GATE3_MODE", "off").strip().lower()
+
     # --- 🎛️ Global LLM tuning defaults (per-agent override ผ่าน <AGENT>_<PARAM> ใน .env) ---
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
     TEMPERATURE: float = float(os.getenv("TEMPERATURE", "0.2"))
