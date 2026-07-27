@@ -101,10 +101,32 @@ def _healthcheck(cfg: dict, timeout_s: int = 150) -> bool:
     return False
 
 
-def _smoke_test(issue_key: str, cfg: dict) -> tuple:
-    """Angle 2 — contract-driven smoke test (deterministic). Pull the design contract
-    from Apollo and replay its worked_examples against the freshly deployed QA API,
-    using the contract as a deploy-time oracle. Returns (ok, report)."""
+def _run_qa_sql(cfg: dict, workspace: str, statements: list) -> list:
+    """Run SQL against the QA `db` container — used for smoke-test setup (seed FK prerequisites) and
+    teardown (remove them). Project-agnostic: execs psql inside the db service using ITS OWN
+    $POSTGRES_USER/$POSTGRES_DB env (set in the compose), so no per-project creds live in Hermes.
+    Returns a list of issue strings (empty = all ok)."""
+    import shlex
+    issues = []
+    for k, sql in enumerate(statements or []):
+        if not isinstance(sql, str) or not sql.strip():
+            continue
+        inner = 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c ' + shlex.quote(sql)
+        cmd = ["docker", "compose", "-p", cfg["project"], "-f", cfg["compose"],
+               "exec", "-T", "db", "sh", "-c", inner]
+        try:
+            res = subprocess.run(cmd, cwd=workspace, capture_output=True, text=True, timeout=30)
+            if res.returncode != 0:
+                issues.append(f"  ⚠️ sql[{k}] rc={res.returncode}: {((res.stderr or res.stdout) or '')[-140:]}")
+        except Exception as e:
+            issues.append(f"  ⚠️ sql[{k}]: {e}")
+    return issues
+
+
+def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
+    """Angle 2 — contract-driven smoke test (deterministic). Pull the design contract from Apollo,
+    SEED its `setup` SQL (FK prerequisites), replay its worked_examples against the freshly deployed
+    QA API as a deploy-time oracle, then TEARDOWN the seed. Returns (ok, report)."""
     from core.tools.apollo_client import get_design_contract
     contract = get_design_contract(issue_key)
     if not contract:
@@ -119,40 +141,36 @@ def _smoke_test(issue_key: str, cfg: dict) -> tuple:
     session = make_session()
     lines, passed = [], 0
 
-    # Prerequisite seed (contract `setup`): create the parent rows the worked_examples depend on —
-    # e.g. POST /lots needs an owner (lot.owner_id → owners.id). Run these API calls against the fresh
-    # QA stack FIRST; ids are deterministic on a freshly-deployed DB (first insert = 1), so an example
-    # that references owner_id:1 resolves. Requires the prerequisite endpoint (POST /owners) to be
-    # deployed — hence merge in dependency order (owner before lot).
-    for j, s in enumerate(contract.get("setup") or []):
-        try:
-            sr = session.request(s.get("method", "POST"), cfg["url"] + s.get("path", "/"),
-                                 json=s.get("body"), timeout=8)
-            if sr.status_code not in (200, 201):
-                lines.append(f"  ⚠️ setup[{j}] {s.get('method','POST')} {s.get('path')} -> "
-                             f"{sr.status_code} {sr.text[:100]}")
+    # SETUP — seed the parent rows the worked_examples depend on (POST /lots needs an owner via
+    # lot.owner_id). SQL INSERT into the fresh QA db → deterministic ids (1,2,…) so owner_id:1 resolves.
+    # SQL (not the API) so it works even before the parent's create-endpoint is deployed, and so the
+    # matching teardown is possible (there is no DELETE endpoint).
+    setup_issues = _run_qa_sql(cfg, workspace, contract.get("setup"))
+    for s in setup_issues:
+        print("🌱 setup" + s)
+    lines += setup_issues
+    try:
+        for i, w in enumerate(examples):
+            payload, expected = w.get("input"), w.get("expected")
+            try:
+                r = session.request(ep.get("method", "POST"), url, json=payload, timeout=8)
+                body = r.json() if r.text else {}
+            except Exception as e:
+                lines.append(f"  BAD ex[{i}] {payload!r}: request error {e}")
+                continue
+            if isinstance(expected, dict) and "status" in expected:  # error-contract example
+                ok = r.status_code == expected["status"] and all(
+                    body.get(k) == v for k, v in (expected.get("body") or {}).items())
+            else:  # success example — a create returns 201, a read 200, so accept any 2xx
+                ok = 200 <= r.status_code < 300 and all(body.get(k) == v for k, v in (expected or {}).items())
+            if ok:
+                passed += 1
             else:
-                print(f"🌱 setup[{j}] {s.get('method','POST')} {s.get('path')} -> {sr.status_code}")
-        except Exception as e:
-            lines.append(f"  ⚠️ setup[{j}] {s.get('path')}: request error {e}")
+                lines.append(f"  BAD ex[{i}] {payload!r}: got {r.status_code} {body}, expected {expected}")
+    finally:
+        # TEARDOWN — always remove the seeded rows so re-runs and Artemis start from a clean DB.
+        _run_qa_sql(cfg, workspace, contract.get("teardown"))
 
-    for i, w in enumerate(examples):
-        payload, expected = w.get("input"), w.get("expected")
-        try:
-            r = session.request(ep.get("method", "POST"), url, json=payload, timeout=8)
-            body = r.json() if r.text else {}
-        except Exception as e:
-            lines.append(f"  BAD ex[{i}] {payload!r}: request error {e}")
-            continue
-        if isinstance(expected, dict) and "status" in expected:  # error-contract example
-            ok = r.status_code == expected["status"] and all(
-                body.get(k) == v for k, v in (expected.get("body") or {}).items())
-        else:  # success example
-            ok = r.status_code == 200 and all(body.get(k) == v for k, v in (expected or {}).items())
-        if ok:
-            passed += 1
-        else:
-            lines.append(f"  BAD ex[{i}] {payload!r}: got {r.status_code} {body}, expected {expected}")
     total = len(examples)
     report = f"smoke test {passed}/{total} worked-examples pass against {cfg['url']}"
     if lines:
@@ -314,7 +332,7 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             print(f"✅ Health-check OK: {cfg['url']}")
 
             # 4. contract-driven smoke test (angle 2)
-            smoke_ok, smoke_report = _smoke_test(issue_key, cfg)
+            smoke_ok, smoke_report = _smoke_test(issue_key, cfg, ws)
             print(f"{'✅' if smoke_ok else '❌'} {smoke_report}")
             if not smoke_ok:
                 # a smoke failure = the deployed code disagrees with the design contract → NOT transient
