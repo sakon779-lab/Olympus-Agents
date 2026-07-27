@@ -32,9 +32,9 @@ REQUIRED_KEYS = ["ticket", "summary", "endpoints", "request", "success",
                  "worked_examples", "files_to_touch", "out_of_scope"]
 
 # rules_code เป็น field บังคับ "เมื่อ feature คำนวณผลลัพธ์" — validator จะ exec แล้วตรวจ worked_examples
-_RULES_BANNED = ("import os", "import sys", "import subprocess", "import socket", "import shutil",
-                 "__import__", "open(", "exec(", "eval(", "compile(", "input(", "globals(",
-                 "requests", "urllib", "pathlib")
+# Banned-construct guard lives in core.rules_sandbox (single source of truth shared with Themis's
+# review gate) so the two can never drift and dead-end the design loop.
+from core.rules_sandbox import RULES_BANNED as _RULES_BANNED
 
 
 # ==============================================================================

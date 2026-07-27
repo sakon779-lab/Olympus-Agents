@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from core.config import settings
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.parser import sanitize_json_input
+from core.rules_sandbox import first_banned
 from core.tools.apollo_client import get_design_contract
 from core.tools.jira_ops import get_jira_issue
 from core.utils import DualLogger
@@ -141,16 +142,13 @@ def _requirement(issue_key: str) -> str:
 # and compare deterministically. Real numeric defects → hard REJECT with the exact
 # diff; proven-correct numbers → the LLM is told not to re-litigate them.
 
-_RULES_BANNED = ("import ", "__import__", "open(", "exec(", "eval(", "compile(",
-                 "input(", "globals(", "os.", "sys.", "subprocess", "socket")
-
-
 def _load_rules(rules_code: str):
-    """Safe-exec rules_code → (expected_fn, error). Mirrors Prometheus's save-time oracle."""
-    lowered = rules_code.lower()
-    for banned in _RULES_BANNED:
-        if banned in lowered:
-            return None, f"rules_code contains forbidden construct '{banned.strip()}'"
+    """Safe-exec rules_code → (expected_fn, error). Uses the SAME banned-construct guard
+    Prometheus applied at save time (core.rules_sandbox) — see that module for why the two
+    must never drift."""
+    banned = first_banned(rules_code)
+    if banned:
+        return None, f"rules_code contains forbidden construct '{banned.strip()}'"
     ns = {}
     try:
         exec(rules_code, ns)  # noqa: S102 — banned-token guarded, pure-compute by contract
