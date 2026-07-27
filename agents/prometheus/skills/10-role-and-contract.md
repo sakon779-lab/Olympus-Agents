@@ -22,11 +22,14 @@ Output ONE JSON object with EXACTLY these keys:
   PARENT rows the worked_examples depend on. **Emit these WHENEVER the endpoint references a parent by a
   foreign key** (e.g. `POST /lots` needs an owner because `lot.owner_id → owners.id`) — otherwise the
   deploy smoke-test hits a foreign-key error (this broke PLRS-4).
-  - `setup` = `INSERT`s that create each parent on a freshly-deployed QA db, e.g.
-    `["INSERT INTO owners (name,email,subscription_active) VALUES ('Seed 1','seed1@plrs.test',true),('Seed 2','seed2@plrs.test',true),('Seed 3','seed3@plrs.test',true)"]`
-    — a fresh db assigns ids 1,2,3, so worked_examples that reference `owner_id: 1` resolve.
-  - `teardown` = the matching `DELETE`s (or `TRUNCATE ... CASCADE`) so re-runs and Artemis start clean,
-    e.g. `["DELETE FROM owners WHERE email LIKE 'seed%@plrs.test'"]`.
+  - ⚠️ **CONSISTENCY (critical): seed ONE parent and make EVERY success example reference THAT id.** A
+    fresh QA db gives the first insert id 1 — so seed one owner and use `owner_id: 1` in ALL success
+    worked_examples. Do NOT invent `owner_id: 2, 3, …` that `setup` never creates; the smoke FK-fails on
+    them (this is exactly what happened after the first fix). One seed, one id, reused everywhere.
+  - `setup` example: `["INSERT INTO owners (name,email,subscription_active) VALUES ('Seed Owner','seed@plrs.test',true)"]`
+    → owner id 1 exists; every success example then uses `owner_id: 1`.
+  - `teardown` = the matching cleanup so re-runs and Artemis start clean:
+    `["DELETE FROM owners WHERE email = 'seed@plrs.test'"]`.
   - Use SQL (not API calls) so it works even before the parent's create-endpoint is deployed, and so a
     teardown is possible (there may be no DELETE endpoint). No FK dependency → omit both. Downstream:
     Hermes runs `setup` before the smoke test and `teardown` after; Athena mirrors the same as each
