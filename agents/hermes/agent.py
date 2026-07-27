@@ -118,6 +118,24 @@ def _smoke_test(issue_key: str, cfg: dict) -> tuple:
     url = cfg["url"] + ep.get("path", "/")
     session = make_session()
     lines, passed = [], 0
+
+    # Prerequisite seed (contract `setup`): create the parent rows the worked_examples depend on —
+    # e.g. POST /lots needs an owner (lot.owner_id → owners.id). Run these API calls against the fresh
+    # QA stack FIRST; ids are deterministic on a freshly-deployed DB (first insert = 1), so an example
+    # that references owner_id:1 resolves. Requires the prerequisite endpoint (POST /owners) to be
+    # deployed — hence merge in dependency order (owner before lot).
+    for j, s in enumerate(contract.get("setup") or []):
+        try:
+            sr = session.request(s.get("method", "POST"), cfg["url"] + s.get("path", "/"),
+                                 json=s.get("body"), timeout=8)
+            if sr.status_code not in (200, 201):
+                lines.append(f"  ⚠️ setup[{j}] {s.get('method','POST')} {s.get('path')} -> "
+                             f"{sr.status_code} {sr.text[:100]}")
+            else:
+                print(f"🌱 setup[{j}] {s.get('method','POST')} {s.get('path')} -> {sr.status_code}")
+        except Exception as e:
+            lines.append(f"  ⚠️ setup[{j}] {s.get('path')}: request error {e}")
+
     for i, w in enumerate(examples):
         payload, expected = w.get("input"), w.get("expected")
         try:
