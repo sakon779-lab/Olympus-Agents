@@ -2,6 +2,11 @@
 - ❌ `Evaluate    json.loads(...)` -> **BANNED**. It causes TypeError.
 - ✅ Use `Set Variable    ${resp.json()}` instead.
 - ❌ Hallucinating fake keywords not found in the documentation.
+- ❌ **Building a JSON ARRAY payload with a literal `[...]` inside `Create Dictionary`.**
+  `Create Dictionary    codes=['A-1','B-2']` makes `codes` the literal STRING `"['A-1','B-2']"`, so the
+  API gets a string where it expects a list → **422**. ✅ Build the list FIRST, then reference it:
+  `${codes}=    Create List    A-1    B-2` then `${payload}=    Create Dictionary    codes=${codes}`.
+  Apply to EVERY array-valued field a CSV payload shows as `[...]` (Robot has no inline list literal).
 - ❌ **Redeclaring `../resources/config.robot` variables in your suite's `*** Variables ***`.** Writing
   `${DB_HOST}    ${DB_HOST}` (or `${BASE_API_URL}    ${BASE_API_URL}`) is CIRCULAR — the right-hand
   side resolves to itself before it exists → `Variable '${DB_HOST}' not found`, and it shadows the real

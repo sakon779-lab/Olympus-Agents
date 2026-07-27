@@ -32,10 +32,40 @@ Example_Integration_Test_With_4_Phases
     # --- 4. TEARDOWN PHASE (From Teardown) ---
     [Teardown]    Cleanup Test Case    ${dynamic_id}
 
+Example_Unique_Data_Capture_Id_And_List_Payload
+    [Documentation]    The 3 patterns Artemis most often gets wrong — copy these EXACTLY:
+    ...                (a) a UNIQUE value for a unique field so re-runs don't 409,
+    ...                (b) capturing a created row's server-assigned id from the response,
+    ...                (c) an array payload built with Create List (never a literal [...]).
+    Create Session    api    ${BASE_API_URL}
+    # (a) unique value for a UNIQUE-constrained field (email) — do NOT copy a fixed literal from the CSV
+    ${rand}=    Evaluate    random.randint(1000000, 9999999)    modules=random
+    ${email}=    Set Variable    owner_${rand}@test.com
+    ${owner_payload}=    Create Dictionary    name=Owner A    email=${email}
+    ${owner_resp}=    POST On Session    api    /owners    json=${owner_payload}    expected_status=any
+    Status Should Be    201    ${owner_resp}
+    # (b) capture the SERVER-ASSIGNED id — it is NOT a value you chose
+    ${owner_id}=    Set Variable    ${owner_resp.json()}[id]
+    ${lot_payload}=    Create Dictionary    name=Lot A    owner_id=${owner_id}    wall_code=1234
+    ${lot_resp}=    POST On Session    api    /lots    json=${lot_payload}    expected_status=any
+    ${lot_id}=    Set Variable    ${lot_resp.json()}[id]
+    # (c) array field -> Create List (a literal ['A-1','B-2'] is sent by Robot as a STRING -> 422)
+    ${codes}=    Create List    A-1    B-2
+    ${spot_payload}=    Create Dictionary    codes=${codes}
+    ${spot_resp}=    POST On Session    api    /lots/${lot_id}/spots    json=${spot_payload}    expected_status=any
+    Status Should Be    201    ${spot_resp}
+    [Teardown]    Delete Owner By Email    ${email}
+
 *** Keywords ***
 Cleanup Test Case
     [Arguments]    ${id}
     Execute Sql String    DELETE FROM orders WHERE user_id=${id}
     Execute Sql String    DELETE FROM users WHERE id=${id}
+    Disconnect From Global Database
+
+Delete Owner By Email
+    [Arguments]    ${email}
+    Connect To Global Database
+    Run Keyword And Ignore Error    Execute Sql String    DELETE FROM owners WHERE email = '${email}'
     Disconnect From Global Database
 ```
