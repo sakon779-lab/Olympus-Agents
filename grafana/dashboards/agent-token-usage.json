@@ -473,8 +473,8 @@
     "from": "now-6h",
     "to": "now"
   },
-  "timezone": "browser",
+  "timezone": "Asia/Bangkok",
   "title": "Agent Token Usage",
   "uid": "olympus-token-usage",
-  "version": 10
+  "version": 11
 }
