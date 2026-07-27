@@ -17,6 +17,33 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
 7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
 8. **Enumerated Error Contract** — if the ticket enumerates distinct invalid inputs (e.g., null value, missing field, empty string, whitespace-only), create ONE test case PER enumerated input, even when several share the same status code or message. They exercise different code paths (validation vs parsing) and are NOT duplicates.
 
+*** 🌱 SELF-CONTAINED TESTS — SEED PREREQUISITES IN SETUP, CLEAN UP IN TEARDOWN ***
+Every test case MUST stand on its own: it creates the data it depends on, and removes it at the end,
+so tests pass in ANY order and are safe to re-run. Never assume data "just exists".
+- **DB prerequisites / parent entities (foreign keys):** if the endpoint under test needs a parent row
+  to exist (e.g. `POST /lots` needs an `owner` because `lots.owner_id → owners.id`; a booking needs a
+  lot+spot), the test MUST create that parent FIRST in **PreRequisites** — prefer the real API
+  (`POST /owners`) so the flow is exercised end-to-end; fall back to a direct SQL INSERT only when no
+  API exists yet. Capture the created id and use it in the request under test.
+  - ⚠️ **COPY THE CONTRACT'S `setup` INSERT COLUMN LIST IN FULL — every NOT-NULL column.** When you seed
+    a parent by SQL, use the SAME columns the contract's `setup` statement uses; do NOT trim it to a
+    "minimal" `(id, name)`. Dropping a NOT-NULL column makes the INSERT fail with a NotNullViolation, so
+    the parent never exists and EVERY dependent test then fails. Example — contract seeds
+    `INSERT INTO owners (name, email, subscription_active) VALUES (...)` because `owners.email` is
+    NOT NULL, so your PreRequisites MUST include `email`:
+    ✅ `Execute SQL: INSERT INTO owners (id, name, email) VALUES (<dynamic_id>, 'Owner A', 'owner_<dynamic_id>@test.com')`
+    ❌ `Execute SQL: INSERT INTO owners (id, name) VALUES (<dynamic_id>, 'Owner A')` ← omits NOT NULL email → whole suite fails.
+    Weave `<dynamic_id>` into any UNIQUE column (e.g. email) so parallel runs don't collide.
+- **Teardown:** delete everything the test created (child rows first, then parents), via SQL or a
+  delete API, so the DB returns to its prior state. A test that leaves rows behind will break the next
+  run — this is not optional.
+- **MockServer (external stubs):** set the expectation in **PreRequisites**
+  (`POST /mockserver/expectation`) and **reset it in Teardown** (`PUT /mockserver/reset`, or clear that
+  path) so a stub never leaks into another test. Same pattern as the payment QA stack.
+- **Why:** deploy-time smoke + Artemis E2E then need no external seeding — each case provisions and
+  tidies its own world. (Doing stories in dependency order — owner→lot→spot→booking — keeps these
+  setups short because the parent's create-API already exists.)
+
 ⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
    - Use SQL in PreRequisites/Post-Assertions/Teardown ONLY for endpoints that read/write the DB (see core rule 5). For a stateless endpoint (no DB interaction) leave PreRequisites=`Mock: None`, Post-Assertions=`None`, Teardown=`None`.
    - Use HTTP mock definitions (e.g., WireMock) in PreRequisites for external service simulations.

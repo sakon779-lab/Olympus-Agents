@@ -42,7 +42,13 @@ def run_robot_test(file_path: str) -> str:
         return f"❌ Error: Test file '{file_path}' not found."
 
     # 💡 1. เติม --console dotted เพื่อให้ Log สั้น กระชับ และไม่รก
-    cmd = f'python -m robot -d results --console dotted "{file_path}"'
+    # ⚠️ ใช้ python ของ workspace .venv (git_setup ติดตั้ง robot ครบจาก requirements ของ QA repo) —
+    # ห้ามใช้ bare `python` เพราะมันไป resolve เป็น system python ที่ไม่มี robot → รันวนไม่จบ.
+    # fallback = sys.executable (Olympus .venv ก็มี robot) เผื่อ workspace .venv ยังไม่ถูกสร้าง.
+    _venv_py = os.path.join(workspace, ".venv", "Scripts", "python.exe") if os.name == "nt" \
+        else os.path.join(workspace, ".venv", "bin", "python")
+    _py = _venv_py if os.path.exists(_venv_py) else sys.executable
+    cmd = f'"{_py}" -m robot -d results --console dotted "{file_path}"'
     logger.info(f"⚡ Executing Robot: {cmd}")
 
     output = run_command(cmd, cwd=workspace, timeout=600)
@@ -152,7 +158,9 @@ Your primary philosophy is "Holistic Integration Testing." You DO NOT just test 
 
 *** 📍 FILE LOCATIONS (DO NOT HALLUCINATE) ***
 - **Input CSV**: `test_designs/{{issue_key}}.csv` (Look here!)
-- **Output Robot**: `tests/{{issue_key}}.robot`
+- **Output Robot**: `tests/<service>/{{issue_key}}.robot` — the EXACT folder + the config `Resource` import
+  for this ticket's project are given in the **PROJECT ROUTING** note in your task. Follow it verbatim
+  (the QA repo is multi-project; there is no bare `tests/{{issue_key}}.robot` or `../resources/config.robot`).
 
 *** 🧠 WORKFLOW ***
 1. **SETUP**: `git_setup_workspace`.
@@ -209,6 +217,16 @@ def extract_code_block(text: str) -> str:
     return ""
 
 
+# issue-key prefix -> the shared QA repo's project folder (multi-project layout:
+# resources/projects/<svc>/config.robot + tests/<svc>/). Add a line when a new pilot project joins.
+_PROJECT_SERVICE = {"PLRS": "parking_service", "SCRUM": "payment_service"}
+
+
+def _service_for(issue_key: str) -> str:
+    prefix = (issue_key or "").split("-")[0].upper()
+    return _PROJECT_SERVICE.get(prefix, "payment_service")
+
+
 # ==============================================================================
 # 🚀 MAIN LOOP (อัปเกรดให้รองรับ job_id แบบ Athena)
 # ==============================================================================
@@ -253,12 +271,29 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                             f"first, or set ARTEMIS_SKIP_DEPLOY_GATE=true.")
                 logger.info(f"✅ Deploy gate OK: {detail}")
 
+        # 📁 PROJECT ROUTING — the QA repo is multi-project. Tell Artemis the EXACT output folder +
+        # config import for THIS ticket's project (from the issue-key prefix), overriding the old
+        # single-project paths (tests/<key>.robot + ../resources/config.robot).
+        _m = re.search(r"[A-Z]+-\d+", task or "")
+        _ik = _m.group(0) if _m else ""
+        _svc = _service_for(_ik)
+        _routing = (
+            f"\n\n*** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{_svc}' project) ***\n"
+            f"- Write the Robot suite to: tests/{_svc}/{_ik}.robot\n"
+            f"- Import config with EXACTLY this line: Resource    ../../resources/projects/{_svc}/config.robot\n"
+            f"  (gives the correct API/DB for this project + the shared keywords). Do NOT import ../resources/config.robot.\n"
+            f"- Read the test design CSV from: test_designs/{_ik}.csv"
+        )
         history = [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task}
+            {"role": "user", "content": task + _routing}
         ]
 
         final_result = None
+        # Enforce "FIX ON FAIL: DO NOT COMMIT" in CODE (the prompt rule alone was violated — the LLM
+        # opened a PR after unfixable failures). Flips True only when run_robot_test reports a pass,
+        # and back to False whenever the .robot suite is rewritten. Gates git_commit/push/create_pr.
+        tests_passed = False
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -306,6 +341,25 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                     step_outputs.append(f"❌ Error: Tool '{action}' not found.")
                     continue
 
+                # 🛑 TESTS-MUST-PASS GATE — enforce "FIX ON FAIL: DO NOT COMMIT" in CODE, not just the
+                # prompt (the LLM broke it — after unfixable failures it opened a PR with a red suite).
+                # Block every publish action until the LATEST run_robot_test reported a pass.
+                if action in ("git_commit", "git_push", "create_pr") and not tests_passed:
+                    block = (
+                        f"❌ BLOCKED: '{action}' is not allowed — robot tests have NOT passed yet. "
+                        f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
+                        f"→ If the test/setup is fixable: fix it and re-run run_robot_test until it "
+                        f"returns '✅ Tests Passed', THEN commit.\n"
+                        f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
+                        f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
+                        f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
+                        f"NEVER open a PR with a failing suite."
+                    )
+                    logger.warning(f"⛔ TESTS-MUST-PASS GATE — blocked {action} (no passing run_robot_test yet)")
+                    print(f"⛔ TESTS-MUST-PASS GATE tripped — blocking {action}")
+                    step_outputs.append(f"Tool Output ({action}): {block}")
+                    break
+
                 # ⚡ Content Detachment (ดึงโค้ดแยกจาก Markdown)
                 if action in ["write_file", "append_file"]:
                     if "content" not in args or len(args.get("content", "")) < 10:
@@ -321,6 +375,37 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                 logger.info(f"🔧 Executing: {action}")
                 res_data = execute_tool_dynamic(action, args)
                 result = res_data["output"]
+
+                # Track the tests-must-pass gate: a pass flips it on; rewriting the .robot suite flips
+                # it back off (the new suite is unverified until re-run). run_robot_test returns
+                # "✅ Tests Passed" / "❌ Tests Failed".
+                if action == "run_robot_test":
+                    tests_passed = "✅ Tests Passed" in result
+                elif action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+                    tests_passed = False
+
+                # 🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
+                # Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema —
+                # e.g. guessing table `users` when it is `owners`). Replace read_file's bland error with a
+                # hard BLOCK directive so the model stops and reports instead of inventing.
+                # ⚠️ Match read_file's EXACT error sentinel ("File not found at"), NOT a loose "not found":
+                # a successfully-read CSV legitimately contains the phrase (e.g. a 404 case's "Lot not
+                # found" detail), which would otherwise false-trip this guard on a good read.
+                _fp = str(args.get("file_path", "")).replace("\\", "/")
+                if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
+                        and "File not found at" in result):
+                    result = (
+                        f"❌ TEST DESIGN CSV NOT FOUND at {args.get('file_path')}. This is a BLOCKER, "
+                        f"NOT a cue to improvise.\n"
+                        f"You MUST NOT derive, guess, or reconstruct test cases from the Jira ticket — the "
+                        f"CSV is the ONLY source of test cases (Athena owns test design; the ticket is "
+                        f"reference only). Improvising here produces wrong tests (e.g. guessing table "
+                        f"`users` when the schema is `owners`).\n"
+                        f"➡️ Call task_complete NOW with: {{\"action\": \"task_complete\", \"args\": "
+                        f"{{\"summary\": \"BLOCKED: no test design CSV at {args.get('file_path')} — Athena "
+                        f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}"
+                    )
+                    logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
 
                 display_result = result
                 if action == "write_file" and res_data["success"]:

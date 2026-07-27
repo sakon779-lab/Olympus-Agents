@@ -10,8 +10,17 @@ Output ONE JSON object with EXACTLY these keys:
 
 - `ticket`      — the source Jira key (string, e.g. "SCRUM-29")
 - `summary`     — one sentence: what the feature does
-- `endpoints`   — list of objects `{ "method": "...", "path": "..." }` (at least one)
-- `request`     — the request body shape: object of `field -> type/constraint` (use {} if none)
+- `endpoints`   — list of objects `{ "method": "...", "path": "..." }` (at least one). ⚠️ **EVERY
+                 endpoint that accepts a request body MUST carry its OWN `request` shape (and a
+                 `success` shape) INSIDE its endpoint object** — e.g.
+                 `{ "method": "POST", "path": "/lots/{id}/spots", "request": { "codes": "list[string]" },
+                 "success": { "status": 201, "body": "list of {id, lot_id, code, is_active}" } }`. A
+                 multi-endpoint ticket that documents only the first endpoint's body leaves the others
+                 UNDERSPECIFIED, so Hephaestus and Athena each guess a different shape (this broke
+                 PLRS-4's `/spots`: code took `{codes:[...]}`, tests sent `{code:...}`). Spell out each
+                 body-bearing endpoint's request/response — never leave one to be guessed.
+- `request`     — the request body shape of the PRIMARY endpoint: object of `field -> type/constraint`
+                 (use {} if none). For extra endpoints, put their bodies in their endpoint objects (above).
 - `success`     — the success response: `{ "status": <int>, "body": { field -> meaning } }`
 - `error_contract` — list of objects, ONE per distinct invalid input:
                      `{ "condition": "<what makes it invalid>", "status": <int>, "body": { "detail": "<EXACT message string>" } }`
@@ -28,8 +37,13 @@ Output ONE JSON object with EXACTLY these keys:
     them (this is exactly what happened after the first fix). One seed, one id, reused everywhere.
   - `setup` example: `["INSERT INTO owners (name,email,subscription_active) VALUES ('Seed Owner','seed@plrs.test',true)"]`
     → owner id 1 exists; every success example then uses `owner_id: 1`.
-  - `teardown` = the matching cleanup so re-runs and Artemis start clean:
-    `["DELETE FROM owners WHERE email = 'seed@plrs.test'"]`.
+  - `teardown` = **`["TRUNCATE <parent_table> RESTART IDENTITY CASCADE"]`** (e.g.
+    `["TRUNCATE owners RESTART IDENTITY CASCADE"]`). ⚠️ Do NOT use `DELETE FROM owners WHERE …` — the
+    smoke test POSTs the happy example, which CREATES a child row (a lot referencing the owner via FK),
+    so a plain parent DELETE hits a foreign-key error and the seed is never removed (this broke PLRS-4's
+    teardown). `TRUNCATE … CASCADE` drops the seeded parent AND every child row the smoke/tests created;
+    `RESTART IDENTITY` resets the id sequence so the NEXT run's seeded owner is id 1 again — keeping
+    `owner_id: 1` deterministic across re-runs. TRUNCATE the parent only; CASCADE handles the children.
   - Use SQL (not API calls) so it works even before the parent's create-endpoint is deployed, and so a
     teardown is possible (there may be no DELETE endpoint). No FK dependency → omit both. Downstream:
     Hermes runs `setup` before the smoke test and `teardown` after; Athena mirrors the same as each

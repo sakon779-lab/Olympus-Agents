@@ -114,6 +114,7 @@ requests-oauthlib==2.0.0
 requests-toolbelt==1.0.0
 rich==14.2.0
 robotframework==7.4.1
+robotframework-databaselibrary==2.4.1
 robotframework-pythonlibcore==4.5.0
 robotframework-requests==0.9.7
 robotframework-seleniumlibrary==6.8.0

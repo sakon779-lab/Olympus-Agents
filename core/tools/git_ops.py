@@ -179,6 +179,17 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         if current_branch == feature_branch:
             logger.info(f"✅ Already on {feature_branch}, skipping branch reset")
         else:
+            # Self-heal: discard any leftover state from a PRIOR run before switching, so the checkout
+            # can't abort with "untracked working tree files would be overwritten". This bit us when an
+            # earlier run wrote test_designs/<TICKET>.csv (or code) but never committed it, then a newer
+            # file for the same path arrived on origin/main — git refused to checkout and the agent
+            # misread it as an auth error. The workspace ALWAYS resets to origin/<base>, so nothing here
+            # is precious. `clean -fd` (no -x) respects .gitignore → keeps .venv and other ignored build
+            # artifacts. Only runs on a fresh branch switch, never on a mid-work re-call (that branch is
+            # skipped above), so an agent's in-progress edits are safe.
+            logger.info(f"🧹 Cleaning working tree (discard uncommitted/untracked from prior run)")
+            run_git_cmd("git reset --hard", cwd=agent_workspace, check=False)
+            run_git_cmd("git clean -fd -e .venv", cwd=agent_workspace, check=False)
             logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
             run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
         # ---------------------------------------------------------

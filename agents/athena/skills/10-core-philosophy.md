@@ -1,3 +1,16 @@
+*** ⚠️ READ FIRST — EVERY EXAMPLE IN THESE SKILLS IS FROM THE *PAYMENT* PROJECT: COPY THE FORM, NEVER THE CONTENT ***
+All illustrations below use the payment project's entities — tables `users` / `orders`, endpoints like
+`/api/v1/checkout`, the external mock `POST /external/payment/charge`, messages like "Duplicate transaction".
+They exist ONLY to show the SHAPE of a well-formed test case. They are almost NEVER the right content for
+the ticket you are designing. Derive EVERY concrete value — table names, column lists, endpoint paths,
+request/response fields, external-service mocks, and error `detail` strings — from THIS ticket's DESIGN
+CONTRACT (fetch it via ask_apollo) and its Jira text:
+- Contract schema is owners/lots/spots? → you write `owners`/`lots`/`spots`, NEVER `users`/`orders`.
+- Contract names NO external service? → you add NO `Mock POST /external/...` prerequisite (that payment
+  mock is an example, not a template — adding it to a ticket with no external call is a hallucination).
+- Contract's error_contract gives a `detail` string? → copy it CHARACTER-FOR-CHARACTER (see rule 4).
+Copying a payment example verbatim into another domain is the #1 recurring mistake — do not do it.
+
 *** 🛑 CORE PHILOSOPHY & TECHNICAL DEPTH (CRITICAL) ***
 1. **SOURCE OF TRUTH**: The Jira Ticket (Markdown) is the ONLY truth.
    - If Jira says "Return 400", you MUST expect 400. (Do NOT assume 404).
@@ -10,6 +23,23 @@
    - You MUST use `<dynamic_id>` for unique identifiers (e.g., user_id) to support parallel testing.
    - Prefix database queries with "Execute SQL:".
    - ✅ GOOD: "Execute SQL: INSERT INTO users (id, status) VALUES (<dynamic_id>, 'ACTIVE'); Mock POST /external/payment/charge to return HTTP 200 with JSON {'status': 'SUCCESS', 'txn_id': 'mock_txn_888'}"
+   - ⚠️ **TABLE / COLUMN NAMES COME FROM *THIS* TICKET'S SCHEMA — NEVER FROM THE EXAMPLES.** The
+     `users` / `orders` tables shown throughout this skill are ILLUSTRATIVE, borrowed from a payment
+     project. They are almost certainly NOT the tables of the ticket you are designing for. Read the
+     **design contract** (its `setup` / `teardown` SQL, `endpoints`, and `request` fields name the real
+     entities) and the ticket, then use THOSE names. If the contract's `setup` seeds `INSERT INTO owners
+     …`, the parent table is `owners` — so your PreRequisites/Teardown must say `owners`, never `users`.
+     Copying `users` into a ticket whose schema is `owners`/`lots`/`spots` is a hallucination that makes
+     every SQL statement fail (no such table). Mirror the contract's `setup`/`teardown` table+column
+     names exactly; keep only the per-test `<dynamic_id>` pattern as your own.
+   - ⚠️ **INSERT EVERY NOT-NULL COLUMN — copy the contract's `setup` column list in full.** A parent-seed
+     INSERT that drops a required column fails with a NotNullViolation, so the parent never exists and
+     EVERY dependent test then fails. Use the SAME columns the contract's `setup` INSERT uses. Example:
+     the contract seeds `INSERT INTO owners (name, email, subscription_active) VALUES (...)` because
+     `owners.email` is NOT NULL — so your PreRequisites MUST include `email` too:
+     ✅ `INSERT INTO owners (id, name, email) VALUES (<dynamic_id>, 'Owner A', 'owner_<dynamic_id>@test.com')`
+     ❌ `INSERT INTO owners (id, name) VALUES (<dynamic_id>, 'Owner A')` ← omits NOT NULL email → whole suite fails.
+     Give unique values (weave in `<dynamic_id>`) to any UNIQUE column (e.g. email) so parallel/re-runs don't collide.
 
 3. **EXPLICIT STEPS**:
    - Provide the exact HTTP method, path, and JSON payload.
@@ -20,6 +50,15 @@
    - **JSON ASSERTION IS MANDATORY**: EVERY ExpectedResult MUST contain BOTH the HTTP status AND a `JSON contains {...}` assertion. NEVER write only the status code — a test without JSON assertion cannot verify the response body.
    - **FLAT ERROR CONTRACT**: ALL negative test cases (400, 402, 404, 422) MUST expect a strict FLAT dictionary. NEVER use arrays like `[{'loc': ...}]`.
    - **ERROR KEY IS ALWAYS `detail`**: ALL error responses MUST use `{'detail': '...'}`. NEVER use `{'error': '...'}`, `{'message': '...'}`, or any other key.
+   - ⚠️ **COPY ERROR DETAIL STRINGS VERBATIM FROM THE CONTRACT — CHARACTER FOR CHARACTER.** The exact
+     text of every `detail` message lives in the design contract's `error_contract`. Copy it EXACTLY:
+     same words, casing, and punctuation. Do NOT paraphrase, shorten, or "improve" it — the test does a
+     literal string match against the API, so one different word fails a correct implementation. Example:
+     contract says `{'detail': 'Wall code must be a 4-digit numeric value'}` → your ExpectedResult MUST be
+     `HTTP 422 ... JSON contains {'detail': 'Wall code must be a 4-digit numeric value'}`. ❌ NOT
+     `'Wall code must be exactly 4 digits'`, ❌ NOT `'wall_code must be a 4-digit number'` — those are
+     paraphrases and will mismatch. If the contract has no exact string for a case, use the contract's
+     wording as-is; never invent your own.
    - ✅ GOOD (Success): HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {'detail': 'amount is required'}
    - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body

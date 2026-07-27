@@ -40,48 +40,51 @@ def find_root_epic(issue_key: str, max_depth: int = 5) -> str | None:
     return None # Epic not found within max_depth
 
 
-def get_recently_updated_issues(hours: int = 24) -> list:
+def get_recently_updated_issues(hours: int = 24, page_size: int = 100, max_total: int = 5000) -> list:
     """
-    กวาดรายชื่อ Issue Key ที่มีการอัปเดตในช่วง N ชั่วโมงที่ผ่านมา โดยใช้ JQL
+    กวาดรายชื่อ Issue Key ที่มีการอัปเดตในช่วง N ชั่วโมงที่ผ่านมา โดยใช้ JQL.
+
+    Paginates the enhanced /search/jql endpoint via `nextPageToken` so a long lookback is NOT
+    truncated. (The old version fixed maxResults=50 with no pagination → a big catch-up run
+    silently dropped everything past the 50 most-recently-updated tickets.) `max_total` is a
+    safety ceiling; on a mid-pagination error we return what we gathered so far, not [].
     """
     jql = f'updated >= "-{hours}h" ORDER BY updated DESC'
     url = f"{settings.JIRA_URL}/rest/api/3/search/jql"
     auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
+    jira_headers = {"Accept": "application/json"}
 
-    jira_headers = {
-        "Accept": "application/json"
-    }
-
-    params = {
-        "jql": jql,
-        "maxResults": 50,
-        "fields": "key"
-    }
-
+    issue_keys = []
+    next_token = None
+    page_num = 0
     try:
         logger.info(f"🔎 Scanning Jira updates (Last {hours} hours) with JQL: {jql}")
+        while True:
+            params = {"jql": jql, "maxResults": page_size, "fields": "key"}
+            if next_token:
+                params["nextPageToken"] = next_token
 
-        response = requests.get(
-            url,
-            params=params,
-            headers=jira_headers,
-            auth=auth,
-            verify=False
-        )
+            response = requests.get(url, params=params, headers=jira_headers, auth=auth, verify=False)
+            if response.status_code != 200:
+                logger.error(f"❌ Failed to search Jira. Status: {response.status_code}, Response: {response.text}")
+                break
 
-        if response.status_code == 200:
             data = response.json()
-            issues = data.get('issues', [])
-            issue_keys = [issue.get('key') for issue in issues if issue.get('key')]
-            logger.info(f"✅ Found {len(issue_keys)} updated tickets: {issue_keys}")
-            return issue_keys
-        else:
-            logger.error(f"❌ Failed to search Jira. Status: {response.status_code}, Response: {response.text}")
-            return []
+            page = [i.get("key") for i in data.get("issues", []) if i.get("key")]
+            issue_keys.extend(page)
+            page_num += 1
+            next_token = data.get("nextPageToken")
+
+            # stop when Jira says it's the last page, hands back no token, returns nothing, or we hit the ceiling
+            if data.get("isLast") or not next_token or not page or len(issue_keys) >= max_total:
+                break
+
+        logger.info(f"✅ Found {len(issue_keys)} updated tickets across {page_num} page(s).")
+        return issue_keys[:max_total]
 
     except Exception as e:
-        logger.error(f"❌ Exception during Jira search: {e}")
-        return []
+        logger.error(f"❌ Exception during Jira search: {e} (returning {len(issue_keys)} gathered so far)")
+        return issue_keys
 
 
 def _text_to_adf(text: str) -> dict:

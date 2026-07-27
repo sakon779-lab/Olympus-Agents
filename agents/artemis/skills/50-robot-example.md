@@ -3,7 +3,9 @@
 Library    RequestsLibrary
 Library    Collections
 Library    DatabaseLibrary
-Resource   ../resources/config.robot
+# ⚠️ multi-project QA repo: import YOUR project's config (path is in the PROJECT ROUTING note),
+# e.g. Resource   ../../resources/projects/payment_service/config.robot  (parking_service for PLRS-*).
+Resource   ../../resources/projects/payment_service/config.robot
 
 *** Test Cases ***
 Example_Integration_Test_With_4_Phases

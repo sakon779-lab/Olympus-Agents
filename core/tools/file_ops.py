@@ -1,4 +1,5 @@
 import os
+import time
 import logging
 from core.config import settings
 
@@ -30,12 +31,27 @@ def _get_safe_path(file_path: str) -> str:
 def read_file(file_path: str) -> str:
     try:
         full_path = _get_safe_path(file_path)
-        if not os.path.exists(full_path):
-            return f"❌ Error: File not found at {full_path}"
-        with open(full_path, "r", encoding="utf-8") as f:
-            return f.read()
     except Exception as e:
         return f"❌ Error reading file: {e}"
+    # ⏳ POST-CHECKOUT VISIBILITY RETRY (Windows): a file just materialized by a `git checkout`
+    # in a CHILD process (git_setup_workspace) can intermittently stat as MISSING in the parent
+    # (agent) process for a brief window — directory-metadata sync / AV scan of freshly-written
+    # files. A separate process sees it fine, but the agent reading right after setup got a false
+    # "not found" — which repeatedly tripped Artemis's NO-CSV guard and blocked it on a CSV that
+    # was actually present. Retry the existence+open probe briefly before declaring it absent.
+    # A genuinely-missing file simply exhausts the (short) retries and still reports not-found.
+    last_err = None
+    for _ in range(10):
+        try:
+            if os.path.exists(full_path):
+                with open(full_path, "r", encoding="utf-8") as f:
+                    return f.read()
+        except Exception as e:
+            last_err = e
+        time.sleep(0.3)
+    if last_err is not None:
+        return f"❌ Error reading file: {last_err}"
+    return f"❌ Error: File not found at {full_path}"
 
 
 def write_file(file_path: str, content: str) -> str:

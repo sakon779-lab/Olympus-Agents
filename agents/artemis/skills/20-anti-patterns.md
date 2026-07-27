@@ -2,6 +2,20 @@
 - ❌ `Evaluate    json.loads(...)` -> **BANNED**. It causes TypeError.
 - ✅ Use `Set Variable    ${resp.json()}` instead.
 - ❌ Hallucinating fake keywords not found in the documentation.
+- ❌ **Redeclaring `../resources/config.robot` variables in your suite's `*** Variables ***`.** Writing
+  `${DB_HOST}    ${DB_HOST}` (or `${BASE_API_URL}    ${BASE_API_URL}`) is CIRCULAR — the right-hand
+  side resolves to itself before it exists → `Variable '${DB_HOST}' not found`, and it shadows the real
+  value from the imported resource, failing every test. `${BASE_API_URL}`, `${DB_HOST}`, `${DB_PORT}`,
+  `${DB_NAME}`, `${DB_USER}`, `${DB_PASS}`, `${MOCK_SERVER_URL}` ALL come from config.robot already —
+  just USE them. Do NOT add a `*** Variables ***` section for them at all (omit it unless you are
+  defining a NEW constant with a literal value).
+- ❌ **INVENTING A TEST DESIGN WHEN THE CSV IS MISSING.** If `read_file("test_designs/<TICKET>.csv")`
+  returns "not found" / empty, that is a **BLOCKER — STOP.** Do NOT derive, guess, or reconstruct test
+  cases from the Jira ticket. The CSV is the ONLY source of test cases (Athena owns test design; the
+  ticket is REFERENCE only). Improvising a design here produces wrong tests — e.g. guessing table
+  `users` when the real schema is `owners` — which fail on execution and mislead everyone. Instead call
+  `task_complete` with a summary like: `"BLOCKED: no test design CSV at test_designs/<TICKET>.csv —
+  Athena must publish it (merge the test-design PR) before Artemis can run."`
 - ❌ Skipping the `PreRequisites`, `Post-Assertions`, or `Teardown` columns from the CSV. You MUST read and implement them ALL.
 - ❌ Writing literal spaces for a whitespace-only value: `password=   ` -> **Robot Framework TRIMS leading/trailing spaces**, so the API receives an EMPTY string and the test silently tests the wrong input.
 - ✅ Use the `${SPACE}` variable to build whitespace payloads: `password=${SPACE}${SPACE}${SPACE}` (or `${SPACE * 3}`). Rule of thumb: if the CSV's payload value looks blank (spaces/tabs), it MUST be written with `${SPACE}` — the request log must show the actual whitespace string, not `''`.
