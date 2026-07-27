@@ -339,6 +339,72 @@ def _validate_csv(content: str) -> list:
     return errors
 
 
+def _extract_status_detail(expected: str):
+    """From an ExpectedResult cell → (status:int|None, detail:str|None)."""
+    status = None
+    m = re.search(r"HTTP\s+(\d{3})", expected)
+    if m:
+        status = int(m.group(1))
+    detail = None
+    m = re.search(r"""['"]detail['"]\s*:\s*['"](.*?)['"]""", expected)
+    if m:
+        detail = m.group(1).strip()
+    return status, detail
+
+
+def _error_contract_for_file(filename: str) -> list:
+    """Best-effort fetch of THIS ticket's error_contract from the published design contract, keyed by
+    the Jira id in the filename (e.g. PLRS-5.csv → PLRS-5). Returns [] on any miss/failure — a KB or
+    network problem must never block saving a design."""
+    try:
+        m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
+        if not m:
+            return []
+        from core.tools.apollo_client import get_design_contract
+        contract = get_design_contract(m.group(1))
+        if not isinstance(contract, dict):
+            return []
+        ec = contract.get("error_contract")
+        return ec if isinstance(ec, list) else []
+    except Exception:
+        return []
+
+
+def _validate_error_contract(rows: list, error_contract: list) -> list:
+    """Deterministic gate: every row that asserts an error `detail` must match the design contract's
+    error_contract (HTTP status + detail) VERBATIM. This is what stops the LLM defaulting to an invented
+    generic message (e.g. a 422 'Invalid request payload format.') when the contract specifies flat 400s
+    with named messages — the copy-verbatim RULE, now machine-enforced like the rules-as-code gate."""
+    allowed = {}  # status -> {detail, ...}
+    for e in error_contract:
+        if not isinstance(e, dict):
+            continue
+        st = e.get("status")
+        body = e.get("body") if isinstance(e.get("body"), dict) else {}
+        det = body.get("detail")
+        if isinstance(st, int) and isinstance(det, str):
+            allowed.setdefault(st, set()).add(det.strip())
+    if not allowed:
+        return []  # contract has no machine-checkable error detail — skip
+
+    hint = "; ".join(f"HTTP {s} → {sorted(ds)}" for s, ds in sorted(allowed.items()))
+    errors = []
+    for i, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        status, detail = _extract_status_detail(expected)
+        if detail is None or status is None or status < 400:
+            continue  # only rows that assert an error detail are checked
+        if status not in allowed or detail not in allowed[status]:
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            errors.append(
+                f"[{case_id}] ExpectedResult asserts HTTP {status} detail '{detail}', which is NOT in "
+                f"the design contract's error_contract. Do NOT invent error messages — copy a case "
+                f"VERBATIM from the contract. Allowed error cases: {hint}")
+    return errors
+
+
 def save_test_design(filename: str, content) -> str:
     """Saves Test Scenarios to the QA Repo as CSV.
     Accepts a JSON array of test-case objects (preferred — system does the CSV escaping)
@@ -362,6 +428,10 @@ def save_test_design(filename: str, content) -> str:
         # ── GUARDRAIL: validate before saving ──────────────────────────
         if rows is not None:
             validation_errors = _validate_rows(rows)
+            # deterministic gate: error rows must match the contract's error_contract verbatim
+            error_contract = _error_contract_for_file(filename)
+            if error_contract:
+                validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
             case_count = len(rows)
             final_content = None if validation_errors else _rows_to_csv(rows)
         else:

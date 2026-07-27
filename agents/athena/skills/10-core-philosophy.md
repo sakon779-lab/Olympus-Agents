@@ -59,6 +59,12 @@ Copying a payment example verbatim into another domain is the #1 recurring mista
      `'Wall code must be exactly 4 digits'`, ❌ NOT `'wall_code must be a 4-digit number'` — those are
      paraphrases and will mismatch. If the contract has no exact string for a case, use the contract's
      wording as-is; never invent your own.
+   - 🔒 **THIS IS MACHINE-ENFORCED AT SAVE TIME.** `save_test_design` now fetches the ticket's
+     `error_contract` and REJECTS the file if any row asserts an `(HTTP status, detail)` pair that is not
+     in the contract verbatim — exactly like the rules-as-code gate for numbers. A default like
+     `HTTP 422 {'detail': 'Invalid request payload format.'}` when the contract says `HTTP 400
+     {'detail': 'Driver ID is required'}` will bounce with the list of allowed cases. Copy the contract's
+     status AND detail; do not fall back to FastAPI/Pydantic defaults.
    - ✅ GOOD (Success): HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {'detail': 'amount is required'}
    - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
