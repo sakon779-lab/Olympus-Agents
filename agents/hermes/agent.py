@@ -158,8 +158,18 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # ONE happy-path call is enough for a deploy sanity: take the first non-error example (the seeded
     # owner_id:1 case) and check a 2xx. Ignoring the other examples keeps the smoke robust even if the
     # contract's later examples reference ids `setup` didn't seed — those are Artemis's to cover.
-    happy = next((w for w in examples
-                  if not (isinstance(w.get("expected"), dict) and "status" in w.get("expected"))), None)
+    def _is_happy(w):
+        exp = w.get("expected")
+        if not isinstance(exp, dict) or not exp:
+            return False  # expected: null / non-dict = an error/edge example, not a happy path
+        # "status" may be an HTTP code (error-wrapper example: {"status": 409, "body": ...}) OR a
+        # plain business field ({"status": "SOFT_LOCKED", ...} — PLRS-5). Only a numeric >= 400
+        # marks an error example; a string/2xx business status is still a happy path.
+        st = exp.get("status")
+        if isinstance(st, int) and st >= 400:
+            return False
+        return True
+    happy = next((w for w in examples if _is_happy(w)), None)
     checked = 0
     try:
         if happy is not None:

@@ -37,6 +37,14 @@ Output ONE JSON object with EXACTLY these keys:
     them (this is exactly what happened after the first fix). One seed, one id, reused everywhere.
   - `setup` example: `["INSERT INTO owners (name,email,subscription_active) VALUES ('Seed Owner','seed@plrs.test',true)"]`
     → owner id 1 exists; every success example then uses `owner_id: 1`.
+  - ⚠️ **SEED *EVERY* ENTITY THE REQUEST OR THE HANDLER'S LOGIC REFERENCES — not just one.** Walk the
+    request fields AND the business rules: `POST /bookings {driver_id, lot_id}` that picks a free spot
+    needs a **driver**, a **lot**, AND a **spot** seeded — seeding only lot+spot leaves `driver_id: 1`
+    dangling and the happy path 4xx/FK-fails (this broke PLRS-5's smoke).
+  - ⚠️ **EVERY INSERT MUST BE SCHEMA-VALID: include ALL NOT-NULL columns of that table.** One omitted
+    required column (PLRS-5 seeded `spots` without its NOT-NULL `code`) → NotNullViolation → the seed
+    never exists → the smoke and every downstream test fails. Check the ticket/schema for the table's
+    required columns and list them all in the INSERT.
   - `teardown` = **`["TRUNCATE <parent_table> RESTART IDENTITY CASCADE"]`** (e.g.
     `["TRUNCATE owners RESTART IDENTITY CASCADE"]`). ⚠️ Do NOT use `DELETE FROM owners WHERE …` — the
     smoke test POSTs the happy example, which CREATES a child row (a lot referencing the owner via FK),
