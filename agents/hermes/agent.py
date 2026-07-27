@@ -184,6 +184,22 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     return passed == checked, report
 
 
+def _seed_demo_data(cfg: dict, workspace: str) -> str:
+    """Idempotent DEMO seed for MANUAL testing/demos — runs the deployed repo's scripts/seed_qa.sql
+    (if present) AFTER the smoke test, whose teardown TRUNCATEs the tables. Project-agnostic: any repo
+    that ships scripts/seed_qa.sql gets its demo data (re)populated each deploy; no file → skip.
+    The automated tests self-seed and do NOT rely on this."""
+    seed_path = os.path.join(workspace, "scripts", "seed_qa.sql")
+    if not os.path.exists(seed_path):
+        return "no scripts/seed_qa.sql — demo seed skipped"
+    try:
+        sql = open(seed_path, encoding="utf-8").read()
+    except OSError as e:
+        return f"demo seed skipped (read error: {e})"
+    issues = _run_qa_sql(cfg, workspace, [sql])
+    return "demo seed applied (scripts/seed_qa.sql)" if not issues else "demo seed issues:" + " ".join(issues)
+
+
 def _diagnose_failure(stage: str, error_text: str, workspace: str, cfg: dict) -> dict:
     """Angle 1 — LLM failure diagnosis (brain-on-demand). Gather container logs + the
     compose file and ask the model for a structured root-cause + fix + whether a retry
@@ -345,6 +361,11 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                 diag = _diagnose_failure("smoke-test", smoke_report, ws, cfg)
                 return (f"❌ Deployed but SMOKE TEST FAILED — the running API disagrees with the "
                         f"design contract:\n{smoke_report}\n{_fmt_diag(diag)}")
+
+            # 4b. (re)populate demo data for MANUAL testing/demos — the smoke teardown TRUNCATEs the
+            #     tables, so this idempotent seed runs AFTER the smoke to leave the QA env with sample
+            #     owners/lots/spots a person can poke. Automated tests self-seed and ignore this.
+            print(f"🌱 {_seed_demo_data(cfg, ws)}")
 
             # 5. signal Artemis (via Apollo KB)
             from core.tools.apollo_client import record_deploy_signal
