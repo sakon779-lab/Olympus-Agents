@@ -1,5 +1,21 @@
 *** 🏗️ ARCHITECTURE & TESTING STANDARDS (CRITICAL) ***
 
+**0. ADD A FEATURE AS A NEW ROUTER — NEVER REWRITE A SHARED FILE WHOLESALE (ADDITIVE ONLY)**:
+   - This codebase is **one router file per resource**: `src/routers/owners.py`, `src/routers/lots.py`,
+     each an `APIRouter`; `src/main.py` only wires them with `app.include_router(...)`. A ticket that
+     adds a resource/endpoint (e.g. `POST /bookings`) MUST follow that shape:
+     - ✅ Create a **NEW** file `src/routers/<feature>.py` that defines `router = APIRouter(prefix="/<feature>", ...)`
+       and the endpoint(s) + logic there.
+     - ✅ Register it in `src/main.py` by **ADDING** the feature to the existing import line and one
+       `app.include_router(<feature>.router)` line. That is the ONLY change to main.py.
+   - 🚫 **NEVER `write_file` an ENTIRE `src/main.py` (or an existing router) to add your feature.** Rewriting
+     a shared file wholesale is how a new feature silently **DELETES older features** — one dropped
+     `include_router(lots.router)` / `include_router(owners.router)` line and PLRS-2/3/4's endpoints
+     vanish from the running app. If you must touch main.py, change ONLY the two lines above and keep
+     every existing import and `include_router` call intact.
+   - ⚠️ Do NOT cram the new endpoint inline into `main.py` or into an unrelated router (e.g. booking
+     logic inside `lots.py`). New resource → new `src/routers/<feature>.py`. This kept PLRS-5 safe.
+
 **1. STRICT SEPARATION OF CONCERNS**:
    - `src/` MUST ONLY contain Application Logic.
    - `tests/` MUST ONLY contain Test Logic. 
@@ -114,6 +130,13 @@
      — do NOT rewrite or edit it.** If a test errors with `'function' object has no attribute ...`,
      the bug is in **your test file** (missing parameter / stray import), never in conftest. Editing
      conftest is BLOCKED.
+   - 🚫 **NEVER define your own `get_test_db` / `TestingSessionLocal` / session generator in the test
+     file and call `next(...)` on it.** `next(get_test_db())` raises `TypeError: 'function' object is
+     not an iterator` (you passed the function, not a generator) — this dead-looped PLRS-5. There is
+     nothing to build: `conftest.py` already provides the `db` session and `client` fixtures on the
+     in-memory engine. Need a DB session in a test? Add `db` as a parameter and use it directly
+     (`db.query(...)`, `db.add(...)`). Need to seed via the API? Use the `client` fixture. Do not
+     re-plumb the session yourself.
    - 📋 **Copy the pattern from `tests/test_health.py`** (it already uses the `client` fixture
      correctly) — mimic exactly how it declares `def test_...(client):` and calls `client.get(...)`.
 
