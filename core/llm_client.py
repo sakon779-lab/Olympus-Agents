@@ -127,6 +127,11 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
         "model": model_name,
         "messages": messages,
         "stream": True,
+        # keep the (18GB) model resident in VRAM between agent steps. Ollama's default is 5min —
+        # a chain with a gap longer than that (tool exec, a slow retry) unloads the model, so the
+        # NEXT call cold-reloads it and its first token lands after >100s → Cloudflare 524. 30m
+        # spans any realistic step gap; the model still unloads once the chain goes idle.
+        "keep_alive": settings.OLLAMA_KEEP_ALIVE,
         "options": {
             # per-agent num_ctx (default 32k) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
             "num_ctx": num_ctx,

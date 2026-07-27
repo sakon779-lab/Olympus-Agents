@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     # แล้วตอนรันจาก dir ที่ไม่มี .env มันเงียบๆ ยิง URL ตายแล้ว (404/timeout ทุก call)
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
+    # keep the model resident in VRAM this long after each call, so back-to-back agent steps
+    # don't cold-reload the 18GB 72b (reload → first token >100s → Cloudflare 524). "30m" spans
+    # any step gap; set "-1" to pin forever, "0" to unload immediately.
+    OLLAMA_KEEP_ALIVE: str = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+
     # Default model (fallback สำหรับทุก agent ที่ไม่ได้ set override)
     MODEL_NAME: str = os.getenv("MODEL_NAME", "qwen3-coder:30b")
 
