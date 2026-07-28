@@ -138,7 +138,11 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
         return True, "contract has no endpoint/worked_examples — smoke test skipped"
 
     ep = endpoints[0]
-    url = cfg["url"] + ep.get("path", "/")
+    # A templated path ({id}, {booking_id}, …) resolves to 1 — the contract's setup convention
+    # seeds exactly ONE row per entity on a fresh QA db, so the target's id is deterministic.
+    # Without this the smoke POSTs the literal "{id}" → FastAPI 422 → a correct deploy fails.
+    path = re.sub(r"\{[^}]+\}", "1", ep.get("path", "/"))
+    url = cfg["url"] + path
     session = make_session()
     lines, passed = [], 0
 
