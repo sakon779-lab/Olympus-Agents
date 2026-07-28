@@ -157,7 +157,7 @@ def main():
      - Your message may contain **only ONE** ```code``` block — the COMPLETE, FINAL content of the ONE file you are writing. That block is what `LAST_CODE_BLOCK` captures.
      - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
      - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
-   - 🚫 **NO append_file for Source Code**: NEVER use `append_file` to add new endpoints to `src/main.py`. This creates duplicate headers. Use `edit_file`.
+   - ✅ **append_file is the PREFERRED way to ADD a new endpoint/function/class to an existing .py** (send ONLY the new code — the write tool validates syntax and blocks deletions, so appending is always safe). Use `edit_file` for small in-place changes; full `write_file` rewrites are a last resort. NEVER append a second copy of imports or a `router = APIRouter(...)` line — appended code continues the SAME module.
    - 🎯 **PRECISION edit_file**: If a line exists multiple times, your `target_text` MUST include the unique context around it.
    - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
      - 🚫 NEVER use `write_file` to rewrite `requirements.txt`.
@@ -520,6 +520,10 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
             # --- LLM Query ---
             try:
+                # C: compact old steps into a digest — full files/old test logs drop out, the model
+                # keeps a per-step progress memory + the last N exchanges verbatim (core.history_trim)
+                from core.history_trim import compact_history
+                history = compact_history(history)
                 content = query_qwen_with_retry(history, agent="Hephaestus")
             except LLMQueryError as e:
                 print(f"❌ LLM query failed after retries: {e}")
@@ -1040,10 +1044,21 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 "edit_file — more partial edits make it worse. Re-read the whole file, then REWRITE "
                                 "IT COMPLETELY with ONE `write_file` (a full, valid file). Do NOT send another edit_file.\n"
                             )
+                        # escalation: the SAME assertion failing repeatedly usually means the TEST
+                        # is wrong, not the code (coder:32b burned 20+ steps re-"fixing" working
+                        # code against a broken self-written assertion on PLRS-8/13)
+                        test_suspect_hint = ""
+                        if consecutive_test_failures >= 3:
+                            test_suspect_hint = (
+                                "\n🔁 ESCALATION — the same failure keeps repeating. STOP editing the "
+                                "source. Re-derive the expected value BY HAND from the design "
+                                "contract's worked_examples; if your test asserts anything else, the "
+                                "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
                         warning_msg = (
                             "\n\n🛑 SYSTEM INTERVENTION:\n"
                             f"pytest has failed {consecutive_test_failures} times in a row. "
                             "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
+                            f"{test_suspect_hint}"
                             f"{err_block}\n"
                             f"{rewrite_hint}"
                             "👉 Diagnose the specific exception: e.g. a NameError = a missing/renamed import "
