@@ -45,6 +45,17 @@ Output ONE JSON object with EXACTLY these keys:
     required column (PLRS-5 seeded `spots` without its NOT-NULL `code`) → NotNullViolation → the seed
     never exists → the smoke and every downstream test fails. Check the ticket/schema for the table's
     required columns and list them all in the INSERT.
+  - ⚠️ **FOLLOW-ON STORY → the schema ALREADY EXISTS: REUSE it, never invent a parallel table/column.**
+    A story that continues an earlier one (confirm a booking, check in to a reservation, penalize a
+    session) operates on the ENTITY that earlier story created — find its real table/column names in
+    the ticket, the earlier stories' contracts, and the project schema, and use THOSE. Do NOT coin a
+    new table for an existing concept ("booking" lives in `reservations` — PLRS-13 invented a
+    `bookings` table + an `expired` column that don't exist, so every seed/test/deploy against the
+    real DB failed) and do NOT model a derived state as a phantom column (expired = `lock_expires_at
+    < now()`, not a column). Same rule for `files_to_touch`: point at the EXISTING router/model to
+    extend (additive) — never at creating a new model file for an entity that already has one.
+  - ORDER setup parents-first (drivers/owners → lots → spots → child rows) — a child INSERT before its
+    parent FK-fails.
   - `teardown` = **`["TRUNCATE <parent_table> RESTART IDENTITY CASCADE"]`** (e.g.
     `["TRUNCATE owners RESTART IDENTITY CASCADE"]`). ⚠️ Do NOT use `DELETE FROM owners WHERE …` — the
     smoke test POSTs the happy example, which CREATES a child row (a lot referencing the owner via FK),
