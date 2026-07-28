@@ -176,82 +176,16 @@ def _render_markdown(contract: dict) -> str:
     return "\n".join(lines)
 
 
-# --- 🗄️ schema gate -----------------------------------------------------------
-# setup/teardown SQL must reference tables/columns that EXIST in the project's real DB.
-# The LLM invented a `bookings` table + an `expired` column for PLRS-13 (the entity actually
-# lives in `reservations`) and Themis's gates can't see schema — so every downstream artifact
-# (CSV, robot, deploy smoke) would have failed. Deterministic check against information_schema,
-# same philosophy as the worked-example oracle: reject + name the real schema so the model can
-# self-correct in its retry loop. Best-effort: no SCHEMA_DB_<PREFIX> env / DB unreachable → skip
-# (an infra outage must never block designing).
-
-_SQL_INSERT_RE = re.compile(r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)", re.IGNORECASE)
-_SQL_TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)",
-                           re.IGNORECASE)
-
-
-def _load_live_schema(issue_key: str):
-    """{table: {columns}} from the project's QA DB, resolved via env `SCHEMA_DB_<PREFIX>`
-    (e.g. SCHEMA_DB_PLRS=postgresql://parking:parking@localhost:5438/parking).
-    None → schema not checkable (no env / connect failed) — caller skips the gate."""
-    prefix = (issue_key or "").split("-")[0].upper()
-    from core.config import env_value
-    uri = env_value(f"SCHEMA_DB_{prefix}")
-    if not uri:
-        return None
-    try:
-        import psycopg2
-        conn = psycopg2.connect(uri, connect_timeout=5)
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT table_name, column_name FROM information_schema.columns "
-                            "WHERE table_schema = 'public'")
-                schema = {}
-                for table, col in cur.fetchall():
-                    schema.setdefault(table.lower(), set()).add(col.lower())
-                return schema or None
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"schema gate skipped — cannot read {prefix} schema: {e}")
-        return None
-
-
 def _check_schema(contract: dict) -> list:
-    """Validate every setup/teardown statement's table+columns against the live schema.
-    Returns error strings naming the REAL tables/columns (the model's retry feedback)."""
-    schema = _load_live_schema(contract.get("ticket") or "")
+    """Validate every setup/teardown statement against the project's live schema.
+    Implementation is shared with Athena's row check — see core.schema_gate."""
+    from core.schema_gate import load_live_schema, check_sql
+    schema = load_live_schema(contract.get("ticket") or "")
     if schema is None:
         return []
     errors = []
     for section in ("setup", "teardown"):
-        for stmt in contract.get(section) or []:
-            if not isinstance(stmt, str):
-                continue
-            m = _SQL_INSERT_RE.search(stmt)
-            if m:
-                table = m.group(1).lower()
-                cols = [c.strip().strip('"').lower() for c in m.group(2).split(",") if c.strip()]
-                if table not in schema:
-                    errors.append(
-                        f"{section}: table '{table}' does NOT exist in the project DB. Real tables: "
-                        f"{sorted(schema)}. A follow-on story must REUSE the existing entity's table "
-                        f"— never invent a new one.")
-                else:
-                    unknown = [c for c in cols if c not in schema[table]]
-                    if unknown:
-                        errors.append(
-                            f"{section}: table '{table}' has no column(s) {unknown}. Its real columns: "
-                            f"{sorted(schema[table])}. Derived states (e.g. 'expired') are computed "
-                            f"from real columns, not stored ones.")
-                continue
-            m = _SQL_TABLE_RE.search(stmt)
-            if m:
-                table = m.group(1).lower()
-                if table not in schema:
-                    errors.append(
-                        f"{section}: table '{table}' does NOT exist in the project DB. Real tables: "
-                        f"{sorted(schema)}.")
+        errors += check_sql(contract.get(section) or [], section, schema)
     return errors
 
 

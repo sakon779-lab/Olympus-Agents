@@ -405,6 +405,31 @@ def _validate_error_contract(rows: list, error_contract: list) -> list:
     return errors
 
 
+def _validate_row_schema(filename: str, rows: list) -> list:
+    """Every row's PreRequisites/Teardown SQL must hit tables/columns that EXIST in the project DB.
+    Same gate Prometheus applies to the contract's setup/teardown (core.schema_gate) — a test design
+    seeded against an invented table (`INSERT INTO bookings ... expired`, PLRS-13) passes every
+    LLM-side check and only dies later, inside the robot run."""
+    try:
+        m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
+        if not m:
+            return []
+        from core.schema_gate import load_live_schema, check_sql
+        schema = load_live_schema(m.group(1))
+        if schema is None:
+            return []
+        errors = []
+        for i, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                continue
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            for col in ("PreRequisites", "Teardown"):
+                errors += check_sql(_normalize_cell(row.get(col)), f"[{case_id}] {col}", schema)
+        return errors
+    except Exception:
+        return []   # never block a save on gate infrastructure
+
+
 def save_test_design(filename: str, content) -> str:
     """Saves Test Scenarios to the QA Repo as CSV.
     Accepts a JSON array of test-case objects (preferred — system does the CSV escaping)
@@ -432,6 +457,8 @@ def save_test_design(filename: str, content) -> str:
             error_contract = _error_contract_for_file(filename)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
+            # deterministic gate: seed/cleanup SQL must match the project's real schema
+            validation_errors = validation_errors + _validate_row_schema(filename, rows)
             case_count = len(rows)
             final_content = None if validation_errors else _rows_to_csv(rows)
         else:

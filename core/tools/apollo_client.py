@@ -163,8 +163,13 @@ def deploy_gate_status(issue_key: str) -> tuple:
 
 
 def ask_apollo(question: str = None, **kwargs) -> str:
-    if question is None:
-        question = kwargs.get("query") or kwargs.get("issue_key") or kwargs.get("ticket") or ""
+    # MERGE every identifying part — never pick just one. An LLM commonly splits the ask across
+    # kwargs: {"query": "design_contract", "issue_key": "PLRS-13"}. Taking the first non-empty one
+    # dropped the ticket key, so the regex below found no key and the call silently degraded to a
+    # semantic search that returned a DIFFERENT project's ticket (a PLRS-13 question came back with
+    # WM-23) — the agent then designed against the wrong contract with no error anywhere.
+    parts = [question] + [kwargs.get(k) for k in ("query", "issue_key", "ticket", "key")]
+    question = " ".join(str(p).strip() for p in parts if p and str(p).strip())
     if not question:
         return "Error: provide a 'question' argument (e.g. 'design contract for SCRUM-37')"
     """Query Apollo's knowledge base — requirements AND design contracts.
