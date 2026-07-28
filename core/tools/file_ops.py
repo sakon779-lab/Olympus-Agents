@@ -146,6 +146,25 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
 
     if old_content is None:
         return None
+
+    # PRESERVATION BASELINE = git HEAD, not the working tree. Protecting the on-disk file verbatim
+    # trapped the agent with its own mistakes: junk it had just appended (a shadowing fixture, a
+    # duplicate router) became "existing code" it was forbidden to remove, so it could never clean
+    # up after itself. Only COMMITTED code deserves protection; uncommitted additions are the
+    # agent's own workspace to revise. Fall back to the disk content when git is unavailable.
+    if ws_root:
+        try:
+            import subprocess
+            rel = os.path.relpath(full_path, ws_root).replace(os.sep, "/")
+            res = subprocess.run(["git", "-C", ws_root, "show", f"HEAD:{rel}"],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=10)
+            if res.returncode == 0:
+                old_content = res.stdout
+            else:
+                return None  # not tracked in git → nothing committed to protect
+        except Exception:
+            pass  # git unavailable → keep disk content as baseline
+
     try:
         old_tree = ast.parse(old_content)
     except SyntaxError:
