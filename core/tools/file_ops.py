@@ -257,6 +257,56 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
     return None
 
 
+def _robot_write_guard(full_path: str, new_content: str) -> str:
+    """Deterministic pre-write gate for .robot TEST files: run `robot --dryrun` on the new content.
+    Catches duplicate keyword definitions (e.g. importing common/keywords.robot on top of
+    config.robot, which already provides it), calls to keywords that don't exist (an invented
+    teardown helper), bad syntax and wrong argument counts — WITHOUT touching the QA stack.
+    Each of these otherwise costs a full live round to discover (burned 3 rounds on PLRS-14).
+    Returns an error string (write refused) or None (write may proceed)."""
+    if not full_path.lower().endswith(".robot"):
+        return None
+    if "*** Test Cases ***" not in new_content:
+        return None  # resource/keyword files have no tests — robot can't dry-run them standalone
+    import subprocess
+    import sys as _sys
+    import uuid
+    d = os.path.dirname(full_path) or "."
+    if not os.path.isdir(d):
+        return None  # parent dir doesn't exist yet — relative Resource imports can't resolve anyway
+    tmp = os.path.join(d, f"_dryrun_{uuid.uuid4().hex[:8]}.robot")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        proc = subprocess.run(
+            [_sys.executable, "-m", "robot", "--dryrun", "--output", "NONE",
+             "--report", "NONE", "--log", "NONE", os.path.basename(tmp)],
+            capture_output=True, text=True, timeout=120, cwd=d)
+        if proc.returncode != 0:
+            tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1800:]
+            return ("❌ REJECTED — `robot --dryrun` FAILS on this file, so a real run would fail "
+                    "the same way. The file was NOT changed. Robot's own errors:\n" + tail +
+                    "\nFix guide: 'Keyword with same name defined multiple times' → import ONLY "
+                    "config.robot (it already provides common/keywords.robot — never import both); "
+                    "'No keyword with name ...' → you called a keyword that does not exist: use the "
+                    "shared keywords or define yours in a *** Keywords *** section in THIS file. "
+                    "Then resend the FULL corrected file.")
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None  # dry-run infrastructure unavailable — never block writes on the guard itself
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return None
+
+
+def _write_guard(full_path: str, new_content: str, old_content) -> str:
+    """All pre-write gates: .py (guards A-E) and .robot (dryrun). Error string or None."""
+    return (_python_write_guard(full_path, new_content, old_content)
+            or _robot_write_guard(full_path, new_content))
+
+
 def write_file(file_path: str, content: str) -> str:
     try:
         full_path = _get_safe_path(file_path)
@@ -265,7 +315,7 @@ def write_file(file_path: str, content: str) -> str:
         if os.path.exists(full_path):
             with open(full_path, "r", encoding="utf-8") as f:
                 old_content = f.read()
-        guard_error = _python_write_guard(full_path, content, old_content)
+        guard_error = _write_guard(full_path, content, old_content)
         if guard_error:
             return guard_error
 
@@ -294,7 +344,7 @@ def append_file(file_path: str, content: str) -> str:
         prefix = "\n" if not existing_content.endswith("\n") else ""
 
         combined = existing_content + prefix + content
-        guard_error = _python_write_guard(full_path, combined, existing_content)
+        guard_error = _write_guard(full_path, combined, existing_content)
         if guard_error:
             return guard_error
 
@@ -330,7 +380,7 @@ def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
         # ✅ EXECUTE REPLACEMENT
         new_content = content.replace(target_text, replacement_text)
 
-        guard_error = _python_write_guard(full_path, new_content, content)
+        guard_error = _write_guard(full_path, new_content, content)
         if guard_error:
             return guard_error
 

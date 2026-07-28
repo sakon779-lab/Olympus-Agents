@@ -50,3 +50,17 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    won't carry your test headers — it will never match), do NOT build httpRequest/httpResponse dicts
    yourself (a string statusCode = 400 from MockServer), and do NOT call MockServer where the app
    should be called.
+11. **IMPORT ONLY YOUR PROJECT'S `config.robot` — NEVER `common/keywords.robot` alongside it.**
+   config.robot already Resources the shared keywords and defines every `${BASE_API_URL}` / `${DB_*}`
+   variable. Importing both defines every shared keyword TWICE ("Keyword with same name defined
+   multiple times" on each call), and redefining config variables in your `*** Variables ***`
+   section is a recursive-definition error. Your Settings = the Libraries you need + exactly ONE
+   Resource line (the project config).
+12. **EVERY KEYWORD YOU CALL MUST EXIST — never invent one.** The shared set: `Connect To Global
+   Database`, `Disconnect From Global Database`, `Create Global API Session`, `Arm Mock
+   Expectation`, `Reset Mock Server`, and `Cleanup Parking Test Data` (the STANDARD [Teardown] for
+   any test that seeded rows: truncates all parking tables, resets the mock, disconnects — use it
+   instead of hand-writing teardown SQL). Need a custom helper? Define it ONCE in a
+   `*** Keywords ***` section in YOUR test file. Every write is machine-checked with
+   `robot --dryrun`: an undefined or duplicate keyword is REJECTED at write time with Robot's own
+   error before any live run is wasted.
