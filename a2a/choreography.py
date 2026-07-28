@@ -6,8 +6,9 @@ so the chain drives itself:
 
     design.requested → Prometheus → design.ready
     design.ready     → Themis (tier-2 gate #1: design) → design.approved | design.rejected
-    design.approved  → Hephaestus (code→PR) + Athena (test CSV → testcsv.ready)
+    design.approved  → Athena (test CSV → testcsv.ready)          [serialized: one model at a time]
     testcsv.ready    → Themis (tier-2 gate #2: tests) → testcsv.approved | testcsv.rejected
+    testcsv.approved → Hephaestus (code→PR)
     code.ready       → Themis (tier-2 gate #3: code)  → code.reviewed | code.approved/rejected
     code.merged      → Hermes (deploy)       → deploy.done
     deploy.done      → Artemis (gated tests) → tests.passed / tests.failed
@@ -256,10 +257,14 @@ def on_deploy_done(event):
 CHOREOGRAPHY = {
     "design.requested": [on_design_requested],
     "design.ready": [on_design_ready_review],                         # Themis gate #1 (design)
-    "design.approved": [on_design_approved_athena, on_design_approved_hephaestus],
+    # SERIALIZED (was parallel): one A100 can't hold the 72b and coder:32b resident together
+    # (57+32GB > 80GB) — running Athena(72b) and Hephaestus(coder) concurrently forced both models
+    # hot, wedged the ollama scheduler, and 524'd whoever queued second (killed PLRS-14 r1/r2).
+    # Sequential = same total GPU-seconds, full GPU per phase, and 49k ctx stays affordable.
+    "design.approved": [on_design_approved_athena],
     "design.rejected": [on_design_rejected],
     "testcsv.ready": [on_testcsv_ready_review],                       # Themis gate #2 (tests)
-    "testcsv.approved": [on_testcsv_approved],
+    "testcsv.approved": [on_testcsv_approved, on_design_approved_hephaestus],
     "testcsv.rejected": [on_testcsv_rejected],
     "code.ready": [on_code_ready_review],                             # Themis gate #3 (code, opt-in)
     "code.reviewed": [on_code_reviewed],
