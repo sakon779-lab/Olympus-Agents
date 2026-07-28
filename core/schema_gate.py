@@ -39,12 +39,21 @@ def load_live_schema(issue_key: str):
         conn = psycopg2.connect(uri, connect_timeout=5)
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT table_name, column_name FROM information_schema.columns "
-                            "WHERE table_schema = 'public'")
-                schema = {}
-                for table, col in cur.fetchall():
+                cur.execute("SELECT table_name, column_name, is_nullable, column_default "
+                            "FROM information_schema.columns WHERE table_schema = 'public'")
+                schema, required = {}, {}
+                for table, col, nullable, default in cur.fetchall():
                     schema.setdefault(table.lower(), set()).add(col.lower())
-                return schema or None
+                    # NOT NULL and no DB-side default (serial ids have nextval defaults) =
+                    # every INSERT must supply it. SQLAlchemy client-side defaults (e.g.
+                    # lots.hourly_rate) do NOT exist at the SQL level — raw seeds omit them
+                    # and die with a NotNullViolation only at run time.
+                    if nullable == "NO" and default is None:
+                        required.setdefault(table.lower(), set()).add(col.lower())
+                if not schema:
+                    return None
+                schema["__required__"] = required
+                return schema
         finally:
             conn.close()
     except Exception as e:
@@ -150,6 +159,8 @@ def check_sql(statements, label: str, schema) -> list:
     if isinstance(statements, str):
         statements = [statements]
 
+    required = schema.get("__required__", {})
+    real_tables = sorted(t for t in schema if t != "__required__")
     errors = []
     for raw in statements:
         if not isinstance(raw, str):
@@ -164,7 +175,7 @@ def check_sql(statements, label: str, schema) -> list:
                 if table not in schema:
                     errors.append(
                         f"{label}: table '{table}' does NOT exist in the project database. Real "
-                        f"tables: {sorted(schema)}. Use the EXISTING entity's table — a follow-on "
+                        f"tables: {real_tables}. Use the EXISTING entity's table — a follow-on "
                         f"story never invents a new one.")
                 else:
                     unknown = [c for c in cols if c not in schema[table]]
@@ -173,6 +184,12 @@ def check_sql(statements, label: str, schema) -> list:
                             f"{label}: table '{table}' has no column(s) {unknown}. Its real columns: "
                             f"{sorted(schema[table])}. A derived state (e.g. 'expired') is computed "
                             f"from real columns, never stored as one.")
+                    missing = sorted(required.get(table, set()) - set(cols))
+                    if missing:
+                        errors.append(
+                            f"{label}: INSERT INTO {table} omits NOT-NULL column(s) {missing} — the "
+                            f"row dies with a NotNullViolation at run time. Include them in the "
+                            f"INSERT (client-side defaults do not exist at the SQL level).")
                 continue
             m = _TABLE_RE.search(stmt)
             if m:
@@ -180,5 +197,5 @@ def check_sql(statements, label: str, schema) -> list:
                 if table not in schema:
                     errors.append(
                         f"{label}: table '{table}' does NOT exist in the project database. Real "
-                        f"tables: {sorted(schema)}.")
+                        f"tables: {real_tables}.")
     return errors
