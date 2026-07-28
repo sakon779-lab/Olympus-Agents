@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import logging
 from core.config import settings
@@ -54,9 +55,81 @@ def read_file(file_path: str) -> str:
     return f"❌ Error: File not found at {full_path}"
 
 
+def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
+    """Deterministic pre-write gate for .py files. Returns an error string (write must be refused)
+    or None (write may proceed).
+
+    (A) SYNTAX: reject content that doesn't parse — a broken file otherwise sits on disk until
+        pytest fails 2-3 steps later (exit 4 collection error), burning a whole diagnose loop per
+        mistake (PLRS-5 main.py, PLRS-13 integrations.py). Rejecting at write time turns that into
+        immediate, precise feedback.
+    (B) PRESERVATION: when overwriting a previously-VALID file, reject a write that silently DROPS
+        existing top-level defs/classes/assignments or include_router lines — whole-file rewrites
+        are how a new feature deletes an old one (the additive rule, machine-enforced). If the old
+        file no longer parses, a full rewrite IS the fix — only check (A).
+    """
+    if not full_path.lower().endswith(".py"):
+        return None
+    import ast
+    name = os.path.basename(full_path)
+    try:
+        new_tree = ast.parse(new_content)
+    except SyntaxError as e:
+        bad_line = ""
+        if e.lineno and new_content:
+            lines = new_content.splitlines()
+            if 0 < e.lineno <= len(lines):
+                bad_line = f"\n    line {e.lineno}: {lines[e.lineno - 1].strip()[:120]}"
+        return (f"❌ REJECTED — the new {name} does not parse: {e.msg} (line {e.lineno}).{bad_line}\n"
+                f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
+
+    if old_content is None:
+        return None
+    try:
+        old_tree = ast.parse(old_content)
+    except SyntaxError:
+        return None  # old file already broken → allow the full rewrite that fixes it
+
+    def top_symbols(tree):
+        names = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        names.add(t.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+        return names
+
+    lost = top_symbols(old_tree) - top_symbols(new_tree)
+    router_re = re.compile(r"include_router\(\s*([A-Za-z_][\w.]*)")
+    lost_routers = set(router_re.findall(old_content)) - set(router_re.findall(new_content))
+    if lost or lost_routers:
+        parts = []
+        if lost:
+            parts.append(f"top-level defs/classes/assignments removed: {sorted(lost)}")
+        if lost_routers:
+            parts.append(f"include_router registrations removed: {sorted(lost_routers)}")
+        return (f"❌ REJECTED — this write would DELETE existing code from {name}: "
+                f"{'; '.join(parts)}.\nThe file was NOT changed. Changes must be ADDITIVE: keep every "
+                f"existing symbol and include_router line, and ADD your new code alongside them. "
+                f"Resend the FULL file including the existing code.")
+    return None
+
+
 def write_file(file_path: str, content: str) -> str:
     try:
         full_path = _get_safe_path(file_path)
+
+        old_content = None
+        if os.path.exists(full_path):
+            with open(full_path, "r", encoding="utf-8") as f:
+                old_content = f.read()
+        guard_error = _python_write_guard(full_path, content, old_content)
+        if guard_error:
+            return guard_error
 
         # สร้าง Folder ถ้ายังไม่มี
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
@@ -81,6 +154,11 @@ def append_file(file_path: str, content: str) -> str:
             existing_content = f.read()
 
         prefix = "\n" if not existing_content.endswith("\n") else ""
+
+        combined = existing_content + prefix + content
+        guard_error = _python_write_guard(full_path, combined, existing_content)
+        if guard_error:
+            return guard_error
 
         with open(full_path, "a", encoding="utf-8") as f:
             f.write(prefix + content)
@@ -113,6 +191,10 @@ def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
 
         # ✅ EXECUTE REPLACEMENT
         new_content = content.replace(target_text, replacement_text)
+
+        guard_error = _python_write_guard(full_path, new_content, content)
+        if guard_error:
+            return guard_error
 
         with open(full_path, "w", encoding="utf-8") as f:
             f.write(new_content)
