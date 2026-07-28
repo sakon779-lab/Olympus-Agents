@@ -40,13 +40,13 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    nonexistent id) has nothing to clean — give it NO [Teardown] at all. Referencing `${dynamic_id}`
    in a teardown when the test never assigned it fails the test with `Variable not found` even when
    the assertions passed.
-10. **MOCKSERVER EXPECTATION (`Mock POST /path to return ...` in PreRequisites)** — arm it via the
-   MockServer HOST port (parking: `http://localhost:1083`) BEFORE the API call, and reset in teardown.
-   Build the expectation as a real dict — never an inline JSON string:
-   `Create Session    mock    ${MOCKSERVER_URL}`
-   `${mock_resp}=    Create Dictionary    statusCode=${200}    body={"status": "SUCCESS", "txn_id": "mock_txn_888"}`
-   `${mock_req}=     Create Dictionary    method=POST    path=/charge`
-   `${expectation}=  Create Dictionary    httpRequest=${mock_req}    httpResponse=${mock_resp}`
-   `PUT On Session   mock    /mockserver/expectation    json=${expectation}`
-   ... and in the suite/test teardown: `PUT On Session    mock    /mockserver/reset`.
-   The app calls MockServer itself — your test only ARMS the canned reply and asserts the API response.
+10. **MOCKSERVER EXPECTATION (`Mock POST /path to return ...` in PreRequisites) — USE THE SHARED
+   KEYWORD, never hand-roll the JSON.** `resources/common/keywords.robot` provides it (imported via
+   your project config Resource):
+   `Arm Mock Expectation    POST    /charge    200    {"status": "SUCCESS", "txn_id": "mock_txn_888"}`
+   ... BEFORE the API call, and in the teardown: `Reset Mock Server`.
+   ⚠️ The APP calls MockServer itself — your test only ARMS the canned reply, then calls the API and
+   asserts ITS response. Do NOT add header/body matchers to the expectation (the app's outbound call
+   won't carry your test headers — it will never match), do NOT build httpRequest/httpResponse dicts
+   yourself (a string statusCode = 400 from MockServer), and do NOT call MockServer where the app
+   should be called.
