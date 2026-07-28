@@ -414,10 +414,11 @@ def _validate_row_schema(filename: str, rows: list) -> list:
         m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
         if not m:
             return []
-        from core.schema_gate import load_live_schema, check_sql
+        from core.schema_gate import load_live_schema, load_fk_map, check_sql, check_fk_completeness
         schema = load_live_schema(m.group(1))
         if schema is None:
             return []
+        fk_map = load_fk_map(m.group(1))
         errors = []
         for i, row in enumerate(rows, start=1):
             if not isinstance(row, dict):
@@ -425,6 +426,9 @@ def _validate_row_schema(filename: str, rows: list) -> list:
             case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
             for col in ("PreRequisites", "Teardown"):
                 errors += check_sql(_normalize_cell(row.get(col)), f"[{case_id}] {col}", schema)
+            # each row is its OWN batch: its seeds must create every FK parent they reference
+            errors += check_fk_completeness(_normalize_cell(row.get("PreRequisites")),
+                                            f"[{case_id}] PreRequisites", fk_map)
         return errors
     except Exception:
         return []   # never block a save on gate infrastructure

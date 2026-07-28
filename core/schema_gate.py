@@ -52,6 +52,96 @@ def load_live_schema(issue_key: str):
         return None
 
 
+def load_fk_map(issue_key: str):
+    """{(table, column): referenced_table} for the project's QA DB, or None when not checkable."""
+    prefix = (issue_key or "").split("-")[0].upper()
+    if not prefix:
+        return None
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT tc.table_name, kcu.column_name, ccu.table_name
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                      ON tc.constraint_name = kcu.constraint_name
+                    JOIN information_schema.constraint_column_usage ccu
+                      ON tc.constraint_name = ccu.constraint_name
+                    WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
+                """)
+                return {(t.lower(), c.lower()): ft.lower() for t, c, ft in cur.fetchall()} or None
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"fk map skipped — cannot read {prefix} constraints: {e}")
+        return None
+
+
+def _split_values(raw: str) -> list:
+    """Split a VALUES(...) inner string on top-level commas (quote-aware)."""
+    parts, buf, quote = [], "", None
+    for ch in raw:
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+            buf += ch
+        elif ch == ",":
+            parts.append(buf.strip())
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        parts.append(buf.strip())
+    return parts
+
+
+_INSERT_VALUES_RE = re.compile(
+    r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*\((.*?)\)",
+    re.IGNORECASE | re.DOTALL)
+
+
+def check_fk_completeness(statements, label: str, fk_map) -> list:
+    """Within ONE batch (a contract's setup list / one CSV row's PreRequisites), every INSERT that
+    fills a foreign-key column with a concrete value must be PRECEDED by an INSERT into the
+    referenced parent table. Seeding a child against parents that were never created FK-faults at
+    run time (PLRS-13's CSV seeded `reservations` with driver_id/spot_id/lot_id = 1 and no parents
+    → every robot test died on ForeignKeyViolation)."""
+    if not fk_map or not statements:
+        return []
+    if isinstance(statements, str):
+        statements = [statements]
+    text = " ; ".join(s for s in statements if isinstance(s, str))
+
+    errors = []
+    seeded = set()
+    for m in _INSERT_VALUES_RE.finditer(text):
+        table = m.group(1).lower()
+        cols = [c.strip().strip('"').lower() for c in m.group(2).split(",") if c.strip()]
+        vals = _split_values(m.group(3))
+        for col, val in zip(cols, vals):
+            parent = fk_map.get((table, col))
+            if not parent or parent in seeded:
+                continue
+            if val.upper() in ("NULL", "DEFAULT"):
+                continue
+            errors.append(
+                f"{label}: INSERT INTO {table} sets {col}={val} but this batch never seeds the "
+                f"parent table '{parent}' first. Add the parent INSERT(s) BEFORE the child — a "
+                f"child row referencing a parent that does not exist fails with a "
+                f"ForeignKeyViolation at run time.")
+        seeded.add(table)
+    return errors
+
+
 def check_sql(statements, label: str, schema) -> list:
     """Validate SQL text against `schema`. Returns error strings that NAME the real schema, so the
     model can rewrite its own SQL on the retry (the feedback is the point, not just the rejection)."""

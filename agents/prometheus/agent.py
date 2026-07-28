@@ -179,13 +179,16 @@ def _render_markdown(contract: dict) -> str:
 def _check_schema(contract: dict) -> list:
     """Validate every setup/teardown statement against the project's live schema.
     Implementation is shared with Athena's row check — see core.schema_gate."""
-    from core.schema_gate import load_live_schema, check_sql
+    from core.schema_gate import load_live_schema, load_fk_map, check_sql, check_fk_completeness
     schema = load_live_schema(contract.get("ticket") or "")
     if schema is None:
         return []
     errors = []
     for section in ("setup", "teardown"):
         errors += check_sql(contract.get(section) or [], section, schema)
+    # the whole setup list is one batch: children may not reference parents it never seeds
+    errors += check_fk_completeness(contract.get("setup") or [], "setup",
+                                    load_fk_map(contract.get("ticket") or ""))
     return errors
 
 

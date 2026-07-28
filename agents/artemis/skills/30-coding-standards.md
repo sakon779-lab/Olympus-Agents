@@ -28,3 +28,25 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    *different* parent. Reusing the seed id targets a wrong/nonexistent row (404/422).
 7. **ARRAY PAYLOAD FIELD → `Create List`** (a literal `[...]` is sent by Robot as a STRING → 422):
    `${codes}=    Create List    A-1    B-2`   then   `${payload}=    Create Dictionary    codes=${codes}`.
+8. **SEED EVERY FK PARENT IN THE SAME TEST — even when the CSV omits them.** A PreRequisites like
+   `INSERT INTO reservations (..., driver_id, spot_id, lot_id, ...) VALUES (<id>, 1, 1, 1, ...)`
+   assumes drivers/spots/lots rows exist — they usually DON'T (the QA db is reset around deploys) and
+   the INSERT dies with ForeignKeyViolation. Before a child INSERT, create its parents with your OWN
+   dynamic ids and reference THOSE (never a bare literal 1):
+   `INSERT INTO drivers (id, name, email) VALUES (${d_id}, 'D', 'd_${d_id}@x.com')` →
+   `INSERT INTO lots (id, name, hourly_rate) VALUES (${l_id}, 'L', 40)` →
+   `INSERT INTO spots (id, lot_id, code, is_active) VALUES (${s_id}, ${l_id}, 'A-1', true)` → child.
+9. **TEARDOWN MAY ONLY REFERENCE VARIABLES THE TEST DEFINED.** A no-seed test (e.g. a 404 on a
+   nonexistent id) has nothing to clean — give it NO [Teardown] at all. Referencing `${dynamic_id}`
+   in a teardown when the test never assigned it fails the test with `Variable not found` even when
+   the assertions passed.
+10. **MOCKSERVER EXPECTATION (`Mock POST /path to return ...` in PreRequisites)** — arm it via the
+   MockServer HOST port (parking: `http://localhost:1083`) BEFORE the API call, and reset in teardown.
+   Build the expectation as a real dict — never an inline JSON string:
+   `Create Session    mock    ${MOCKSERVER_URL}`
+   `${mock_resp}=    Create Dictionary    statusCode=${200}    body={"status": "SUCCESS", "txn_id": "mock_txn_888"}`
+   `${mock_req}=     Create Dictionary    method=POST    path=/charge`
+   `${expectation}=  Create Dictionary    httpRequest=${mock_req}    httpResponse=${mock_resp}`
+   `PUT On Session   mock    /mockserver/expectation    json=${expectation}`
+   ... and in the suite/test teardown: `PUT On Session    mock    /mockserver/reset`.
+   The app calls MockServer itself — your test only ARMS the canned reply and asserts the API response.
