@@ -12,6 +12,14 @@ _ENV_FILE = os.path.join(BASE_DIR, ".env")
 _ENV_VALUES = dotenv_values(_ENV_FILE) if os.path.exists(_ENV_FILE) else {}
 
 
+def env_value(key: str, default=None):
+    """Read a dynamic (undeclared) key: process env first, then .env.
+    pydantic loads .env only for declared fields — ad-hoc keys (SCHEMA_DB_<PREFIX>,
+    <AGENT>_<PARAM>) live in _ENV_VALUES, which os.getenv can't see."""
+    v = os.getenv(key)
+    return v if v is not None else _ENV_VALUES.get(key, default)
+
+
 class Settings(BaseSettings):
     # --- 🗄️ Database ---
     DB_USER: str = "postgres"

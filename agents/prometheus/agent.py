@@ -176,6 +176,85 @@ def _render_markdown(contract: dict) -> str:
     return "\n".join(lines)
 
 
+# --- 🗄️ schema gate -----------------------------------------------------------
+# setup/teardown SQL must reference tables/columns that EXIST in the project's real DB.
+# The LLM invented a `bookings` table + an `expired` column for PLRS-13 (the entity actually
+# lives in `reservations`) and Themis's gates can't see schema — so every downstream artifact
+# (CSV, robot, deploy smoke) would have failed. Deterministic check against information_schema,
+# same philosophy as the worked-example oracle: reject + name the real schema so the model can
+# self-correct in its retry loop. Best-effort: no SCHEMA_DB_<PREFIX> env / DB unreachable → skip
+# (an infra outage must never block designing).
+
+_SQL_INSERT_RE = re.compile(r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)", re.IGNORECASE)
+_SQL_TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)",
+                           re.IGNORECASE)
+
+
+def _load_live_schema(issue_key: str):
+    """{table: {columns}} from the project's QA DB, resolved via env `SCHEMA_DB_<PREFIX>`
+    (e.g. SCHEMA_DB_PLRS=postgresql://parking:parking@localhost:5438/parking).
+    None → schema not checkable (no env / connect failed) — caller skips the gate."""
+    prefix = (issue_key or "").split("-")[0].upper()
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT table_name, column_name FROM information_schema.columns "
+                            "WHERE table_schema = 'public'")
+                schema = {}
+                for table, col in cur.fetchall():
+                    schema.setdefault(table.lower(), set()).add(col.lower())
+                return schema or None
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"schema gate skipped — cannot read {prefix} schema: {e}")
+        return None
+
+
+def _check_schema(contract: dict) -> list:
+    """Validate every setup/teardown statement's table+columns against the live schema.
+    Returns error strings naming the REAL tables/columns (the model's retry feedback)."""
+    schema = _load_live_schema(contract.get("ticket") or "")
+    if schema is None:
+        return []
+    errors = []
+    for section in ("setup", "teardown"):
+        for stmt in contract.get(section) or []:
+            if not isinstance(stmt, str):
+                continue
+            m = _SQL_INSERT_RE.search(stmt)
+            if m:
+                table = m.group(1).lower()
+                cols = [c.strip().strip('"').lower() for c in m.group(2).split(",") if c.strip()]
+                if table not in schema:
+                    errors.append(
+                        f"{section}: table '{table}' does NOT exist in the project DB. Real tables: "
+                        f"{sorted(schema)}. A follow-on story must REUSE the existing entity's table "
+                        f"— never invent a new one.")
+                else:
+                    unknown = [c for c in cols if c not in schema[table]]
+                    if unknown:
+                        errors.append(
+                            f"{section}: table '{table}' has no column(s) {unknown}. Its real columns: "
+                            f"{sorted(schema[table])}. Derived states (e.g. 'expired') are computed "
+                            f"from real columns, not stored ones.")
+                continue
+            m = _SQL_TABLE_RE.search(stmt)
+            if m:
+                table = m.group(1).lower()
+                if table not in schema:
+                    errors.append(
+                        f"{section}: table '{table}' does NOT exist in the project DB. Real tables: "
+                        f"{sorted(schema)}.")
+    return errors
+
+
 def save_design_contract(filename: str, content) -> str:
     """Validate the design contract JSON and persist it (JSON + rendered Markdown)."""
     if isinstance(content, str):
@@ -203,6 +282,15 @@ def save_design_contract(filename: str, content) -> str:
         return (f"❌ Worked-Example Check Failed ({len(oracle_errors)} error(s)). The contract was NOT "
                 f"saved — your worked_examples (the oracle) disagree with your own rules_code.\n{error_list}\n"
                 f"Fix the examples (or the rule) so every example matches, then call save_design_contract again.")
+
+    # 🗄️ Schema gate — setup/teardown ต้องอ้างตาราง/คอลัมน์ที่มีจริงใน DB ของ project
+    schema_errors = _check_schema(contract)
+    if schema_errors:
+        error_list = "\n".join(f"  - {e}" for e in schema_errors)
+        return (f"❌ Schema Check Failed ({len(schema_errors)} error(s)). The contract was NOT saved — "
+                f"its setup/teardown SQL references tables/columns that do not exist in the project's "
+                f"database.\n{error_list}\n"
+                f"Rewrite the SQL against the REAL schema listed above, then call save_design_contract again.")
 
     if not filename.endswith(".json"):
         filename = filename.rsplit(".", 1)[0] + ".json"

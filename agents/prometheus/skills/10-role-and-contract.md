@@ -56,6 +56,10 @@ Output ONE JSON object with EXACTLY these keys:
     extend (additive) — never at creating a new model file for an entity that already has one.
   - ORDER setup parents-first (drivers/owners → lots → spots → child rows) — a child INSERT before its
     parent FK-fails.
+  - 🔒 **Schema is MACHINE-ENFORCED at save time**: `save_design_contract` validates every
+    setup/teardown statement's table+columns against the project's LIVE database and REJECTS the
+    contract on any unknown table/column — the rejection lists the real schema; rewrite your SQL
+    against it and save again.
   - `teardown` = **`["TRUNCATE <parent_table> RESTART IDENTITY CASCADE"]`** (e.g.
     `["TRUNCATE owners RESTART IDENTITY CASCADE"]`). ⚠️ Do NOT use `DELETE FROM owners WHERE …` — the
     smoke test POSTs the happy example, which CREATES a child row (a lot referencing the owner via FK),
