@@ -114,6 +114,20 @@ def background_worker(job_id: str, action_type: str, args: dict):
         cancel_event = JOBS[job_id]["cancel_event"]
         JOBS[job_id]["status"] = "RUNNING"
 
+    # per-job log file ใน logs/apollo/ — ให้ monitor เห็น sync jobs (token/sec จาก llm_client)
+    # เหมือน agent ตัวอื่น; ปกติ MCP server เทลง stderr อย่างเดียวเลยมองไม่เห็นจากข้างนอก
+    # (งานซ้อนกันหลาย job = handler ซ้อน → บรรทัดแทรกกันข้ามไฟล์ได้ ยอมรับได้ระดับ pilot)
+    _log_fh = None
+    try:
+        _log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "logs", "apollo")
+        os.makedirs(_log_dir, exist_ok=True)
+        _log_fh = logging.FileHandler(os.path.join(_log_dir, f"{job_id}.log"), encoding="utf-8")
+        _log_fh.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+        logging.getLogger().addHandler(_log_fh)
+    except OSError:
+        _log_fh = None  # ล็อกไฟล์สร้างไม่ได้ก็ทำงานต่อ — อย่าให้ job ตายเพราะ logging
+
     try:
         with redirect_stdout_to_stderr():
             if action_type == "sync_ticket":
@@ -158,6 +172,10 @@ def background_worker(job_id: str, action_type: str, args: dict):
             JOBS[job_id]["error"] = str(e)
             JOBS[job_id]["_completed_at"] = time.time()
         sys.stderr.write(f"❌ [Worker] Job {job_id} Failed: {e}\n")
+    finally:
+        if _log_fh is not None:
+            logging.getLogger().removeHandler(_log_fh)
+            _log_fh.close()
 
 # ==============================================================================
 # 🛠️ TOOLS
