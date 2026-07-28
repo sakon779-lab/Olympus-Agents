@@ -54,6 +54,13 @@ Output ONE JSON object with EXACTLY these keys:
     real DB failed) and do NOT model a derived state as a phantom column (expired = `lock_expires_at
     < now()`, not a column). Same rule for `files_to_touch`: point at the EXISTING router/model to
     extend (additive) — never at creating a new model file for an entity that already has one.
+  - ⚠️ **TIME-WINDOW FEATURES (grace periods, expiry, "within N minutes"): seed every time column
+    RELATIVE to execution time** — `NOW() + INTERVAL '30 minutes'`, never an absolute date like
+    `'2023-10-05T14:48:00Z'`. Tests and the deploy smoke run at an unknowable wall-clock time, so an
+    absolute start_time is already outside the window the moment QA runs it and the happy path errors
+    forever (this broke PLRS-14: 2023 timestamps made every check-in "expired"). Same discipline in
+    `worked_examples`: a server-assigned timestamp (e.g. `checkin_at`) must NOT appear as an exact
+    `expected` value — it is not derivable from the input (rules-as-code rule C).
   - ORDER setup parents-first (drivers/owners → lots → spots → child rows) — a child INSERT before its
     parent FK-fails.
   - 🔒 **Schema is MACHINE-ENFORCED at save time**: `save_design_contract` validates every

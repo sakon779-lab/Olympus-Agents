@@ -63,6 +63,9 @@ def _parse_rows(text: str):
                   "or a missing closing bracket, then resend the FULL array.")
 
 
+_ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+
+
 def _validate_rows(rows: list) -> list:
     """Validate structured test-case rows. Returns list of error strings (empty = OK)."""
     errors = []
@@ -103,6 +106,20 @@ def _validate_rows(rows: list) -> list:
         elif test_type == "Positive" and has_err and not has_2xx:
             errors.append(f"[{case_id}] TestType='Positive' but ExpectedResult is an error (4xx/5xx). "
                           f"Per TESTTYPE RULE it must be 'Negative'.")
+
+        # ABSOLUTE TIMESTAMPS (เคยหลุด PLRS-14: seed start_time='2023-10-05T14:48:00Z' → เทสรันปี
+        # ไหนก็ตกนอก grace window เสมอ; Steps สั่ง "call at <เวลา>" ซึ่งเทสทำไม่ได้)
+        for field, advice in (
+            ("PreRequisites", "seed time columns RELATIVE to execution time, e.g. "
+                              "NOW() + INTERVAL '30 minutes' — an absolute date is already outside "
+                              "any time window by the time the test runs"),
+            ("Steps", "a test CANNOT control the clock — remove 'at <timestamp>' and move the "
+                      "timing into the seed via NOW() +/- INTERVAL instead"),
+            ("ExpectedResult", "server-generated timestamps are unknowable — assert the field is "
+                               "present/ISO8601, never an exact datetime value"),
+        ):
+            if _ABS_TS_RE.search(_normalize_cell(row.get(field)) or ""):
+                errors.append(f"[{case_id}] {field} contains an ABSOLUTE timestamp: {advice}.")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
