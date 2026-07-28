@@ -113,9 +113,13 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
         if lost_routers:
             parts.append(f"include_router registrations removed: {sorted(lost_routers)}")
         return (f"❌ REJECTED — this write would DELETE existing code from {name}: "
-                f"{'; '.join(parts)}.\nThe file was NOT changed. Changes must be ADDITIVE: keep every "
-                f"existing symbol and include_router line, and ADD your new code alongside them. "
-                f"Resend the FULL file including the existing code.")
+                f"{'; '.join(parts)}.\nThe file was NOT changed. Changes must be ADDITIVE. "
+                f"Do ONE of these instead:\n"
+                f"  (a) EASIEST — call append_file with ONLY your NEW code (the new endpoint/function): "
+                f"it adds at the end of the file and cannot delete anything.\n"
+                f"  (b) call read_file first, then resend the FULL file = the existing code UNCHANGED "
+                f"plus your addition.\n"
+                f"Do NOT resend a partial file with write_file again — it will be rejected every time.")
     return None
 
 

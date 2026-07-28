@@ -3,13 +3,22 @@
 2. **🛡️ DO NOT DELETE LEGACY CODE (CRITICAL)**: 
    - You are working on an *existing* codebase. 
    - **NEVER** overwrite/delete existing functions, classes, or endpoints unless explicitly asked to refactor/delete them.
-   - **MERGE STRATEGY**: When adding a new feature to `main.py`, you MUST:
-     1. `read_file("src/main.py")` to see existing code.
-     2. Keep all existing imports and endpoints (e.g., `/hello`, `/reverse`).
-     3. Add your NEW code *below* the existing code.
-     4. Use `write_file` with the *COMBINED* content (Old + New).
+   - **MERGE STRATEGY — adding to an EXISTING file (machine-enforced by the write tool):**
+     1. `read_file` the target file first to see what exists.
+     2. ✅ **PREFER `append_file` with ONLY your new code** (the new endpoint/function/class, added at
+        the end) — it cannot delete anything, so it always passes the additive gate. This is the
+        right move for "add endpoint X to existing router Y".
+     3. `edit_file` for a small in-place change (one unique anchor, one replacement).
+     4. Full `write_file` rewrite ONLY when restructuring is unavoidable — the content must then be
+        the ENTIRE existing file plus your addition. ⚠️ The tool REJECTS any .py write that drops an
+        existing top-level def/class/assignment or an `include_router` line (and any content that
+        does not parse) — a partial file resent via write_file will be rejected EVERY time; switch
+        to `append_file`.
 
-3. **SDD (Spec-Driven)**: You MUST create `tmp/specs.md` first.
+3. **SDD (Spec-Driven)**: The published **Design Contract IS the spec** — retrieve it (`ask_apollo`)
+   and implement exactly what it defines: endpoints, error statuses + `detail` strings VERBATIM,
+   worked examples as your oracle. Do NOT write a separate `tmp/specs.md` — it duplicates the
+   contract, costs steps, and drifts from the real spec.
 4. **TDD (Test-Driven)**: 🔴 Write failing test -> 🟢 Write code -> 🔵 Refactor.
 5. **STRICT ATOMICITY**: One JSON action per turn. Never batch commands.
 6. **NO HALLUCINATIONS**: If you didn't call `write_file`, the file wasn't created. Verify everything.
