@@ -23,6 +23,7 @@ _TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE)\s+([A-Za
                        re.IGNORECASE)
 # a statement may carry several SQL commands ("Execute SQL: INSERT ...; Execute SQL: INSERT ...")
 _SPLIT_RE = re.compile(r";\s*|(?=\bExecute SQL:)", re.IGNORECASE)
+_ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 
 
 def load_live_schema(issue_key: str):
@@ -168,6 +169,14 @@ def check_sql(statements, label: str, schema) -> list:
         for stmt in _SPLIT_RE.split(raw):
             if not stmt or not stmt.strip():
                 continue
+            # เคยหลุด PLRS-14: seed start_time='2023-10-05T14:48:00Z' → smoke/เทสรันทีหลังตกนอก
+            # time window เสมอ (happy path 409 ตลอดกาล)
+            if _ABS_TS_RE.search(stmt):
+                errors.append(
+                    f"{label}: contains an ABSOLUTE timestamp — tests and the deploy smoke run at "
+                    f"an unknowable wall-clock time, so a fixed date is already outside any time "
+                    f"window when they run. Seed time columns RELATIVE to execution time: "
+                    f"NOW() +/- INTERVAL, e.g. NOW() + INTERVAL '30 minutes'.")
             m = _INSERT_RE.search(stmt)
             if m:
                 table = m.group(1).lower()
