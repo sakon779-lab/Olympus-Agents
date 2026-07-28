@@ -113,6 +113,60 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                     f"The file was NOT changed. Real modules under src/: {real} (plus src/routers/*). "
                     f"Import from an EXISTING module — do not invent one.")
 
+    # (E) ORM MODEL REUSE: every scaffold table already has a model class in src/models.py — an
+    #     agent that can't find one INVENTS a new mapping (`ParkingSession` for the existing
+    #     `Session`, PLRS-14) which either crashes SQLAlchemy (duplicate table) or forks the schema.
+    #     A `class X(Base)` outside models.py, or a duplicate __tablename__ inside it, is rejected
+    #     with the list of real models to reuse.
+    def _base_classes(tree):
+        out = []
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any(
+                    (getattr(b, "id", None) or getattr(b, "attr", None)) == "Base" for b in node.bases):
+                out.append(node)
+        return out
+
+    if ws_root:
+        models_path = os.path.join(ws_root, "src", "models.py")
+        def _model_hint():
+            try:
+                with open(models_path, "r", encoding="utf-8") as mf:
+                    mtree = ast.parse(mf.read())
+                pairs = []
+                for cls in _base_classes(mtree):
+                    tbl = next((ast.literal_eval(st.value) for st in cls.body
+                                if isinstance(st, ast.Assign)
+                                and any(getattr(t, "id", None) == "__tablename__" for t in st.targets)), "?")
+                    pairs.append(f"{cls.name} (table '{tbl}')")
+                return pairs
+            except Exception:
+                return []
+
+        if name != "models.py":
+            invented = _base_classes(new_tree)
+            if invented:
+                return (f"❌ REJECTED — {name} defines SQLAlchemy model(s) "
+                        f"{[c.name for c in invented]} outside src/models.py.\nThe file was NOT "
+                        f"changed. Models live ONLY in src/models.py, and the entity you need almost "
+                        f"certainly exists already — REUSE one of: {_model_hint()}. Import it "
+                        f"(e.g. `from src.models import Session`) instead of defining a new class.")
+        else:
+            tables = {}
+            for cls in _base_classes(new_tree):
+                for st in cls.body:
+                    if isinstance(st, ast.Assign) and any(
+                            getattr(t, "id", None) == "__tablename__" for t in st.targets):
+                        try:
+                            tbl = ast.literal_eval(st.value)
+                        except Exception:
+                            continue
+                        if tbl in tables:
+                            return (f"❌ REJECTED — models.py would map table '{tbl}' TWICE "
+                                    f"({tables[tbl]} and {cls.name}). The file was NOT changed. "
+                                    f"The table already has a model — REUSE {tables[tbl]}; do not "
+                                    f"add a duplicate class.")
+                        tables[tbl] = cls.name
+
     # (D) FIXTURE SHADOWING: a test file that redefines a conftest fixture (client, db, …) replaces
     #     it for EVERY test in that file — this silently broke all 10 existing PLRS-5 tests when a
     #     new `client` fixture (AsyncMock db) was appended. conftest's fixtures are taken as test

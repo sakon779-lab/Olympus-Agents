@@ -117,16 +117,20 @@ def main():
 - **NO NESTED JSON BLOCKS**: When writing Markdown that contains JSON examples, DO NOT use triple backticks + json syntax inside the `write_file` content string. It breaks the parser.
   - ❌ BAD: "... {MD_QUOTE}json {{\\"key\\": \\"val\\"}} {MD_QUOTE} ..."
   - ✅ GOOD: "... Input: {{ key: val }} ..." (Use simplified text representation instead)
-- **RETRY STRATEGY**: If writing `tmp/specs.md` fails, try writing a simpler version without complex formatting.
+- **RETRY STRATEGY**: If a file write fails, try a simpler version without complex formatting.
 
 {_SKILLS["30-architecture-testing.md"]}
 
 *** 🔄 WORKFLOW (STRICT ORDER) ***
-1. **PHASE 1: INIT & SPEC (MUST DO THIS FIRST)**: 
+1. **PHASE 1: INIT & SPEC (MUST DO THIS FIRST)**:
    - You MUST call `git_setup_workspace(issue_key)`. DO NOT skip this step.
    - You MUST call `get_jira_issue(issue_key)` to read the exact requirements.
-   - Write `tmp/specs.md` based strictly on the Jira output.
-2. **PHASE 2: EXPLORE**: `read_file` legacy `src/` and `tests/`.
+   - Retrieve the published Design Contract (`ask_apollo`) — it IS the spec (endpoints, error
+     strings verbatim, worked examples as your oracle). Do NOT write a separate spec file.
+2. **PHASE 2: EXPLORE**: `read_file` legacy `src/` and `tests/` — ALWAYS read `src/models.py`
+   before touching any entity: every scaffold table (owners, lots, spots, drivers, reservations,
+   sessions, penalties, payments) ALREADY has a model class. REUSE it — never define a new model
+   for an existing table.
 3. **PHASE 3: TDD CYCLE**: 
    - Write failing test in `tests/`. Run `pytest` (Expect Fail).
    - Write/Update code in `src/`. Run `pytest` (Expect Pass).
@@ -887,17 +891,8 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             print(f"🚫 Blocked: Attempted Docker action while local tests are still broken.")
                             break
 
-                # 🛑 3. SPEC GUARDRAILS (The Fix!)
-                # อนุญาตให้อ่านไฟล์ (read_file) ได้อิสระ แต่ห้าม 'แก้ไฟล์โค้ด' ถ้ายังไม่ได้เขียน Specs
-                if action in ["write_file", "append_file", "edit_file"]:
-                    clean_target = target_file.replace("\\", "/")
-                    if clean_target.startswith("src/") or clean_target.startswith("tests/"):
-                        spec_path = os.path.join(settings.AGENT_WORKSPACE, "tmp/specs.md")
-                        if not os.path.exists(spec_path):
-                            msg = "❌ POLICY VIOLATION: You MUST write 'tmp/specs.md' to define the specification BEFORE modifying source code."
-                            step_outputs.append(msg)
-                            print(f"🚫 Blocked: {msg}")
-                            break
+                # (specs.md gate removed: the published Design Contract IS the spec — forcing a
+                # hand-written tmp/specs.md duplicated it, cost 1-2 steps per run, and drifted.)
 
                 # 🛑 3b. CONFTEST GUARD — the scaffold's tests/conftest.py already wires the fixtures
                 # (client, db, in-memory schema). A "'function' object has no attribute 'post'/'get'"
