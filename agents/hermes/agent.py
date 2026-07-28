@@ -38,7 +38,11 @@ QA_HEALTH_PATH = "/openapi.json"  # FastAPI serves this → 200 when the app is 
 # project needs no code change, just a docker-compose.qa.yml in its repo + (optionally) an env override.
 _DEPLOY_TARGETS = {
     "SCRUM": {"project": "payment_qa", "url": "http://localhost:8001"},
-    "PLRS":  {"project": "plrs_qa",    "url": "http://localhost:8003"},
+    # mock_url = the stack's MockServer as seen from the HOST — the smoke arms a catch-all
+    # expectation there so a happy path that calls the stub client (e.g. confirm → /charge)
+    # gets a 200 instead of MockServer's 404 → app 500. Empty/absent → skipped.
+    "PLRS":  {"project": "plrs_qa",    "url": "http://localhost:8003",
+              "mock_url": "http://localhost:1083"},
 }
 _DEFAULT_TARGET = {"project": "payment_qa", "url": "http://localhost:8001"}
 
@@ -53,6 +57,7 @@ def _deploy_config(issue_key: str) -> dict:
         "url": os.getenv(f"HERMES_{prefix}_QA_URL", t["url"]).rstrip("/"),
         "compose": os.getenv(f"HERMES_{prefix}_QA_COMPOSE", QA_COMPOSE_DEFAULT),
         "health_path": QA_HEALTH_PATH,
+        "mock_url": (os.getenv(f"HERMES_{prefix}_QA_MOCK_URL", t.get("mock_url", "")) or "").rstrip("/"),
     }
 
 
@@ -150,10 +155,28 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # lot.owner_id). SQL INSERT into the fresh QA db → deterministic ids (1,2,…) so owner_id:1 resolves.
     # SQL (not the API) so it works even before the parent's create-endpoint is deployed, and so the
     # matching teardown is possible (there is no DELETE endpoint).
+    # CLEAN SLATE FIRST: the previous deploy's demo seed (and any leftovers) persists in the QA db,
+    # and contract setups use explicit ids — seeding over old rows dup-key-fails. The contract's own
+    # teardown (TRUNCATE … CASCADE) is exactly the reset it needs.
+    _run_qa_sql(cfg, workspace, contract.get("teardown"))
     setup_issues = _run_qa_sql(cfg, workspace, contract.get("setup"))
     for s in setup_issues:
         print("🌱 setup" + s)
     lines += setup_issues
+
+    # ARM THE STUB: a happy path that calls the integrations client (confirm → POST /charge) needs
+    # MockServer to answer — without an expectation it 404s and the app 500s. Catch-all 200 with a
+    # generic success body; best-effort (no mock_url / unreachable → skip, worst case is the old
+    # behaviour). Reset in the teardown below so Athena/Artemis start from a clean MockServer.
+    if cfg.get("mock_url"):
+        try:
+            session.put(f"{cfg['mock_url']}/mockserver/expectation", json={
+                "httpRequest": {},
+                "httpResponse": {"statusCode": 200,
+                                 "body": '{"status": "SUCCESS", "txn_id": "smoke_txn"}'},
+            }, timeout=5)
+        except Exception as e:
+            lines.append(f"  ⚠️ could not arm MockServer catch-all: {e}")
     # SMOKE SCOPE = deploy sanity, NOT functional testing. Exercise only the HAPPY paths and assert
     # just the STATUS: a 2xx means the endpoint is deployed, routed, accepts a valid request, and
     # doesn't crash. Skip error-contract/edge examples and exact-body assertions — full correctness
@@ -190,6 +213,11 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     finally:
         # TEARDOWN — always remove the seeded rows so re-runs and Artemis start from a clean DB.
         _run_qa_sql(cfg, workspace, contract.get("teardown"))
+        if cfg.get("mock_url"):
+            try:
+                session.put(f"{cfg['mock_url']}/mockserver/reset", timeout=5)
+            except Exception:
+                pass
 
     report = (f"smoke {passed}/{checked} happy-path returned 2xx against {cfg['url']} "
               f"(full functional correctness is Artemis's job)")
