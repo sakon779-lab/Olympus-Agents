@@ -83,6 +83,67 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
         return (f"❌ REJECTED — the new {name} does not parse: {e.msg} (line {e.lineno}).{bad_line}\n"
                 f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
 
+    # (C) PHANTOM LOCAL IMPORTS: importing a project module that doesn't exist (`src.schemas`,
+    #     PLRS-13) passes every syntax check and detonates later as a pytest exit-4 collection
+    #     error. Verify each `src.*` import against the workspace at write time.
+    ws_root = os.path.dirname(full_path)
+    while ws_root and not os.path.isdir(os.path.join(ws_root, "src")):
+        parent = os.path.dirname(ws_root)
+        if parent == ws_root:
+            ws_root = None
+            break
+        ws_root = parent
+    if ws_root:
+        missing = set()
+        for node in ast.walk(new_tree):
+            mods = []
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module \
+                    and node.module.split(".")[0] == "src":
+                mods.append(node.module)
+            elif isinstance(node, ast.Import):
+                mods += [a.name for a in node.names if a.name.split(".")[0] == "src"]
+            for mod in mods:
+                p = os.path.join(ws_root, *mod.split("."))
+                if not (os.path.isfile(p + ".py") or os.path.isdir(p)):
+                    missing.add(mod)
+        if missing:
+            real = sorted(f[:-3] for f in os.listdir(os.path.join(ws_root, "src"))
+                          if f.endswith(".py") and f != "__init__.py")
+            return (f"❌ REJECTED — {name} imports module(s) that do NOT exist: {sorted(missing)}.\n"
+                    f"The file was NOT changed. Real modules under src/: {real} (plus src/routers/*). "
+                    f"Import from an EXISTING module — do not invent one.")
+
+    # (D) FIXTURE SHADOWING: a test file that redefines a conftest fixture (client, db, …) replaces
+    #     it for EVERY test in that file — this silently broke all 10 existing PLRS-5 tests when a
+    #     new `client` fixture (AsyncMock db) was appended. conftest's fixtures are taken as test
+    #     PARAMETERS, never redefined.
+    if os.path.basename(full_path) != "conftest.py":
+        conftest_path = os.path.join(os.path.dirname(full_path), "conftest.py")
+        if os.path.isfile(conftest_path):
+            def fixture_names(tree):
+                out = set()
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        for dec in node.decorator_list:
+                            target = dec.func if isinstance(dec, ast.Call) else dec
+                            attr = getattr(target, "attr", None) or getattr(target, "id", None)
+                            if attr == "fixture":
+                                out.add(node.name)
+                return out
+            try:
+                with open(conftest_path, "r", encoding="utf-8") as cf:
+                    conftest_fixtures = fixture_names(ast.parse(cf.read()))
+            except (OSError, SyntaxError):
+                conftest_fixtures = set()
+            shadowed = conftest_fixtures & fixture_names(new_tree)
+            if shadowed:
+                return (f"❌ REJECTED — {name} redefines conftest fixture(s) {sorted(shadowed)}. "
+                        f"That replaces them for EVERY test in this file and breaks the existing "
+                        f"tests.\nThe file was NOT changed. conftest.py already provides "
+                        f"{sorted(conftest_fixtures)} on the real in-memory engine — take them as "
+                        f"test PARAMETERS (e.g. `def test_x(client, db):`) and DELETE your own "
+                        f"fixture/mocks. Do not re-plumb the session or client.")
+
     if old_content is None:
         return None
     try:

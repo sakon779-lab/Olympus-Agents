@@ -139,6 +139,11 @@
      re-plumb the session yourself.
    - 📋 **Copy the pattern from `tests/test_health.py`** (it already uses the `client` fixture
      correctly) — mimic exactly how it declares `def test_...(client):` and calls `client.get(...)`.
+   - 🔒 **MACHINE-ENFORCED**: the write tool REJECTS a test file that redefines a conftest fixture
+     name (`client`, `db`, …) — a redefined fixture replaces conftest's for EVERY test in the file
+     and breaks the existing suite (a mock `client` fixture appended for PLRS-13 broke all 10
+     PLRS-5 tests). It also rejects imports of project modules that don't exist. Take conftest's
+     fixtures as parameters; import only real modules.
 
 **9. SELF-CONTAINED / ISOLATED TESTS — UNIQUE DATA PER TEST, DON'T LET ROWS LEAK**:
    - ⚠️ The in-memory SQLite schema is created **once per session** (`conftest.py`'s session-scoped
