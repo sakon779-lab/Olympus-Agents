@@ -189,6 +189,20 @@ def _check_schema(contract: dict) -> list:
     # the whole setup list is one batch: children may not reference parents it never seeds
     errors += check_fk_completeness(contract.get("setup") or [], "setup",
                                     load_fk_map(contract.get("ticket") or ""))
+
+    # PATH PARAM ⇒ setup REQUIRED: an endpoint like GET /sessions/{id}/overstay reads an EXISTING
+    # row — with an empty `setup` the deploy smoke resolves {id}->1 against an empty QA db and the
+    # happy path 404s unconditionally (PLRS-18 shipped setup: []). Machine-check what the skill
+    # already mandates.
+    if not contract.get("setup"):
+        param_paths = [ep.get("path", "") for ep in contract.get("endpoints", [])
+                       if "{" in ep.get("path", "")]
+        if param_paths:
+            errors.append(
+                f"setup: EMPTY, but endpoint(s) {param_paths} take a path parameter — the smoke "
+                f"test resolves it to id 1 against an empty QA database and the happy path can "
+                f"only 404. Add `setup` SQL that seeds the referenced row AND its FK parents "
+                f"(parents first), and a matching TRUNCATE ... CASCADE `teardown`.")
     return errors
 
 
