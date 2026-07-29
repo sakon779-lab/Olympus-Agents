@@ -466,7 +466,7 @@
      "editorMode": "code",
      "format": "table",
      "refId": "A",
-     "rawSql": "SELECT agent, SUM(input_tokens+output_tokens) AS tokens FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') GROUP BY agent ORDER BY tokens DESC"
+     "rawSql": "SELECT agent, SUM(input_tokens+output_tokens) AS tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$card' = 'All' OR issue_key = '$card') GROUP BY agent ORDER BY tokens DESC"
     }
    ]
   },
@@ -500,7 +500,7 @@
      "editorMode": "code",
      "format": "table",
      "refId": "A",
-     "rawSql": "SELECT COALESCE(run_id::text,'(no run id)') AS run, MIN(ts) AS started, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, STRING_AGG(DISTINCT agent, ', ') AS agents FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') GROUP BY run_id ORDER BY started DESC LIMIT 20"
+     "rawSql": "SELECT COALESCE(run_id::text,'(no run id)') AS run, MIN(ts) AS started, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, STRING_AGG(DISTINCT agent, ', ') AS agents FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$card' = 'All' OR issue_key = '$card') GROUP BY run_id ORDER BY started DESC LIMIT 20"
     }
    ]
   }
