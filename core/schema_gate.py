@@ -183,6 +183,48 @@ def check_fk_completeness(statements, label: str, fk_map) -> list:
     return errors
 
 
+def dryrun_sql(issue_key: str, teardown, setup) -> list:
+    """EXECUTE teardown+setup against the project's live QA DB inside one rolled-back transaction —
+    the definitive check no parser can match. PLRS-20's contract used `RETURNING id AS x` +
+    SELECT-on-the-alias (valid-looking, semantically dead) and sailed through every static gate;
+    psql killed it instantly. Teardown runs FIRST (mirrors Hermes) so leftover data never causes a
+    false reject; ROLLBACK guarantees no side effects (sequences may advance — harmless).
+    Returns error strings (empty = executable)."""
+    prefix = (issue_key or "").split("-")[0].upper()
+    if not prefix:
+        return []
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return []
+    stmts = [s for s in (list(teardown or []) + list(setup or [])) if isinstance(s, str) and s.strip()]
+    if not stmts:
+        return []
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+    except Exception:
+        return []  # DB unreachable → static gates already ran; never block on gate infra
+    try:
+        cur = conn.cursor()
+        for i, stmt in enumerate(stmts):
+            try:
+                cur.execute(stmt)
+            except Exception as e:
+                which = "teardown" if i < len(teardown or []) else "setup"
+                return [f"{which}: statement FAILS when actually executed against the live QA "
+                        f"database — {str(e).splitlines()[0][:220]}\n    SQL: {stmt[:180]}\n"
+                        f"    Rewrite it as PLAIN INSERTs (no RETURNING-alias/subselect tricks; "
+                        f"parents first, serial ids implicit)."]
+        return []
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
 def check_sql(statements, label: str, schema) -> list:
     """Validate SQL text against `schema`. Returns error strings that NAME the real schema, so the
     model can rewrite its own SQL on the retry (the feedback is the point, not just the rejection)."""

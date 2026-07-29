@@ -179,7 +179,8 @@ def _render_markdown(contract: dict) -> str:
 def _check_schema(contract: dict) -> list:
     """Validate every setup/teardown statement against the project's live schema.
     Implementation is shared with Athena's row check — see core.schema_gate."""
-    from core.schema_gate import load_live_schema, load_fk_map, check_sql, check_fk_completeness
+    from core.schema_gate import (load_live_schema, load_fk_map, check_sql,
+                                  check_fk_completeness, dryrun_sql)
     schema = load_live_schema(contract.get("ticket") or "")
     if schema is None:
         return []
@@ -189,6 +190,11 @@ def _check_schema(contract: dict) -> list:
     # the whole setup list is one batch: children may not reference parents it never seeds
     errors += check_fk_completeness(contract.get("setup") or [], "setup",
                                     load_fk_map(contract.get("ticket") or ""))
+    # definitive: only when the static checks pass, EXECUTE teardown+setup in a rolled-back
+    # transaction — catches semantically-dead SQL no parser can (PLRS-20 RETURNING-alias)
+    if not errors:
+        errors += dryrun_sql(contract.get("ticket") or "",
+                             contract.get("teardown") or [], contract.get("setup") or [])
 
     # PATH PARAM ⇒ setup REQUIRED: an endpoint like GET /sessions/{id}/overstay reads an EXISTING
     # row — with an empty `setup` the deploy smoke resolves {id}->1 against an empty QA db and the

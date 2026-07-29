@@ -65,6 +65,7 @@ def _parse_rows(text: str):
 
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 _REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
+_SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
 
 
 def _validate_rows(rows: list) -> list:
@@ -131,6 +132,15 @@ def _validate_rows(rows: list) -> list:
             errors.append(f"[{case_id}] ExpectedResult contains an ABSOLUTE timestamp: "
                           f"server-generated timestamps are unknowable — assert the field is "
                           f"present/ISO8601, never an exact datetime value.")
+        # เคยเกือบหลุด PLRS-20: assert penalty_id: 1 เป๊ะ — serial id ของ DB ไม่รีเซ็ตอีกแล้ว
+        # (surgical teardown ใช้ DELETE ไม่ใช่ TRUNCATE RESTART IDENTITY) → รันรอบสองพังทันที
+        m_id = _SERIAL_ID_RE.search(_normalize_cell(row.get("ExpectedResult")) or "")
+        if m_id:
+            errors.append(
+                f"[{case_id}] ExpectedResult asserts an EXACT DB-assigned id ({m_id.group(0)}) — "
+                f"serial ids are NOT reset between runs (teardown is per-row DELETE), so the "
+                f"literal value only matches once. Assert the field with <dynamic_id> (when the "
+                f"test seeded that id) or assert presence, never a hardcoded number.")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
