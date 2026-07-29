@@ -120,6 +120,23 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                 f"that is already in the file. Do NOT repeat imports; if you truly need one new "
                 f"import, add it to the file's existing import block with edit_file.")
 
+    # (G) TEST-FILE DISCIPLINE: tests receive `client`/`db` as conftest FIXTURE PARAMETERS —
+    #     building a TestClient or touching dependency_overrides inside a test file re-creates
+    #     the test_owners landmine (a private empty-engine override left registered forever
+    #     poisoned every suite after it; PLRS-20 r1 reinvented it as client.dependency_overrides).
+    #     conftest.py itself is the ONE legitimate home for both (and guard D already protects it).
+    _norm = full_path.replace("\\", "/").lower()
+    if ("/tests/" in _norm or name.startswith("test_")) and name != "conftest.py":
+        _banned_tokens = [t for t in ("dependency_overrides", "TestClient(") if t in new_content]
+        if _banned_tokens:
+            return (f"❌ REJECTED — {name} uses {_banned_tokens}, which test files must NEVER "
+                    f"touch. The file was NOT changed.\n"
+                    f"This project's tests get their client and db as conftest FIXTURES — write "
+                    f"`def test_x(client, db):` and use them directly. Overriding dependencies or "
+                    f"building your own TestClient inside a test file leaks global state into "
+                    f"every other suite (the test_owners incident). Rewrite the tests on the "
+                    f"conftest fixtures and resend the file.")
+
     # (C) PHANTOM LOCAL IMPORTS: importing a project module that doesn't exist (`src.schemas`,
     #     PLRS-13) passes every syntax check and detonates later as a pytest exit-4 collection
     #     error. Verify each `src.*` import against the workspace at write time.

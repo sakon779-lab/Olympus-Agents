@@ -521,6 +521,10 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         agent_action_history = []
         consecutive_test_failures = 0
         persistent_code_block = None
+        # นโยบาย 1-รอบ (user 2026-07-29): จม SYSTEM INTERVENTION ครบ N ครั้ง = รอบ determined —
+        # ตัดจบเองไม่รอ max_steps (PLRS-20 r1: 9 interventions / 48 steps โดย endpoint ยังไม่เกิด)
+        intervention_count = 0
+        max_interventions = int(os.getenv("HEPHAESTUS_MAX_INTERVENTIONS", "8"))
 
         history = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -1057,6 +1061,22 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 "source. Re-derive the expected value BY HAND from the design "
                                 "contract's worked_examples; if your test asserts anything else, the "
                                 "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
+                        # ENDPOINT-FIRST: pytest ตกทั้งที่รอบนี้ยังไม่เคยเขียนไฟล์ใต้ src/ เลย =
+                        # ของจริงยังไม่ถูกสร้าง — ไล่แก้เทสไปก็ไม่มีวันเขียว (PLRS-20 r1: 48 steps
+                        # หมดไปกับ test_penalty.py ล้วนๆ) และต้องกลบ test_suspect_hint ที่จะพาไป
+                        # แก้เทสอีกทาง
+                        _src_written = any(
+                            rec["action"] in ("write_file", "append_file", "edit_file")
+                            and "src" in str(rec["args"].get("file_path", "")).replace("\\", "/").split("/")
+                            for rec in agent_action_history)
+                        no_src_hint = ""
+                        if not _src_written:
+                            no_src_hint = (
+                                "\n🏗️ YOU HAVE NOT WRITTEN ANY src/ CODE THIS ROUND — the endpoint "
+                                "you are testing DOES NOT EXIST yet. Failing tests cannot be fixed "
+                                "from the test file. STOP editing tests: read the design contract, "
+                                "then implement the endpoint in src/routers/ (append to the existing "
+                                "router) FIRST.\n")
                         # เทสที่เคยเขียวพังยกแผง = write ล่าสุดของตัวเองไปพังของ SHARED —
                         # ให้ทางถอย (revert_file) แทนการไล่ปะทีละอาการ (PLRS-15 r1 เผา 20+ steps)
                         mass_hint = ""
@@ -1069,10 +1089,13 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 f"symptom: call revert_file(\"{last_edited_file}\") to restore the "
                                 "committed version, then re-apply ONLY your new endpoint/function "
                                 "with append_file.\n")
+                        if no_src_hint:
+                            test_suspect_hint = ""  # "เทสอาจผิด" ตรงข้ามกับ "ไปเขียน src ก่อน"
                         warning_msg = (
                             "\n\n🛑 SYSTEM INTERVENTION:\n"
                             f"pytest has failed {consecutive_test_failures} times in a row. "
                             "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
+                            f"{no_src_hint}"
                             f"{mass_hint}"
                             f"{test_suspect_hint}"
                             f"{err_block}\n"
@@ -1086,6 +1109,13 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                         )
                         print(warning_msg)
                         result_for_ai += warning_msg
+                        intervention_count += 1
+                        if intervention_count >= max_interventions:
+                            print(f"❌ FAILED: intervention cap reached "
+                                  f"({intervention_count}/{max_interventions}) — round is "
+                                  f"determined; ending early for finalize. Last error class: "
+                                  f"{distilled.splitlines()[0][:160] if distilled else 'see log'}")
+                            return
 
                 # --- ✅ RESTORED: Batching Detector Logic ---
                 if len(unique_tools) > 1:
