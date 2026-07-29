@@ -56,7 +56,33 @@ def run_robot_test(file_path: str) -> str:
     # 💡 2. เปลี่ยนมาใช้ Negative Index [-1000:] เพื่อดึง "ส่วนท้ายสุด" ของ Log มาให้ AI อ่าน
     if " 0 failed" in output and " 0 passed" not in output:
         clean_output = output.replace("✅ Command Success:\n", "")
-        return f"✅ Tests Passed:\n...{clean_output[-1000:]}"
+
+        # ── AUTO-DELIVERY (deterministic): all tests green → commit+push+PR happens HERE,
+        # zero LLM steps — same rationale as Athena's save_test_design (mechanical git
+        # choreography wastes model steps and invites ordering mistakes). ────────────────
+        ticket = os.path.splitext(os.path.basename(file_path))[0]
+        delivery = []
+        try:
+            from core.tools.git_ops import run_git_cmd
+            branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=workspace).strip()
+            if branch in ("main", "master", "production", "HEAD"):
+                import uuid as _uuid
+                branch = f"feature/{ticket}-Artemis-auto_{_uuid.uuid4().hex[:8]}"
+                run_git_cmd(f"git checkout -b {branch}", cwd=workspace)
+                delivery.append(f"🌿 was on a protected branch → created {branch}")
+            delivery.append(str(git_commit(f"Add {ticket} robot test suite (all tests green)")))
+            delivery.append(str(git_push()))
+            delivery.append(str(create_pr(
+                f"Add robot tests for {ticket}",
+                f"Robot suite for {ticket} — auto-delivered after a fully green run.")))
+        except Exception as ge:
+            delivery.append(f"⚠️ Auto-delivery failed: {ge} — deliver manually: "
+                            f"git_commit → git_push → create_pr.")
+
+        return (f"✅ Tests Passed:\n...{clean_output[-1000:]}\n"
+                + "\n".join(delivery)
+                + "\n👉 Delivery (commit+push+PR) was AUTOMATIC. If a PR URL appears above, the "
+                  "job is DONE — call task_complete now.")
     else:
         return f"❌ Tests Failed:\n...{output[-1500:]}"
 
@@ -167,7 +193,9 @@ Your primary philosophy is "Holistic Integration Testing." You DO NOT just test 
 2. **SPECS**: `read_file("test_designs/{{issue_key}}.csv")`.
 3. **KNOWLEDGE**: `search_robot_syntax` (To find correct keywords).
 4. **CYCLE**: `write_file` -> `run_robot_test` (Loop until Pass).
-5. **DELIVER**: `git_commit` -> `git_push` -> `create_pr` -> `task_complete`.
+5. **DELIVER**: automatic — when `run_robot_test` comes back all-green it ALSO commits, pushes
+   and opens the PR for you. If its result shows a PR URL, your NEXT action is `task_complete`.
+   Call git tools yourself ONLY if the result says auto-delivery failed.
 
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 You MUST use these exact argument names — any other argument name FAILS:
@@ -176,9 +204,9 @@ You MUST use these exact argument names — any other argument name FAILS:
 3. `list_files(directory)` / `read_file(file_path)` / `write_file(file_path)` / `append_file(file_path)`
 4. `run_robot_test(file_path)`
 5. `search_robot_syntax(query)` / `install_package(package_name)`
-6. `git_commit(message)`
-7. `git_push()` — call with NO arguments. It auto-detects and pushes the CURRENT branch that git_setup_workspace created. NEVER pass a branch name.
-8. `create_pr(title, body)` — auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
+6. `git_commit(message)` — fallback only (auto-delivery failed)
+7. `git_push()` — fallback only; call with NO arguments (auto-detects the CURRENT branch). NEVER pass a branch name.
+8. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
 9. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
 
 {_SKILLS["30-coding-standards.md"]}

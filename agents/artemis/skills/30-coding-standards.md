@@ -64,3 +64,11 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    `*** Keywords ***` section in YOUR test file. Every write is machine-checked with
    `robot --dryrun`: an undefined or duplicate keyword is REJECTED at write time with Robot's own
    error before any live run is wasted.
+13. **`Evaluate` is PYTHON 3** — `${dynamic_id}=    Evaluate    random.randint(1000, 9999)    modules=random`
+   is the one true idiom. `modules=__builtin__` is Python 2 and dies with ModuleNotFoundError
+   (it's `builtins` in py3 — but you almost never need it: arithmetic like `${id} + 1` needs NO
+   modules argument at all).
+14. **HTTP header values MUST be strings.** RequestsLibrary raises
+   `InvalidHeader ... must be of type str` on an int: build headers with the value interpolated
+   as text — `Create Dictionary    X-Test-Id=${dynamic_id}` is fine (Robot passes it as str),
+   but `Evaluate`-built dicts must wrap it: `str(${dynamic_id})`.

@@ -1,3 +1,4 @@
+import re
 import subprocess
 import os
 import logging
@@ -5,6 +6,31 @@ from core.config import settings
 
 # Setup Logger
 logger = logging.getLogger("CmdOps")
+
+# 🛡️ SHELL FILE-WRITE BYPASS GUARD — file content must be authored through write_file /
+# edit_file / append_file, where guards A-F and robot --dryrun run. gemma4 discovered the
+# hole: after write_file rejections it switched to `echo ... > file` / sed and shipped
+# unchecked code. Redirections to the null device stay allowed (harmless).
+_NULL_TARGETS = {"/dev/null", "nul", "nul:"}
+_REDIRECT_RE = re.compile(r"(?<![0-9<>&])\d?>>?\s*([^\s&|;]+)")
+_WRITE_TOOL_RE = re.compile(
+    r"\btee\b|\bsed\b[^|;&]*\s-[a-zA-Z]*i|\bperl\b[^|;&]*\s-[a-zA-Z]*i|<<\s*['\"]?\w+", re.I)
+
+
+def _shell_write_guard(command: str):
+    """Return a rejection string when the command writes files via the shell, else None."""
+    for m in _REDIRECT_RE.finditer(command):
+        target = m.group(1).strip("'\"").lower()
+        if target not in _NULL_TARGETS:
+            break
+    else:
+        m = _WRITE_TOOL_RE.search(command)
+        if m is None:
+            return None
+    return ("❌ Command Rejected: writing files through the shell (>, >>, tee, sed -i, "
+            "heredoc) is NOT allowed — it bypasses every code-quality gate. Use write_file / "
+            "edit_file / append_file for file content; they validate your code and tell you "
+            "exactly what to fix if it is rejected.")
 
 
 def run_command(command: str, cwd: str = None, timeout: int = 300) -> str:
@@ -22,6 +48,10 @@ def run_command(command: str, cwd: str = None, timeout: int = 300) -> str:
     forbidden = ["rm -rf /", "format c:"]
     if any(f in command.lower() for f in forbidden):
         return "❌ Error: Command not allowed."
+
+    guard = _shell_write_guard(command)
+    if guard:
+        return guard
 
     # เช็คว่า Folder มีอยู่จริงไหม
     if not os.path.exists(cwd):

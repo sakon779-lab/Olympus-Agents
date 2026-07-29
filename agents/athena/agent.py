@@ -501,7 +501,35 @@ def save_test_design(filename: str, content) -> str:
         with open(full_path, "w", encoding="utf-8", newline='') as f:
             f.write(final_content)
 
-        return f"✅ Test Design Saved: {full_path} ({case_count} test cases)"
+        # ── AUTO-DELIVERY (deterministic): gates passed → commit+push+PR happens HERE, zero
+        # LLM steps. PLRS-15: the CSV was done but Athena burned the rest of her 25 steps on
+        # the git dance (PR before commit, wrong branch) — mechanical choreography belongs to
+        # code, not the model. ─────────────────────────────────────────────────────────────
+        ticket = filename[:-4]
+        delivery = []
+        try:
+            from core.tools.git_ops import run_git_cmd
+            branch = run_git_cmd("git rev-parse --abbrev-ref HEAD",
+                                 cwd=settings.AGENT_WORKSPACE).strip()
+            if branch in ("main", "master", "production", "HEAD"):
+                import uuid as _uuid
+                branch = f"feature/{ticket}-Athena-auto_{_uuid.uuid4().hex[:8]}"
+                run_git_cmd(f"git checkout -b {branch}", cwd=settings.AGENT_WORKSPACE)
+                delivery.append(f"🌿 was on a protected branch → created {branch}")
+            delivery.append(str(git_commit(f"Add test design for {ticket}")))
+            delivery.append(str(git_push()))
+            delivery.append(str(create_pr(
+                f"Add test cases for {ticket}",
+                f"Test design for {ticket} ({case_count} cases) — auto-delivered by "
+                f"save_test_design after all validation gates passed.")))
+        except Exception as ge:
+            delivery.append(f"⚠️ Auto-delivery failed: {ge} — deliver manually: "
+                            f"git_commit → git_push → create_pr.")
+
+        return (f"✅ Test Design Saved: {full_path} ({case_count} test cases)\n"
+                + "\n".join(delivery)
+                + "\n👉 Delivery (commit+push+PR) was AUTOMATIC. If a PR URL appears above, the "
+                  "job is DONE — call task_complete now.")
     except Exception as e:
         return f"❌ Error Saving CSV: {e}"
 
@@ -660,10 +688,12 @@ You must act as a "Fat Planner" - your test designs must be highly technical, ex
 You MUST use these exact argument names:
 1. `get_jira_issue(issue_key)`
 2. `git_setup_workspace(issue_key)`
-3. `save_test_design(filename, content)`
-4. `git_commit(message)`
-5. `git_push()` — call with NO arguments. It auto-detects and pushes the CURRENT branch that git_setup_workspace created. NEVER pass a branch name — guessing one (e.g. "feature/SCRUM-29") fails with "src refspec does not match any".
-6. `create_pr(title, body)` — auto-detects the current branch as the PR head. Do NOT pass a branch.
+3. `save_test_design(filename, content)` — ⚡ on success it AUTO-delivers: commit + push +
+   create_pr happen inside the tool. When the result shows a PR URL, your NEXT action is
+   `task_complete` — do NOT call any git tool yourself.
+4. `git_commit(message)` — fallback only (auto-delivery failed)
+5. `git_push()` — fallback only; call with NO arguments (auto-detects the current branch). NEVER pass a branch name.
+6. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head.
 7. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
 
 *** ⚡ CONTENT DELIVERY RULE (CRITICAL — DO NOT VIOLATE) ***
