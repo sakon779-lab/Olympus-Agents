@@ -66,6 +66,14 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    `*** Keywords ***` section in YOUR test file. Every write is machine-checked with
    `robot --dryrun`: an undefined or duplicate keyword is REJECTED at write time with Robot's own
    error before any live run is wasted.
+13a. **MODERN ROBOT SYNTAX ONLY (RF 5+)** — your pretraining memory skews OLD; these are the
+   current forms (when unsure, `search_robot_syntax` FIRST, never guess):
+   - FOR: `FOR    ${x}    IN    @{list}` … body … `END` — NO `:FOR`, NO backslash `\\`
+     continuations, and the variable count must match the values per iteration.
+   - Keyword return value: `RETURN    ${value}` — `[Return]` is deprecated.
+   - Conditionals: `IF    <cond>` … `ELSE` … `END` (inline IF exists; `Run Keyword If` is legacy).
+   - Debug `Log To Console`/`Log Dictionary` loops do NOT belong in a committed test — assert,
+     don't print.
 13. **`Evaluate` is PYTHON 3** — `${dynamic_id}=    Evaluate    random.randint(100000, 999999)    modules=random`
    is the one true idiom. `modules=__builtin__` is Python 2 and dies with ModuleNotFoundError
    (it's `builtins` in py3 — but you almost never need it: arithmetic like `${id} + 1` needs NO

@@ -357,13 +357,20 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
             capture_output=True, text=True, timeout=120, cwd=d)
         if proc.returncode != 0:
             tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1800:]
+            syntax_hint = ""
+            if re.search(r"FOR|END|RETURN|\[Return\]|IF|WHILE|'\\\\'", tail):
+                syntax_hint = ("\n📚 SYNTAX ERROR? Your memory of Robot syntax may be an OLD "
+                               "version — call search_robot_syntax('<construct>') BEFORE the next "
+                               "rewrite. Modern quickref: FOR loops are `FOR ${x} IN @{list}` … "
+                               "`END` (NO backslash continuations, no `:FOR`); keywords return "
+                               "with `RETURN` (NOT `[Return]`); conditionals are `IF/ELSE/END`.")
             return ("❌ REJECTED — `robot --dryrun` FAILS on this file, so a real run would fail "
                     "the same way. The file was NOT changed. Robot's own errors:\n" + tail +
                     "\nFix guide: 'Keyword with same name defined multiple times' → import ONLY "
                     "config.robot (it already provides common/keywords.robot — never import both); "
                     "'No keyword with name ...' → you called a keyword that does not exist: use the "
                     "shared keywords or define yours in a *** Keywords *** section in THIS file. "
-                    "Then resend the FULL corrected file.")
+                    "Then resend the FULL corrected file." + syntax_hint)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None  # dry-run infrastructure unavailable — never block writes on the guard itself
     finally:
