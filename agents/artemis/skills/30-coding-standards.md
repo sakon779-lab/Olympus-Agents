@@ -75,6 +75,9 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    as text — `Create Dictionary    X-Test-Id=${dynamic_id}` is fine (Robot passes it as str),
    but `Evaluate`-built dicts must wrap it: `str(${dynamic_id})`.
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
-   CSV's Teardown SQL as written — the new convention is per-row
-   `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (sessions → reservations →
-   spots → lots → drivers → owners). Do NOT "improve" it into TRUNCATE `Cleanup Parking Test Data    ${dynamic_id}` (now surgical) is equivalent when every row used the same <dynamic_id>. `Reset Mock Server` is global — NEVER call it from a test.
+   CSV's Teardown SQL as written — the convention is per-row
+   `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (penalties → sessions →
+   reservations → spots → lots → drivers → owners). NEVER "improve" it into TRUNCATE — that wipes
+   rows belonging to tests running in PARALLEL and resets serial counters under them. When every
+   seeded row used the same <dynamic_id>, `Cleanup Parking Test Data    ${dynamic_id}` is the
+   equivalent one-liner. `Reset Mock Server` is global — NEVER call it from a test.
