@@ -36,6 +36,21 @@
      (checkout_at written in the seed) over live-clock ones — two stored values are exact, so no
      ceil()-boundary margin is even needed. A seed whose times don't produce the expected number
      (end_time in the future while expecting a penalty) fails EVERY case at run time.
+   - **BATCH/SWEEP ENDPOINT RULES (PLRS-21 playbook)** — when the contract's endpoint is a sweep
+     (`POST /x/sweep-y -> {marked: count}`, request `{}`):
+     1. `Steps` call the endpoint **with JSON {} — ALWAYS**. The contract's worked-example input
+        (the `{"reservations": [...]}` state list) is DOCUMENTATION of DB state — it is NEVER the
+        request body. The scenario lives in YOUR PreRequisites seeds.
+     2. A sweep is GLOBAL: it touches every eligible row in the DB, so an exact response count can
+        be inflated by stray rows. Make `Steps` TWO calls — a FLUSH call first (Expected:
+        `HTTP 200 OK. JSON contains {'marked'` — presence only), then the real call with the exact
+        count. And every `Post-Assertions` count MUST be scoped `WHERE id = <dynamic_id>`, never a
+        whole-table count.
+     3. Seeding N rows of the SAME table in one test needs DISTINCT ids — SQL arithmetic is valid:
+        `VALUES (<dynamic_id> + 1, ...)`, `(<dynamic_id> + 2, ...)`; the Teardown must then delete
+        `id IN (<dynamic_id>, <dynamic_id> + 1, <dynamic_id> + 2)`.
+     4. Time-window eligibility boundaries keep the 30s margin rule: "exactly at the boundary" is
+        an epsilon trap — seed 30s INSIDE the window when expecting untouched.
    - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
    - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
    - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {'status': 'SUCCESS'...}`

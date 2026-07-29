@@ -90,6 +90,24 @@ Output ONE JSON object with EXACTLY these keys:
 - `files_to_touch` — hint for Hephaestus: which module/file/handler likely changes (list of strings). Best-effort.
 - `out_of_scope` — REGRESSION GUARD: what must NOT change (list of strings). Name shared handlers/endpoints from OTHER tickets that must keep working. If nothing, use [].
 
+*** 🧹 WORK-TYPE: BATCH / SWEEP ENDPOINTS (PLRS-21 playbook) ***
+Not every ticket is per-resource CRUD. A ticket whose API is a SWEEP/SCAN (e.g.
+`POST /x/sweep-y -> 200 {marked: <count>}`) follows DIFFERENT conventions — recognizing the type
+is the whole game:
+- **Request body is `{}`** (no path param, no fields) — the DB is the input. The response is a
+  SUMMARY (counts), not a resource.
+- **worked_examples**: input = a LIST of explicit DB-state rows with state keys
+  (`{"reservations": [{"status": "CONFIRMED", "checked_in": false, "start_to_now_min": 16}]}`),
+  expected = the count (`{"marked": 1}`). rules_code = a loop counting eligible rows. Cover: one
+  eligible / one just-inside-the-window / one guarded (checked-in etc.) / one already-processed
+  (idempotency) / a MIXED list.
+- **Idempotency comes from the STATE TRANSITION itself** (a marked row no longer matches the
+  eligibility filter) — do not invent extra flags for it.
+- **error_contract is usually EMPTY** — an empty sweep is `{marked: 0}` 200, never a 4xx.
+- **setup**: seed ONE eligible scenario so the deploy smoke gets a truthful 2xx.
+- ⚠️ Note in business_rules that the sweep is GLOBAL (it touches every eligible row, including
+  other tests' data) — downstream tests must scope their assertions per-row.
+
 *** 🚫 DOMAIN DISCIPLINE (CRITICAL) ***
 - **Every noun comes from THIS ticket and THIS project's schema.** `users`, `orders`, `user_id`,
   payment-mock examples you may remember from other work DO NOT EXIST here. When a gate rejects

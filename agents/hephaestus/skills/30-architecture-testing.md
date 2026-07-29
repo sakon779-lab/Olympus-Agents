@@ -160,3 +160,21 @@
        several tests need the same setup, so each test starts from a known state.
    - **The duplicate-key case IS a test:** to assert the 409, ONE test creates the value twice on
      purpose. Every OTHER test must use a value that test never touches.
+
+10. **WORK-TYPE: BATCH / SWEEP ENDPOINTS (PLRS-21 playbook)** — a sweep
+   (`POST /x/sweep-y -> {marked: count}`) is NOT per-resource CRUD; use these idioms:
+   - **"No matching child row" filter = antijoin with `exists()`** — the correct SQLAlchemy form:
+     `from sqlalchemy import exists` then
+     `.filter(~exists().where(ChildModel.parent_id == Parent.id))`.
+     There is NO `db.exists()` method, and inventing a model name (`SpotSession`) dies as a
+     NameError on the FIRST live call — every model you reference must come from `src/models.py`
+     (read it first).
+   - **Implementation shape**: query eligible rows → loop mutating state → `db.commit()` once →
+     return `{"marked": len(rows)}`. Idempotency falls out of the state transition (a marked row
+     no longer matches the filter) — no extra flags, no per-row commits.
+   - **Batch work is still an HTTP endpoint on the EXISTING router** (invocable > cron: the whole
+     pipeline can test it). A scheduler can call it later; do not build a background thread/job.
+   - **Tests for a GLOBAL endpoint use the FLUSH pattern**: the shared-DB suite has stray rows
+     from other test files, so an absolute count assertion is a lie (`3 != 1`, PLRS-21). Each
+     test: call the sweep once to flush → seed your scenario → call again → assert the exact
+     delta AND the per-row transitions (`db.refresh(row); assert row.status == ...`).
