@@ -45,6 +45,10 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    your project config Resource):
    `Arm Mock Expectation    POST    /charge    200    {"status": "SUCCESS", "txn_id": "mock_txn_888"}`
    ... BEFORE the API call, and in the teardown: `Reset Mock Server`.
+   **CSV→Robot translation is ONE line** — `Mock POST /X to return HTTP N with JSON {...}` in
+   PreRequisites becomes exactly `Arm Mock Expectation    POST    /X    N    {...}`. NEVER
+   hand-roll it (`Create Session mock_api ...` + `PUT On Session ...` = wrong format + an alias
+   the write guard now rejects).
    ⚠️ The APP calls MockServer itself — your test only ARMS the canned reply, then calls the API and
    asserts ITS response. Do NOT add header/body matchers to the expectation (the app's outbound call
    won't carry your test headers — it will never match), do NOT build httpRequest/httpResponse dicts

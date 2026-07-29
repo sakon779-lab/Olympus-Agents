@@ -305,6 +305,25 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
         return None
     if "*** Test Cases ***" not in new_content:
         return None  # resource/keyword files have no tests — robot can't dry-run them standalone
+
+    # SESSION-ALIAS CHECK (static — dryrun can't see it, it's a runtime error): every alias used
+    # by `<VERB> On Session` must be created in THIS file (or be the shared 'api' from
+    # Create Global API Session). PLRS-19: hand-rolled mock arming called `POST On Session
+    # mock_api` with no Create Session → 'Non-existing index or alias' only at LIVE run time.
+    created = set(re.findall(r"Create Session\s+(\S+)", new_content))
+    if "Create Global API Session" in new_content:
+        created.add("api")
+    used = set(re.findall(r"\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) On Session\s+(\S+)",
+                          new_content))
+    missing_aliases = {a for a in used - created if not a.startswith("${")}
+    if missing_aliases:
+        return (f"❌ REJECTED — session alias(es) {sorted(missing_aliases)} are USED but never "
+                f"created in this file ('Non-existing index or alias' at run time). The file was "
+                f"NOT changed.\n"
+                f"Fix: `Create Session    <alias>    <url>` before using it — and if this is "
+                f"MOCK ARMING, do NOT hand-roll a MockServer session at all: use the shared "
+                f"keyword instead, e.g. `Arm Mock Expectation    POST    /notify    200    {{}}` "
+                f"(it manages its own session and expectation format).")
     import subprocess
     import sys as _sys
     import uuid
