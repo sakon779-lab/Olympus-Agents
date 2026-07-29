@@ -1,480 +1,583 @@
 {
-  "description": "Per-call LLM token spend by agent (Olympus)",
-  "id": null,
-  "panels": [
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT COALESCE(SUM(input_tokens+output_tokens),0) AS total FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
-          "refId": "A"
-        }
-      ],
-      "title": "Total tokens (in+out)",
-      "type": "stat"
+ "description": "Per-call LLM token spend by agent (Olympus)",
+ "id": null,
+ "panels": [
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
     },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 0,
+    "y": 0
+   },
+   "targets": [
     {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 6,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS calls FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
-          "refId": "A"
-        }
-      ],
-      "title": "LLM calls",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
-          "refId": "A"
-        }
-      ],
-      "title": "Throughput (tokens/sec)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 0
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT ROUND(COALESCE(SUM(total_duration_s),0)::numeric,1) AS seconds FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
-          "refId": "A"
-        }
-      ],
-      "title": "Total time in LLM (s)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "input_tokens"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "fixedColor": "#0072B2",
-                  "mode": "fixed"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "output_tokens"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "fixedColor": "#D55E00",
-                  "mode": "fixed"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT agent, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY output_tokens DESC",
-          "refId": "A"
-        }
-      ],
-      "title": "Tokens per agent (in/out)",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, ROUND(AVG(output_tokens)) AS avg_out, ROUND(AVG(total_duration_s)::numeric,1) AS avg_dur_s, ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY out_tok DESC",
-          "refId": "A"
-        }
-      ],
-      "title": "Per-agent summary",
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 13
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens_per_call, agent FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY ts",
-          "refId": "A"
-        }
-      ],
-      "title": "Tokens per call over time",
-      "type": "timeseries"
-    },
-    {
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 21
-      },
-      "id": 100,
-      "panels": [],
-      "title": "Per project — multi-project / budget tracking",
-      "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "input_tokens"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "fixedColor": "#0072B2",
-                  "mode": "fixed"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "output_tokens"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "fixedColor": "#D55E00",
-                  "mode": "fixed"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 22
-      },
-      "id": 101,
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1 ORDER BY SUM(input_tokens+output_tokens) DESC",
-          "refId": "A"
-        }
-      ],
-      "title": "Tokens per project",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 22
-      },
-      "id": 102,
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, SUM(input_tokens+output_tokens) AS total_tok FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1,2 ORDER BY total_tok DESC",
-          "refId": "A"
-        }
-      ],
-      "title": "Tokens by project × agent",
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "dffvuiku4xk3kc"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 31
-      },
-      "id": 103,
-      "targets": [
-        {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, split_part(issue_key,'-',1) AS project FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL ORDER BY ts",
-          "refId": "A"
-        }
-      ],
-      "title": "Tokens per project over time",
-      "type": "timeseries"
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT COALESCE(SUM(input_tokens+output_tokens),0) AS total FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+     "refId": "A"
     }
-  ],
-  "schemaVersion": 38,
-  "tags": [
-    "olympus",
-    "tokens"
-  ],
-  "templating": {
-    "list": [
-      {
-        "allValue": "All",
-        "current": {
-          "text": "All",
-          "value": "All"
-        },
-        "datasource": {
-          "type": "postgres",
-          "uid": "dffvuiku4xk3kc"
-        },
-        "definition": "SELECT DISTINCT split_part(issue_key,'-',1) FROM agent_token_usage WHERE issue_key IS NOT NULL ORDER BY 1",
-        "includeAll": true,
-        "label": "Project",
-        "multi": false,
-        "name": "project",
-        "query": {
-          "datasource": {
-            "type": "postgres",
-            "uid": "dffvuiku4xk3kc"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawSql": "SELECT DISTINCT split_part(issue_key,'-',1) FROM agent_token_usage WHERE issue_key IS NOT NULL ORDER BY 1",
-          "refId": "tempvar"
-        },
-        "refresh": 1,
-        "sort": 1,
-        "type": "query"
-      }
+   ],
+   "title": "Total tokens (in+out)",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 6,
+    "y": 0
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT COUNT(*) AS calls FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+     "refId": "A"
+    }
+   ],
+   "title": "LLM calls",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 12,
+    "y": 0
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+     "refId": "A"
+    }
+   ],
+   "title": "Throughput (tokens/sec)",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 18,
+    "y": 0
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT ROUND(COALESCE(SUM(total_duration_s),0)::numeric,1) AS seconds FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+     "refId": "A"
+    }
+   ],
+   "title": "Total time in LLM (s)",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "input_tokens"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "#0072B2",
+         "mode": "fixed"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "output_tokens"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "#D55E00",
+         "mode": "fixed"
+        }
+       }
+      ]
+     }
     ]
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 0,
+    "y": 4
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT agent, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY output_tokens DESC",
+     "refId": "A"
+    }
+   ],
+   "title": "Tokens per agent (in/out)",
+   "type": "barchart"
   },
-  "time": {
-    "from": "now-6h",
-    "to": "now"
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 12,
+    "y": 4
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, ROUND(AVG(output_tokens)) AS avg_out, ROUND(AVG(total_duration_s)::numeric,1) AS avg_dur_s, ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY out_tok DESC",
+     "refId": "A"
+    }
+   ],
+   "title": "Per-agent summary",
+   "type": "table"
   },
-  "timezone": "Asia/Bangkok",
-  "title": "Agent Token Usage",
-  "uid": "olympus-token-usage",
-  "version": 11
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 24,
+    "x": 0,
+    "y": 13
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens_per_call, agent FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY ts",
+     "refId": "A"
+    }
+   ],
+   "title": "Tokens per call over time",
+   "type": "timeseries"
+  },
+  {
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 21
+   },
+   "id": 100,
+   "panels": [],
+   "title": "Per project \u2014 multi-project / budget tracking",
+   "type": "row"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "input_tokens"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "#0072B2",
+         "mode": "fixed"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "output_tokens"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "#D55E00",
+         "mode": "fixed"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 0,
+    "y": 22
+   },
+   "id": 101,
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT split_part(issue_key,'-',1) AS project, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1 ORDER BY SUM(input_tokens+output_tokens) DESC",
+     "refId": "A"
+    }
+   ],
+   "title": "Tokens per project",
+   "type": "barchart"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 12,
+    "y": 22
+   },
+   "id": 102,
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "SELECT split_part(issue_key,'-',1) AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, SUM(input_tokens+output_tokens) AS total_tok FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1,2 ORDER BY total_tok DESC",
+     "refId": "A"
+    }
+   ],
+   "title": "Tokens by project \u00d7 agent",
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 24,
+    "x": 0,
+    "y": 31
+   },
+   "id": 103,
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, split_part(issue_key,'-',1) AS project FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL ORDER BY ts",
+     "refId": "A"
+    }
+   ],
+   "title": "Tokens per project over time",
+   "type": "timeseries"
+  },
+  {
+   "id": 104,
+   "type": "barchart",
+   "title": "Tokens by agent \u2014 card: $card",
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 39
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "legend": {
+     "showLegend": false
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "refId": "A",
+     "rawSql": "SELECT agent, SUM(input_tokens+output_tokens) AS tokens FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') GROUP BY agent ORDER BY tokens DESC"
+    }
+   ]
+  },
+  {
+   "id": 105,
+   "type": "table",
+   "title": "Runs \u2014 card: $card (\u0e41\u0e15\u0e48\u0e25\u0e30\u0e23\u0e2d\u0e1a\u0e01\u0e34\u0e19\u0e40\u0e17\u0e48\u0e32\u0e44\u0e2b\u0e23\u0e48)",
+   "datasource": {
+    "type": "postgres",
+    "uid": "dffvuiku4xk3kc"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 39
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "refId": "A",
+     "rawSql": "SELECT COALESCE(run_id::text,'(no run id)') AS run, MIN(ts) AS started, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, STRING_AGG(DISTINCT agent, ', ') AS agents FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') GROUP BY run_id ORDER BY started DESC LIMIT 20"
+    }
+   ]
+  }
+ ],
+ "schemaVersion": 38,
+ "tags": [
+  "olympus",
+  "tokens"
+ ],
+ "templating": {
+  "list": [
+   {
+    "allValue": "All",
+    "current": {
+     "text": "All",
+     "value": "All"
+    },
+    "datasource": {
+     "type": "postgres",
+     "uid": "dffvuiku4xk3kc"
+    },
+    "definition": "SELECT DISTINCT split_part(issue_key,'-',1) FROM agent_token_usage WHERE issue_key IS NOT NULL ORDER BY 1",
+    "includeAll": true,
+    "label": "Project",
+    "multi": false,
+    "name": "project",
+    "query": {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT DISTINCT split_part(issue_key,'-',1) FROM agent_token_usage WHERE issue_key IS NOT NULL ORDER BY 1",
+     "refId": "tempvar"
+    },
+    "refresh": 1,
+    "sort": 1,
+    "type": "query"
+   },
+   {
+    "name": "card",
+    "label": "Card",
+    "type": "query",
+    "includeAll": true,
+    "multi": false,
+    "allValue": "All",
+    "datasource": {
+     "type": "postgres",
+     "uid": "dffvuiku4xk3kc"
+    },
+    "refresh": 2,
+    "sort": 1,
+    "query": {
+     "datasource": {
+      "type": "postgres",
+      "uid": "dffvuiku4xk3kc"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT DISTINCT issue_key FROM agent_token_usage WHERE issue_key IS NOT NULL AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY 1"
+    },
+    "current": {
+     "selected": true,
+     "text": "All",
+     "value": "$__all"
+    },
+    "options": []
+   }
+  ]
+ },
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "timezone": "Asia/Bangkok",
+ "title": "Agent Token Usage",
+ "uid": "olympus-token-usage",
+ "version": 11
 }
