@@ -289,6 +289,14 @@ def git_push(branch_name: str = None) -> str:
     # 2. Safety Check
     is_protected = branch_name in ["main", "master", "production"]
 
+    # 🛡️ 2.5 agent ห้าม push โปรเทกต์ branch ตรงๆ ทุกกรณี — งานต้องไปเป็น PR เท่านั้น
+    # (เคยเกิด: workspace ค้างอยู่บน main → agent commit+push ลง main ตรง CSV เลยข้าม review,
+    #  PLRS-15 2026-07-29)
+    if is_protected:
+        return (f"❌ Push Aborted: direct push to '{branch_name}' is NOT allowed. "
+                "Your work must go through a Pull Request: switch to a feature branch "
+                "(git_setup_workspace creates one), git_commit there, git_push, then create_pr.")
+
     # 3. Try Standard Push
     try:
         result = run_git_cmd(f"git push -u origin {branch_name}", cwd=workspace)
