@@ -83,6 +83,43 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
         return (f"❌ REJECTED — the new {name} does not parse: {e.msg} (line {e.lineno}).{bad_line}\n"
                 f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
 
+    # (F) DUPLICATE TOP-LEVEL BINDINGS: appending a "second file" (fresh import block + a second
+    #     `router = APIRouter()`) SHADOWS the earlier definitions — a module has ONE namespace, so
+    #     the LAST `router` wins and include_router silently drops every earlier endpoint
+    #     (PLRS-15's checkout append hid all of PLRS-14's checkin routes). Reject any name bound
+    #     twice at top level; same-module re-imports are tolerated, same NAME from two different
+    #     modules (`from src.models import Session` + `from sqlalchemy.orm import Session`) is not.
+    seen_bind = {}
+    dup_bind = set()
+    for node in new_tree.body:
+        bindings = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings = [(node.name, "def", None)]
+        elif isinstance(node, ast.Assign):
+            bindings = [(t.id, "assign", None) for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            bindings = [(node.target.id, "assign", None)]
+        elif isinstance(node, ast.ImportFrom):
+            bindings = [((a.asname or a.name), "import", node.module or "")
+                        for a in node.names if a.name != "*"]
+        elif isinstance(node, ast.Import):
+            bindings = [((a.asname or a.name.split(".")[0]), "import", a.name) for a in node.names]
+        for bname, kind, src in bindings:
+            prev = seen_bind.get(bname)
+            if prev is None:
+                seen_bind[bname] = (kind, src)
+            elif not (kind == "import" and prev[0] == "import" and prev[1] == src):
+                dup_bind.add(bname)
+    if dup_bind:
+        return (f"❌ REJECTED — {name} would define {sorted(dup_bind)} MORE THAN ONCE at top level. "
+                f"The file was NOT changed.\n"
+                f"A module has ONE namespace: the LAST definition silently REPLACES the first — a "
+                f"second `router = APIRouter(...)` UNREGISTERS every endpoint on the first router, "
+                f"and re-importing a name from a different module breaks the code above.\n"
+                f"Fix: append ONLY your NEW endpoint function(s), decorated on the EXISTING router "
+                f"that is already in the file. Do NOT repeat imports; if you truly need one new "
+                f"import, add it to the file's existing import block with edit_file.")
+
     # (C) PHANTOM LOCAL IMPORTS: importing a project module that doesn't exist (`src.schemas`,
     #     PLRS-13) passes every syntax check and detonates later as a pytest exit-4 collection
     #     error. Verify each `src.*` import against the workspace at write time.

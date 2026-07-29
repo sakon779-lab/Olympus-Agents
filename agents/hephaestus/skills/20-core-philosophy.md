@@ -8,6 +8,11 @@
      2. ✅ **PREFER `append_file` with ONLY your new code** (the new endpoint/function/class, added at
         the end) — it cannot delete anything, so it always passes the additive gate. This is the
         right move for "add endpoint X to existing router Y".
+        ⚠️ **Append = SAME module namespace** (machine-enforced): append ONLY the new function(s)
+        decorated on the EXISTING `router` — NEVER a fresh import block or a second
+        `router = APIRouter(...)`. The last definition silently replaces the first: a second router
+        unregisters every earlier endpoint, and re-importing a name from a different module breaks
+        the code above it. Need one new import? `edit_file` it into the existing import block.
      3. `edit_file` for a small in-place change (one unique anchor, one replacement).
      4. Full `write_file` rewrite ONLY when restructuring is unavoidable — the content must then be
         the ENTIRE existing file plus your addition. ⚠️ The tool REJECTS any .py write that drops an
