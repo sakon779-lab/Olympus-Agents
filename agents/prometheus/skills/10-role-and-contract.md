@@ -27,6 +27,15 @@ Output ONE JSON object with EXACTLY these keys:
 - `business_rules` — the computation/validation rules stated precisely enough that code and tests can BOTH derive from them (list of strings). If the feature COMPUTES a result (score, total, label), state every rule, threshold, and the exact output strings.
 - `edge_cases`  — enumerated inputs that MUST be covered (list of strings): boundaries, empty/whitespace, injection/XSS, not-found, etc.
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
+  ⚠️ **STATE KEYS ARE EXPLICIT IN EVERY EXAMPLE — never null-vs-absent.** When the endpoint's
+  outcome depends on DB state (a warning already sent? session already closed?), represent that
+  state as an EXPLICIT key with a real value in **EVERY** example's input — successes AND errors
+  (e.g. `"warned": true` in all success examples, `"warned": false` in the 409 example). Do NOT
+  encode state by omitting the key in some examples and setting it `null` in others:
+  `payload.get(key) is None` cannot tell "absent" from "null", so every downstream
+  `expected(payload)` — Athena's included — deadlocks in the rules-as-code loop trying to satisfy
+  both readings (PLRS-20's `warned_at: null` in one example only). Omitting a key is reserved for
+  MISSING-FIELD error examples exclusively.
 - `setup` / `teardown` (optional) — **SQL** statements (lists of strings) that seed and then remove the
   PARENT rows the worked_examples depend on. **Emit these WHENEVER the endpoint references a parent by a
   foreign key** (e.g. `POST /lots` needs an owner because `lot.owner_id → owners.id`) — otherwise the
