@@ -72,3 +72,11 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    `InvalidHeader ... must be of type str` on an int: build headers with the value interpolated
    as text — `Create Dictionary    X-Test-Id=${dynamic_id}` is fine (Robot passes it as str),
    but `Evaluate`-built dicts must wrap it: `str(${dynamic_id})`.
+15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
+   CSV's Teardown SQL as written — the new convention is per-row
+   `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (sessions → reservations →
+   spots → lots → drivers → owners). Do NOT "improve" it into TRUNCATE and do NOT reach for
+   `Cleanup Parking Test Data` (TRUNCATE-based, legacy sequential-only) when the CSV gives
+   DELETE statements: a TRUNCATE wipes rows belonging to tests running in PARALLEL and resets
+   their serial counters. `Reset Mock Server` is also global — skip it unless YOUR test armed an
+   expectation.
