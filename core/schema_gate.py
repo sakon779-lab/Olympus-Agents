@@ -94,8 +94,9 @@ def load_fk_map(issue_key: str):
 
 
 def _split_values(raw: str) -> list:
-    """Split a VALUES(...) inner string on top-level commas (quote-aware)."""
-    parts, buf, quote = [], "", None
+    """Split a VALUES(...) inner string on top-level commas (quote- and paren-aware —
+    `NOW() - INTERVAL '1 hour'` or nested function calls must stay one value)."""
+    parts, buf, quote, depth = [], "", None, 0
     for ch in raw:
         if quote:
             buf += ch
@@ -104,7 +105,13 @@ def _split_values(raw: str) -> list:
         elif ch in ("'", '"'):
             quote = ch
             buf += ch
-        elif ch == ",":
+        elif ch == "(":
+            depth += 1
+            buf += ch
+        elif ch == ")":
+            depth -= 1
+            buf += ch
+        elif ch == "," and depth == 0:
             parts.append(buf.strip())
             buf = ""
         else:
@@ -114,9 +121,33 @@ def _split_values(raw: str) -> list:
     return parts
 
 
-_INSERT_VALUES_RE = re.compile(
-    r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*\((.*?)\)",
-    re.IGNORECASE | re.DOTALL)
+_INSERT_HEAD_RE = re.compile(
+    r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*\(",
+    re.IGNORECASE)
+
+
+def _iter_inserts(text: str):
+    """Yield (table, cols_str, values_str) per INSERT with the VALUES(...) scanned
+    PAREN-BALANCED. The old regex `VALUES\\s*\\((.*?)\\)` stopped at the FIRST ')' — a
+    `NOW() - INTERVAL` seed (mandatory since the timestamp gate) closed the match inside
+    NOW() and hid every later column from the FK check (PLRS-15: sessions.reservation_id
+    unchecked → ForeignKeyViolation reached runtime)."""
+    for m in _INSERT_HEAD_RE.finditer(text):
+        depth, quote, buf = 1, None, []
+        for ch in text[m.end():]:
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            buf.append(ch)
+        yield m.group(1), m.group(2), "".join(buf)
 
 
 def check_fk_completeness(statements, label: str, fk_map) -> list:
@@ -133,10 +164,10 @@ def check_fk_completeness(statements, label: str, fk_map) -> list:
 
     errors = []
     seeded = set()
-    for m in _INSERT_VALUES_RE.finditer(text):
-        table = m.group(1).lower()
-        cols = [c.strip().strip('"').lower() for c in m.group(2).split(",") if c.strip()]
-        vals = _split_values(m.group(3))
+    for raw_table, raw_cols, raw_vals in _iter_inserts(text):
+        table = raw_table.lower()
+        cols = [c.strip().strip('"').lower() for c in raw_cols.split(",") if c.strip()]
+        vals = _split_values(raw_vals)
         for col, val in zip(cols, vals):
             parent = fk_map.get((table, col))
             if not parent or parent in seeded:
