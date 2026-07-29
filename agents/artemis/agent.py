@@ -426,6 +426,20 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                 _fp = str(args.get("file_path", "")).replace("\\", "/")
                 if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
                         and "File not found at" in result):
+                    # RETRY-SYNC ก่อนยอม block: CSV PR ถูก merge หลัง workspace sync ได้ (race —
+                    # Artemis โดนมาแล้ว 2 รอบใน PLRS-18/19) → pull หนึ่งครั้งแล้วอ่านใหม่
+                    try:
+                        from core.tools.git_ops import run_git_cmd
+                        run_git_cmd("git pull", cwd=settings.AGENT_WORKSPACE)
+                        _retry = read_file(args.get("file_path"))
+                        if "File not found at" not in str(_retry):
+                            result = ("ℹ️ CSV appeared after a git pull (it was merged moments "
+                                      "after your workspace synced).\n" + str(_retry))
+                            logger.info("🔁 NO-CSV retry-pull succeeded — CSV found after pull.")
+                    except Exception:
+                        pass
+                if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
+                        and "File not found at" in str(result)):
                     result = (
                         f"❌ TEST DESIGN CSV NOT FOUND at {args.get('file_path')}. This is a BLOCKER, "
                         f"NOT a cue to improvise.\n"
