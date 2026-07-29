@@ -23,6 +23,8 @@ chain pauses until 'code.merged' is emitted (by a webhook or a person). Gate #3 
 decision; it does not press the merge button. Everything else flows automatically.
 """
 import logging
+import sys
+import threading
 from core.config import settings
 from core.tools.git_ops import run_git_cmd
 from a2a.bus import make_event
@@ -254,6 +256,41 @@ def on_deploy_done(event):
     return [make_event(evt, {"issue_key": key})]
 
 
+# per-project app repo (Hephaestus workspace) for the auto code-sync — mirrors Hermes targets
+_CODESYNC_REPOS = {
+    "PLRS": (r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus", "PLRS-1"),
+    "SCRUM": (r"D:\WorkSpace\payment_Hephaestus", "SCRUM-32"),
+}
+
+
+def on_code_merged_autosync(event):
+    """Merged code → Apollo KB, hands-free (user-approved idea 2026-07-27: sync-after-merge,
+    event-driven). Runs in a daemon THREAD so Hermes's deploy isn't delayed; same coder:32b as
+    the chain (OLLAMA_NUM_PARALLEL covers the overlap)."""
+    key = _key(event)
+    prefix = key.split("-")[0].upper()
+    target = _CODESYNC_REPOS.get(prefix)
+    if not target:
+        return []
+    repo_path, epic = target
+
+    def _sync():
+        settings.CURRENT_AGENT_NAME = "Apollo"  # threading.local — set INSIDE the thread
+        try:
+            import subprocess
+            subprocess.run(["git", "-C", repo_path, "checkout", "main"], capture_output=True,
+                           timeout=30)
+            subprocess.run(["git", "-C", repo_path, "pull"], capture_output=True, timeout=60)
+            from tools.sync_code_pipeline import run_recent_code_sync
+            print(f"[autosync] {run_recent_code_sync(repo_path=repo_path, hours=24, epic_key=epic)}",
+                  file=sys.stderr)
+        except Exception as e:
+            print(f"[autosync] failed (non-fatal): {e}", file=sys.stderr)
+
+    threading.Thread(target=_sync, name=f"codesync-{key}", daemon=True).start()
+    return []
+
+
 CHOREOGRAPHY = {
     "design.requested": [on_design_requested],
     "design.ready": [on_design_ready_review],                         # Themis gate #1 (design)
@@ -270,7 +307,7 @@ CHOREOGRAPHY = {
     "code.reviewed": [on_code_reviewed],
     "code.approved": [on_code_approved],
     "code.rejected": [on_code_rejected],
-    "code.merged": [on_code_merged],
+    "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
 }
 
