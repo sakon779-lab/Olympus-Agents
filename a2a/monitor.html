@@ -136,6 +136,17 @@ function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(
 async function tick(){
  try{
   const ev=await (await fetch('/events?limit=40')).json();
+  // แสดงเฉพาะ run ล่าสุด — Redis durable ทำให้ event รอบเก่าติดมาด้วย (cosmetic fix):
+  // หา run_id ล่าสุด แล้วกรอง event ของ run นั้น + event ไม่มี run_id ที่เกิดหลัง run เริ่ม
+  (function(){
+    var evs=ev.events||[], lastRun=null, startTs=null;
+    for(var i=evs.length-1;i>=0;i--){ var r=evs[i].payload&&evs[i].payload.run_id; if(r){ lastRun=r; break; } }
+    if(lastRun){
+      for(var i=0;i<evs.length;i++){ var e=evs[i]; if(e.payload&&e.payload.run_id===lastRun){ startTs=e.ts; break; } }
+      ev.events=evs.filter(function(e){ var r=e.payload&&e.payload.run_id;
+        return r===lastRun || (!r && startTs && e.ts>=startTs); });
+    }
+  })();
   const dl=await (await fetch('/events/deadletter')).json();
   // Apollo foundation — live knowledge-base counts (what the system remembers)
   try{
@@ -168,7 +179,10 @@ async function tick(){
      t.textContent=a?('🔥 '+kfmt(a.tokens)+' · '+a.tok_s+' t/s'):'';});
     // Apollo works outside chain runs (KB syncs, run_id=NULL) → show its TODAY total instead of per-run
     var ta=document.getElementById('tok-apollo');
-    if(ta){var av=(day.by_agent||{})['Apollo'];ta.textContent=av?('🔥 '+kfmt(av)+' today'):'';}
+    if(ta){var av=(day.by_agent||{})['Apollo'];
+      // by_agent value: today's {tokens, tok_s} (เดิมเป็นตัวเลขเดี่ยว — รองรับทั้งคู่ระหว่าง deploy คนละรอบ)
+      var avTok=(av&&av.tokens!==undefined)?av.tokens:av, avRate=(av&&av.tok_s)?(' · '+av.tok_s+' t/s'):'';
+      ta.textContent=av?('🔥 '+kfmt(avTok)+' today'+avRate):'';}
    }else{te.textContent='';}
   }catch(e){}
   const evs=ev.events||[];

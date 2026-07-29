@@ -142,6 +142,28 @@ def sync_test_results(xml_path: str, source: str = "local",
             """), {"rid": run_id, "tc_uid": r["tc_uid"], "tc_id": r["tc_id"],
                    "issue_key": r["issue_key"], "test_name": r["test_name"],
                    "status": r["status"], "dur": r["duration_s"], "err": r["error_message"]})
+
+        # ── INFRA-FAIL FLAG (user decision 2026-07-29): รอบที่ตกยกกระดาน (0 passed ทั้งที่มีเทส)
+        # คือ environment พัง ไม่ใช่ verdict ของโค้ด — ติดธงไว้ให้ query "latest verdict" ข้ามได้
+        # (เคส jenkins-19: 0/31 เพราะยิง DB port ที่ดับ แต่กลายเป็นผลล่าสุดค้างอยู่)
+        conn.execute(text(
+            "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS infra_failure BOOLEAN DEFAULT false"))
+        conn.execute(text(
+            "UPDATE test_runs SET infra_failure = (total > 0 AND passed = 0) WHERE run_id = :rid"),
+            {"rid": run_id})
+
+        # ── RETENTION (user decision 2026-07-29): เก็บผลล่าสุด ~1000 case-results — run ที่เก่ากว่า
+        # เส้นนั้นถูกลบทั้ง run (ไม่ผ่า run กลางลำ; case rows หายตาม ON DELETE CASCADE)
+        conn.execute(text("""
+            DELETE FROM test_runs WHERE run_id IN (
+                SELECT run_id FROM (
+                    SELECT run_id, total,
+                           SUM(total) OVER (ORDER BY started_at DESC, run_id) AS cum_cases
+                    FROM test_runs
+                ) ranked
+                WHERE cum_cases - total >= 1000
+            )
+        """))
     logger.info(f"🗄️ Postgres: saved run {run_id} ({stats.passed}/{stats.total} passed)")
 
     # 3. Neo4j — ผูกเฉพาะ TC ที่ resolve tc_uid ได้
