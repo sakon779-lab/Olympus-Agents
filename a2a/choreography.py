@@ -126,7 +126,7 @@ def on_design_approved_hephaestus(event):
     # Gate #3 is opt-in. When enabled, hand the pushed diff to Themis for an automatic code
     # review; when off, the PR sits at the human circuit breaker exactly as before.
     mode = settings.THEMIS_GATE3_MODE
-    if mode not in ("advisory", "blocking"):
+    if mode not in ("advisory", "blocking", "auto"):
         return []  # off (or unknown) → human review is the only gate
     diff = _hephaestus_diff(key)
     if not diff:
@@ -134,12 +134,39 @@ def on_design_approved_hephaestus(event):
     return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
 
 
+def _merge_hephaestus_pr(key: str) -> bool:
+    """auto mode: merge the PR of Hephaestus's current feature branch (gh resolves the repo from
+    the workspace's git remote). Returns True when the merge landed."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        import subprocess
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            logger.warning(f"gate3 auto: no feature branch to merge for {key} (on '{branch}')")
+            return False
+        r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
+                          cwd=ws, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            logger.info(f"🔀 gate3 auto: merged PR for {key} (branch {branch})")
+            return True
+        logger.warning(f"gate3 auto: merge failed for {key}: {(r.stderr or '')[:300]}")
+        return False
+    except Exception as e:
+        logger.warning(f"gate3 auto: merge error for {key}: {e}")
+        return False
+
+
 def on_code_ready_review(event):
     """Tier-2 gate #3: Themis reviews Hephaestus's diff against the Design Contract.
 
     advisory → always emit code.reviewed carrying the verdict (non-blocking; the human still
-               merges). blocking → APPROVE emits code.approved, REJECT emits code.rejected.
-    Either way the merge button stays with the human — this gate informs, it doesn't merge."""
+               merges). blocking → APPROVE emits code.approved, REJECT emits code.rejected —
+               the merge button stays with the human.
+    auto     → APPROVE merges the PR itself and emits code.merged (the chain rolls straight on
+               to Hermes/Artemis); REJECT emits code.rejected and the chain pauses for a human.
+               (user decision 2026-07-29: full Claude-style review+merge, default OFF —
+               THEMIS_GATE3_MODE=auto to enable.)"""
     key = _key(event)
     payload = event.get("payload", {})
     diff = payload.get("diff", "")
@@ -149,6 +176,19 @@ def on_code_ready_review(event):
     from agents.themis.agent import review_code
     res = review_code(key, diff)
     approved = res.get("verdict", "").upper() == "APPROVE" or res.get("approved") is True
+
+    if mode == "auto":
+        if approved and _merge_hephaestus_pr(key):
+            return [make_event("code.merged", {"issue_key": key,
+                                               "summary": f"gate3 auto-merge: {res.get('summary', '')}"})]
+        if approved:
+            # review passed but the merge itself failed → surface as approved, human completes it
+            return [make_event("code.approved", {"issue_key": key,
+                                                 "summary": res.get("summary", "") +
+                                                 " (auto-merge FAILED — merge manually)"})]
+        return [make_event("code.rejected", {"issue_key": key,
+                                             "gaps": res.get("gaps", []),
+                                             "summary": res.get("summary", "")})]
 
     if mode == "blocking":
         if approved:
