@@ -28,6 +28,14 @@
      gets `Teardown: None`.
    - ✅ GOOD: `Execute SQL: DELETE FROM sessions WHERE id = <dynamic_id>; DELETE FROM reservations WHERE id = <dynamic_id>; DELETE FROM spots WHERE id = <dynamic_id>; DELETE FROM lots WHERE id = <dynamic_id>; DELETE FROM drivers WHERE id = <dynamic_id>; DELETE FROM owners WHERE id = <dynamic_id>;`
    - ❌ BAD: `TRUNCATE reservations RESTART IDENTITY CASCADE;` (nukes every parallel test's data)
+   - **SCENARIO-SEED ARITHMETIC RULE**: when the expected number depends on TIME STATE (billable
+     minutes, grace windows, durations), derive the seed offsets by working BACKWARD from the
+     expected value and SHOW the arithmetic in the Description — e.g. expected billable 30 with a
+     10-min grace ⇒ checkout_at = end_time + 40 minutes ⇒ seed `end_time = NOW() - INTERVAL '1
+     hour', checkout_at = NOW() - INTERVAL '20 minutes'`. Prefer STORED-timestamp scenarios
+     (checkout_at written in the seed) over live-clock ones — two stored values are exact, so no
+     ceil()-boundary margin is even needed. A seed whose times don't produce the expected number
+     (end_time in the future while expecting a penalty) fails EVERY case at run time.
    - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
    - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
    - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {'status': 'SUCCESS'...}`

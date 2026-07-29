@@ -19,11 +19,12 @@ import re
 logger = logging.getLogger("SchemaGate")
 
 _INSERT_RE = re.compile(r"INSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)", re.IGNORECASE)
-_TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)",
+_TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE|SELECT\s+[^;]*?\bFROM)\s+([A-Za-z_][A-Za-z0-9_]*)",
                        re.IGNORECASE)
 # a statement may carry several SQL commands ("Execute SQL: INSERT ...; Execute SQL: INSERT ...")
 _SPLIT_RE = re.compile(r";\s*|(?=\bExecute SQL:)", re.IGNORECASE)
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+_WHERE_COL_RE = re.compile(r"\bWHERE\s+([A-Za-z_]\w*)\s*(?:=|<|>|IS\b)", re.IGNORECASE)
 
 
 def load_live_schema(issue_key: str):
@@ -164,22 +165,35 @@ def check_fk_completeness(statements, label: str, fk_map) -> list:
 
     errors = []
     seeded = set()
+    seeded_explicit_dynid = {}  # table -> its INSERT set id=<dynamic_id> explicitly
     for raw_table, raw_cols, raw_vals in _iter_inserts(text):
         table = raw_table.lower()
         cols = [c.strip().strip('"').lower() for c in raw_cols.split(",") if c.strip()]
         vals = _split_values(raw_vals)
+        colval = dict(zip(cols, vals))
         for col, val in zip(cols, vals):
             parent = fk_map.get((table, col))
-            if not parent or parent in seeded:
+            if not parent:
                 continue
             if val.upper() in ("NULL", "DEFAULT"):
                 continue
-            errors.append(
-                f"{label}: INSERT INTO {table} sets {col}={val} but this batch never seeds the "
-                f"parent table '{parent}' first. Add the parent INSERT(s) BEFORE the child — a "
-                f"child row referencing a parent that does not exist fails with a "
-                f"ForeignKeyViolation at run time.")
+            if parent not in seeded:
+                errors.append(
+                    f"{label}: INSERT INTO {table} sets {col}={val} but this batch never seeds the "
+                    f"parent table '{parent}' first. Add the parent INSERT(s) BEFORE the child — a "
+                    f"child row referencing a parent that does not exist fails with a "
+                    f"ForeignKeyViolation at run time.")
+            elif "<dynamic_id>" in val and not seeded_explicit_dynid.get(parent, False):
+                # PLRS-20: parents seeded with SERIAL ids while FKs referenced the random
+                # <dynamic_id> — instant ForeignKeyViolation that the table-level check missed
+                errors.append(
+                    f"{label}: INSERT INTO {table} references {col}=<dynamic_id>, but the "
+                    f"'{parent}' INSERT does NOT set an explicit id — a serial id (1, 2, ...) will "
+                    f"never equal the random <dynamic_id>, so the FK fails at run time. Give the "
+                    f"parent INSERT an explicit id: INSERT INTO {parent} (id, ...) VALUES "
+                    f"(<dynamic_id>, ...).")
         seeded.add(table)
+        seeded_explicit_dynid[table] = "<dynamic_id>" in colval.get("id", "")
     return errors
 
 
@@ -280,4 +294,13 @@ def check_sql(statements, label: str, schema) -> list:
                     errors.append(
                         f"{label}: table '{table}' does NOT exist in the project database. Real "
                         f"tables: {real_tables}.")
+                else:
+                    # WHERE-column check (PLRS-20: SELECT/DELETE ... WHERE session_id = ... on a
+                    # table whose column is reservation_id — เคยรอดเพราะเช็คแค่ชื่อตาราง)
+                    for wm in _WHERE_COL_RE.finditer(stmt):
+                        wcol = wm.group(1).lower()
+                        if wcol not in schema[table]:
+                            errors.append(
+                                f"{label}: '{table}' has no column '{wcol}' (used in WHERE). Its "
+                                f"real columns: {sorted(schema[table])}.")
     return errors

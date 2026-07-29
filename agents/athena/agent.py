@@ -462,7 +462,7 @@ def _validate_row_schema(filename: str, rows: list) -> list:
             if not isinstance(row, dict):
                 continue
             case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
-            for col in ("PreRequisites", "Teardown"):
+            for col in ("PreRequisites", "Teardown", "Post-Assertions"):
                 errors += check_sql(_normalize_cell(row.get(col)), f"[{case_id}] {col}", schema)
             # each row is its OWN batch: its seeds must create every FK parent they reference
             errors += check_fk_completeness(_normalize_cell(row.get("PreRequisites")),
