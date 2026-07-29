@@ -236,9 +236,26 @@ def save_design_contract(filename: str, content) -> str:
     oracle_errors = _check_worked_examples(contract)
     if oracle_errors:
         error_list = "\n".join(f"  - {e}" for e in oracle_errors)
+        # จุดจนซ้ำซาก 2 แบบ — สอนตรงจุดที่ตาย (PLRS-20 warned_at / PLRS-21 user_id,orders):
+        hints = []
+        _wx = contract.get("worked_examples", [])
+        _txt = json.dumps(_wx)
+        if any(isinstance(w, dict) and not w.get("input") for w in _wx):
+            hints.append(
+                "💡 If the outcome depends on DB STATE (a row exists? a flag set? minutes since "
+                "start?), the state must appear as EXPLICIT keys in EVERY example's input (e.g. "
+                "{\"status\": \"CONFIRMED\", \"checked_in\": false, \"start_to_now_min\": 16}) — "
+                "an empty {} input can never derive a non-empty answer.")
+        if any(tok in _txt for tok in ('"user_id"', '"orders"', '"order_id"', '"users"')):
+            hints.append(
+                "🚫 `users`/`orders`/`user_id` are the PAYMENT project's entities — they do not "
+                "exist in THIS project. Every noun in your examples must come from THIS ticket "
+                "and THIS project's schema.")
+        hint_block = ("\n" + "\n".join(hints)) if hints else ""
         return (f"❌ Worked-Example Check Failed ({len(oracle_errors)} error(s)). The contract was NOT "
                 f"saved — your worked_examples (the oracle) disagree with your own rules_code.\n{error_list}\n"
-                f"Fix the examples (or the rule) so every example matches, then call save_design_contract again.")
+                f"Fix the examples (or the rule) so every example matches, then call "
+                f"save_design_contract again.{hint_block}")
 
     # 🗄️ Schema gate — setup/teardown ต้องอ้างตาราง/คอลัมน์ที่มีจริงใน DB ของ project
     schema_errors = _check_schema(contract)

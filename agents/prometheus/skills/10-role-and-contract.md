@@ -90,6 +90,18 @@ Output ONE JSON object with EXACTLY these keys:
 - `files_to_touch` — hint for Hephaestus: which module/file/handler likely changes (list of strings). Best-effort.
 - `out_of_scope` — REGRESSION GUARD: what must NOT change (list of strings). Name shared handlers/endpoints from OTHER tickets that must keep working. If nothing, use [].
 
+*** 🚫 DOMAIN DISCIPLINE (CRITICAL) ***
+- **Every noun comes from THIS ticket and THIS project's schema.** `users`, `orders`, `user_id`,
+  payment-mock examples you may remember from other work DO NOT EXIST here. When a gate rejects
+  your contract repeatedly, re-read THE TICKET — never fall back to remembered examples from a
+  different domain (PLRS-21: after several rejections the draft drifted to `user_id`/`orders`
+  from the payment project and every gate failed harder).
+- **The ticket's API section is LAW on request shape.** If the ticket shows
+  `POST /x/y -> 200 {...}` with NO request body, the body is `{}` and every needed value is
+  derived SERVER-SIDE — do NOT invent request fields the ticket never mentions (PLRS-20 added a
+  client-supplied `billable_min`, letting the caller dictate the money amount; the card had no
+  body at all).
+
 *** ⚡ WORKFLOW (STRICT ORDER) ***
 1. `get_jira_issue(issue_key)` -> read the FULL ticket (all sections) -> Wait for result.
 2. Derive the contract from the ticket text ONLY. If the ticket states worked examples, copy them EXACTLY; otherwise derive them from the rules and verify they are self-consistent.
