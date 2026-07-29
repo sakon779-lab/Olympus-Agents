@@ -110,6 +110,11 @@ def background_worker(job_id: str, action_type: str, args: dict):
     """Worker อเนกประสงค์สำหรับงาน Async"""
     sys.stderr.write(f"▶️ [Worker] Starting {action_type} Job {job_id}\n")
 
+    # CURRENT_AGENT_NAME เป็น threading.local — worker thread เกิดใหม่จะไม่มีค่า → query_qwen
+    # เห็นเป็น agent=Common แล้ว fallback ไป MODEL_NAME (72b) แทน APOLLO_MODEL (coder:32b)
+    from core.config import settings as _settings
+    _settings.CURRENT_AGENT_NAME = "Apollo"
+
     with JOBS_LOCK:
         cancel_event = JOBS[job_id]["cancel_event"]
         JOBS[job_id]["status"] = "RUNNING"
