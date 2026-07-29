@@ -44,7 +44,7 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    KEYWORD, never hand-roll the JSON.** `resources/common/keywords.robot` provides it (imported via
    your project config Resource):
    `Arm Mock Expectation    POST    /charge    200    {"status": "SUCCESS", "txn_id": "mock_txn_888"}`
-   ... BEFORE the API call, and in the teardown: `Reset Mock Server`.
+   ... BEFORE the API call. Do NOT `Reset Mock Server` in a [Teardown] — a global reset kills other parallel tests' armed expectations (the QA stack is recreated every deploy; nothing needs per-test mock cleanup).
    **CSV→Robot translation is ONE line** — `Mock POST /X to return HTTP N with JSON {...}` in
    PreRequisites becomes exactly `Arm Mock Expectation    POST    /X    N    {...}`. NEVER
    hand-roll it (`Create Session mock_api ...` + `PUT On Session ...` = wrong format + an alias
@@ -62,13 +62,11 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    Resource line (the project config).
 12. **EVERY KEYWORD YOU CALL MUST EXIST — never invent one.** The shared set: `Connect To Global
    Database`, `Disconnect From Global Database`, `Create Global API Session`, `Arm Mock
-   Expectation`, `Reset Mock Server`, and `Cleanup Parking Test Data` (the STANDARD [Teardown] for
-   any test that seeded rows: truncates all parking tables, resets the mock, disconnects — use it
-   instead of hand-writing teardown SQL). Need a custom helper? Define it ONCE in a
+   Expectation`, `Reset Mock Server`, and `Cleanup Parking Test Data    ${dynamic_id}` (the STANDARD [Teardown] for a test that seeded rows with <dynamic_id>: per-row DELETEs children-first + disconnect — parallel-safe). Need a custom helper? Define it ONCE in a
    `*** Keywords ***` section in YOUR test file. Every write is machine-checked with
    `robot --dryrun`: an undefined or duplicate keyword is REJECTED at write time with Robot's own
    error before any live run is wasted.
-13. **`Evaluate` is PYTHON 3** — `${dynamic_id}=    Evaluate    random.randint(1000, 9999)    modules=random`
+13. **`Evaluate` is PYTHON 3** — `${dynamic_id}=    Evaluate    random.randint(100000, 999999)    modules=random`
    is the one true idiom. `modules=__builtin__` is Python 2 and dies with ModuleNotFoundError
    (it's `builtins` in py3 — but you almost never need it: arithmetic like `${id} + 1` needs NO
    modules argument at all).
@@ -79,8 +77,4 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
    CSV's Teardown SQL as written — the new convention is per-row
    `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (sessions → reservations →
-   spots → lots → drivers → owners). Do NOT "improve" it into TRUNCATE and do NOT reach for
-   `Cleanup Parking Test Data` (TRUNCATE-based, legacy sequential-only) when the CSV gives
-   DELETE statements: a TRUNCATE wipes rows belonging to tests running in PARALLEL and resets
-   their serial counters. `Reset Mock Server` is also global — skip it unless YOUR test armed an
-   expectation.
+   spots → lots → drivers → owners). Do NOT "improve" it into TRUNCATE `Cleanup Parking Test Data    ${dynamic_id}` (now surgical) is equivalent when every row used the same <dynamic_id>. `Reset Mock Server` is global — NEVER call it from a test.
