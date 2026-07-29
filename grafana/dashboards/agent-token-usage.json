@@ -431,57 +431,17 @@
    "type": "timeseries"
   },
   {
-   "id": 104,
-   "type": "barchart",
-   "title": "Tokens by agent \u2014 card: $card",
-   "datasource": {
-    "type": "postgres",
-    "uid": "dffvuiku4xk3kc"
-   },
-   "gridPos": {
-    "h": 8,
-    "w": 12,
-    "x": 0,
-    "y": 39
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {
-    "orientation": "horizontal",
-    "showValue": "always",
-    "legend": {
-     "showLegend": false
-    }
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "postgres",
-      "uid": "dffvuiku4xk3kc"
-     },
-     "editorMode": "code",
-     "format": "table",
-     "refId": "A",
-     "rawSql": "SELECT agent, SUM(input_tokens+output_tokens) AS tokens FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$card' = 'All' OR issue_key = '$card') GROUP BY agent ORDER BY tokens DESC"
-    }
-   ]
-  },
-  {
    "id": 105,
    "type": "table",
-   "title": "Runs \u2014 card: $card (\u0e41\u0e15\u0e48\u0e25\u0e30\u0e23\u0e2d\u0e1a\u0e01\u0e34\u0e19\u0e40\u0e17\u0e48\u0e32\u0e44\u0e2b\u0e23\u0e48)",
+   "title": "Runs (\u0e41\u0e15\u0e48\u0e25\u0e30\u0e23\u0e2d\u0e1a\u0e01\u0e34\u0e19\u0e40\u0e17\u0e48\u0e32\u0e44\u0e2b\u0e23\u0e48) \u2014 scoped by $project / $card / time range",
    "datasource": {
     "type": "postgres",
     "uid": "dffvuiku4xk3kc"
    },
    "gridPos": {
     "h": 8,
-    "w": 12,
-    "x": 12,
+    "w": 24,
+    "x": 0,
     "y": 39
    },
    "fieldConfig": {
