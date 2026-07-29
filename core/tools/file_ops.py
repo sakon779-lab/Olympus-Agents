@@ -338,10 +338,83 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     return None
 
 
+def _pytest_collect_guard(full_path: str, new_content: str) -> str:
+    """Dry-run twin of the robot guard for pytest files: run `pytest --collect-only` on a sibling
+    temp copy. Catches what guards A-F can't see statically — import-time explosions (a name the
+    module references at top level, a broken conftest dependency) that otherwise surface as an
+    exit-4 collection error one full live round later. Error string or None."""
+    name = os.path.basename(full_path).lower()
+    in_tests = f"{os.sep}tests{os.sep}" in full_path.lower() or name.startswith("test_")
+    if not (full_path.lower().endswith(".py") and in_tests):
+        return None
+    ws_root = os.path.dirname(full_path)
+    while ws_root and not os.path.isdir(os.path.join(ws_root, "src")):
+        parent = os.path.dirname(ws_root)
+        if parent == ws_root:
+            return None
+        ws_root = parent
+    import subprocess
+    import sys as _sys
+    import uuid
+    _venv_py = os.path.join(ws_root, ".venv", "Scripts", "python.exe") if os.name == "nt" \
+        else os.path.join(ws_root, ".venv", "bin", "python")
+    _py = _venv_py if os.path.exists(_venv_py) else _sys.executable
+    tmp = os.path.join(os.path.dirname(full_path), f"test__collect_{uuid.uuid4().hex[:8]}.py")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        proc = subprocess.run([_py, "-m", "pytest", "--collect-only", "-q", tmp],
+                              capture_output=True, text=True, timeout=90, cwd=ws_root)
+        # rc 0 = collected; rc 5 = "no tests" (a helper module under tests/) — both fine
+        if proc.returncode not in (0, 5):
+            tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1500:]
+            return ("❌ REJECTED — `pytest --collect-only` FAILS on this file, so a real run would "
+                    "die as a collection error. The file was NOT changed. Pytest's own output:\n"
+                    + tail +
+                    "\nFix the import/name it complains about (undefined symbol at module level, "
+                    "wrong import path) and resend the FULL corrected file.")
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None  # guard infrastructure unavailable — never block writes on the guard itself
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return None
+
+
 def _write_guard(full_path: str, new_content: str, old_content) -> str:
-    """All pre-write gates: .py (guards A-E) and .robot (dryrun). Error string or None."""
+    """All pre-write gates: .py (guards A-F), pytest collect (test files), .robot (dryrun)."""
     return (_python_write_guard(full_path, new_content, old_content)
+            or _pytest_collect_guard(full_path, new_content)
             or _robot_write_guard(full_path, new_content))
+
+
+def revert_file(file_path: str) -> str:
+    """Restore a file to its last committed (git HEAD) version — the escape hatch when your own
+    edits dug the hole (mass test breakage). An untracked file (it does not exist at HEAD) is
+    deleted instead."""
+    try:
+        full_path = _get_safe_path(file_path)
+        ws = settings.AGENT_WORKSPACE
+        import subprocess
+        rel = os.path.relpath(full_path, ws).replace(os.sep, "/")
+        tracked = subprocess.run(["git", "-C", ws, "ls-files", "--error-unmatch", rel],
+                                 capture_output=True, text=True, timeout=10).returncode == 0
+        if tracked:
+            r = subprocess.run(["git", "-C", ws, "checkout", "HEAD", "--", rel],
+                               capture_output=True, text=True, timeout=15)
+            if r.returncode == 0:
+                return (f"✅ Reverted {rel} to the committed (HEAD) version. Now re-apply ONLY "
+                        f"your NEW code with append_file/edit_file — do not repeat the change "
+                        f"that broke it.")
+            return f"❌ Revert failed: {(r.stderr or '')[:300]}"
+        if os.path.exists(full_path):
+            os.remove(full_path)
+            return f"✅ Deleted {rel} (it does not exist at HEAD — the whole file was your new code)."
+        return f"❌ File not found: {rel}"
+    except Exception as e:
+        return f"❌ Revert error: {e}"
 
 
 def write_file(file_path: str, content: str) -> str:

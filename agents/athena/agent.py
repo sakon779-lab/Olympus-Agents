@@ -64,6 +64,7 @@ def _parse_rows(text: str):
 
 
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+_REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
 
 
 def _validate_rows(rows: list) -> list:
@@ -115,11 +116,21 @@ def _validate_rows(rows: list) -> list:
                               "any time window by the time the test runs"),
             ("Steps", "a test CANNOT control the clock — remove 'at <timestamp>' and move the "
                       "timing into the seed via NOW() +/- INTERVAL instead"),
-            ("ExpectedResult", "server-generated timestamps are unknowable — assert the field is "
-                               "present/ISO8601, never an exact datetime value"),
         ):
             if _ABS_TS_RE.search(_normalize_cell(row.get(field)) or ""):
                 errors.append(f"[{case_id}] {field} contains an ABSOLUTE timestamp: {advice}.")
+        # เคยหลุด PLRS-18: Steps สั่ง "call at time NOW() + INTERVAL '11 minutes'" — time-travel
+        # แบบ relative ที่ regex วันที่ absolute มองไม่เห็น
+        if _REL_TT_RE.search(_normalize_cell(row.get("Steps")) or ""):
+            errors.append(
+                f"[{case_id}] Steps instruct calling 'at (time) NOW() +/- INTERVAL' — a test "
+                f"CANNOT move the clock forward. Put the offset in the SEED instead: shift the "
+                f"row's time column (e.g. end_time = NOW() - INTERVAL '11 minutes') and call the "
+                f"API immediately.")
+        if _ABS_TS_RE.search(_normalize_cell(row.get("ExpectedResult")) or ""):
+            errors.append(f"[{case_id}] ExpectedResult contains an ABSOLUTE timestamp: "
+                          f"server-generated timestamps are unknowable — assert the field is "
+                          f"present/ISO8601, never an exact datetime value.")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")

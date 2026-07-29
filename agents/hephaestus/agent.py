@@ -22,7 +22,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
-from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file
+from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file, revert_file
 from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
@@ -323,7 +323,8 @@ TOOLS = {
     "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
     "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr, "write_file": write_file,
-    "append_file": append_file, "run_command": run_sandbox_command, "install_package": install_package
+    "append_file": append_file, "revert_file": revert_file,
+    "run_command": run_sandbox_command, "install_package": install_package
 }
 
 TOOL_SCHEMAS = {
@@ -378,6 +379,13 @@ TOOL_SCHEMAS = {
         "required": ["target_text"], # ลบ "replacement_text" ออก
         "file_path": True,
         "description": "Replaces text. Put the NEW code in a Markdown block BEFORE this JSON. NO 'replacement_text' argument needed."
+    },
+    "revert_file": {
+        "required": [],
+        "file_path": True,
+        "description": "UNDO: restore the file to its last COMMITTED (git HEAD) version. Use when "
+                       "your own edits broke previously-green tests in bulk — revert, then re-apply "
+                       "ONLY the new code. An untracked (new) file is deleted instead."
     },
 
     # --- Git Operations ---
@@ -1049,10 +1057,23 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 "source. Re-derive the expected value BY HAND from the design "
                                 "contract's worked_examples; if your test asserts anything else, the "
                                 "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
+                        # เทสที่เคยเขียวพังยกแผง = write ล่าสุดของตัวเองไปพังของ SHARED —
+                        # ให้ทางถอย (revert_file) แทนการไล่ปะทีละอาการ (PLRS-15 r1 เผา 20+ steps)
+                        mass_hint = ""
+                        _mf = re.search(r"(\d+) failed", str(result_for_ai))
+                        if _mf and int(_mf.group(1)) >= 5:
+                            mass_hint = (
+                                f"\n💥 {_mf.group(1)} tests failed AT ONCE — previously-green tests "
+                                "breaking in bulk means your LAST write broke something SHARED (an "
+                                "import, the router object, a model). Do NOT patch symptom by "
+                                f"symptom: call revert_file(\"{last_edited_file}\") to restore the "
+                                "committed version, then re-apply ONLY your new endpoint/function "
+                                "with append_file.\n")
                         warning_msg = (
                             "\n\n🛑 SYSTEM INTERVENTION:\n"
                             f"pytest has failed {consecutive_test_failures} times in a row. "
                             "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
+                            f"{mass_hint}"
                             f"{test_suspect_hint}"
                             f"{err_block}\n"
                             f"{rewrite_hint}"
