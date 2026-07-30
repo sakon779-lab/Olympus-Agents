@@ -308,6 +308,30 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                 f"  (b) call read_file first, then resend the FULL file = the existing code UNCHANGED "
                 f"plus your addition.\n"
                 f"Do NOT resend a partial file with write_file again — it will be rejected every time.")
+
+    # (I) DELIVERED ERROR STRINGS ARE CONTRACT: every `detail="..."` in COMMITTED code is an exact
+    #     string an earlier card's contract, CSV and robot suite assert on. Guard B can't see this
+    #     class — the endpoint doesn't disappear, its message just gets "made consistent" with the
+    #     new card's wording (PLRS-24's draft rewrote /availability's "Lot not found" from PLRS-8
+    #     to its own 404 text; the delivered suite went red while the new card's tests were green).
+    def detail_strings(tree):
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if kw.arg == "detail" and isinstance(kw.value, ast.Constant) \
+                            and isinstance(kw.value.value, str) and len(kw.value.value) >= 8:
+                        found.add(kw.value.value)
+        return found
+    lost_details = {s for s in detail_strings(old_tree) if s not in new_content}
+    if lost_details:
+        shown = "; ".join(repr(s)[:90] for s in sorted(lost_details)[:4])
+        return (f"❌ REJECTED — this write CHANGES/REMOVES delivered error message(s) in {name}: "
+                f"{shown}.\nThe file was NOT changed. Those exact strings are asserted by an EARLIER "
+                f"card's merged tests (contract + CSV + robot) — rewording them for consistency "
+                f"breaks the delivered regression suite. Keep every existing `detail=\"...\"` string "
+                f"byte-identical; your NEW endpoint uses its OWN contract's message, even when the "
+                f"two describe the same situation differently.")
     return None
 
 
