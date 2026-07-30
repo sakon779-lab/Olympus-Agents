@@ -524,6 +524,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         # นโยบาย 1-รอบ (user 2026-07-29): จม SYSTEM INTERVENTION ครบ N ครั้ง = รอบ determined —
         # ตัดจบเองไม่รอ max_steps (PLRS-20 r1: 9 interventions / 48 steps โดย endpoint ยังไม่เกิด)
         intervention_count = 0
+        consecutive_write_rejects = 0
         max_interventions = int(os.getenv("HEPHAESTUS_MAX_INTERVENTIONS", "8"))
 
         history = [
@@ -986,6 +987,24 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 if action in ["write_file", "append_file", "edit_file"] and res_data["success"]:
                     persistent_code_block = None
                     print("DEBUG: Memory flushed.", file=sys.stderr)
+
+                # ⛔ WRITE-GUARD THRASH = the round is determined too. The pytest cap below only
+                # counts FAILED TEST RUNS, so a round that never gets a file written never trips it:
+                # PLRS-25 burned 41 steps on 25 guard rejections without running pytest ONCE
+                # (inventing src/schemas.py, an src/integrations/ package shadowing
+                # src/integrations.py, phantom services). Count consecutive rejected writes and end
+                # the round at the same budget.
+                if action in ["write_file", "append_file", "edit_file"]:
+                    if "REJECTED" in str(result_for_ai):
+                        consecutive_write_rejects += 1
+                        if consecutive_write_rejects >= max_interventions:
+                            print(f"❌ FAILED: {consecutive_write_rejects} write-guard rejections in "
+                                  f"a row without a green test run — round is determined; ending "
+                                  f"early for finalize. Last guard: "
+                                  f"{str(result_for_ai).splitlines()[0][:160]}")
+                            return
+                    else:
+                        consecutive_write_rejects = 0
 
                 # =========================================================
                 # 🔁 LOOP & ERROR DETECTOR (Pytest) - RESTORED!
