@@ -201,3 +201,16 @@
      from other test files, so an absolute count assertion is a lie (`3 != 1`, PLRS-21). Each
      test: call the sweep once to flush → seed your scenario → call again → assert the exact
      delta AND the per-row transitions (`db.refresh(row); assert row.status == ...`).
+
+**2b. AFTER AN ENDPOINT CHANGES A ROW, `db.refresh(row)` BEFORE ASSERTING ON IT — AND SEED YOUR OWN
+   ROWS, NEVER REUSE ONE YOU FOUND.** Two test-side traps that look exactly like a broken endpoint
+   and will burn your whole round if you go fixing `src/` instead:
+   - **Stale session**: the endpoint commits in ITS session; your `db` fixture still holds the
+     object it loaded earlier, so `db.query(X).filter_by(id=...).first()` hands back the CACHED
+     copy with the OLD status. `assert row.status == "CANCELLED"` then fails against perfectly
+     correct code (PLRS-11 looped 14 interventions on exactly this). Always:
+     `resp = client.post(...)` → `db.refresh(row)` → assert.
+   - **Borrowed rows**: a fixture that does `db.query(Reservation).filter(...).first()` and uses
+     whatever it finds is asserting on ANOTHER test's data — order-dependent and unownable. Every
+     test seeds its OWN parent chain (owner → driver → lot → spot → reservation) with unique
+     values, and asserts only on ids it created.

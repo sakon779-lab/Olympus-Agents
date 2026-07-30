@@ -450,6 +450,35 @@ def _pytest_collect_guard(full_path: str, new_content: str) -> str:
     return None
 
 
+_INFRA_NAMES = ("dockerfile", "docker-compose.yml", "docker-compose.yaml",
+                "docker-compose.qa.yml", "docker-compose.knowledge.yml",
+                "jenkinsfile", ".gitignore", "requirements.txt")
+_INFRA_DIRS = (".github", ".ci", "deploy")
+
+
+def _infra_write_guard(full_path: str) -> str:
+    """(J) INFRA FILES ARE NOT A FEATURE CARD'S BUSINESS.
+
+    A feature ticket's files_to_touch never lists the Dockerfile, the compose files or CI config —
+    those belong to the deploy/orchestrator track. When a stuck round starts "tidying" them the
+    blast radius is the whole QA environment, not one endpoint: PLRS-11 rewrote both the Dockerfile
+    and docker-compose.yml while looping on a test bug, and that Dockerfile had just been patched
+    so the PWA's /static mount would boot at all. Rejecting the write costs the agent nothing it
+    legitimately needs. Error string or None."""
+    low = full_path.replace("\\", "/").lower()
+    parts = low.split("/")
+    name = parts[-1]
+    if name in _INFRA_NAMES or any(d in parts[:-1] for d in _INFRA_DIRS):
+        return (f"❌ REJECTED — `{parts[-1]}` is INFRASTRUCTURE, not part of a feature card. The "
+                f"file was NOT changed.\nDockerfiles, compose files, CI config and dependency "
+                f"manifests are owned by the deploy/orchestrator track and are never in a feature "
+                f"ticket's files_to_touch — a change here breaks the whole QA environment instead "
+                f"of one endpoint. Implement the ticket in `src/` (+ its tests); if you genuinely "
+                f"believe the environment is wrong, say so in your task_complete summary and let a "
+                f"human decide.")
+    return None
+
+
 def _template_write_guard(full_path: str, new_content: str) -> str:
     """Deterministic pre-write gate for Jinja templates (templates/*.html).
 
@@ -497,9 +526,10 @@ def _template_write_guard(full_path: str, new_content: str) -> str:
 
 
 def _write_guard(full_path: str, new_content: str, old_content) -> str:
-    """All pre-write gates: .py (guards A-F), pytest collect (test files), .robot (dryrun),
-    Jinja templates (compile + layout/stack discipline)."""
-    return (_python_write_guard(full_path, new_content, old_content)
+    """All pre-write gates: infra files (J), .py (guards A-I), pytest collect (test files),
+    .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
+    return (_infra_write_guard(full_path)
+            or _python_write_guard(full_path, new_content, old_content)
             or _pytest_collect_guard(full_path, new_content)
             or _robot_write_guard(full_path, new_content)
             or _template_write_guard(full_path, new_content))
