@@ -33,6 +33,8 @@ REQUIRED_KEYS = ["ticket", "summary", "endpoints", "request", "success",
 
 # SQL ที่หลุดเข้า worked_examples — ตัวอย่างคือ input ของ Python ไม่ใช่ของ Postgres (PLRS-11)
 _SQL_IN_EXAMPLE_RE = re.compile(r"NOW\s*\(\s*\)|INTERVAL\s+'|CURRENT_(?:DATE|TIMESTAMP)", re.IGNORECASE)
+# วันที่ absolute ใน worked_examples — match seed NOW()-relative ไม่ได้ (PLRS-25 date "2023-10-05")
+_ABS_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 # rules_code เป็น field บังคับ "เมื่อ feature คำนวณผลลัพธ์" — validator จะ exec แล้วตรวจ worked_examples
 # Banned-construct guard lives in core.rules_sandbox (single source of truth shared with Themis's
@@ -88,6 +90,19 @@ def _validate_contract(contract) -> list:
             # text (PLRS-11 wrote a mini SQL parser, then looped 7 saves because the parser and
             # the example could never agree). Time state belongs in the example as a NUMBER.
             blob = json.dumps(w, ensure_ascii=False)
+            # NO ABSOLUTE CALENDAR DATE IN AN EXAMPLE either. A literal like "2023-10-05" can never
+            # match a NOW()-relative seed, so the smoke/tests query a day with zero rows (PLRS-25's
+            # rules_code hardcoded "utilization = 75 if date == 2023-10-05" to paper over it). The
+            # rules-as-code oracle takes DERIVABLE aggregates (bookings/fees/penalties/…), never a
+            # date; the date lives only in setup as NOW() ± INTERVAL and in a test as "today".
+            dm = _ABS_DATE_RE.search(blob)
+            if dm:
+                errors.append(
+                    f"worked_examples[{i}] contains an absolute date ({dm.group(0)}) — it can never "
+                    f"match a NOW()-relative seed, so the check runs against an empty day. A report "
+                    f"example's INPUT is the derivable aggregates (bookings, fees, penalties, "
+                    f"platform_fee_per_txn, …) and its EXPECTED is the computed value (e.g. revenue) "
+                    f"— no date. Seeds use NOW() ± INTERVAL; a test sends 'today' at run time.")
             m = _SQL_IN_EXAMPLE_RE.search(blob)
             if m:
                 errors.append(
