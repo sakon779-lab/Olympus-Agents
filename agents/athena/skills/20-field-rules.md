@@ -51,6 +51,18 @@
         `id IN (<dynamic_id>, <dynamic_id> + 1, <dynamic_id> + 2)`.
      4. Time-window eligibility boundaries keep the 30s margin rule: "exactly at the boundary" is
         an epsilon trap — seed 30s INSIDE the window when expecting untouched.
-   - **TIMEOUT MOCK RULE**: When testing a timeout scenario, the PreRequisites MUST mock a delayed response, NOT a success response.
+   - **TIME-WINDOW QUERY PARAM RULE (report endpoints — PLRS-24 playbook)**: an endpoint taking
+     `from`/`to` (or similar) datetime QUERY PARAMS must NEVER get absolute datetimes (the
+     abs-timestamp gate rejects them — the test runs at an unknowable wall-clock time). Use the
+     RELATIVE placeholders, which Artemis materializes to ISO-8601 UTC at run time:
+     `<now>`, `<now_minus_Nm>`, `<now_plus_Nm>` (N = minutes).
+   - ✅ GOOD: `Call GET /lots/<dynamic_id>/utilization?from=<now_minus_60m>&to=<now>`
+   - ❌ BAD: `Call GET /lots/1/utilization?from=2023-10-01T00:00:00Z&to=2023-10-01T01:00:00Z`
+     **Seed-inside-window arithmetic:** seed the rows' time columns so the scenario sits STRICTLY
+     INSIDE the queried window with margin (≥5 min each side) — e.g. window `[<now_minus_60m>,
+     <now>]`, seed session `checkin_at = NOW() - INTERVAL '50 minutes', checkout_at = NOW() -
+     INTERVAL '10 minutes'` ⇒ occupied exactly 40 min no matter the seconds that pass between
+     seeding and calling. A session that touches the window EDGE (checkin at exactly now-60m)
+     makes the count drift with execution delay — epsilon trap, same 30s-margin family.
    - ✅ GOOD: `Mock POST /external/payment/charge to delay response 30000ms (simulate timeout)`
    - ❌ BAD: `Mock POST /external/payment/charge to return HTTP 200 with JSON {'status': 'SUCCESS'...}`

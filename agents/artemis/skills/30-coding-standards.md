@@ -82,6 +82,14 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    `InvalidHeader ... must be of type str` on an int: build headers with the value interpolated
    as text — `Create Dictionary    X-Test-Id=${dynamic_id}` is fine (Robot passes it as str),
    but `Evaluate`-built dicts must wrap it: `str(${dynamic_id})`.
+16. **TIME-WINDOW PLACEHOLDERS in CSV (`<now>`, `<now_minus_Nm>`, `<now_plus_Nm>`)** — the CSV
+   writes relative datetimes for query params; YOU materialize them ONCE at the top of the test
+   as ISO-8601 UTC strings, then interpolate into the URL:
+   `${to}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
+   `${from}=    Evaluate    (datetime.datetime.utcnow() - datetime.timedelta(minutes=60)).strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
+   `GET On Session    api    /lots/${lot_id}/utilization?from=${from}&to=${to}    expected_status=any`
+   NEVER type a literal date. Materialize AFTER the SQL seeds ran (placeholders and seeds must
+   share one clock reading order: seed first, stamp window second).
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
    CSV's Teardown SQL as written — the convention is per-row
    `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (penalties → sessions →
