@@ -439,7 +439,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
             # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
             # ก่อนผ่าน; บีบช่วงกลางเหลือ digest (ผล gate บรรทัดดังยังอยู่ครบใน digest)
             from core.history_trim import compact_history
-            history = compact_history(history)
+            history = compact_history(history, agent="Prometheus")
             try:
                 content = query_qwen_with_retry(
                     history,

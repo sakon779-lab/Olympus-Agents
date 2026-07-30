@@ -868,7 +868,7 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             # ทุก save ที่โดน reject = ร่าง JSON เต็มชุด (~6KB) ค้างใน history — PLRS-24 วน 4 ร่าง
             # ก็บวมแล้ว; บีบช่วงกลางเหลือ digest เหมือน Hephaestus/Artemis
             from core.history_trim import compact_history
-            history = compact_history(history)
+            history = compact_history(history, agent="Athena")
             try:
                 content = query_qwen_with_retry(
                     history,

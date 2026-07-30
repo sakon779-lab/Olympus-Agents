@@ -401,6 +401,9 @@ def run_apollo_task(task: str, max_steps: int = 15):
 
     for step in range(max_steps):
         print(f"\n🔄 Thinking (Step {step + 1})...")
+        # loop สั้น (15 steps) แต่ผล SQL/KB dump ต่อ step โตได้มาก — งบ 0.7×ctx กันหัวโดนตัด
+        from core.history_trim import compact_history
+        history = compact_history(history, agent="Apollo")
         try:
             content = query_qwen_with_retry(history, agent="Apollo")
         except LLMQueryError as e:

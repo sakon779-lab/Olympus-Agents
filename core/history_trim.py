@@ -32,14 +32,49 @@ def _digest_line(step_no: int, assistant_msg: str, result_msg: str) -> str:
     return f"  step {step_no}: {action} → {result}" if result else f"  step {step_no}: {action}"
 
 
+CTX_RATIO = 0.7          # ใช้ได้ 70% ของ num_ctx — เหลือ 30% ให้ generation + กันเหนียว
+CHARS_PER_TOKEN = 3.5    # ประมาณการหยาบ (code/EN ~4, Thai ~2-3) — เอียงข้างปลอดภัย
+
+
+def ctx_budget_chars(agent_name: str) -> int:
+    """งบ chars ของ history ต่อ agent = num_ctx (per-agent .env override ได้) × 0.7 × 3.5.
+    default 32k ctx → ~78k chars. เกินงบนี้แล้วยังส่งต่อ = Ollama ตัด "หัว" context เงียบๆ
+    (system prompt + task หายก่อนเพื่อน — โมเดลลืมกติกาแต่ยังตอบต่อหน้าตาเฉย)."""
+    try:
+        from core.config import settings
+        num_ctx = settings.get_llm_config(agent_name)["num_ctx"]
+    except Exception:
+        num_ctx = 32000
+    return int(num_ctx * CTX_RATIO * CHARS_PER_TOKEN)
+
+
+def _total_chars(history: list) -> int:
+    return sum(len(str(m.get("content", ""))) for m in history)
+
+
 def compact_history(history: list, keep_recent_pairs: int = 6, head: int = 2,
-                    min_pairs_to_compact: int = 10) -> list:
+                    min_pairs_to_compact: int = 10, agent: str = None) -> list:
     """คืน history ใหม่: [head เต็ม] + [digest ของช่วงกลาง] + [keep_recent_pairs คู่ล่าสุดเต็ม].
 
     - head: จำนวน message แรกที่เก็บ verbatim (system prompt + task)
-    - ไม่ถึง min_pairs_to_compact คู่ → คืนของเดิม (run สั้นไม่ต้องยุ่ง)
+    - ไม่ถึง min_pairs_to_compact คู่ → คืนของเดิม (run สั้นไม่ต้องยุ่ง) — **เว้นแต่**ขนาดทะลุ
+      งบ 0.7×num_ctx ของ agent (ส่ง agent= มาด้วยถึงจะรู้งบ): ไฟล์ยักษ์ไม่กี่ step ก็ท่วม ctx ได้
+      โดยไม่แตะเกณฑ์จำนวนคู่เลย
+    - ถ้า compact ปกติแล้วยังเกินงบ → ลด keep_recent_pairs ลงเป็นขั้น (6→4→2) จนกว่าจะเข้า
     - เรียกซ้ำได้ทุก step: digest เดิมจะถูกรวมเข้า digest ใหม่ (ข้อความขึ้นต้นด้วย marker)
     """
+    budget = ctx_budget_chars(agent) if agent else None
+    if budget and _total_chars(history) > budget:
+        # ขนาดคือเหตุ compact — ปลดเกณฑ์จำนวนคู่ แล้วบีบแรงขึ้นเป็นขั้นถ้ายังไม่พอ
+        for keep in (keep_recent_pairs, 4, 2):
+            out = _compact(history, keep, head, min_pairs_to_compact=1)
+            if _total_chars(out) <= budget or keep == 2:
+                return out
+    return _compact(history, keep_recent_pairs, head, min_pairs_to_compact)
+
+
+def _compact(history: list, keep_recent_pairs: int, head: int,
+             min_pairs_to_compact: int) -> list:
     MARKER = "[EARLIER STEPS — compacted]"
     body = history[head:]
     if len(body) <= max(keep_recent_pairs * 2, min_pairs_to_compact * 2):
