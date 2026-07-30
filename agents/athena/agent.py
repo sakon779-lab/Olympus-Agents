@@ -66,6 +66,9 @@ def _parse_rows(text: str):
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 _REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
 _SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
+# SQL ที่หลุดไปอยู่ใน query string ของ Steps (?from=NOW()&to=NOW()+INTERVAL '1 hour') — PLRS-24
+_SQL_IN_URL_RE = re.compile(r"[?&][\w\[\]]+=[^&\s]*(?:NOW\s*\(\s*\)|INTERVAL\s*'|CURRENT_(?:DATE|TIMESTAMP))",
+                            re.IGNORECASE)
 
 
 def _validate_rows(rows: list) -> list:
@@ -128,6 +131,18 @@ def _validate_rows(rows: list) -> list:
                 f"CANNOT move the clock forward. Put the offset in the SEED instead: shift the "
                 f"row's time column (e.g. end_time = NOW() - INTERVAL '11 minutes') and call the "
                 f"API immediately.")
+        # PLRS-24: หนี abs-timestamp gate ด้วยการยัด SQL ลง query string
+        # (?from=NOW()&to=NOW()+INTERVAL '1 hour') — เกตเก่ามองไม่เห็นเพราะไม่ใช่วันที่ absolute
+        # แต่ API รับ ISO-8601 → 400 ทุกเคส. SQL อยู่ได้แค่ใน PreRequisites/Teardown ไม่ใช่ใน URL.
+        steps_cell = _normalize_cell(row.get("Steps")) or ""
+        if _SQL_IN_URL_RE.search(steps_cell):
+            errors.append(
+                f"[{case_id}] Steps put SQL into the URL "
+                f"({_SQL_IN_URL_RE.search(steps_cell).group(0)}) — a query param is sent over HTTP, "
+                f"not to Postgres, so the endpoint gets a garbage string and 400s. Write the window "
+                f"with the RELATIVE PLACEHOLDERS instead: "
+                f"?from=<now_minus_60m>&to=<now> (also <now_plus_Nm>), which Artemis materializes to "
+                f"ISO-8601 UTC at run time. NOW()/INTERVAL belong in PreRequisites SQL only.")
         if _ABS_TS_RE.search(_normalize_cell(row.get("ExpectedResult")) or ""):
             errors.append(f"[{case_id}] ExpectedResult contains an ABSOLUTE timestamp: "
                           f"server-generated timestamps are unknowable — assert the field is "
