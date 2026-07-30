@@ -101,6 +101,13 @@ is the whole game:
   expected = the count (`{"marked": 1}`). rules_code = a loop counting eligible rows. Cover: one
   eligible / one just-inside-the-window / one guarded (checked-in etc.) / one already-processed
   (idempotency) / a MIXED list.
+  ⚠️ **TIME STATE IS A NUMBER, NEVER SQL.** `expected(payload)` is pure Python — a value like
+  `"lock_expires_at": "NOW() - INTERVAL '120 seconds'"` forces rules_code to hand-parse SQL text
+  and the two can never agree (PLRS-11 looped 7 saves that way; the gate now rejects it at save
+  time). Write the offset as a signed number and compare it directly:
+  `"expires_in_sec": -120` (already expired) / `180` (still locked) →
+  `if r.get("expires_in_sec", 0) <= 0: released += 1`. NOW()/INTERVAL belong in `setup`/`teardown`
+  SQL only — that is where the real timestamps get seeded.
 - **Idempotency comes from the STATE TRANSITION itself** (a marked row no longer matches the
   eligibility filter) — do not invent extra flags for it.
 - **error_contract is usually EMPTY** — an empty sweep is `{marked: 0}` 200, never a 4xx.

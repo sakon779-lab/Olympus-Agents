@@ -31,6 +31,9 @@ REQUIRED_KEYS = ["ticket", "summary", "endpoints", "request", "success",
                  "error_contract", "business_rules", "edge_cases",
                  "worked_examples", "files_to_touch", "out_of_scope"]
 
+# SQL ที่หลุดเข้า worked_examples — ตัวอย่างคือ input ของ Python ไม่ใช่ของ Postgres (PLRS-11)
+_SQL_IN_EXAMPLE_RE = re.compile(r"NOW\s*\(\s*\)|INTERVAL\s+'|CURRENT_(?:DATE|TIMESTAMP)", re.IGNORECASE)
+
 # rules_code เป็น field บังคับ "เมื่อ feature คำนวณผลลัพธ์" — validator จะ exec แล้วตรวจ worked_examples
 # Banned-construct guard lives in core.rules_sandbox (single source of truth shared with Themis's
 # review gate) so the two can never drift and dead-end the design loop.
@@ -79,6 +82,20 @@ def _validate_contract(contract) -> list:
         for i, w in enumerate(ex):
             if not isinstance(w, dict) or "input" not in w or "expected" not in w:
                 errors.append(f"worked_examples[{i}] must have both 'input' and 'expected'.")
+                continue
+            # NO SQL INSIDE AN EXAMPLE. worked_examples feed `expected(payload)` — pure Python.
+            # A value like "NOW() - INTERVAL '120 seconds'" forces rules_code to hand-parse SQL
+            # text (PLRS-11 wrote a mini SQL parser, then looped 7 saves because the parser and
+            # the example could never agree). Time state belongs in the example as a NUMBER.
+            blob = json.dumps(w, ensure_ascii=False)
+            m = _SQL_IN_EXAMPLE_RE.search(blob)
+            if m:
+                errors.append(
+                    f"worked_examples[{i}] contains SQL ({m.group(0)}) — an example is INPUT TO "
+                    f"PYTHON (`expected(payload)`), never SQL. Express time state as a NUMERIC "
+                    f"relative offset the rule can compare directly, e.g. "
+                    f"\"expires_in_sec\": -120 (already expired) / 180 (still locked), or "
+                    f"\"start_to_now_min\": 16. Keep NOW()/INTERVAL for `setup`/`teardown` SQL only.")
 
     for list_key in ("business_rules", "edge_cases", "files_to_touch", "out_of_scope"):
         if list_key in contract and not isinstance(contract[list_key], list):
