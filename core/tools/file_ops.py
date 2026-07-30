@@ -347,6 +347,18 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     if "*** Test Cases ***" not in new_content:
         return None  # resource/keyword files have no tests — robot can't dry-run them standalone
 
+    # PY2 MODULE CHECK (static — dryrun can't see it either): `Evaluate ... modules=__builtin__`
+    # is Python 2 and dies at LIVE run time with ModuleNotFoundError, costing a whole round to a
+    # one-word typo the skill already warns about (PLRS-25 did it anyway). Arithmetic needs NO
+    # modules argument at all, so name that as the fix rather than the py3 spelling.
+    if "__builtin__" in new_content:
+        return ("❌ REJECTED — `modules=__builtin__` is PYTHON 2 and dies at run time with "
+                "ModuleNotFoundError. The file was NOT written.\n"
+                "Plain arithmetic needs NO modules argument: `${next}=    Evaluate    ${id} + 1`. "
+                "Only reach for `modules=random` / `modules=datetime` when you actually call that "
+                "library. (If you truly need builtins in py3 it is spelled `builtins`, but you "
+                "almost never do.)")
+
     # SESSION-ALIAS CHECK (static — dryrun can't see it, it's a runtime error): every alias used
     # by `<VERB> On Session` must be created in THIS file (or be the shared 'api' from
     # Create Global API Session). PLRS-19: hand-rolled mock arming called `POST On Session
