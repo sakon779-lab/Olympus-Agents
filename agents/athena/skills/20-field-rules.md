@@ -55,6 +55,15 @@
         `id IN (<dynamic_id>, <dynamic_id> + 1, <dynamic_id> + 2)`.
      4. Time-window eligibility boundaries keep the 30s margin rule: "exactly at the boundary" is
         an epsilon trap — seed 30s INSIDE the window when expecting untouched.
+   - **CALENDAR-DATE PARAM RULE (report endpoints keyed by date — PLRS-25 playbook)**: an
+     endpoint taking a `date` field/query param must NEVER get a hardcoded literal date
+     (`'2023-10-01'` etc.) — a test cannot control the wall clock, so the query hits a day with
+     zero rows every real run. Use the RELATIVE placeholders that Artemis materializes to
+     YYYY-MM-DD at run time: `<today>`, `<today_minus_Nd>`, `<today_plus_Nd>`.
+   - ✅ GOOD: `Steps: Call POST /lots/<dynamic_id> + 1/daily-summary with JSON {'date': '<today>'}`
+     ✅ ExpectedResult: `HTTP 200 OK. JSON contains {'date': '<today>', 'bookings': 2, ...}`
+   - ❌ BAD: `{'date': '2023-10-01'}` in Steps or ExpectedResult (hardcoded).
+     Seeds still use NOW() ± INTERVAL as usual so the seeded row falls on <today>.
    - **TIME-WINDOW QUERY PARAM RULE (report endpoints — PLRS-24 playbook)**: an endpoint taking
      `from`/`to` (or similar) datetime QUERY PARAMS must NEVER get absolute datetimes (the
      abs-timestamp gate rejects them — the test runs at an unknowable wall-clock time). Use the

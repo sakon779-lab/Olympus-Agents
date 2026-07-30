@@ -64,6 +64,8 @@ def _parse_rows(text: str):
 
 
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+# วันเปล่าๆ ในฟิลด์ text (PLRS-25 date='2023-10-01' ตายตัวใน Steps) — ควรใช้ <today>
+_ABS_DATE_RE = re.compile(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b")
 _REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
 _SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
 # SQL ที่หลุดไปอยู่ใน query string ของ Steps (?from=NOW()&to=NOW()+INTERVAL '1 hour') — PLRS-24
@@ -143,6 +145,21 @@ def _validate_rows(rows: list) -> list:
                 f"with the RELATIVE PLACEHOLDERS instead: "
                 f"?from=<now_minus_60m>&to=<now> (also <now_plus_Nm>), which Artemis materializes to "
                 f"ISO-8601 UTC at run time. NOW()/INTERVAL belong in PreRequisites SQL only.")
+        # PLRS-25: date param เป็นวันเปล่าตายตัว ('2023-10-01') — เทสรันวันไหนก็ query
+        # วันที่ไม่มีของ. ใช้ placeholder <today> / <today_minus_Nd> / <today_plus_Nd>
+        # ที่ Artemis materialize เป็น YYYY-MM-DD วันรันจริง (คู่กับ <now> ของ PLRS-24)
+        for f in ("Steps", "ExpectedResult", "Post-Assertions"):
+            cell = _normalize_cell(row.get(f)) or ""
+            # skip PreRequisites/Teardown — SQL เขียนวันประกอบเข้ากับ NOW() legit
+            if _ABS_DATE_RE.search(cell) and not _ABS_TS_RE.search(cell):
+                d = _ABS_DATE_RE.search(cell).group(0)
+                errors.append(
+                    f"[{case_id}] {f} hardcodes the date {d!r} — a test cannot control the wall "
+                    f"clock, so a report endpoint queried with this literal will look at a day "
+                    f"with zero rows the moment run time isn't {d}. Use the RELATIVE PLACEHOLDERS "
+                    f"instead: <today> / <today_minus_Nd> / <today_plus_Nd>, which Artemis "
+                    f"materializes to YYYY-MM-DD at run time. Seeds still use NOW() ± INTERVAL "
+                    f"so the row you seed falls on <today>.")
         if _ABS_TS_RE.search(_normalize_cell(row.get("ExpectedResult")) or ""):
             errors.append(f"[{case_id}] ExpectedResult contains an ABSOLUTE timestamp: "
                           f"server-generated timestamps are unknowable — assert the field is "
