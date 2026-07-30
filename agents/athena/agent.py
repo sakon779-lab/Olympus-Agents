@@ -458,6 +458,75 @@ def _validate_error_contract(rows: list, error_contract: list) -> list:
     return errors
 
 
+_INSERT_RE = re.compile(r"\bINSERT\s+INTO\s+(\w+)", re.IGNORECASE)
+
+
+def _check_explicit_ids(row: dict, case_id: str) -> list:
+    """A TEST seeds with EXPLICIT <dynamic_id> ids; the CONTRACT's setup does not — and copying the
+    contract's setup into PreRequisites is the trap this catches (PLRS-11).
+
+    The contract's `setup` runs on a TRUNCATE'd database (Hermes tears down first), so its serial
+    ids really are 1,2,3 and `owner_id: 1` resolves. A test runs against the SHARED live QA db
+    where the next serial is whatever the last card left behind: the same SQL then attaches the
+    row to a STRANGER's owner/lot (or FK-fails), and a teardown scoped `WHERE lot_id = 1` deletes
+    another test's rows. Explicit <dynamic_id> ids make every row self-owned and parallel-safe."""
+    prereq = _normalize_cell(row.get("PreRequisites")) or ""
+    tables = _INSERT_RE.findall(prereq)
+    if not tables:
+        return []
+    if "<dynamic_id>" in prereq:
+        return []
+    return [f"[{case_id}] PreRequisites INSERTs into {sorted(set(tables))} with NO <dynamic_id> — "
+            f"it relies on serial ids being 1,2,3. That is true for the CONTRACT's setup (it runs "
+            f"after a TRUNCATE) but NOT for a test: the shared QA db hands out whatever serial "
+            f"comes next, so `owner_id = 1` points at another card's row (or FK-fails), and a "
+            f"teardown scoped `WHERE lot_id = 1` deletes rows belonging to tests running in "
+            f"parallel. Seed EXPLICIT ids instead — `INSERT INTO owners (id, name, email, ...) "
+            f"VALUES (<dynamic_id>, ...)`, children referencing <dynamic_id> (use <dynamic_id> + 1, "
+            f"+ 2 for extra rows of the same table) — and scope Teardown/Post-Assertions by those "
+            f"same ids."]
+
+
+_EXACT_COUNT_RE = re.compile(r"'(?:marked|released|processed|updated|count|total)'\s*:\s*([1-9]\d*)")
+
+
+def _check_sweep_flush(issue_key: str, rows: list) -> list:
+    """A GLOBAL sweep needs the flush-first pattern before it may assert an exact count.
+
+    The endpoint scans the WHOLE table, so rows another card's tests left behind (an expired
+    soft-lock from the booking suite, say) land in the same count and the assertion is flaky by
+    construction. Fix: call the sweep once to clear strays (assert presence only), THEN seed and
+    call again for the exact number. Only fires when the contract itself says the sweep is GLOBAL,
+    so ordinary endpoints are unaffected."""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        contract = get_design_contract(issue_key) or {}
+    except Exception:
+        return []
+    rules = " ".join(str(r) for r in contract.get("business_rules", []))
+    if "GLOBAL" not in rules.upper():
+        return []
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        case_id = _normalize_cell(row.get("CaseID")) or "?"
+        expected = _normalize_cell(row.get("ExpectedResult")) or ""
+        steps = _normalize_cell(row.get("Steps")) or ""
+        m = _EXACT_COUNT_RE.search(expected)
+        if not m:
+            continue                      # asserts 0 or presence-only — no stray risk
+        if steps.count("Call ") >= 2:
+            continue                      # already flushes first
+        errors.append(
+            f"[{case_id}] asserts the exact count {m.group(0)} from a GLOBAL sweep with a SINGLE "
+            f"call — rows left by OTHER cards' tests are counted too, so the number is flaky by "
+            f"construction. Use the FLUSH pattern: make Steps an array of two calls — first the "
+            f"sweep with ExpectedResult 'HTTP 200 OK. JSON contains {{'{m.group(0).split(chr(39))[1]}'}}' "
+            f"(presence only, clears strays), then the real call asserting {m.group(0)}.")
+    return errors
+
+
 def _validate_row_schema(filename: str, rows: list) -> list:
     """Every row's PreRequisites/Teardown SQL must hit tables/columns that EXIST in the project DB.
     Same gate Prometheus applies to the contract's setup/teardown (core.schema_gate) — a test design
@@ -482,6 +551,8 @@ def _validate_row_schema(filename: str, rows: list) -> list:
             # each row is its OWN batch: its seeds must create every FK parent they reference
             errors += check_fk_completeness(_normalize_cell(row.get("PreRequisites")),
                                             f"[{case_id}] PreRequisites", fk_map)
+            errors += _check_explicit_ids(row, case_id)
+        errors += _check_sweep_flush(m.group(1), rows)
         return errors
     except Exception:
         return []   # never block a save on gate infrastructure
