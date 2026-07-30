@@ -217,7 +217,10 @@ async function tick(){
   const last=evs[evs.length-1];
   const curEl=document.getElementById('cur');
   // event ที่ไม่มีใครรับ = chain ไม่ขยับทั้งที่คนยิงคิดว่าสั่งแล้ว — ต้องตะโกน ไม่ใช่แสดงเฉยๆ
-  const lostEv=evs.slice(-10).reverse().find(function(e){return e.status==='no-handler';});
+  // ยกเว้น TERMINAL event: tests.passed/failed คือปลายทางของ chain ไม่มี handler โดยออกแบบ
+  const TERMINAL=['tests.passed','tests.failed','card.done'];
+  const lostEv=evs.slice(-10).reverse().find(function(e){
+    return e.status==='no-handler' && TERMINAL.indexOf(e.type)===-1;});
   if(lostEv){
     curEl.style.color='var(--fail)';
     curEl.textContent='⚠️ EVENT ไม่มีคนรับ: '+lostEv.type+' ('+((lostEv.payload&&lostEv.payload.issue_key)||'—')+') '+lostEv.ts+' — chain ไม่ขยับ! ถ้าตั้งใจสั่ง chain ให้ใช้ run_engine: POST :8090/run {issue_key, entry:"'+lostEv.type+'"}';
