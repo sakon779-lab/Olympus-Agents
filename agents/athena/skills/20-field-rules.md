@@ -41,11 +41,15 @@
      1. `Steps` call the endpoint **with JSON {} — ALWAYS**. The contract's worked-example input
         (the `{"reservations": [...]}` state list) is DOCUMENTATION of DB state — it is NEVER the
         request body. The scenario lives in YOUR PreRequisites seeds.
-     2. A sweep is GLOBAL: it touches every eligible row in the DB, so an exact response count can
-        be inflated by stray rows. Make `Steps` TWO calls — a FLUSH call first (Expected:
-        `HTTP 200 OK. JSON contains {'marked'` — presence only), then the real call with the exact
-        count. And every `Post-Assertions` count MUST be scoped `WHERE id = <dynamic_id>`, never a
-        whole-table count.
+     2. A sweep is GLOBAL: it touches every eligible row in the DB, so an exact non-zero response
+        count WILL be inflated by stray rows other suites left behind — and you CANNOT "flush
+        first" inside a test case, because PreRequisites (your seed) always run BEFORE Steps: a
+        clearing call would sweep away the very row this case just seeded. Therefore:
+        `ExpectedResult` asserts PRESENCE only (`HTTP 200 OK. JSON contains {'marked'`), and the
+        PROOF lives in `Post-Assertions` scoped to the ids this case seeded
+        (`Execute SQL: SELECT status FROM <table> WHERE id = <dynamic_id> -> Expected: <state>`).
+        Asserting an exact **0** is fine (a zero cannot be inflated) — that is how an idempotency
+        case shows its second call did nothing. Both rules are machine-checked at save time.
      3. Seeding N rows of the SAME table in one test needs DISTINCT ids — SQL arithmetic is valid:
         `VALUES (<dynamic_id> + 1, ...)`, `(<dynamic_id> + 2, ...)`; the Teardown must then delete
         `id IN (<dynamic_id>, <dynamic_id> + 1, <dynamic_id> + 2)`.

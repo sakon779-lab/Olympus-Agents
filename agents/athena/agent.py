@@ -491,13 +491,14 @@ _EXACT_COUNT_RE = re.compile(r"'(?:marked|released|processed|updated|count|total
 
 
 def _check_sweep_flush(issue_key: str, rows: list) -> list:
-    """A GLOBAL sweep needs the flush-first pattern before it may assert an exact count.
+    """A GLOBAL sweep may NEVER assert an exact count — assert YOUR rows' transition instead.
 
-    The endpoint scans the WHOLE table, so rows another card's tests left behind (an expired
-    soft-lock from the booking suite, say) land in the same count and the assertion is flaky by
-    construction. Fix: call the sweep once to clear strays (assert presence only), THEN seed and
-    call again for the exact number. Only fires when the contract itself says the sweep is GLOBAL,
-    so ordinary endpoints are unaffected."""
+    The endpoint scans the whole table, so rows another card's tests left behind land in the same
+    number. And a test cannot "flush first": PreRequisites (the seed) always run BEFORE Steps, so
+    a clearing call would release the very row the case just seeded. The only assertion that holds
+    on a shared database is the SCOPED one: `released` is present, and
+    `SELECT ... WHERE id = <dynamic_id>` shows the transition. Only fires when the contract itself
+    declares the sweep GLOBAL, so ordinary endpoints are unaffected."""
     try:
         from core.tools.apollo_client import get_design_contract
         contract = get_design_contract(issue_key) or {}
@@ -514,16 +515,23 @@ def _check_sweep_flush(issue_key: str, rows: list) -> list:
         expected = _normalize_cell(row.get("ExpectedResult")) or ""
         steps = _normalize_cell(row.get("Steps")) or ""
         m = _EXACT_COUNT_RE.search(expected)
-        if not m:
-            continue                      # asserts 0 or presence-only — no stray risk
-        if steps.count("Call ") >= 2:
-            continue                      # already flushes first
-        errors.append(
-            f"[{case_id}] asserts the exact count {m.group(0)} from a GLOBAL sweep with a SINGLE "
-            f"call — rows left by OTHER cards' tests are counted too, so the number is flaky by "
-            f"construction. Use the FLUSH pattern: make Steps an array of two calls — first the "
-            f"sweep with ExpectedResult 'HTTP 200 OK. JSON contains {{'{m.group(0).split(chr(39))[1]}'}}' "
-            f"(presence only, clears strays), then the real call asserting {m.group(0)}.")
+        post = _normalize_cell(row.get("Post-Assertions")) or ""
+        seeds = bool(_INSERT_RE.search(_normalize_cell(row.get("PreRequisites")) or ""))
+        if m:
+            field = m.group(0).split("'")[1]
+            errors.append(
+                f"[{case_id}] asserts the exact count {m.group(0)} from a GLOBAL sweep — rows left "
+                f"by OTHER cards' tests are swept in the same call, so the number is flaky by "
+                f"construction, and the case cannot clear them first (PreRequisites seed BEFORE "
+                f"Steps run, so a clearing call would release this case's own row). Assert "
+                f"PRESENCE only: HTTP 200 OK. JSON contains {{'{field}'}} — then prove the work in "
+                f"Post-Assertions scoped to the ids this case seeded, e.g. Execute SQL: SELECT "
+                f"status FROM <table> WHERE id = <dynamic_id> -> Expected: <new state>.")
+        if seeds and "<dynamic_id>" not in post:
+            errors.append(
+                f"[{case_id}] a GLOBAL-sweep case that seeds rows must prove the outcome in "
+                f"Post-Assertions SCOPED by <dynamic_id> — the response count alone cannot show "
+                f"that YOUR row is the one that changed.")
     return errors
 
 
