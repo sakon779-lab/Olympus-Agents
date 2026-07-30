@@ -226,8 +226,15 @@ def dryrun_sql(issue_key: str, teardown, setup) -> list:
                 cur.execute(stmt)
             except Exception as e:
                 which = "teardown" if i < len(teardown or []) else "setup"
+                # keep the DETAIL line — for FK violations it names the missing parent row
+                # (e.g. Key (driver_id)=(1) is not present in table "drivers"), which is the
+                # exact fact the model needs to fix the seed; splitlines()[0] used to drop it.
+                err = " | ".join(str(e).splitlines()[:2])[:400]
+                hint = ("    Every FK the row references needs its parent INSERTed EARLIER in "
+                        "setup (owners -> drivers -> lots -> spots -> reservations -> sessions).\n"
+                        if "foreign key" in str(e).lower() else "")
                 return [f"{which}: statement FAILS when actually executed against the live QA "
-                        f"database — {str(e).splitlines()[0][:220]}\n    SQL: {stmt[:180]}\n"
+                        f"database — {err}\n    SQL: {stmt[:180]}\n{hint}"
                         f"    Rewrite it as PLAIN INSERTs (no RETURNING-alias/subselect tricks; "
                         f"parents first, serial ids implicit)."]
         return []
