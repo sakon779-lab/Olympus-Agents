@@ -157,6 +157,38 @@ def _query_params(declared: list, payload) -> tuple:
     return params, unfilled
 
 
+_DATE_FIELDS = ("date", "day", "on_date", "report_date", "summary_date")
+
+
+def _smoke_body(request_shape, payload) -> tuple:
+    """Build the smoke's request BODY from the contract's declared `request` shape.
+
+    A worked_example's `input` is written for the rules_code ORACLE, which for a report card is the
+    derivable aggregates ({bookings, fees, penalties, platform_fee_per_txn}) — not the HTTP body
+    ({date}). POSTing the example verbatim then 400s a perfectly healthy deploy (PLRS-25). So:
+    honour the example only when it actually covers the declared fields, otherwise synthesize —
+    date-ish fields get TODAY (the day the smoke's seeded rows live on), anything else we cannot
+    derive is left out and makes the status check lenient.
+    Returns (body, unfilled)."""
+    if not isinstance(request_shape, dict) or not request_shape:
+        return (payload if isinstance(payload, (dict, list)) else None), []
+    declared = list(request_shape.keys())
+    src = payload if isinstance(payload, dict) else {}
+    if all(k in src for k in declared):
+        return payload, []                      # the example really is the body
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    body, unfilled = {}, []
+    for name in declared:
+        if name.lower() in _DATE_FIELDS:
+            body[name] = today
+        elif name in src:
+            body[name] = src[name]
+        else:
+            unfilled.append(name)
+    return body, unfilled
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -243,8 +275,12 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
             params, unfilled = _query_params(declared, payload)
             # GET/DELETE carry no body — an input dict on a read endpoint is state, not a payload
             kwargs = {"params": params} if params else {}
-            if method not in ("GET", "HEAD", "DELETE") and isinstance(payload, (dict, list)):
-                kwargs["json"] = payload
+            if method not in ("GET", "HEAD", "DELETE"):
+                request_shape = ep.get("request", contract.get("request"))
+                body, body_unfilled = _smoke_body(request_shape, payload)
+                unfilled += body_unfilled
+                if body is not None:
+                    kwargs["json"] = body
             try:
                 r = session.request(method, url, timeout=8, **kwargs)
                 expected_html = (happy.get("expected") or {}).get("html_contains") \
