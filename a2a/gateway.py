@@ -144,8 +144,33 @@ async def post_event(request: Request):
     etype = body.get("type")
     if not etype:
         return JSONResponse({"error": "missing 'type'"}, status_code=400)
-    evt = BUS.emit(make_event(etype, body.get("payload", {})))
-    return {"accepted": True, "event": {"id": evt["id"], "type": evt["type"]}}
+    payload = body.get("payload") or {}
+    # Normalize the classic mistake: issue_key at the TOP level instead of inside payload —
+    # 2026-07-30 a code.merged emitted that way sailed through as an unusable event and the
+    # chain silently did nothing. Fold it in instead of punishing the caller.
+    if "issue_key" in body and "issue_key" not in payload:
+        payload["issue_key"] = body["issue_key"]
+    if etype in CHOREOGRAPHY and not payload.get("issue_key"):
+        return JSONResponse(
+            {"error": f"'{etype}' is a chain event and requires payload.issue_key",
+             "expected": {"type": etype, "payload": {"issue_key": "PLRS-XX"}}},
+            status_code=422)
+    evt = BUS.emit(make_event(etype, payload))
+    resp = {"accepted": True, "event": {"id": evt["id"], "type": evt["type"]}}
+    # A chain event with nobody listening is the silent-failure mode this endpoint used to allow:
+    # this hub process runs with choreography OFF, so handlers only exist inside a live
+    # run_fullchain. Say so out loud instead of letting the caller believe the chain will move.
+    if not BUS._handlers.get(etype):
+        if etype in CHOREOGRAPHY:
+            resp["warning"] = (f"NO HANDLER ran for '{etype}' — this process is an event hub "
+                               f"(choreography off) and no chain run is attached. To actually "
+                               f"drive the chain: POST http://localhost:8090/run "
+                               f"{{\"issue_key\": \"{payload.get('issue_key', 'PLRS-XX')}\", "
+                               f"\"entry\": \"{etype}\"}}")
+        else:
+            resp["warning"] = (f"'{etype}' is not a known chain event "
+                               f"(known: {sorted(CHOREOGRAPHY)}) — recorded for the monitor only.")
+    return resp
 
 
 @app.get("/events")
@@ -257,9 +282,11 @@ def token_stats():
                 # per-agent totals for TODAY — so always-on agents (Apollo, whose KB syncs run
                 # outside any chain run_id) can show usage even when they're not in "this run".
                 cur.execute(
-                    "SELECT agent, COALESCE(SUM(input_tokens+output_tokens),0) "
+                    "SELECT agent, COALESCE(SUM(input_tokens+output_tokens),0), "
+                    "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
                     "FROM agent_token_usage WHERE ts >= date_trunc('day', now()) GROUP BY agent")
-                day_by_agent = {r[0]: int(r[1]) for r in cur.fetchall()}
+                day_by_agent = {r[0]: {"tokens": int(r[1]), "tok_s": float(r[2] or 0)}
+                                for r in cur.fetchall()}
         finally:
             conn.close()
         return {"available": True, "run": run,

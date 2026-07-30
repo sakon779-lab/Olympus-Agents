@@ -215,7 +215,16 @@ async function tick(){
    else if(a&&a.settled&&(isNaN(a.age)||a.age<IDLE_MS)){nd.classList.add('done');s.textContent='✓ done · '+(a.ticket||'—');}
    else s.textContent='idle';});
   const last=evs[evs.length-1];
-  document.getElementById('cur').textContent=last?('ล่าสุด: '+last.type+' ('+last.status+')  ·  ticket '+((last.payload&&last.payload.issue_key)||'—')+'  ·  '+last.ts):'ยังไม่มี event — ยิง webhook หรือ POST /events เพื่อเริ่ม';
+  const curEl=document.getElementById('cur');
+  // event ที่ไม่มีใครรับ = chain ไม่ขยับทั้งที่คนยิงคิดว่าสั่งแล้ว — ต้องตะโกน ไม่ใช่แสดงเฉยๆ
+  const lostEv=evs.slice(-10).reverse().find(function(e){return e.status==='no-handler';});
+  if(lostEv){
+    curEl.style.color='var(--fail)';
+    curEl.textContent='⚠️ EVENT ไม่มีคนรับ: '+lostEv.type+' ('+((lostEv.payload&&lostEv.payload.issue_key)||'—')+') '+lostEv.ts+' — chain ไม่ขยับ! ถ้าตั้งใจสั่ง chain ให้ใช้ run_engine: POST :8090/run {issue_key, entry:"'+lostEv.type+'"}';
+  }else{
+    curEl.style.color='';
+    curEl.textContent=last?('ล่าสุด: '+last.type+' ('+last.status+')  ·  ticket '+((last.payload&&last.payload.issue_key)||'—')+'  ·  '+last.ts):'ยังไม่มี event — ยิง webhook หรือ POST /events เพื่อเริ่ม';
+  }
   document.getElementById('feed').innerHTML=evs.slice().reverse().slice(0,20).map(function(e){
    const key=(e.payload&&e.payload.issue_key)?' · '+e.payload.issue_key:'';
    return '<div class="rw"><span class="t">'+(e.ts||'').slice(11)+'</span><span class="ty">'+e.type+'</span><span style="color:var(--muted)">'+key+'</span><span class="st '+stCls(e.status)+'">'+e.status+'</span></div>';}).join('')||'<div class="rw"><span style="color:var(--muted)">no events yet</span></div>';
