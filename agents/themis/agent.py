@@ -349,6 +349,34 @@ def _fetch_test_cases(issue_key: str) -> list:
         driver.close()
 
 
+def _validate_saved_csv(issue_key: str) -> tuple:
+    """Gate-2 evidence: run Athena's CURRENT row validators over the CSV she saved on disk.
+    Returns (errors, rows). Missing file / unreadable → ([], []) — evidence unavailable is not
+    a rejection (the save-time gates already ran); only real validator errors block."""
+    import csv as _csv
+    # Athena's workspace = {qa-repo-name}_Athena — derive from QA_REPO_URL directly (Themis's own
+    # AGENT_WORKSPACE would resolve with agent name "Themis" / the dev repo).
+    qa_repo = settings.QA_REPO_URL.split("@")[-1].split("/")[-1].replace(".git", "")
+    path = os.path.join(settings.BASE_WORKSPACE_DIR, f"{qa_repo}_Athena",
+                        "test_designs", f"{issue_key}.csv")
+    if not os.path.isfile(path):
+        return [], []
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = list(_csv.DictReader(f))
+    except (OSError, UnicodeDecodeError) as e:
+        return [f"saved CSV unreadable: {e}"], []
+    if not rows:
+        return [f"saved CSV at {path} has no data rows"], []
+    try:
+        from agents.athena.agent import _validate_rows, _validate_row_schema
+        errors = list(_validate_rows(rows)) + list(_validate_row_schema(f"{issue_key}.csv", rows))
+    except Exception as e:  # validator infra must never fake a rejection
+        logger.warning(f"gate-2 CSV validation unavailable: {e}")
+        return [], rows
+    return errors, rows
+
+
 @_logged("tests")
 def review_tests(issue_key: str) -> dict:
     """Review Athena's test cases against the Design Contract (boundaries, errors, examples)."""
@@ -366,11 +394,32 @@ def review_tests(issue_key: str) -> dict:
                                           f"(need >= {MIN_TEST_CASES}) — Athena must design + sync tests first"],
                                  "summary": "too few test cases"})
 
-    # Cases are present → coverage completeness is a judgement call. The LLM ADVISES on it but
-    # can NOT hard-block: a flaky judge that false-rejects real coverage is worse than none
-    # (same deterministic-decision + advisory pattern as review_design).
+    # EVIDENCE PASS (deterministic → allowed to hard-block): re-run Athena's own row validators
+    # on the CSV she actually saved. Not redundant with save-time gates — the rule set evolves
+    # per card (the SQL-in-URL rule was born AFTER a CSV had already passed save on PLRS-24, and
+    # gate 2 approved it seeing only case TITLES). Re-checking here means every CSV meets
+    # TODAY's rules before Hephaestus builds against it.
+    csv_errors, checked_rows = _validate_saved_csv(issue_key)
+    if csv_errors:
+        return _result("tests", {
+            "verdict": "REJECT",
+            "gaps": [f"machine validation of the saved CSV failed ({len(csv_errors)} error(s)); "
+                     f"first: {csv_errors[0][:300]}"] + [e[:200] for e in csv_errors[1:5]],
+            "summary": f"saved CSV fails current row validators ({len(csv_errors)} errors)"})
+
+    # Coverage completeness stays a judgement call. The LLM ADVISES on it but can NOT hard-block:
+    # a flaky judge that false-rejects real coverage is worse than none (same pattern as
+    # review_design). It now sees the actual Steps/Expected — titles alone hid PLRS-24's broken
+    # query strings from it entirely.
+    row_lines = []
+    for r in checked_rows[:15]:
+        row_lines.append(f"- {r.get('CaseID')}: {r.get('Description', '')[:100]}\n"
+                         f"    Steps: {str(r.get('Steps', ''))[:220]}\n"
+                         f"    Expected: {str(r.get('ExpectedResult', ''))[:180]}")
+    body = "\n".join(row_lines) if row_lines else \
+        "\n".join(f"- {c['id']}: {c['title']}" for c in cases)
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
-           f"TEST CASES ({len(cases)}):\n" + "\n".join(f"- {c['id']}: {c['title']}" for c in cases))
+           f"TEST CASES ({len(cases)}):\n{body}")
     advice = _judge(_skill("30-test-review.md"), ctx)
     approved = {"verdict": "APPROVE", "gaps": [],
                 "summary": f"{len(cases)} test cases present & synced" +
