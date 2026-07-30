@@ -83,6 +83,10 @@ Output ONE JSON object with EXACTLY these keys:
     teardown). `TRUNCATE … CASCADE` drops the seeded parent AND every child row the smoke/tests created;
     `RESTART IDENTITY` resets the id sequence so the NEXT run's seeded owner is id 1 again — keeping
     `owner_id: 1` deterministic across re-runs. TRUNCATE the parent only; CASCADE handles the children.
+  - ⚠️ **TRUNCATE *EVERY* ROOT PARENT YOUR SETUP SEEDS — CASCADE only reaches CHILDREN.** `drivers`
+    is not a child of `owners`, so `TRUNCATE owners … CASCADE` leaves the drivers sequence where it
+    was: your seeded driver gets id 47, and the reservation's `driver_id: 1` FK-fails on the very
+    next run (PLRS-11). List them together: `TRUNCATE owners, drivers RESTART IDENTITY CASCADE`.
   - Use SQL (not API calls) so it works even before the parent's create-endpoint is deployed, and so a
     teardown is possible (there may be no DELETE endpoint). No FK dependency → omit both. Downstream:
     Hermes runs `setup` before the smoke test and `teardown` after; Athena mirrors the same as each
