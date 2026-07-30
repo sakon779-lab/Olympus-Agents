@@ -426,11 +426,59 @@ def _pytest_collect_guard(full_path: str, new_content: str) -> str:
     return None
 
 
+def _template_write_guard(full_path: str, new_content: str) -> str:
+    """Deterministic pre-write gate for Jinja templates (templates/*.html).
+
+    (H1) The template must COMPILE — a broken {% block %}/{% endfor %} raises at request time,
+         i.e. one full live round later, as a 500 with no test pointing at the cause.
+    (H2) LAYOUT DISCIPLINE: only base.html carries <!doctype>/<html>. Any other page must
+         `{% extends "base.html" %}` (its navbar/PWA wiring is the whole point of having a base);
+         an htmx FRAGMENT carries neither — it is a partial that gets swapped into a page.
+    (H3) STACK DISCIPLINE: the project renders on the server and talks to it via htmx attributes.
+         fetch()/axios/XMLHttpRequest in a template means someone is rebuilding a JS client — the
+         one thing this stack exists to avoid. Error string or None."""
+    low = full_path.lower().replace("\\", "/")
+    if not (low.endswith(".html") and "templates" in low.split("/")[:-1]):
+        return None
+    try:
+        from jinja2 import Environment, TemplateSyntaxError
+    except ImportError:
+        return None  # guard infra unavailable — never block the write itself
+    try:
+        Environment().parse(new_content)
+    except TemplateSyntaxError as e:
+        return (f"❌ REJECTED — Jinja syntax error on line {e.lineno}: {e.message}\n"
+                f"The file was NOT written. Fix the tag/block and resend the FULL template.")
+    name = os.path.basename(low)
+    head = new_content[:400].lower()
+    has_doc = "<!doctype" in head or "<html" in head
+    extends = "{% extends" in new_content
+    if name != "base.html":
+        if has_doc:
+            return ("❌ REJECTED — this template declares its own <html>/<!doctype>. Only "
+                    "templates/base.html does that.\nThe file was NOT written. A full PAGE starts "
+                    'with `{% extends "base.html" %}` + `{% block content %}`; an htmx FRAGMENT is '
+                    "markup only (no doctype, no extends) so it can be swapped into a page.")
+        if extends and "{% block" not in new_content:
+            return ("❌ REJECTED — `{% extends %}` without any `{% block %}`: nothing you wrote "
+                    "would render.\nThe file was NOT written. Put your markup inside "
+                    "`{% block content %}…{% endblock %}`.")
+    for bad in ("fetch(", "axios", "XMLHttpRequest"):
+        if bad in new_content:
+            return (f"❌ REJECTED — `{bad}` in a template. This project is server-rendered: the "
+                    f"browser talks to the API through htmx ATTRIBUTES, never hand-written JS.\n"
+                    f"The file was NOT written. Use `hx-get`/`hx-post` + `hx-target`/`hx-swap` on "
+                    f"the element, and return an HTML fragment from the endpoint.")
+    return None
+
+
 def _write_guard(full_path: str, new_content: str, old_content) -> str:
-    """All pre-write gates: .py (guards A-F), pytest collect (test files), .robot (dryrun)."""
+    """All pre-write gates: .py (guards A-F), pytest collect (test files), .robot (dryrun),
+    Jinja templates (compile + layout/stack discipline)."""
     return (_python_write_guard(full_path, new_content, old_content)
             or _pytest_collect_guard(full_path, new_content)
-            or _robot_write_guard(full_path, new_content))
+            or _robot_write_guard(full_path, new_content)
+            or _template_write_guard(full_path, new_content))
 
 
 def revert_file(file_path: str) -> str:

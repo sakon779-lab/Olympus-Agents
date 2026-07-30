@@ -108,6 +108,27 @@ is the whole game:
 - ⚠️ Note in business_rules that the sweep is GLOBAL (it touches every eligible row, including
   other tests' data) — downstream tests must scope their assertions per-row.
 
+*** 🖥️ WORK-TYPE: WEB PAGE / htmx FRAGMENT (PLRS-45 playbook) ***
+A `[WEB]` card delivers a PAGE, not a JSON resource. The project is **server-rendered FastAPI +
+Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract shape shifts:
+- `endpoints` are the **page and fragment routes under `/web`** (`GET /web/lots`,
+  `POST /web/bookings`). A form POST is **form-encoded**, so its `request` lists the FORM FIELDS.
+- `success` = `{ "status": 200, "body": "HTML fragment showing <what>" }` — describe the rendered
+  markup in words; do NOT invent a JSON body for a page.
+- `worked_examples`: `input` = the form fields (or `{}` for a GET page), `expected` =
+  **`{ "html_contains": "<the exact user-visible string that proves it worked>" }`**. Pick a string
+  the page must show (a price, a status word, an error sentence) — that is the machine-checkable
+  anchor for both Hephaestus's pytest and Athena's cases, and Hermes's deploy smoke asserts it too.
+- `error_contract`: the page shows errors INLINE, and the message string MUST be the SAME one the
+  JSON API already returns for that condition (copy it verbatim from the earlier card's contract) —
+  the web layer displays the API's error, it never invents its own wording.
+- `business_rules` must state that the web layer **calls the same service/logic as the JSON API and
+  re-implements NOTHING** (no recomputed price, no duplicated validation). Say which existing
+  endpoint's logic it reuses.
+- `files_to_touch`: `src/web/pages.py` + `templates/*.html` — the JSON routers under `src/routers/`
+  are OUT OF SCOPE (list them in `out_of_scope`: their tested behaviour must not change).
+- `setup`/`teardown`: same SQL rules as any other card (a page that lists lots needs lots seeded).
+
 *** 🚫 DOMAIN DISCIPLINE (CRITICAL) ***
 - **Every noun comes from THIS ticket and THIS project's schema.** `users`, `orders`, `user_id`,
   payment-mock examples you may remember from other work DO NOT EXIST here. When a gate rejects

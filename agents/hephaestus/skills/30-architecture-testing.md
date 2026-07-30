@@ -16,8 +16,31 @@
    - ⚠️ Do NOT cram the new endpoint inline into `main.py` or into an unrelated router (e.g. booking
      logic inside `lots.py`). New resource → new `src/routers/<feature>.py`. This kept PLRS-5 safe.
 
+**0b. WEB PAGES (a `[WEB]` card) — SERVER-RENDERED Jinja + htmx, NO JS BUILD**:
+   - The stack is **FastAPI + Jinja2 + htmx + daisyUI via CDN**. There is no npm, no bundler, no
+     React. Do NOT create `package.json`, do NOT add a build step, do NOT write a JS client.
+   - **Where things go**: page/fragment routes in `src/web/pages.py` (the `/web` router, already
+     registered in main.py — additive edits only), markup in `templates/`. The JSON routers under
+     `src/routers/` are **read-only for you** on a WEB card: their behaviour is covered by the
+     delivered contract and its tests.
+   - **CALL THE SAME LOGIC, RE-IMPLEMENT NOTHING.** The page's numbers/validation must come from the
+     same service/query the JSON endpoint uses. Copy-pasting a price formula or a validation rule
+     into the web layer creates two truths that drift (and the CSV asserts only one of them).
+   - **Templates**: a full PAGE starts `{% extends "base.html" %}` + `{% block content %}`; a
+     FRAGMENT is markup only (no doctype, no extends) so htmx can swap it in. Only `base.html`
+     owns `<html>`/`<!doctype>`. Style with daisyUI classes (`card`, `btn btn-primary`, `badge`).
+   - **Interaction = htmx ATTRIBUTES only** (`hx-get`, `hx-post`, `hx-target`, `hx-swap`,
+     `hx-trigger="every 30s"`). `fetch(`/`axios`/`XMLHttpRequest` in a template is REJECTED at write
+     time by the guard — the whole point of this stack is not hand-writing a JS client.
+   - **Form POSTs are form-encoded**: declare `field: str = Form(...)` (never a JSON body model) and
+     return the result FRAGMENT — success markup or the inline error. Inline error text MUST be the
+     SAME string the JSON API returns for that condition (the contract copies it verbatim).
+   - **Tests** (`tests/test_web_*.py`): assert `resp.status_code` + `assert "<string>" in resp.text`
+     using the contract's `html_contains` anchors. Never parse the DOM, never assert whole HTML.
+     Post forms with `client.post(url, data={...})` — `data=`, not `json=`.
+
 **1. STRICT SEPARATION OF CONCERNS**:
-   - `src/` MUST ONLY contain Application Logic.
+   - `src/` MUST ONLY contain Application Logic (web pages live in `src/web/`, see 0b).
    - `tests/` MUST ONLY contain Test Logic. 
 
 **2. TEST DATABASE SETUP (SQLITE IN-MEMORY & OVERRIDES)**:

@@ -128,6 +128,35 @@ def _run_qa_sql(cfg: dict, workspace: str, statements: list) -> list:
     return issues
 
 
+_TIME_FROM = ("from", "start", "since", "start_time", "from_time")
+_TIME_TO = ("to", "end", "until", "end_time", "to_time")
+
+
+def _query_params(declared: list, payload) -> tuple:
+    """Build the query string for a report endpoint. Values come from the worked example when it
+    happens to name them; time-window params get a RELATIVE window (now-60m .. now) because the
+    example's timestamps (if any) would be historical and the smoke runs at an unknowable wall clock.
+    Returns (params, unfilled) — `unfilled` names make the status check lenient."""
+    if not declared:
+        return {}, []
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    src = payload if isinstance(payload, dict) else {}
+    params, unfilled = {}, []
+    for name in declared:
+        # time params are ALWAYS relative — an example's own timestamp is historical the moment it
+        # is written, so trusting it would query an empty window
+        if name.lower() in _TIME_FROM:
+            params[name] = (now - timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        elif name.lower() in _TIME_TO:
+            params[name] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        elif name in src and not isinstance(src[name], (dict, list)):
+            params[name] = src[name]
+        else:
+            unfilled.append(name)
+    return params, unfilled
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -147,6 +176,14 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # seeds exactly ONE row per entity on a fresh QA db, so the target's id is deterministic.
     # Without this the smoke POSTs the literal "{id}" → FastAPI 422 → a correct deploy fails.
     path = re.sub(r"\{[^}]+\}", "1", ep.get("path", "/"))
+    # REPORT endpoints declare their query params in the path (`/lots/{id}/utilization?from=&to=`).
+    # A worked_example's `input` for such a card describes DB STATE, not the query string, so sending
+    # it as a body leaves from/to empty and the handler correctly 400s — a green deploy would fail the
+    # gate (PLRS-24). Split the declared params off the path and fill what we can deterministically:
+    # time-window names get a relative window (now-60m .. now); anything else must come from the
+    # example input, and if it can't be filled the check falls back to "routed + handler ran".
+    path, _, _qs = path.partition("?")
+    declared = [p.split("=")[0] for p in _qs.split("&") if p.split("=")[0]] if _qs else []
     url = cfg["url"] + path
     session = make_session()
     lines, passed = [], 0
@@ -202,10 +239,28 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
         if happy is not None:
             checked = 1
             payload = happy.get("input")
+            method = (ep.get("method") or "POST").upper()
+            params, unfilled = _query_params(declared, payload)
+            # GET/DELETE carry no body — an input dict on a read endpoint is state, not a payload
+            kwargs = {"params": params} if params else {}
+            if method not in ("GET", "HEAD", "DELETE") and isinstance(payload, (dict, list)):
+                kwargs["json"] = payload
             try:
-                r = session.request(ep.get("method", "POST"), url, json=payload, timeout=8)
+                r = session.request(method, url, timeout=8, **kwargs)
+                expected_html = (happy.get("expected") or {}).get("html_contains") \
+                    if isinstance(happy.get("expected"), dict) else None
                 if 200 <= r.status_code < 300:
+                    # a web/page card asserts the rendered marker, not a JSON body
+                    if expected_html and expected_html not in r.text:
+                        lines.append(f"  BAD happy-path: 2xx but HTML lacks {expected_html!r}")
+                    else:
+                        passed = 1
+                elif unfilled and 400 <= r.status_code < 500:
+                    # we could not build a valid request (params the contract never valued) — the
+                    # 4xx still proves deployed + routed + handler ran, which is the smoke's scope
                     passed = 1
+                    lines.append(f"  ⚠️ query params {unfilled} not derivable from the worked example"
+                                 f" — accepted {r.status_code} as routed-and-running")
                 else:
                     lines.append(f"  BAD happy-path {payload!r}: got {r.status_code} (expected 2xx)")
             except Exception as e:
