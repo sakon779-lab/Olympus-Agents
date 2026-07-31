@@ -144,6 +144,30 @@ is the whole game:
 - ⚠️ Note in business_rules that the sweep is GLOBAL (it touches every eligible row, including
   other tests' data) — downstream tests must scope their assertions per-row.
 
+*** 🔎 WORK-TYPE: READ / LOOKUP BY A NATURAL KEY (PLRS-22 playbook) ***
+A ticket that FINDS an existing row by something a human types — a licence plate, an email, a
+booking reference — is where the fake-oracle trap bites hardest, because the answer feels like it
+"comes from the database" and the temptation is to paste a mock table into `rules_code`. Two
+contracts died that way (PLRS-14, PLRS-22). The shape that works:
+- **The rows the query searches ARE an input key.** Give every example an explicit list of the
+  candidate rows, each carrying the fields the rule actually reads:
+  `"input": {"plate": "kk 1234", "sessions": [{"driver_plate": "KK1234", "driver_name": "Somchai",
+  "status": "ACTIVE", "lot_id": 7, "spot_id": 3}]}`. `rules_code` then LOOPS over that list and
+  applies the matching rule. It computes; it does not recall.
+  ❌ `if plate == "KK1234": return {…}`   ❌ `drivers = {1: {...}}` inside the function
+- **Normalisation is the computation** — state it exactly (case-folding? strip spaces? both?) and
+  make one example prove each one ("kk 1234" and "KK1234" must both find the same row).
+- **"Not found" is usually 200, not 404** when the question is a verification ("is this car
+  legitimately parked?"). An empty answer is information. Say so in business_rules, and DO NOT
+  put a not-found entry in `error_contract` — a missing/blank SEARCH KEY is the 400, not a search
+  that found nothing.
+- **The `expected` excludes the row's id and timestamps** (rule C) — the endpoint still returns
+  them. Assert the derived fields: the normalised key, the found/not-found flag, and the values
+  copied from the matched row.
+- **Cover the near-misses**, not just hit and miss: a row that matches the key but is in the wrong
+  STATE (a COMPLETED session, a cancelled booking), and a DIFFERENT key that is in the right state.
+  Those two are what separate a real rule from `key in table`.
+
 *** 🖥️ WORK-TYPE: WEB PAGE / htmx FRAGMENT (PLRS-45 playbook) ***
 A `[WEB]` card delivers a PAGE, not a JSON resource. The project is **server-rendered FastAPI +
 Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract shape shifts:

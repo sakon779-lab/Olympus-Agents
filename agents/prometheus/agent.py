@@ -322,6 +322,42 @@ def _parse_error_hint(raw: str, err: Exception) -> str:
     return ("\n" + "\n".join(hints)) if hints else ""
 
 
+def _guarded(check, contract):
+    """Run one gate; a crash inside it must not hide the gates that already reported.
+
+    A structurally broken contract can make a later gate raise (rules_code absent,
+    worked_examples not a list). Before all gates ran together that was harmless — the
+    structural gate had already returned. Now it would lose the whole report.
+    """
+    try:
+        return check(contract)
+    except Exception as e:                       # noqa: BLE001 — any gate crash is just "skipped"
+        logger.warning(f"gate {getattr(check, '__name__', check)} crashed: {e}")
+        return None
+
+
+def _oracle_hints(contract: dict) -> str:
+    """The two dead ends that repeat (PLRS-20 warned_at / PLRS-21 user_id,orders)."""
+    hints = []
+    wx = contract.get("worked_examples", []) if isinstance(contract, dict) else []
+    try:
+        txt = json.dumps(wx)
+    except (TypeError, ValueError):
+        txt = ""
+    if any(isinstance(w, dict) and not w.get("input") for w in wx):
+        hints.append(
+            "💡 If the outcome depends on DB STATE (a row exists? a flag set? minutes since "
+            "start?), the state must appear as EXPLICIT keys in EVERY example's input (e.g. "
+            "{\"status\": \"CONFIRMED\", \"checked_in\": false, \"start_to_now_min\": 16}) — "
+            "an empty {} input can never derive a non-empty answer.")
+    if any(tok in txt for tok in ('"user_id"', '"orders"', '"order_id"', '"users"')):
+        hints.append(
+            "🚫 `users`/`orders`/`user_id` are the PAYMENT project's entities — they do not "
+            "exist in THIS project. Every noun in your examples must come from THIS ticket "
+            "and THIS project's schema.")
+    return ("\n" + "\n".join(hints)) if hints else ""
+
+
 def save_design_contract(filename: str, content) -> str:
     """Validate the design contract JSON and persist it (JSON + rendered Markdown)."""
     if isinstance(content, str):
@@ -337,62 +373,58 @@ def save_design_contract(filename: str, content) -> str:
     else:
         contract = content
 
-    errors = _validate_contract(contract)
-    if errors:
-        error_list = "\n".join(f"  - {e}" for e in errors)
-        return (f"❌ Contract Validation Failed ({len(errors)} error(s)). Fix ALL issues and call "
-                f"save_design_contract again:\n{error_list}")
+    # ── ALL FOUR GATES RUN, THEN REPORT ONCE ──────────────────────────────────────────────────
+    # These used to early-return one at a time, so a contract with a structural slip AND a bad
+    # oracle AND wrong SQL cost FOUR full LLM round trips to discover — the model fixed one thing,
+    # resubmitted, and met the next gate for the first time. PLRS-22 burned its whole step budget
+    # that way without ever seeing the complete picture. Now every gate runs and the model gets
+    # one list. Later gates are guarded: a structural failure can make them raise (no rules_code,
+    # worked_examples not a list), and a crash there must not swallow the findings we already have.
+    sections = []
 
-    # 🧾 Executable gate — รัน rules_code ตรวจ worked_examples (oracle ต้องเชื่อถือได้)
-    oracle_errors = _check_worked_examples(contract)
+    structural = _validate_contract(contract)
+    if structural:
+        sections.append(("Contract structure", structural, None))
+
+    oracle_errors = _guarded(_check_worked_examples, contract)
     if oracle_errors:
-        error_list = "\n".join(f"  - {e}" for e in oracle_errors)
-        # จุดจนซ้ำซาก 2 แบบ — สอนตรงจุดที่ตาย (PLRS-20 warned_at / PLRS-21 user_id,orders):
-        hints = []
-        _wx = contract.get("worked_examples", [])
-        _txt = json.dumps(_wx)
-        if any(isinstance(w, dict) and not w.get("input") for w in _wx):
-            hints.append(
-                "💡 If the outcome depends on DB STATE (a row exists? a flag set? minutes since "
-                "start?), the state must appear as EXPLICIT keys in EVERY example's input (e.g. "
-                "{\"status\": \"CONFIRMED\", \"checked_in\": false, \"start_to_now_min\": 16}) — "
-                "an empty {} input can never derive a non-empty answer.")
-        if any(tok in _txt for tok in ('"user_id"', '"orders"', '"order_id"', '"users"')):
-            hints.append(
-                "🚫 `users`/`orders`/`user_id` are the PAYMENT project's entities — they do not "
-                "exist in THIS project. Every noun in your examples must come from THIS ticket "
-                "and THIS project's schema.")
-        hint_block = ("\n" + "\n".join(hints)) if hints else ""
-        return (f"❌ Worked-Example Check Failed ({len(oracle_errors)} error(s)). The contract was NOT "
-                f"saved — your worked_examples (the oracle) disagree with your own rules_code.\n{error_list}\n"
-                f"Fix the examples (or the rule) so every example matches, then call "
-                f"save_design_contract again.{hint_block}")
+        sections.append((
+            "Worked examples vs rules_code", oracle_errors,
+            "Your worked_examples (the oracle) disagree with your own rules_code — fix the "
+            "examples or the rule so every example matches." + _oracle_hints(contract)))
 
-    # 🎭 Fake-oracle gate — rules_code ต้อง "คำนวณ" ไม่ใช่ "เปิดตาราง" คำตอบตาม input ของตัวอย่าง
-    # ผ่าน executable gate ได้ไม่ได้แปลว่า oracle เชื่อถือได้ — lookup table ก็ตรงกับตัวอย่างตัวเอง 100%
-    fake = lookup_table_oracle(contract)
+    fake = _guarded(lookup_table_oracle, contract)
     if fake:
-        return ("❌ Fake-Oracle Check Failed. The contract was NOT saved — your `rules_code` does not "
-                "COMPUTE the answer, it LOOKS IT UP from the worked_examples' own inputs.\n"
-                f"  - it branches on the example input value(s): {fake['keys']}\n"
-                f"  - and returns answers spelled out verbatim in the source: {fake['answers']}\n"
-                "An oracle like this agrees with your examples by construction, so the executable "
-                "gate proves nothing, and Hephaestus and Athena inherit a rule that teaches them "
-                "nothing. Rewrite `expected(payload)` so it DERIVES the answer:\n"
-                "  • put the DB state the rule reads into every example's `input` as explicit keys "
-                "(e.g. {\"plate\": \"KK1234\", \"session_status\": \"ACTIVE\", \"lot_id\": 7}) — do "
-                "NOT embed a mock table of rows inside the function;\n"
-                "  • return values COMPUTED or ECHOED from that input — never a DB-assigned id and "
-                "never a wall-clock timestamp (rule C).")
+        sections.append((
+            "Fake oracle",
+            [f"`rules_code` branches on the example input value(s): {fake['keys']}",
+             f"…and returns answers spelled out verbatim in the source: {fake['answers']}"],
+            "It LOOKS UP the answer instead of COMPUTING it, so it agrees with your examples by "
+            "construction and the executable gate proves nothing. Rewrite `expected(payload)` so "
+            "it DERIVES the answer:\n"
+            "  • put the DB state the rule reads into every example's `input` as explicit keys "
+            "(e.g. {\"plate\": \"KK1234\", \"session_status\": \"ACTIVE\", \"lot_id\": 7}) — do "
+            "NOT embed a mock table of rows inside the function;\n"
+            "  • return values COMPUTED or ECHOED from that input — never a DB-assigned id and "
+            "never a wall-clock timestamp (rule C)."))
 
-    # 🗄️ Schema gate — setup/teardown ต้องอ้างตาราง/คอลัมน์ที่มีจริงใน DB ของ project
-    schema_errors = _check_schema(contract)
+    schema_errors = _guarded(_check_schema, contract)
     if schema_errors:
-        error_list = "\n".join(f"  - {e}" for e in schema_errors)
-        return (f"❌ Schema Check Failed ({len(schema_errors)} error(s)). The contract was NOT saved — "
-                f"its setup/teardown SQL references tables/columns that do not exist in the project's "
-                f"database.\n{error_list}\n"
-                f"Rewrite the SQL against the REAL schema listed above, then call save_design_contract again.")
+        sections.append((
+            "Schema (setup/teardown SQL)", schema_errors,
+            "Rewrite the SQL against the REAL schema listed above."))
+
+    if sections:
+        total = sum(len(items) for _, items, _ in sections)
+        parts = [f"❌ Contract REJECTED — {total} problem(s) across {len(sections)} check(s). "
+                 f"The contract was NOT saved. Fix EVERY section below in ONE rewrite, then call "
+                 f"save_design_contract again."]
+        for title, items, advice in sections:
+            parts.append(f"\n── {title} ──")
+            parts.extend(f"  - {i}" for i in items)
+            if advice:
+                parts.append(advice)
+        return "\n".join(parts)
 
     if not filename.endswith(".json"):
         filename = filename.rsplit(".", 1)[0] + ".json"
