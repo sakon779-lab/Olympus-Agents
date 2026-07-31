@@ -87,16 +87,26 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
      `${to}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
      `${from}=    Evaluate    (datetime.datetime.utcnow() - datetime.timedelta(minutes=60)).strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
    - Calendar-date (PLRS-25 daily-summary): `<today>`, `<today_minus_Nd>`, `<today_plus_Nd>` → YYYY-MM-DD.
-     `${today}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%d')    modules=datetime`
-   - Month (PLRS-26 payout): `<this_month>` → YYYY-MM (current month).
-     `${month}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m')    modules=datetime`
-     Seeds anchored with `date_trunc('month', NOW()) + INTERVAL '1 hour'` land inside <this_month>
-     on any day of any month.
-   - ⚠️ **ALWAYS `utcnow()` — NEVER `date.today()` / `datetime.now()` (LOCAL clock).** The DB's
-     NOW() and the app both run UTC; the robot host runs UTC+7. `date.today()` disagrees with the
-     seeds every day from 00:00–07:00 local — Jenkins nightly #20 failed 3 PLRS-25 cases at 05:06
-     exactly this way (`bookings: 0 != 2`: seeds landed the 30th UTC, query asked the 31st local).
-     The write guard REJECTS local-clock calls in .robot files.
+   - Month (PLRS-26 payout): `<this_month>` → YYYY-MM.
+   - 🕐 **A CALENDAR PLACEHOLDER MEANS THE BUSINESS DAY, WHICH IS Asia/Bangkok (+07:00).**
+     PLRS-56 made the API interpret `date`/`month` as a THAI calendar day/month, so the test
+     vocabulary has to name the same day the API does. Stamp with an explicit fixed offset —
+     never the host clock, never bare UTC:
+     ```
+     ${tz}=       Evaluate    datetime.timezone(datetime.timedelta(hours=7))    modules=datetime
+     ${today}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m-%d')   modules=datetime
+     ${month}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m')      modules=datetime
+     ```
+     `utcnow()` is now WRONG for these: between 00:00 and 07:00 Thai it names YESTERDAY's Thai
+     date, so the query asks for a day the seeds do not belong to. (Bare `date.today()` /
+     `datetime.now()` are wrong for a different reason — they follow whatever clock the runner
+     happens to sit in; Jenkins nightly #20 failed 3 PLRS-25 cases at 05:06 that way. The write
+     guard still rejects those, and `+07:00` here is the business rule, not the host's zone.)
+   - Anchor seeds to the SAME Thai boundary so a case cannot drift with run time:
+     `date_trunc('day', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok' + INTERVAL '3 hours'`
+     is 03:00 Thai today — deliberately 20:00Z YESTERDAY, which is how a boundary case is built by
+     construction instead of by luck. `NOW() - INTERVAL 'N hours'` proves nothing: whether it
+     crosses a date depends on what time the suite happens to run.
    Interpolate into the URL / JSON body. Materialize AFTER the SQL seeds ran (placeholders and
    seeds share one clock read: seed first, stamp second). NEVER type a literal date/time.
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the

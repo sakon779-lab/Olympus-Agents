@@ -406,20 +406,21 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
             except Exception:
                 pass  # best-effort — a CSV parse hiccup must never block an otherwise-good write
 
-    # LOCAL-CLOCK CHECK (static — passes dryrun AND passes a daytime live run, then fails the
-    # NIGHTLY): the DB's NOW() and the app run UTC, the robot host runs UTC+7 — `date.today()` /
-    # `datetime.now()` disagree with UTC seeds every day 00:00–07:00 local. Jenkins #20 (05:06)
-    # failed 3 PLRS-25 cases exactly this way while #19 (evening) was green. Only utcnow() may
-    # stamp dates/times in a .robot file.
-    for bad in ("date.today()", "datetime.now("):
+    # AMBIGUOUS-CLOCK CHECK (static — passes dryrun AND passes a daytime live run, then fails the
+    # NIGHTLY): a calendar stamp must name the BUSINESS day, which PLRS-56 fixed at Asia/Bangkok
+    # (+07:00). A bare `date.today()`/`datetime.now()` follows whatever zone the runner sits in
+    # (Jenkins #20 at 05:06 failed 3 PLRS-25 cases that way), and `utcnow()` names YESTERDAY's Thai
+    # date between 00:00 and 07:00 Thai. Only an EXPLICIT offset is unambiguous — so the check
+    # targets the zero-argument forms and lets `datetime.now(tz)` through.
+    for bad in ("date.today()", "datetime.now()", "utcnow()"):
         if bad in new_content:
-            return (f"❌ REJECTED — `{bad}` reads the LOCAL clock (UTC+7) but the database's "
-                    f"NOW() and the app run UTC, so between 00:00 and 07:00 local your date "
-                    f"disagrees with every seeded row and the test fails ONLY on the nightly "
-                    f"run. The file was NOT written.\n"
-                    f"Stamp with UTC instead:\n"
-                    f"  ${{today}}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%d')    modules=datetime\n"
-                    f"  ${{month}}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m')    modules=datetime")
+            return (f"❌ REJECTED — `{bad}` does not name a business day unambiguously: a bare "
+                    f"clock follows the runner's zone, and UTC is the WRONG day between 00:00 and "
+                    f"07:00 Thai, which is exactly when the nightly runs. The file was NOT written.\n"
+                    f"Stamp with the business offset instead:\n"
+                    f"  ${{tz}}=       Evaluate    datetime.timezone(datetime.timedelta(hours=7))    modules=datetime\n"
+                    f"  ${{today}}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m-%d')   modules=datetime\n"
+                    f"  ${{month}}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m')      modules=datetime")
 
     # SESSION-ALIAS CHECK (static — dryrun can't see it, it's a runtime error): every alias used
     # by `<VERB> On Session` must be created in THIS file (or be the shared 'api' from
