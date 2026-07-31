@@ -144,9 +144,75 @@ def record_deploy_signal(issue_key: str, env_url: str, status: str = "deployed")
     return f"✅ Deploy signal recorded: {issue_key}-DEPLOY ({status} @ {env_url})"
 
 
+def _merge_time(issue_key: str):
+    """When this ticket's work landed on the dev repo's main, from the squash-merge commit.
+    Returned as NAIVE LOCAL time so it compares directly with a deploy record's `signalled_at`,
+    which Hermes writes as local wall-clock (git's %cI carries an offset; a commit authored in
+    another zone still converts correctly). None when the repo/commit can't be found."""
+    import glob
+    import subprocess
+    from datetime import datetime
+    from core.config import settings
+    try:
+        repos = glob.glob(os.path.join(settings.BASE_WORKSPACE_DIR, "*_Hephaestus"))
+        for repo in repos:
+            out = subprocess.run(
+                ["git", "log", "--grep", issue_key, "-1", "--format=%cI", "origin/main"],
+                cwd=repo, capture_output=True, text=True, timeout=15)
+            stamp = (out.stdout or "").strip()
+            if stamp:
+                return datetime.fromisoformat(stamp).astimezone().replace(tzinfo=None)
+    except Exception:
+        pass
+    return None
+
+
+def _latest_project_deploy(prefix: str):
+    """The newest deploy signal for ANY ticket in this project → (issue_key, when, env_url).
+    Deploy records are keyed '<TICKET>-DEPLOY' and carry a `signalled_at` in their tech spec."""
+    import json as _json
+    from datetime import datetime
+    try:
+        from knowledge_base.database import SessionLocal
+        from knowledge_base.models import JiraKnowledge
+        session = SessionLocal()
+        try:
+            rows = (session.query(JiraKnowledge)
+                    .filter(JiraKnowledge.issue_key.like(f"{prefix}-%-DEPLOY")).all())
+        finally:
+            session.close()
+    except Exception:
+        return None
+    best = None
+    for r in rows:
+        spec = r.technical_spec
+        if isinstance(spec, str):
+            try:
+                spec = _json.loads(spec)
+            except Exception:
+                spec = {}
+        if not isinstance(spec, dict) or spec.get("status") != "deployed":
+            continue
+        try:
+            when = datetime.fromisoformat(str(spec.get("signalled_at")))
+        except Exception:
+            continue
+        if best is None or when > best[1]:
+            best = (r.issue_key.replace("-DEPLOY", ""), when, spec.get("env_url") or "")
+    return best
+
+
 def deploy_gate_status(issue_key: str) -> tuple:
-    """Artemis's deploy gate: is the QA env for this ticket up (Hermes signalled)?
-    Returns (ok: bool, detail: str). Reads the <TICKET>-DEPLOY signal from the KB."""
+    """Artemis's deploy gate: is this ticket's code actually running on QA?
+    Returns (ok: bool, detail: str).
+
+    The direct signal is the ticket's own <TICKET>-DEPLOY record. But a card can be live
+    WITHOUT one: a Claude-owned card (PLRS-47) never runs Hermes, and any card merged before
+    someone else's deploy simply rides along in that image. Asking only "is there a deploy
+    tagged with THIS ticket" answered a narrower question than the one that matters and
+    blocked correctly-deployed work, so fall back to the real test — did a successful deploy
+    of this project happen AFTER this ticket's code merged?
+    """
     issue_key = issue_key.strip().upper()
     m = re.search(r"[A-Z]+-\d+", issue_key)
     if m:
@@ -159,6 +225,18 @@ def deploy_gate_status(issue_key: str) -> tuple:
         if mm:
             env = mm.group(0).rstrip(".")
         return True, f"deployed @ {env}"
+
+    prefix = issue_key.split("-")[0]
+    merged = _merge_time(issue_key)
+    latest = _latest_project_deploy(prefix)
+    if merged and latest and latest[1] >= merged:
+        return True, (f"no {issue_key}-DEPLOY of its own, but its code merged "
+                      f"{merged:%Y-%m-%d %H:%M} and {latest[0]} deployed "
+                      f"{latest[1]:%Y-%m-%d %H:%M} — it rode along @ {latest[2]}")
+    if merged and latest:
+        return False, (f"{issue_key} merged {merged:%Y-%m-%d %H:%M} but the newest deploy "
+                       f"({latest[0]}) is older ({latest[1]:%Y-%m-%d %H:%M}) — QA predates this "
+                       f"code. Run Hermes deploy first.")
     return False, f"no deploy signal for {issue_key} — run Hermes deploy first"
 
 
