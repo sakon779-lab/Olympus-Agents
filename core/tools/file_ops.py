@@ -450,15 +450,31 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     # (Jenkins #20 at 05:06 failed 3 PLRS-25 cases that way), and `utcnow()` names YESTERDAY's Thai
     # date between 00:00 and 07:00 Thai. Only an EXPLICIT offset is unambiguous — so the check
     # targets the zero-argument forms and lets `datetime.now(tz)` through.
-    for bad in ("date.today()", "datetime.now()", "utcnow()"):
+    # A bare clock is always wrong — it follows whatever zone the runner sits in.
+    for bad in ("date.today()", "datetime.now()"):
         if bad in new_content:
-            return (f"❌ REJECTED — `{bad}` does not name a business day unambiguously: a bare "
-                    f"clock follows the runner's zone, and UTC is the WRONG day between 00:00 and "
-                    f"07:00 Thai, which is exactly when the nightly runs. The file was NOT written.\n"
-                    f"Stamp with the business offset instead:\n"
+            return (f"❌ REJECTED — `{bad}` reads whatever zone the RUNNER happens to sit in, so the "
+                    f"same suite means different things on a laptop and on the Jenkins agent "
+                    f"(nightly #20 failed 3 PLRS-25 cases this way). The file was NOT written.\n"
+                    f"Name the zone explicitly — business calendar values use +07:00:\n"
                     f"  ${{tz}}=       Evaluate    datetime.timezone(datetime.timedelta(hours=7))    modules=datetime\n"
-                    f"  ${{today}}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m-%d')   modules=datetime\n"
-                    f"  ${{month}}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m')      modules=datetime")
+                    f"  ${{today}}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m-%d')   modules=datetime")
+    # utcnow() is CORRECT for an instant (…T%H:%M:%SZ — PLRS-24's from/to are moments in time)
+    # and WRONG for a calendar value: PLRS-56 made a business day Asia/Bangkok, so between 00:00
+    # and 07:00 Thai — exactly when the nightly runs — UTC names YESTERDAY's Thai date while the
+    # seeds belong to today's. Flag only the date-only formats.
+    _DATE_ONLY_FMT = re.compile(r"strftime\(\s*['\"]%Y-%m(-%d)?['\"]")
+    for line in new_content.splitlines():
+        if "utcnow()" in line and _DATE_ONLY_FMT.search(line):
+            return ("❌ REJECTED — `utcnow()` feeding a DATE-ONLY strftime names the wrong business "
+                    "day: a business day/month is Asia/Bangkok (PLRS-56), so between 00:00 and "
+                    "07:00 Thai this asks for yesterday while the seeds belong to today. The file "
+                    "was NOT written.\n"
+                    f"Offending line: {line.strip()[:130]}\n"
+                    "  ${tz}=       Evaluate    datetime.timezone(datetime.timedelta(hours=7))    modules=datetime\n"
+                    "  ${today}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m-%d')   modules=datetime\n"
+                    "  ${month}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m')      modules=datetime\n"
+                    "(utcnow() stays correct for an INSTANT like '%Y-%m-%dT%H:%M:%SZ'.)")
 
     # SESSION-ALIAS CHECK (static — dryrun can't see it, it's a runtime error): every alias used
     # by `<VERB> On Session` must be created in THIS file (or be the shared 'api' from
