@@ -148,11 +148,19 @@ def _check_worked_examples(contract: dict) -> list:
                 "(exactly one parameter, a dict)."]
 
     errors = []
+    verified = 0
     for i, w in enumerate(examples):
         if not isinstance(w, dict):
             continue
         payload = w.get("input")
         stated = w.get("expected")
+        # `expected: null` (and an explicit 4xx/detail shape) is how an ERROR-contract example
+        # declares "the oracle does not model this one" — the established form across delivered
+        # contracts (PLRS-4/5/9/14), so a None from rules_code is correct there.
+        opts_out = stated is None or (
+            isinstance(stated, dict) and (
+                "detail" in stated
+                or any(str(stated.get(k, "")).startswith(("4", "5")) for k in ("status", "code"))))
         try:
             computed = fn(payload)
         except Exception as e:
@@ -162,7 +170,18 @@ def _check_worked_examples(contract: dict) -> list:
                 f"do NOT use named parameters — inputs that lack a key must fall through to `return None`.")
             continue
         if computed is None:
-            continue  # error-contract case: rules_code opts out
+            # Skipping a None was an unconditional escape hatch, and PLRS-56 walked straight
+            # through it: all three examples passed `input: {}`, so expected() returned None
+            # every time, every comparison was skipped, and the gate reported success having
+            # verified NOTHING — while rules_code quietly hardcoded its own reservation rows.
+            # A None is only meaningful when the example declares itself an error case.
+            if not opts_out:
+                errors.append(
+                    f"worked_examples[{i}] ({payload!r}): rules_code returns None, but the example "
+                    f"states a SUCCESS result {stated!r}. None is reserved for error cases (write "
+                    f"`\"expected\": null`); make expected() actually compute this example.")
+            continue
+        verified += 1
         # เทียบเฉพาะ key ที่ stated ระบุ (stated อาจมี status/body wrapper ของ error case)
         if isinstance(stated, dict) and isinstance(computed, dict):
             for k, v in computed.items():
@@ -174,6 +193,14 @@ def _check_worked_examples(contract: dict) -> list:
                     errors.append(
                         f"worked_examples[{i}] ({payload!r}): rules_code produces '{k}'={v!r} but the "
                         f"example omits it — add it.")
+
+    # A gate that checked nothing must not report success: if rules_code exists, at least one
+    # example has to actually exercise it (see the empty-input case above).
+    if not errors and examples and verified == 0:
+        errors.append(
+            "rules_code was never exercised — every worked_example opted out. At least one "
+            "example must feed real inputs and compare against a computed result, otherwise the "
+            "contract ships an oracle nobody verified.")
     return errors
 
 
