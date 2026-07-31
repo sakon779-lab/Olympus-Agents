@@ -484,6 +484,49 @@ def _validate_error_contract(rows: list, error_contract: list) -> list:
     return errors
 
 
+def _validate_error_coverage(rows: list, error_contract: list) -> list:
+    """Deterministic gate: EVERY error_contract entry needs at least one row that covers it.
+
+    `_validate_error_contract` above only judges rows that already assert an error — a CSV with
+    NO error rows passes it vacuously. That is the same hole the fake-oracle detector was built
+    for: a check that validates what is present, but never that it is present at all. PLRS-22's
+    design was saved with seven cases, every one Positive, and no negative for either
+    `400 Plate is required` — the coverage question was left entirely to the LLM advisor, which
+    by design cannot block.
+
+    Matching on status + detail (not on wording) is what makes this deterministic: the contract
+    states the exact string the endpoint returns, so "is it covered" is a set membership test.
+    """
+    required = {}
+    for e in error_contract:
+        if not isinstance(e, dict):
+            continue
+        st, body = e.get("status"), e.get("body") if isinstance(e.get("body"), dict) else {}
+        det = body.get("detail")
+        if isinstance(st, int) and isinstance(det, str):
+            required.setdefault((st, det.strip()), e.get("condition") or "")
+    if not required:
+        return []
+
+    covered = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        status, detail = _extract_status_detail(_normalize_cell(row.get("ExpectedResult")))
+        if status is not None and detail is not None:
+            covered.add((status, detail))
+
+    missing = [(k, cond) for k, cond in required.items() if k not in covered]
+    if not missing:
+        return []
+    lines = "; ".join(f"HTTP {st} '{det}'" + (f" (when {cond})" if cond else "")
+                      for (st, det), cond in missing)
+    return [f"{len(missing)} error_contract case(s) have NO test case at all: {lines}. "
+            f"Every error the contract declares must have a Negative row whose ExpectedResult "
+            f"asserts that exact status and detail — an untested error path is how a wrong "
+            f"message ships. Add one row per missing case."]
+
+
 _INSERT_RE = re.compile(r"\bINSERT\s+INTO\s+(\w+)", re.IGNORECASE)
 
 
@@ -623,6 +666,8 @@ def save_test_design(filename: str, content) -> str:
             error_contract = _error_contract_for_file(filename)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
+                # …and every declared error must actually BE covered, not merely worded right
+                validation_errors = validation_errors + _validate_error_coverage(rows, error_contract)
             # deterministic gate: seed/cleanup SQL must match the project's real schema
             validation_errors = validation_errors + _validate_row_schema(filename, rows)
             case_count = len(rows)

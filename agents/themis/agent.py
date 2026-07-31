@@ -379,10 +379,11 @@ def _fetch_test_cases(issue_key: str) -> list:
         driver.close()
 
 
-def _validate_saved_csv(issue_key: str) -> tuple:
+def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
     """Gate-2 evidence: run Athena's CURRENT row validators over the CSV she saved on disk.
     Returns (errors, rows). Missing file / unreadable → ([], []) — evidence unavailable is not
-    a rejection (the save-time gates already ran); only real validator errors block."""
+    a rejection (the save-time gates already ran); only real validator errors block.
+    `contract` enables the error-path checks, which need the declared status+detail to match."""
     import csv as _csv
     # Athena's workspace = {qa-repo-name}_Athena — derive from QA_REPO_URL directly (Themis's own
     # AGENT_WORKSPACE would resolve with agent name "Themis" / the dev repo).
@@ -399,8 +400,18 @@ def _validate_saved_csv(issue_key: str) -> tuple:
     if not rows:
         return [f"saved CSV at {path} has no data rows"], []
     try:
-        from agents.athena.agent import _validate_rows, _validate_row_schema
+        from agents.athena.agent import (_validate_rows, _validate_row_schema,
+                                         _validate_error_contract, _validate_error_coverage)
         errors = list(_validate_rows(rows)) + list(_validate_row_schema(f"{issue_key}.csv", rows))
+        # The error-path checks were missing here, so the reviewer never saw them: a CSV that
+        # covers NO declared error (PLRS-22 — seven cases, all Positive) reached APPROVE because
+        # coverage was left to the advisory LLM, which by design cannot block. Both checks are
+        # deterministic against the contract's own status+detail, so they belong in the evidence
+        # pass alongside the others.
+        contract_errors = (contract or {}).get("error_contract") or []
+        if contract_errors:
+            errors += list(_validate_error_contract(rows, contract_errors))
+            errors += list(_validate_error_coverage(rows, contract_errors))
     except Exception as e:  # validator infra must never fake a rejection
         logger.warning(f"gate-2 CSV validation unavailable: {e}")
         return [], rows
@@ -429,7 +440,7 @@ def review_tests(issue_key: str) -> dict:
     # per card (the SQL-in-URL rule was born AFTER a CSV had already passed save on PLRS-24, and
     # gate 2 approved it seeing only case TITLES). Re-checking here means every CSV meets
     # TODAY's rules before Hephaestus builds against it.
-    csv_errors, checked_rows = _validate_saved_csv(issue_key)
+    csv_errors, checked_rows = _validate_saved_csv(issue_key, contract)
     if csv_errors:
         return _result("tests", {
             "verdict": "REJECT",
