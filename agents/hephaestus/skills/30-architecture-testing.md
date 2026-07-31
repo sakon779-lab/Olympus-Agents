@@ -214,3 +214,16 @@
      whatever it finds is asserting on ANOTHER test's data — order-dependent and unownable. Every
      test seeds its OWN parent chain (owner → driver → lot → spot → reservation) with unique
      values, and asserts only on ids it created.
+
+**2c. CONTRACT `schema_changes` = MIRROR THE COLUMN IN `src/models.py` (migration ritual, PLRS-26).**
+   When the design contract declares `schema_changes` (additive migrations), your job is the
+   MODEL side only:
+   - Add the same column to the model with `default=` AND `server_default=` matching the declared
+     SQL DEFAULT — e.g. `subscription_fee = Column(Integer, nullable=False, default=300,
+     server_default="300")`. This keeps fresh dev/test DBs (`create_all`) identical to the live QA
+     DB after Hermes applies the ALTER at deploy.
+   - Do NOT write ALTER statements anywhere in `src/` and do NOT add startup migration code —
+     Hermes executes the contract's `schema_changes` against the live DB; `create_all` covers
+     fresh DBs. Two owners, one column definition each.
+   - Read the value from the model field (`owner.subscription_fee`), NEVER hardcode the default
+     in handler logic — the column exists precisely so the value is per-row data.

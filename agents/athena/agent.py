@@ -561,10 +561,14 @@ def _validate_row_schema(filename: str, rows: list) -> list:
         m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
         if not m:
             return []
-        from core.schema_gate import load_live_schema, load_fk_map, check_sql, check_fk_completeness
+        from core.schema_gate import (load_live_schema, load_fk_map, check_sql,
+                                      check_fk_completeness, augment_schema, schema_changes_for)
         schema = load_live_schema(m.group(1))
         if schema is None:
             return []
+        # migration ritual: the contract may declare columns that only exist after Hermes applies
+        # its schema_changes at deploy — test rows may seed those columns already (PLRS-26)
+        schema = augment_schema(schema, schema_changes_for(m.group(1)))
         fk_map = load_fk_map(m.group(1))
         errors = []
         for i, row in enumerate(rows, start=1):

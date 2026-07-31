@@ -212,21 +212,31 @@ def _check_schema(contract: dict) -> list:
     """Validate every setup/teardown statement against the project's live schema.
     Implementation is shared with Athena's row check — see core.schema_gate."""
     from core.schema_gate import (load_live_schema, load_fk_map, check_sql,
-                                  check_fk_completeness, dryrun_sql)
+                                  check_fk_completeness, dryrun_sql,
+                                  validate_schema_changes, augment_schema)
     schema = load_live_schema(contract.get("ticket") or "")
     if schema is None:
         return []
     errors = []
+    # migration ritual: declared schema_changes must be additive+idempotent; once valid, the
+    # static checks below treat the new columns as existing (Hermes applies them at deploy)
+    schema_changes = contract.get("schema_changes") or []
+    errors += validate_schema_changes(schema_changes)
+    if not errors and schema_changes:
+        schema = augment_schema(schema, schema_changes)
     for section in ("setup", "teardown"):
         errors += check_sql(contract.get(section) or [], section, schema)
     # the whole setup list is one batch: children may not reference parents it never seeds
     errors += check_fk_completeness(contract.get("setup") or [], "setup",
                                     load_fk_map(contract.get("ticket") or ""))
     # definitive: only when the static checks pass, EXECUTE teardown+setup in a rolled-back
-    # transaction — catches semantically-dead SQL no parser can (PLRS-20 RETURNING-alias)
+    # transaction — catches semantically-dead SQL no parser can (PLRS-20 RETURNING-alias).
+    # schema_changes run FIRST inside the same rolled-back txn, so setup referencing a
+    # ritual-created column validates before the migration has landed.
     if not errors:
         errors += dryrun_sql(contract.get("ticket") or "",
-                             contract.get("teardown") or [], contract.get("setup") or [])
+                             contract.get("teardown") or [], contract.get("setup") or [],
+                             pre=schema_changes)
 
     # PATH PARAM ⇒ setup REQUIRED: an endpoint like GET /sessions/{id}/overstay reads an EXISTING
     # row — with an empty `setup` the deploy smoke resolves {id}->1 against an empty QA db and the

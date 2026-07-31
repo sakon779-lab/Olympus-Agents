@@ -197,12 +197,16 @@ def check_fk_completeness(statements, label: str, fk_map) -> list:
     return errors
 
 
-def dryrun_sql(issue_key: str, teardown, setup) -> list:
+def dryrun_sql(issue_key: str, teardown, setup, pre=None) -> list:
     """EXECUTE teardown+setup against the project's live QA DB inside one rolled-back transaction —
     the definitive check no parser can match. PLRS-20's contract used `RETURNING id AS x` +
     SELECT-on-the-alias (valid-looking, semantically dead) and sailed through every static gate;
     psql killed it instantly. Teardown runs FIRST (mirrors Hermes) so leftover data never causes a
     false reject; ROLLBACK guarantees no side effects (sequences may advance — harmless).
+
+    `pre` = the contract's declared schema_changes: applied FIRST inside the same rolled-back
+    transaction, so setup SQL referencing a column that only exists after the migration ritual
+    lands still validates (PLRS-26 subscription_fee — the chicken-egg the ritual exists to solve).
     Returns error strings (empty = executable)."""
     prefix = (issue_key or "").split("-")[0].upper()
     if not prefix:
@@ -221,6 +225,12 @@ def dryrun_sql(issue_key: str, teardown, setup) -> list:
         return []  # DB unreachable → static gates already ran; never block on gate infra
     try:
         cur = conn.cursor()
+        for p in (pre or []):
+            try:
+                cur.execute(p)
+            except Exception as e:
+                return [f"schema_changes: statement FAILS against the live QA database — "
+                        f"{' | '.join(str(e).splitlines()[:2])[:400]}\n    SQL: {str(p)[:180]}"]
         for i, stmt in enumerate(stmts):
             try:
                 cur.execute(stmt)
@@ -244,6 +254,118 @@ def dryrun_sql(issue_key: str, teardown, setup) -> list:
             conn.close()
         except Exception:
             pass
+
+
+# --- Migration ritual (PLRS-26 subscription_fee was the forcing case) -------------------------
+# A feature card that needs a NEW column declares it in the contract's `schema_changes` — a list
+# of ADDITIVE-ONLY statements. The ritual: Prometheus validates+dryruns them at save time (and
+# setup SQL validates AS IF they were applied); Hephaestus mirrors the column in models.py
+# (create_all covers fresh dev/test DBs); Hermes EXECUTES them against the live QA DB at deploy,
+# before the smoke — solving the create_all-never-ALTERs chicken-egg.
+
+_ADDITIVE_RE = re.compile(
+    r"^\s*(?:ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+COLUMN\b"
+    r"|CREATE\s+TABLE\b"
+    r"|CREATE\s+(?:UNIQUE\s+)?INDEX\b)",
+    re.IGNORECASE)
+_ADD_COLUMN_RE = re.compile(
+    r"ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)",
+    re.IGNORECASE)
+_CREATE_TABLE_RE = re.compile(
+    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)\s*\(([^;]*)\)",
+    re.IGNORECASE | re.DOTALL)
+
+
+def validate_schema_changes(stmts) -> list:
+    """Gate: every schema_changes statement must be ADDITIVE (ALTER..ADD COLUMN / CREATE TABLE /
+    CREATE INDEX). DROP/RENAME/ALTER TYPE would break delivered cards sharing the table — those
+    need a human decision, never an agent contract. Returns error strings."""
+    errors = []
+    for s in stmts or []:
+        if not isinstance(s, str) or not s.strip():
+            continue
+        if not _ADDITIVE_RE.match(s):
+            errors.append(
+                f"schema_changes: NOT additive — only 'ALTER TABLE x ADD COLUMN ...', "
+                f"'CREATE TABLE ...' or 'CREATE INDEX ...' are allowed (DROP/RENAME/retype "
+                f"break already-delivered cards). Offending: {s.strip()[:160]}")
+        if "ADD COLUMN" in s.upper() and "IF NOT EXISTS" not in s.upper():
+            errors.append(
+                f"schema_changes: ADD COLUMN must use 'ADD COLUMN IF NOT EXISTS' so the deploy "
+                f"step is idempotent (re-deploys must not crash). Offending: {s.strip()[:160]}")
+        if "ADD COLUMN" in s.upper() and "NOT NULL" in s.upper() and "DEFAULT" not in s.upper():
+            errors.append(
+                f"schema_changes: a NOT NULL column needs a DEFAULT — existing rows in the live "
+                f"table cannot be backfilled by ALTER alone. Offending: {s.strip()[:160]}")
+    return errors
+
+
+def augment_schema(schema, stmts):
+    """Fold declared schema_changes into a COPY of the live-schema dict, so static SQL checks
+    treat the new columns/tables as existing (they will, once Hermes applies the ritual)."""
+    if not schema or not stmts:
+        return schema
+    out = {k: (set(v) if isinstance(v, set) else v) for k, v in schema.items()}
+    out["__required__"] = {k: set(v) for k, v in (schema.get("__required__") or {}).items()}
+    for s in stmts:
+        if not isinstance(s, str):
+            continue
+        m = _ADD_COLUMN_RE.search(s)
+        if m:
+            out.setdefault(m.group(1).lower(), set()).add(m.group(2).lower())
+        m = _CREATE_TABLE_RE.search(s)
+        if m:
+            cols = {c.strip().split()[0].lower() for c in m.group(2).split(",")
+                    if c.strip() and not c.strip().upper().startswith(("PRIMARY", "FOREIGN",
+                                                                      "UNIQUE", "CHECK",
+                                                                      "CONSTRAINT"))}
+            out.setdefault(m.group(1).lower(), set()).update(cols)
+    return out
+
+
+def schema_changes_for(issue_key: str) -> list:
+    """The declared schema_changes of `issue_key`'s saved design contract (empty when none) —
+    lets Athena's CSV validator accept columns the ritual will create at deploy time."""
+    import json
+    import os
+    from core.config import settings
+    path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("schema_changes") or []
+    except Exception:
+        return []
+
+
+def apply_schema_changes(issue_key: str, stmts) -> tuple:
+    """Hermes deploy step: EXECUTE the contract's additive migrations against the live QA DB and
+    COMMIT. Statements are idempotent by gate rule (IF NOT EXISTS), so re-deploys are safe.
+    Returns (ok, report)."""
+    stmts = [s for s in (stmts or []) if isinstance(s, str) and s.strip()]
+    if not stmts:
+        return True, "no schema_changes declared"
+    errors = validate_schema_changes(stmts)
+    if errors:
+        return False, "; ".join(errors)
+    prefix = (issue_key or "").split("-")[0].upper()
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return False, f"SCHEMA_DB_{prefix} not configured — cannot apply schema_changes"
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                for s in stmts:
+                    cur.execute(s)
+            conn.commit()
+            return True, f"applied {len(stmts)} schema change(s): " + " | ".join(
+                s.strip()[:80] for s in stmts)
+        finally:
+            conn.close()
+    except Exception as e:
+        return False, f"schema_changes failed on live QA DB: {str(e).splitlines()[0][:300]}"
 
 
 def check_sql(statements, label: str, schema) -> list:

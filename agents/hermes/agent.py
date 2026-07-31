@@ -486,6 +486,19 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                 return f"❌ Deploy up but health-check FAILED.\n{_fmt_diag(diag)}"
             print(f"✅ Health-check OK: {cfg['url']}")
 
+            # 3.5 migration ritual: apply the contract's ADDITIVE schema_changes to the live QA DB
+            #     BEFORE the smoke — create_all never ALTERs an existing table, so a card that adds
+            #     a column (PLRS-26 subscription_fee) would otherwise boot green and crash on first
+            #     query. Statements are gate-checked idempotent (IF NOT EXISTS): re-deploys no-op.
+            from core.tools.apollo_client import get_design_contract
+            from core.schema_gate import apply_schema_changes
+            _contract = get_design_contract(issue_key) or {}
+            mig_ok, mig_report = apply_schema_changes(issue_key,
+                                                      _contract.get("schema_changes"))
+            print(f"{'✅' if mig_ok else '❌'} Schema ritual: {mig_report}")
+            if not mig_ok:
+                return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"
+
             # 4. contract-driven smoke test (angle 2)
             smoke_ok, smoke_report = _smoke_test(issue_key, cfg, ws)
             print(f"{'✅' if smoke_ok else '❌'} {smoke_report}")

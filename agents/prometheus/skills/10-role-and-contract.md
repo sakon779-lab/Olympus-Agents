@@ -91,6 +91,21 @@ Output ONE JSON object with EXACTLY these keys:
     teardown is possible (there may be no DELETE endpoint). No FK dependency → omit both. Downstream:
     Hermes runs `setup` before the smoke test and `teardown` after; Athena mirrors the same as each
     test's PreRequisites/Teardown.
+- `schema_changes` (optional) — **MIGRATION RITUAL**: if a business rule stores/reads a per-entity
+  value that has NO column in the live schema (e.g. "subscription is a fixed monthly amount on the
+  owner" but `owners` has no amount column — PLRS-26), you MUST declare the migration here as a list
+  of **ADDITIVE-ONLY** SQL statements. Rules:
+  - Allowed: `ALTER TABLE x ADD COLUMN IF NOT EXISTS col TYPE ...`, `CREATE TABLE IF NOT EXISTS ...`,
+    `CREATE INDEX ...`. FORBIDDEN: DROP / RENAME / retype — those break already-delivered cards and
+    need a human decision.
+  - `ADD COLUMN` must use `IF NOT EXISTS` (deploys re-run; must no-op) and a `NOT NULL` column must
+    carry a `DEFAULT` (existing live rows cannot be backfilled by ALTER alone).
+  - Example: `["ALTER TABLE owners ADD COLUMN IF NOT EXISTS subscription_fee INTEGER NOT NULL DEFAULT 300"]`
+  - Downstream: your `setup` MAY already use the new column (the gate validates it as if applied);
+    Hephaestus mirrors the column in `models.py`; **Hermes executes these against the live QA DB at
+    deploy** — never assume `create_all` will add a column to an existing table (it never ALTERs).
+  - Declaring a rule that needs a missing column WITHOUT `schema_changes` ships an impossible spec —
+    the implementation has nowhere to read the value from.
 - `files_to_touch` — hint for Hephaestus: which module/file/handler likely changes (list of strings). Best-effort.
 - `out_of_scope` — REGRESSION GUARD: what must NOT change (list of strings). Name shared handlers/endpoints from OTHER tickets that must keep working. If nothing, use [].
 

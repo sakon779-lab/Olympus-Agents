@@ -60,6 +60,9 @@
      (`'2023-10-01'` etc.) — a test cannot control the wall clock, so the query hits a day with
      zero rows every real run. Use the RELATIVE placeholders that Artemis materializes to
      YYYY-MM-DD at run time: `<today>`, `<today_minus_Nd>`, `<today_plus_Nd>`.
+     A MONTH param (`{'month': 'YYYY-MM'}` — PLRS-26 payout) uses `<this_month>` (current month).
+     These are the ONLY placeholders Artemis understands — do NOT invent new ones
+     (`<today_minus_1m>` etc. reach the API as literal text and 400).
    - ✅ GOOD: `Steps: Call POST /lots/<dynamic_id> + 1/daily-summary with JSON {'date': '<today>'}`
      ✅ ExpectedResult: `HTTP 200 OK. JSON contains {'date': '<today>', 'bookings': 2, ...}`
    - ❌ BAD: `{'date': '2023-10-01'}` in Steps or ExpectedResult (hardcoded).
