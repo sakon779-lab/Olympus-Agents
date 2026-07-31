@@ -87,11 +87,16 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
      `${to}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
      `${from}=    Evaluate    (datetime.datetime.utcnow() - datetime.timedelta(minutes=60)).strftime('%Y-%m-%dT%H:%M:%SZ')    modules=datetime`
    - Calendar-date (PLRS-25 daily-summary): `<today>`, `<today_minus_Nd>`, `<today_plus_Nd>` → YYYY-MM-DD.
-     `${today}=    Evaluate    datetime.date.today().strftime('%Y-%m-%d')    modules=datetime`
+     `${today}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m-%d')    modules=datetime`
    - Month (PLRS-26 payout): `<this_month>` → YYYY-MM (current month).
-     `${month}=    Evaluate    datetime.date.today().strftime('%Y-%m')    modules=datetime`
+     `${month}=    Evaluate    datetime.datetime.utcnow().strftime('%Y-%m')    modules=datetime`
      Seeds anchored with `date_trunc('month', NOW()) + INTERVAL '1 hour'` land inside <this_month>
      on any day of any month.
+   - ⚠️ **ALWAYS `utcnow()` — NEVER `date.today()` / `datetime.now()` (LOCAL clock).** The DB's
+     NOW() and the app both run UTC; the robot host runs UTC+7. `date.today()` disagrees with the
+     seeds every day from 00:00–07:00 local — Jenkins nightly #20 failed 3 PLRS-25 cases at 05:06
+     exactly this way (`bookings: 0 != 2`: seeds landed the 30th UTC, query asked the 31st local).
+     The write guard REJECTS local-clock calls in .robot files.
    Interpolate into the URL / JSON body. Materialize AFTER the SQL seeds ran (placeholders and
    seeds share one clock read: seed first, stamp second). NEVER type a literal date/time.
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
