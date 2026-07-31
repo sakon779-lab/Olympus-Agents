@@ -29,6 +29,19 @@
        `${json}=    Set Variable    ${resp.json()}`
        `Should Be Equal As Strings    ${json}[detail]    <Exact_Error_Message>`
    - For positive cases, verify the success body and query the database to confirm persistence.
+   - **`HTML contains [...]` — a [WEB] card's assertion (PLRS-47).** A `/web/*` route returns a
+     rendered page or htmx fragment, NOT JSON: calling `${resp.json()}` on it raises
+     JSONDecodeError. Assert on the raw body text instead, one keyword per listed substring:
+     ```
+     ${body}=    Set Variable    ${resp.text}
+     Should Contain    ${body}    จองสำเร็จ
+     Should Contain    ${body}    ฿40
+     ```
+     Inline web errors are still **HTTP 200** (the message is rendered into the fragment) — assert
+     `Status Should Be    200` and the message as a substring; do NOT expect 4xx from `/web/*`.
+     Form-encoded Steps go out as `data=` not `json=`:
+     `${form}=    Create Dictionary    driver_id=${dynamic_id}    start_time=10:00`
+     `${resp}=    POST On Session    api    /web/bookings    data=${form}    expected_status=any`
    - **DB count Post-Assertions on a table with NO test-scoping column** (e.g. a `payments` row for
      a payout: `reservation_id` is always NULL, no owner/dynamic_id column exists) — an exact-count
      assertion is NOT re-run-safe: a leftover row from any earlier run sharing the same amount

@@ -69,6 +69,23 @@ Copying a payment example verbatim into another domain is the #1 recurring mista
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {'detail': 'amount is required'}
    - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
 
+4b. **[WEB] CARDS ANSWER IN HTML, NOT JSON — USE `HTML contains [...]` (PLRS-47 playbook).**
+   A card whose endpoints live under `/web/*` returns a rendered page or an htmx fragment. There is
+   no JSON body to index, so `JSON contains {...}` is meaningless there — writing it makes Artemis
+   call `resp.json()` on HTML and crash. The whole row shape changes:
+   - **ExpectedResult**: `HTTP 200 OK. HTML contains ['<text>', '<text>']` — a LIST of substrings
+     that must all appear in the response body. Copy contract strings verbatim as always.
+   - **Steps**: web forms are **form-encoded** (htmx default), NOT JSON —
+     `Call POST /web/bookings with form data {'driver_id': <dynamic_id>, 'start_time': '10:00'}`.
+   - **Inline errors are still HTTP 200.** An htmx fragment renders the error message INSIDE the
+     page; the status stays 200. Never expect 400/404/409 from a `/web/*` route — assert the
+     contract's `detail` string as an HTML substring instead:
+     ✅ `HTTP 200 OK. HTML contains ['No free spot available']`
+     ❌ `HTTP 409 Conflict. JSON contains {'detail': 'No free spot available...'}`
+   - Everything else (own-seeded rows with `<dynamic_id>`, scoped Post-Assertions on the DB,
+     surgical Teardown) is UNCHANGED — the database assertions are what prove the page really did
+     the work, so keep them.
+
 5. **POST-ASSERTIONS & TEARDOWN (CONDITIONAL — DECIDE PER ENDPOINT)**:
    - **FIRST ask: does this endpoint actually READ or WRITE the database?** Check the Jira spec — does it persist/query data (e.g. checkout creates an order, registration inserts a user)?
    - **STATEFUL endpoint (touches DB)** → verify DB state in `Post-Assertions` and clean up in `Teardown` with SQL:

@@ -24,7 +24,13 @@ _TABLE_RE = re.compile(r"(?:TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE|SELECT\s+
 # a statement may carry several SQL commands ("Execute SQL: INSERT ...; Execute SQL: INSERT ...")
 _SPLIT_RE = re.compile(r";\s*|(?=\bExecute SQL:)", re.IGNORECASE)
 _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
-_WHERE_COL_RE = re.compile(r"\bWHERE\s+([A-Za-z_]\w*)\s*(?:=|<|>|IS\b)", re.IGNORECASE)
+# Columns compared in a WHERE clause — after WHERE *and* after each AND/OR that follows it.
+# Anchoring only on WHERE checked the FIRST predicate and waved every later one through:
+# `WHERE driver_id = 1 AND confirmed_at IS NOT NULL` passed the gate on a table that has no
+# confirmed_at at all, and died as a live SQL error inside the robot run (PLRS-47).
+_WHERE_COL_RE = re.compile(
+    r"\b(?:WHERE|AND|OR)\s+([A-Za-z_]\w*)\s*(?:=|<|>|!=|<>|IS\b|NOT\s+IN\b|IN\b|LIKE\b)",
+    re.IGNORECASE)
 
 
 def load_live_schema(issue_key: str):
