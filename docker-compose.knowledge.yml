@@ -19,3 +19,29 @@ services:
       timeout: 5s
       retries: 5
     restart: always
+
+  # Grafana used to be a hand-run `docker run` with NO mounts at all: dashboards and
+  # provisioning config lived only inside the container, so editing the repo's JSON changed
+  # nothing until someone remembered to `docker cp` it in — and a UI/API save was silently
+  # reverted by the next provisioning sweep. Both directories are bind-mounted now, making
+  # the repo the single source of truth; grafana_data keeps grafana.db (users, API keys)
+  # across recreates, which the old container could not survive.
+  grafana:
+    image: grafana/grafana
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      # read by provisioning/datasources/postgres.yaml via $__env{DB_PASSWORD}
+      - DB_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+
+volumes:
+  grafana_data:

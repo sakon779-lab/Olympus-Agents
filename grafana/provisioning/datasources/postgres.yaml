@@ -1,22 +1,26 @@
 apiVersion: 1
 
-# The Postgres datasource the dashboards reference by uid (dffvuiku4xk3kc). Only needed
-# when standing up a FRESH Grafana (a same-container restart keeps the existing one).
-# url uses the docker bridge gateway to reach host Postgres; adjust for your host.
+# The Postgres datasource every dashboard panel references by uid (dffvuiku4xk3kc) — keep that
+# uid stable or every panel loses its query. Reached by compose SERVICE NAME now that Grafana
+# shares the network with `db`, so it no longer depends on the port being published to the host
+# (it used to dial the bridge gateway at 172.17.0.1:5432).
+# The password is interpolated from the container's env at provision time so no secret is
+# committed; without it a re-provision would blank the stored password and every panel would
+# fail to query.
 datasources:
   - name: grafana-postgresql-datasource
     uid: dffvuiku4xk3kc
     type: grafana-postgresql-datasource
     access: proxy
-    url: 172.17.0.1:5432
+    url: db:5432
     user: postgres
-    isDefault: false
+    isDefault: true
     editable: true
+    secureJsonData:
+      password: $__env{DB_PASSWORD}
     jsonData:
       database: payment_poc
       sslmode: disable
       maxOpenConns: 100
       maxIdleConns: 100
       connMaxLifetime: 14400
-    secureJsonData:
-      password: secretpassword
