@@ -126,7 +126,7 @@ const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'
 const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':['athena','hephaestus'],
 'design.rejected':'themis','testcsv.ready':'themis','testcsv.approved':'athena','testcsv.rejected':'themis',
 'code.ready':'themis','code.reviewed':'themis','code.approved':'themis','code.rejected':'themis',
-'code.merged':'hermes','deploy.done':'hermes','tests.passed':'artemis','tests.failed':'artemis'};
+'code.merged':'hermes','deploy.done':'artemis','tests.passed':'artemis','tests.failed':'artemis'};
 const flow=document.getElementById('flow');
 NODES.forEach((x,i)=>{if(i>0){const a=document.createElement('div');a.className='arrow';a.textContent='›';flow.appendChild(a);}
 const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.style.setProperty('--c',x.c);
