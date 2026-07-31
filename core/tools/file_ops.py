@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import time
 import logging
 from core.config import settings
@@ -166,6 +167,43 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
             return (f"❌ REJECTED — {name} imports module(s) that do NOT exist: {sorted(missing)}.\n"
                     f"The file was NOT changed. Real modules under src/: {real} (plus src/routers/*). "
                     f"Import from an EXISTING module — do not invent one.")
+
+    # (D) UNDECLARED THIRD-PARTY IMPORT: a package that happens to sit in the dev venv passes
+    #     pytest locally and then ModuleNotFoundErrors inside the QA image, which installs ONLY
+    #     requirements.txt. PLRS-56 reached for `pytz` this way — green on the dev box, dead on
+    #     deploy — and could not fix itself, because requirements.txt is an infra file the
+    #     agent is forbidden to edit (guard J). So the import has to be refused at write time.
+    #     Only third-party names are checked: stdlib and first-party `src.*` are always fine.
+    if ws_root:
+        req_path = os.path.join(ws_root, "requirements.txt")
+        if os.path.isfile(req_path):
+            with open(req_path, encoding="utf-8", errors="replace") as fh:
+                declared = {re.split(r"[<>=!\[;\s]", ln.strip(), 1)[0].lower().replace("-", "_")
+                            for ln in fh if ln.strip() and not ln.strip().startswith("#")}
+            stdlib = getattr(sys, "stdlib_module_names", set())
+            undeclared = set()
+            for node in ast.walk(new_tree):
+                roots = []
+                if isinstance(node, ast.Import):
+                    roots = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    roots = [node.module.split(".")[0]]
+                for root in roots:
+                    key = root.lower().replace("-", "_")
+                    if root in ("src", "tests") or root in stdlib or key in declared:
+                        continue
+                    undeclared.add(root)
+            if undeclared:
+                return (f"❌ REJECTED — {name} imports {sorted(undeclared)}, which is NOT in "
+                        f"requirements.txt. The QA image installs only what is declared there, so "
+                        f"this passes pytest here and dies with ModuleNotFoundError on deploy — and "
+                        f"you may not edit requirements.txt to fix it. The file was NOT changed.\n"
+                        f"Use the standard library instead. For a FIXED-offset timezone that means "
+                        f"`from datetime import timezone, timedelta` + "
+                        f"`timezone(timedelta(hours=7))` — no tz database, works in every "
+                        f"environment (zoneinfo needs one and raises ZoneInfoNotFoundError on a "
+                        f"Windows box without tzdata). If a dependency is genuinely unavoidable, "
+                        f"stop and task_complete saying which package and why.")
 
     # (E) ORM MODEL REUSE: every scaffold table already has a model class in src/models.py — an
     #     agent that can't find one INVENTS a new mapping (`ParkingSession` for the existing
