@@ -476,6 +476,24 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                     "  ${month}=    Evaluate    datetime.datetime.now($tz).strftime('%Y-%m')      modules=datetime\n"
                     "(utcnow() stays correct for an INSTANT like '%Y-%m-%dT%H:%M:%SZ'.)")
 
+    # UNSCOPED-SESSION CHECK (static): a raw `Create Session    api    ${BASE_API_URL}` sends no
+    # X-Request-Id, so the expectation `Arm Mock Expectation` armed — which is scoped to this
+    # test's correlation id — matches nothing, MockServer 404s and the app 500s. The dryrun can't
+    # see this (it's a live-run failure), and the symptom points at the endpoint rather than at
+    # the session, so it costs a whole run to diagnose. Only a suite that tests the correlation
+    # middleware ITSELF has a reason to control the header per call, and it says so in a comment.
+    if re.search(r"Create Session\s+api\s+\$\{BASE_API_URL\}", new_content) \
+            and "Arm Mock Expectation" in new_content \
+            and "tests the middleware" not in new_content:
+        return ("❌ REJECTED — this file arms a MockServer expectation but creates its API session "
+                "by hand (`Create Session    api    ${BASE_API_URL}`). The file was NOT changed.\n"
+                "An armed expectation is SCOPED to the test's correlation id, and that id is put "
+                "on the session by `Create Global API Session`. A hand-rolled session sends no "
+                "id, so the expectation matches nothing, MockServer answers 404 and the endpoint "
+                "500s — at LIVE run time, pointing at the wrong place.\n"
+                "Fix: replace it with `Create Global API Session` (same alias 'api', no other "
+                "change needed).")
+
     # SESSION-ALIAS CHECK (static — dryrun can't see it, it's a runtime error): every alias used
     # by `<VERB> On Session` must be created in THIS file (or be the shared 'api' from
     # Create Global API Session). PLRS-19: hand-rolled mock arming called `POST On Session

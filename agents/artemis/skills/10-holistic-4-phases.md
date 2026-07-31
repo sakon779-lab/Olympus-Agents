@@ -51,9 +51,11 @@
    - Write a custom `[Teardown]` keyword that deletes ONLY this test's own seeded rows (children
      first — reservations/penalties/payments before spots/lots/drivers/owners), matching the CSV's
      Teardown column, then `Disconnect From Global Database`.
-   - Clear ONLY an expectation YOU armed, if any: `Reset Mock Server` (shared keyword, clears
-     everything — fine for a suite where each test arms its own fresh expectation) or leave
-     MockServer alone if this test never armed one.
+   - Clear ONLY an expectation YOU armed, if any: `Clear Mock Expectations For This Test` (shared
+     keyword — removes just the expectations carrying THIS test's correlation id) or leave
+     MockServer alone if this test never armed one. The old global `Reset Mock Server` no longer
+     exists: it wiped every worker's expectations, including ones another parallel test was still
+     using.
    - Example:
      ```
      *** Keywords ***

@@ -44,7 +44,13 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    KEYWORD, never hand-roll the JSON.** `resources/common/keywords.robot` provides it (imported via
    your project config Resource):
    `Arm Mock Expectation    POST    /charge    200    {"status": "SUCCESS", "txn_id": "mock_txn_888"}`
-   ... BEFORE the API call. Do NOT `Reset Mock Server` in a [Teardown] — a global reset kills other parallel tests' armed expectations (the QA stack is recreated every deploy; nothing needs per-test mock cleanup).
+   ... BEFORE the API call. The expectation is SCOPED automatically to this test's correlation id
+   (`X-Request-Id`), which `Create Global API Session` puts on every request the test makes — so
+   two tests arming the same path never collide, and a test that forgot to arm gets a loud 404
+   instead of quietly matching someone else's stub. You do NOT pass the id; it is minted for you.
+   ⚠️ This only works through `Create Global API Session` — a hand-rolled
+   `Create Session    api    ${BASE_API_URL}` sends no correlation id, so the armed expectation
+   matches nothing and the app 500s. Always use the shared session keyword.
    **CSV→Robot translation is ONE line** — `Mock POST /X to return HTTP N with JSON {...}` in
    PreRequisites becomes exactly `Arm Mock Expectation    POST    /X    N    {...}`. NEVER
    hand-roll it (`Create Session mock_api ...` + `PUT On Session ...` = wrong format + an alias
@@ -62,7 +68,9 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    Resource line (the project config).
 12. **EVERY KEYWORD YOU CALL MUST EXIST — never invent one.** The shared set: `Connect To Global
    Database`, `Disconnect From Global Database`, `Create Global API Session`, `Arm Mock
-   Expectation`, `Reset Mock Server`, and `Cleanup Parking Test Data    ${dynamic_id}` (the STANDARD [Teardown] for a test that seeded rows with <dynamic_id>: per-row DELETEs children-first + disconnect — parallel-safe). Need a custom helper? Define it ONCE in a
+   Expectation`, `Clear Mock Expectations For This Test`, `Clear Mock Expectations For Path`,
+   `Get Mock Requests With Header`, `Current Request Scope`,
+   and `Cleanup Parking Test Data    ${dynamic_id}` (the STANDARD [Teardown] for a test that seeded rows with <dynamic_id>: per-row DELETEs children-first + disconnect — parallel-safe). Need a custom helper? Define it ONCE in a
    `*** Keywords ***` section in YOUR test file. Every write is machine-checked with
    `robot --dryrun`: an undefined or duplicate keyword is REJECTED at write time with Robot's own
    error before any live run is wasted.
@@ -115,4 +123,5 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    reservations → spots → lots → drivers → owners). NEVER "improve" it into TRUNCATE — that wipes
    rows belonging to tests running in PARALLEL and resets serial counters under them. When every
    seeded row used the same <dynamic_id>, `Cleanup Parking Test Data    ${dynamic_id}` is the
-   equivalent one-liner. `Reset Mock Server` is global — NEVER call it from a test.
+   equivalent one-liner. For MockServer use `Clear Mock Expectations For This Test` — it removes
+   only what THIS test armed. There is deliberately no global-reset keyword any more.
