@@ -86,6 +86,17 @@ class Settings(BaseSettings):
     # any step gap; set "-1" to pin forever, "0" to unload immediately.
     OLLAMA_KEEP_ALIVE: str = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
 
+    # Which backend serves the chat calls: "ollama" (self-hosted, default) or "openai" for any
+    # OpenAI-compatible HTTP API (DeepSeek, OpenRouter, together.ai, …).
+    # Per-agent override <AGENT>_PROVIDER lets ONE agent move at a time — the safe way to A/B a
+    # hosted model against the pod without betting the whole pipeline on it.
+    #   .env:  PROMETHEUS_PROVIDER=openai
+    #          PROMETHEUS_BASE_URL=https://api.deepseek.com/v1
+    #          PROMETHEUS_MODEL=deepseek-reasoner
+    #          PROMETHEUS_API_KEY=sk-…        (or the global LLM_API_KEY)
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "ollama")
+    LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
+
     # Default model (fallback สำหรับทุก agent ที่ไม่ได้ set override)
     MODEL_NAME: str = os.getenv("MODEL_NAME", "qwen3-coder:30b")
 
@@ -184,8 +195,12 @@ class Settings(BaseSettings):
         return {
             "agent": agent,
             "model": self.get_model_for(agent),
+            "provider": pick("PROVIDER", self.LLM_PROVIDER, str).strip().lower(),
+            "api_key": pick("API_KEY", self.LLM_API_KEY, str),
             "base_url": pick("BASE_URL", self.OLLAMA_BASE_URL, str),
             "temperature": pick("TEMPERATURE", self.TEMPERATURE, float),
+            # For a hosted provider num_ctx is NOT sent (the server owns its context window) —
+            # it stays the budget core.history_trim trims against, so the same knob keeps working.
             "num_ctx": pick("NUM_CTX", self.NUM_CTX, int),
             "num_predict": pick("NUM_PREDICT", self.NUM_PREDICT, int),
             "timeout": pick("TIMEOUT", self.LLM_TIMEOUT, int),

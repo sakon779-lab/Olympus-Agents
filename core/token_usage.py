@@ -55,14 +55,37 @@ def _connect():
                             password=settings.DB_PASSWORD, connect_timeout=8)
 
 
+EXPECTED_COLUMNS = {"run_id", "issue_key", "provider", "cached_input_tokens"}
+
+
+def _ensure_schema(cur):
+    """Create the table if missing, and ALTER only when a column is genuinely absent.
+
+    Running the ALTER unconditionally is what makes this dangerous: it needs ACCESS EXCLUSIVE on
+    a table every agent writes to, so ANY concurrent reader holding the table (even an idle-in-
+    transaction session) parks the ALTER — and every later query queues behind that waiting
+    exclusive lock. One stray open transaction convoyed the whole database this way. Reading
+    information_schema takes no such lock, so the common path (columns already there) never
+    locks anything."""
+    cur.execute("SELECT to_regclass('public.agent_token_usage')")
+    if cur.fetchone()[0] is None:
+        cur.execute(DDL)
+        return
+    cur.execute("SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name='agent_token_usage'")
+    have = {r[0] for r in cur.fetchall()}
+    if EXPECTED_COLUMNS - have:
+        logger.info(f"agent_token_usage missing {sorted(EXPECTED_COLUMNS - have)} — migrating")
+        cur.execute(MIGRATE)
+
+
 def ensure_table():
-    """Create agent_token_usage if it doesn't exist (idempotent)."""
+    """Create agent_token_usage if it doesn't exist (idempotent, lock-free when up to date)."""
     global _ensured
     conn = _connect()
     try:
         with conn, conn.cursor() as cur:
-            cur.execute(DDL)
-            cur.execute(MIGRATE)
+            _ensure_schema(cur)
         _ensured = True
     finally:
         conn.close()
@@ -81,8 +104,7 @@ def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_dur
         try:
             with conn, conn.cursor() as cur:
                 if not _ensured:
-                    cur.execute(DDL)
-                    cur.execute(MIGRATE)
+                    _ensure_schema(cur)
                     _ensured = True
                 cur.execute(
                     "INSERT INTO agent_token_usage "

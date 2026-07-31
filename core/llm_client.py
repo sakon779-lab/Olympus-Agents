@@ -91,6 +91,123 @@ def get_text_embedding(text: str, model: str = None) -> list:
     return []
 
 
+def _record_usage(cfg, model_name, provider, in_tokens, out_tokens,
+                  total_duration, eval_duration, cached_in=None):
+    """One writer for every provider, so spend stays comparable across a switch (best-effort)."""
+    try:
+        from core.token_usage import record
+        from core.agent_context import get_run_id, get_issue_key
+        record(cfg["agent"], model_name, in_tokens, out_tokens, total_duration, eval_duration,
+               run_id=get_run_id(), issue_key=get_issue_key(),
+               provider=provider, cached_input_tokens=cached_in)
+    except Exception:
+        pass
+
+
+def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_predict) -> str:
+    """Stream from any OpenAI-compatible /chat/completions (DeepSeek, OpenRouter, …).
+
+    Differences from Ollama that matter here:
+    - SSE framing ('data: {json}' lines, terminated by 'data: [DONE]'), not one JSON per line.
+    - Usage is NOT in the stream unless you ask: stream_options.include_usage. Without it token
+      accounting silently records zeros, and the whole point of switching is to measure cost.
+    - A reasoning model streams its thinking in `delta.reasoning_content`, separate from
+      `delta.content`. It is printed but MUST NOT enter the returned text: the agent loop scans
+      the reply for a single {"action": …} JSON, and thinking full of braces would poison it.
+    - The API reports no timings, so tokens/sec is measured here (first token → last) to keep the
+      throughput panels meaningful.
+    - Ollama-only knobs (keep_alive, num_ctx, think, top_k, repeat_penalty) are not sent; the
+      server owns its context window.
+    """
+    api_url = f"{base_url.rstrip('/')}/chat/completions"
+    api_key = cfg.get("api_key") or ""
+    if not api_key:
+        return (f"Error: provider '{cfg['provider']}' needs an API key — set LLM_API_KEY "
+                f"(or {(cfg['agent'] or 'AGENT').upper()}_API_KEY) in .env")
+
+    payload = {
+        "model": model_name,
+        "messages": messages,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "temperature": temperature,
+        "top_p": 0.85,
+    }
+    if num_predict and num_predict > 0:
+        payload["max_tokens"] = num_predict
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+    logger.info(f"📡 Connecting to {cfg['provider']} at {api_url} | agent={cfg['agent'] or '-'} | "
+                f"Model: {model_name}")
+
+    # perf_counter, not time.time(): a short call can finish inside time.time()'s ~15ms
+    # resolution on Windows and report a 0s duration, which would divide-by-zero the
+    # tokens/sec panels and make a hosted provider look like it did no work at all.
+    started = time.perf_counter()
+    first_token_at = None
+    full_content = ""
+    reasoning_chars = 0
+    usage = {}
+
+    with _SESSION.post(api_url, json=payload, headers=headers, stream=True,
+                       timeout=timeout) as response:
+        if response.status_code != 200:
+            error_msg = f"Error: Server returned {response.status_code} - {response.text[:400]}"
+            logger.error(error_msg)
+            return error_msg
+
+        print("🤖 AI: ", end="", flush=True)
+        for raw in response.iter_lines():
+            if not raw:
+                continue
+            line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                body = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            # the usage-only final chunk carries no choices
+            if body.get("usage"):
+                usage = body["usage"]
+            for choice in body.get("choices") or []:
+                delta = choice.get("delta") or {}
+                thinking = delta.get("reasoning_content")
+                if thinking:
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
+                    reasoning_chars += len(thinking)
+                    print(thinking, end="", flush=True)
+                content = delta.get("content")
+                if content:
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
+                    print(content, end="", flush=True)
+                    full_content += content
+
+    total_duration = time.perf_counter() - started
+    eval_duration = (time.perf_counter() - first_token_at) if first_token_at else 0.0
+    in_tokens = int(usage.get("prompt_tokens") or 0)
+    out_tokens = int(usage.get("completion_tokens") or 0)
+    # DeepSeek reports prompt_cache_hit_tokens; OpenAI nests it under prompt_tokens_details
+    cached_in = usage.get("prompt_cache_hit_tokens")
+    if cached_in is None:
+        cached_in = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    cached_in = None if cached_in is None else int(cached_in)
+
+    cache_note = "" if cached_in is None else f" cached_in={cached_in}"
+    think_note = f" thinking={reasoning_chars}c" if reasoning_chars else ""
+    logger.info(f"🏁 Done in {total_duration:.2f}s (in={in_tokens} out={out_tokens} tokens"
+                f"{cache_note}{think_note})")
+    _record_usage(cfg, model_name, cfg["provider"], in_tokens, out_tokens,
+                  total_duration, eval_duration, cached_in=cached_in)
+    print("\n")
+    return full_content
+
+
 def query_qwen(messages: list, agent: str = None, temperature: float = None, model: str = None,
                timeout: int = None, think: bool = None, base_url: str = None,
                num_ctx: int = None, num_predict: int = None) -> str:
@@ -98,11 +215,14 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
 
-    agent: ชื่อ agent — resolve config ต่อ agent (model/base_url/temperature/num_ctx/num_predict/timeout)
-           จาก settings.get_llm_config() ถ้าไม่ระบุ ใช้ CURRENT_AGENT_NAME แล้ว fallback global
+    agent: ชื่อ agent — resolve config ต่อ agent (provider/model/base_url/temperature/num_ctx/
+           num_predict/timeout) จาก settings.get_llm_config() ถ้าไม่ระบุ ใช้ CURRENT_AGENT_NAME
     ค่าที่ส่งมาตรงๆ (model, base_url, temperature, timeout, ...) จะ override config ต่อ agent เสมอ
     think: Qwen3 thinking mode — True=enable, False=disable, None=model default
            ปิดสำหรับ structured output (CSV, JSON) เพื่อลด hallucination
+           (ไม่มีผลกับ provider แบบ hosted — โมเดลฝั่งนั้นตัดสินใจเอง)
+
+    Provider ถูกเลือกต่อ agent (LLM_PROVIDER / <AGENT>_PROVIDER) จึงย้ายทีละตัวได้
     """
     cfg = settings.get_llm_config(agent)
     model_name  = model or cfg["model"]
@@ -117,6 +237,17 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     est_tokens = char_count // 4
 
     logger.debug(f"📦 Outgoing Request Size: {char_count:,} chars (~{est_tokens:,} tokens)")
+
+    if cfg["provider"] != "ollama":
+        try:
+            return _chat_openai(messages, cfg, model_name, base_url, temperature,
+                                timeout, num_predict)
+        except requests.exceptions.Timeout:
+            logger.error(f"Connection Timed Out after {timeout}s")
+            return f"Error: Timeout ({cfg['provider']} took too long)"
+        except Exception as e:
+            logger.exception("Unexpected Error")
+            return f"Error: {str(e)}"
 
     api_url = f"{base_url}/api/chat"
 
@@ -180,15 +311,10 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
                                 in_tokens = body.get("prompt_eval_count", 0)
                                 logger.info(f"🏁 Done in {total_duration:.2f}s "
                                             f"(in={in_tokens} out={out_tokens} tokens)")
-                                # persist per-call token usage, tagged by agent (best-effort)
-                                try:
-                                    from core.token_usage import record
-                                    from core.agent_context import get_run_id, get_issue_key
-                                    record(cfg["agent"], model_name, in_tokens, out_tokens,
-                                           total_duration, eval_duration,
-                                           run_id=get_run_id(), issue_key=get_issue_key())
-                                except Exception:
-                                    pass
+                                # same writer both providers use — a self-hosted model has no
+                                # prompt cache, hence cached_in stays NULL here
+                                _record_usage(cfg, model_name, "ollama", in_tokens, out_tokens,
+                                              total_duration, eval_duration)
 
                         except json.JSONDecodeError:
                             continue
@@ -224,6 +350,11 @@ def warmup_ollama(model: str = None, agent_name: str = None, timeout: int = 480)
     cfg = settings.get_llm_config(agent_name)
     model_name = model or cfg["model"]
     base_url = cfg["base_url"]
+    # Nothing to warm on a hosted API — there is no VRAM to load and no cold-start to pay for.
+    if cfg["provider"] != "ollama":
+        logger.info(f"⏭️  Warmup skipped — {cfg['agent'] or '-'} runs on '{cfg['provider']}' "
+                    f"(hosted, no model to load)")
+        return True
     try:
         logger.info(f"🔥 Warming up {model_name} at {base_url} (agent={cfg['agent'] or '-'}) ...")
         payload = {
