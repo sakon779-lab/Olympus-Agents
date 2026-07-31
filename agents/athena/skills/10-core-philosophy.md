@@ -85,6 +85,15 @@ Copying a payment example verbatim into another domain is the #1 recurring mista
    - Everything else (own-seeded rows with `<dynamic_id>`, scoped Post-Assertions on the DB,
      surgical Teardown) is UNCHANGED — the database assertions are what prove the page really did
      the work, so keep them.
+   - ⚠️ **ASSERT THE htmx WIRING, NOT JUST THE TEXT.** On this stack the interaction lives in
+     `hx-*` attributes, and a typo in one is INVISIBLE to a content assertion: `hx-target="#reslut"`
+     still renders every expected word, still returns 200, still passes — and the page is broken,
+     because the fragment is swapped into nothing. For each page/fragment that triggers a request,
+     assert BOTH halves of the wiring:
+     - the trigger: the exact `hx-get`/`hx-post` URL, e.g. `hx-post="/web/bookings"`
+     - the target AND its landing spot: `hx-target="#result"` **and** `id="result"` — the pair is
+       the point; either alone still passes when the other is misspelled.
+     ✅ `HTML contains ['hx-post="/web/bookings"', 'hx-target="#result"', 'id="result"']`
 
 5. **POST-ASSERTIONS & TEARDOWN (CONDITIONAL — DECIDE PER ENDPOINT)**:
    - **FIRST ask: does this endpoint actually READ or WRITE the database?** Check the Jira spec — does it persist/query data (e.g. checkout creates an order, registration inserts a user)?
