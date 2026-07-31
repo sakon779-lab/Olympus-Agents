@@ -168,7 +168,12 @@ def ask_apollo(question: str = None, **kwargs) -> str:
     # dropped the ticket key, so the regex below found no key and the call silently degraded to a
     # semantic search that returned a DIFFERENT project's ticket (a PLRS-13 question came back with
     # WM-23) — the agent then designed against the wrong contract with no error anywhere.
+    # The key also arrives NESTED: {"query": "design_contract", "params": {"issue_key": "PLRS-26"}}
+    # (Athena, 2026-07-31) — so flatten one level of dict-valued kwargs into the merge as well.
     parts = [question] + [kwargs.get(k) for k in ("query", "issue_key", "ticket", "key")]
+    for v in kwargs.values():
+        if isinstance(v, dict):
+            parts += [v.get(k) for k in ("query", "issue_key", "ticket", "key")]
     question = " ".join(str(p).strip() for p in parts if p and str(p).strip())
     if not question:
         return "Error: provide a 'question' argument (e.g. 'design contract for SCRUM-37')"
