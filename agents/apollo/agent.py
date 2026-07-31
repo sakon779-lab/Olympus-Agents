@@ -10,6 +10,7 @@ import core.network_fix
 # ✅ Core Modules (Lightweight Imports)
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.config import settings
+from core.tool_result import is_success_output
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 from core.tools.jira_ops import get_recently_updated_issues, get_jira_issue
 from core.tools.neo4j_ops import sync_ticket_to_graph, search_code_graph, search_test_cases_by_vector, get_ticket_automation_coverage, trace_code_impact, get_test_results
@@ -292,7 +293,7 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
     try:
         func = TOOLS[tool_name]
         raw_result = str(func(**args))
-        is_success = "✅" in raw_result or "SUCCESS" in raw_result.upper()
+        is_success = is_success_output(raw_result)
         return {"success": is_success, "output": raw_result}
     except Exception as e:
         return {"success": False, "output": f"Error executing {tool_name}: {e}"}

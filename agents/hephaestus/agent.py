@@ -16,6 +16,7 @@ except ImportError:
 
 # ✅ Core Configuration & LLM
 from core.config import settings
+from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
@@ -478,7 +479,7 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
     try:
         func = TOOLS[tool_name]
         raw_result = str(func(**args))
-        is_success = "✅" in raw_result or "SUCCESS" in raw_result.upper()
+        is_success = is_success_output(raw_result)
         clean_output = raw_result.replace("✅", "[SUCCESS]").replace("❌", "[ERROR]")
         return {"success": is_success, "output": clean_output}
     except Exception as e:
