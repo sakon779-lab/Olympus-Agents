@@ -295,6 +295,33 @@ def _check_schema(contract: dict) -> list:
     return errors
 
 
+# JSON ไม่มี union type — `{...} | null` ทำให้ literal_eval โยน "<ast.BinOp object at 0x...>" ซึ่ง
+# บอกอะไรไม่ได้เลย โมเดลเลยแก้ไม่ถูกและวนจนตัน (PLRS-22 วน 11 รอบด้วย error เดียวกันเป๊ะ)
+_TYPE_UNION_RE = re.compile(r"[}\]\"']\s*\|\s*(?:null|none|\{|\[|\")", re.IGNORECASE)
+
+
+def _parse_error_hint(raw: str, err: Exception) -> str:
+    """Turn an opaque parser exception into the one sentence that names the actual mistake.
+
+    A parse error the model cannot act on is worse than no error — it re-emits the same block
+    until max_steps. Every hint here must say WHAT to write instead, not just what is wrong.
+    """
+    text = raw if isinstance(raw, str) else ""
+    hints = []
+    if _TYPE_UNION_RE.search(text) or "BinOp" in str(err):
+        hints.append(
+            "💡 JSON has no `|` operator — a union type like `{\"id\": \"int\"} | null` is not a "
+            "JSON value, it is Python syntax, which is why the parser reports a BinOp. Describe a "
+            "nullable shape as a STRING instead: "
+            "\"session\": \"object {id, lot_id, spot_id, driver, start, end, checkin_at} — null "
+            "when there is no active session\".")
+    if re.search(r"^\s*(//|#)", text, re.MULTILINE):
+        hints.append("💡 JSON has no comments — delete every `//` and `#` line from the block.")
+    if re.search(r",\s*[}\]]", text):
+        hints.append("💡 A trailing comma before `}` or `]` is not valid JSON — remove it.")
+    return ("\n" + "\n".join(hints)) if hints else ""
+
+
 def save_design_contract(filename: str, content) -> str:
     """Validate the design contract JSON and persist it (JSON + rendered Markdown)."""
     if isinstance(content, str):
@@ -304,8 +331,9 @@ def save_design_contract(filename: str, content) -> str:
             try:
                 contract = ast.literal_eval(content)
             except (ValueError, SyntaxError) as e:
-                return (f"❌ Contract Validation Failed (1 error(s)). Fix and call save_design_contract again:\n"
-                        f"  - could not parse the JSON block: {e}")
+                return (f"❌ Contract Validation Failed (1 error(s)). Fix and call save_design_contract "
+                        f"again:\n  - could not parse the JSON block: {e}"
+                        f"{_parse_error_hint(content, e)}")
     else:
         contract = content
 
