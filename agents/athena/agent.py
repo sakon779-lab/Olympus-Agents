@@ -689,6 +689,22 @@ def save_test_design(filename: str, content) -> str:
             )
         # ───────────────────────────────────────────────────────────────
 
+        # BLAST RADIUS — what this regenerate actually did to the previous version. Computed
+        # BEFORE the overwrite, and never blocking: the point is that a card meant to add three
+        # rows cannot silently rewrite the eighteen already delivered without anyone noticing.
+        from core.artifact_diff import diff_by_key, format_diff, read_csv_rows, rows_by_case_id
+        _prev_rows = read_csv_rows(full_path)
+        _diff_line = ""
+        try:
+            _new_rows = rows if rows is not None else list(
+                __import__("csv").DictReader(io.StringIO(final_content)))
+            _diff_line = format_diff(
+                "Change vs the previous version",
+                diff_by_key(rows_by_case_id(_prev_rows), rows_by_case_id(_new_rows)),
+                baseline_existed=bool(_prev_rows))
+        except Exception as de:  # noqa: BLE001 — reporting must never fail a valid save
+            logger.warning(f"diff report unavailable: {de}")
+
         with open(full_path, "w", encoding="utf-8", newline='') as f:
             f.write(final_content)
 
@@ -718,6 +734,7 @@ def save_test_design(filename: str, content) -> str:
                             f"git_commit → git_push → create_pr.")
 
         return (f"✅ Test Design Saved: {full_path} ({case_count} test cases)\n"
+                + (_diff_line + "\n" if _diff_line else "")
                 + "\n".join(delivery)
                 + "\n👉 Delivery (commit+push+PR) was AUTOMATIC. If a PR URL appears above, the "
                   "job is DONE — call task_complete now.")

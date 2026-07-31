@@ -430,6 +430,21 @@ def save_design_contract(filename: str, content) -> str:
     if not filename.endswith(".json"):
         filename = filename.rsplit(".", 1)[0] + ".json"
 
+    # BLAST RADIUS — for a contract, "delivered" means PUBLISHED to the KB, not "a file exists on
+    # disk": a retry of the same card legitimately rewrites its own unpublished draft. Comparing
+    # against the published version is what makes the report meaningful rather than noisy.
+    # Never blocking — an amended contract is a normal thing; an amendment nobody noticed is not.
+    diff_line = ""
+    try:
+        from core.artifact_diff import diff_by_key, format_diff
+        from core.tools.apollo_client import get_design_contract
+        published = get_design_contract(contract.get("ticket") or filename[:-5])
+        diff_line = format_diff("Change vs the PUBLISHED contract",
+                                diff_by_key(published or {}, contract),
+                                baseline_existed=bool(published))
+    except Exception as de:  # noqa: BLE001 — reporting must never fail a valid save
+        logger.warning(f"contract diff report unavailable: {de}")
+
     os.makedirs(DESIGN_CONTRACT_DIR, exist_ok=True)
     json_path = os.path.join(DESIGN_CONTRACT_DIR, filename)
     md_path = json_path[:-5] + ".md"
@@ -442,7 +457,8 @@ def save_design_contract(filename: str, content) -> str:
             f"   ({len(contract.get('error_contract', []))} error cases, "
             f"{len(contract.get('worked_examples', []))} worked examples, "
             f"{len(contract.get('edge_cases', []))} edge cases)\n"
-            f"   Rendered: {md_path}\n"
+            + (diff_line + "\n" if diff_line else "")
+            + f"   Rendered: {md_path}\n"
             f"   Next: publish to Apollo (KB + linked Jira sub-ticket) — then Hephaestus & Athena consume it.")
 
 
