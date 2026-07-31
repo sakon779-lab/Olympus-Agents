@@ -424,6 +424,30 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     if "*** Test Cases ***" not in new_content:
         return None  # resource/keyword files have no tests — robot can't dry-run them standalone
 
+    # CSV-STEP-AS-KEYWORD CHECK (static; the dryrun DOES catch the consequence, but names it as an
+    # argument-count error two layers from the cause): the CSV's Steps column is PROSE describing
+    # the call — "Call GET /staff/sessions?plate=KK1234". Artemis read it as a keyword NAME and
+    # defined `Call GET /staff/sessions?plate=${plate}` in *** Keywords ***, then spent its whole
+    # round being told "expected 1 argument, got 0" and dutifully fixing the arguments of a keyword
+    # that should never have existed (PLRS-22). Nothing legitimate is named "Call <VERB> /path".
+    _KW_SECTION = re.split(r"\*\*\*\s*Keywords\s*\*\*\*", new_content, maxsplit=1)
+    if len(_KW_SECTION) == 2:
+        for line in _KW_SECTION[1].splitlines():
+            if not line or line[:1].isspace() or line.lstrip().startswith("#"):
+                continue  # keyword NAMES start at column 0
+            if re.match(r"(?i)^(call\s+)?(get|post|put|patch|delete|head|options)\b.*/", line):
+                return ("❌ REJECTED — this file defines a KEYWORD named after a CSV Steps line:\n"
+                        f"  {line.strip()[:120]}\n"
+                        "The file was NOT changed.\n"
+                        "The Steps column is PROSE describing the call to make — it is not a "
+                        "keyword name. `Call GET /staff/sessions?plate=KK1234` translates to a "
+                        "RequestsLibrary call, not to a keyword definition:\n"
+                        "  ${params}=    Create Dictionary    plate=KK1234\n"
+                        "  ${resp}=      GET On Session    api    /staff/sessions    "
+                        "params=${params}    expected_status=any\n"
+                        "Define a keyword ONLY for something reused across cases (a seed helper, a "
+                        "cleanup), and name it for what it does — never for the URL it calls.")
+
     # PY2 MODULE CHECK (static — dryrun can't see it either): `Evaluate ... modules=__builtin__`
     # is Python 2 and dies at LIVE run time with ModuleNotFoundError, costing a whole round to a
     # one-word typo the skill already warns about (PLRS-25 did it anyway). Arithmetic needs NO
