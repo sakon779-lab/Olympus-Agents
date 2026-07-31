@@ -318,6 +318,101 @@ def token_stats():
         return {"available": False, "error": str(e)[:200]}
 
 
+@app.get("/token/breakdown")
+def token_breakdown(days: int = 7):
+    """Token spend sliced by MODEL, by PROJECT, and by day — the baseline a provider switch is
+    judged against. Everything here already exists per row (model, issue_key, ts); it was simply
+    never surfaced, so 'is DeepSeek cheaper than the pod?' had no before-picture to compare to.
+
+    Cost is reported ONLY for models with a configured rate (MODEL_RATES_JSON, $/1M tokens:
+    {"deepseek-chat": {"in": 0.27, "cached_in": 0.07, "out": 1.10}}). Rates are never guessed —
+    a model without one reports tokens and GPU-hours only, which is the honest unit for a
+    self-hosted model you rent by the hour rather than by the token.
+    """
+    import json as _json
+    days = max(1, min(int(days or 7), 90))
+    rates = {}
+    try:
+        rates = _json.loads(os.getenv("MODEL_RATES_JSON", "{}")) or {}
+    except Exception:
+        rates = {}
+
+    def _cost(model, inp, cached, out):
+        r = rates.get(model)
+        if not r:
+            return None
+        fresh = max(int(inp or 0) - int(cached or 0), 0)
+        return round(fresh / 1e6 * float(r.get("in", 0))
+                     + int(cached or 0) / 1e6 * float(r.get("cached_in", r.get("in", 0)))
+                     + int(out or 0) / 1e6 * float(r.get("out", 0)), 4)
+
+    host = os.getenv("TOKEN_DB_HOST", "host.docker.internal")
+    port = int(os.getenv("TOKEN_DB_PORT", "5432"))
+    name = os.getenv("TOKEN_DB_NAME", "payment_poc")
+    user = os.getenv("TOKEN_DB_USER", "postgres")
+    pwd = os.getenv("TOKEN_DB_PASSWORD", "secretpassword")
+    # rows written before the provider column existed are Ollama by definition
+    PROV = "COALESCE(provider,'ollama')"
+    WIN = "ts >= now() - (%s || ' days')::interval"
+    try:
+        import psycopg2
+        conn = psycopg2.connect(host=host, port=port, dbname=name, user=user,
+                                password=pwd, connect_timeout=4)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
+
+                cur.execute(
+                    f"SELECT model, {PROV}, COUNT(*), COALESCE(SUM(input_tokens),0), "
+                    f"COALESCE(SUM(cached_input_tokens),0), COALESCE(SUM(output_tokens),0), "
+                    f"ROUND((COALESCE(SUM(eval_duration_s),0)/3600)::numeric,2) "
+                    f"FROM agent_token_usage WHERE {WIN} GROUP BY model, {PROV} "
+                    f"ORDER BY SUM(input_tokens+output_tokens) DESC", (days,))
+                by_model = [{"model": m, "provider": p, "calls": int(c), "input": int(i),
+                             "cached_input": int(ci), "output": int(o), "gpu_hours": float(g or 0),
+                             "cost_usd": _cost(m, i, ci, o)}
+                            for m, p, c, i, ci, o, g in cur.fetchall()]
+
+                # project = the ticket-key prefix (PLRS-26 -> PLRS); un-keyed rows (KB syncs,
+                # warmups) group under '—' rather than vanishing from the totals.
+                cur.execute(
+                    f"SELECT COALESCE(NULLIF(split_part(issue_key,'-',1),''),'—'), model, "
+                    f"COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(cached_input_tokens),0), "
+                    f"COALESCE(SUM(output_tokens),0) "
+                    f"FROM agent_token_usage WHERE {WIN} GROUP BY 1, 2 "
+                    f"ORDER BY SUM(input_tokens+output_tokens) DESC", (days,))
+                by_project_model = [{"project": pr, "model": m, "calls": int(c), "input": int(i),
+                                     "cached_input": int(ci), "output": int(o),
+                                     "cost_usd": _cost(m, i, ci, o)}
+                                    for pr, m, c, i, ci, o in cur.fetchall()]
+
+                # per-day per-model: the switch day shows up as a step change in this series
+                cur.execute(
+                    f"SELECT date_trunc('day', ts)::date, model, COALESCE(SUM(input_tokens),0), "
+                    f"COALESCE(SUM(cached_input_tokens),0), COALESCE(SUM(output_tokens),0), COUNT(*) "
+                    f"FROM agent_token_usage WHERE {WIN} GROUP BY 1, 2 ORDER BY 1, 2", (days,))
+                daily = [{"day": str(d), "model": m, "input": int(i), "cached_input": int(ci),
+                          "output": int(o), "calls": int(c), "cost_usd": _cost(m, i, ci, o)}
+                         for d, m, i, ci, o, c in cur.fetchall()]
+        finally:
+            conn.close()
+
+        totals = {
+            "calls": sum(r["calls"] for r in by_model),
+            "input": sum(r["input"] for r in by_model),
+            "cached_input": sum(r["cached_input"] for r in by_model),
+            "output": sum(r["output"] for r in by_model),
+            "gpu_hours": round(sum(r["gpu_hours"] for r in by_model), 2),
+        }
+        priced = [r["cost_usd"] for r in by_model if r["cost_usd"] is not None]
+        totals["cost_usd"] = round(sum(priced), 4) if priced else None
+        totals["unpriced_models"] = [r["model"] for r in by_model if r["cost_usd"] is None]
+        return {"available": True, "days": days, "totals": totals, "by_model": by_model,
+                "by_project_model": by_project_model, "daily": daily}
+    except Exception as e:
+        return {"available": False, "error": str(e)[:200]}
+
+
 @app.post("/webhooks/github")
 async def github_webhook(request: Request):
     """PR merged → emit 'code.merged' → auto-triggers Hermes deploy (the entry auto-trigger)."""

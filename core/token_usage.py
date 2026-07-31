@@ -16,23 +16,36 @@ _ensured = False
 
 DDL = """
 CREATE TABLE IF NOT EXISTS agent_token_usage (
-    id               SERIAL PRIMARY KEY,
-    ts               TIMESTAMPTZ DEFAULT now(),
-    run_id           TEXT,
-    issue_key        TEXT,
-    agent            TEXT,
-    model            TEXT,
-    input_tokens     INTEGER,
-    output_tokens    INTEGER,
-    total_duration_s REAL,
-    eval_duration_s  REAL
+    id                  SERIAL PRIMARY KEY,
+    ts                  TIMESTAMPTZ DEFAULT now(),
+    run_id              TEXT,
+    issue_key           TEXT,
+    agent               TEXT,
+    model               TEXT,
+    provider            TEXT,
+    input_tokens        INTEGER,
+    cached_input_tokens INTEGER,
+    output_tokens       INTEGER,
+    total_duration_s    REAL,
+    eval_duration_s     REAL
 )
 """
 # add run_id / issue_key to pre-existing tables (older rows keep NULL — they predate tracking).
 # project is derived from issue_key's prefix at query time (split_part(issue_key,'-',1)).
+#
+# provider / cached_input_tokens exist so a PROVIDER SWITCH stays measurable:
+#   provider            — rows predating it read as 'ollama' via COALESCE at query time; a hosted
+#                         backend must pass it explicitly so the two eras can be compared.
+#   cached_input_tokens — hosted APIs bill prompt-cache hits at a fraction of fresh input, and
+#                         this ReAct loop resends a near-identical prefix every step, so the hit
+#                         rate IS the cost. It cannot be reconstructed after the fact, which is
+#                         why the column lands BEFORE any switch. Ollama has no equivalent and
+#                         leaves it NULL.
 MIGRATE = ("ALTER TABLE agent_token_usage "
            "ADD COLUMN IF NOT EXISTS run_id TEXT, "
-           "ADD COLUMN IF NOT EXISTS issue_key TEXT")
+           "ADD COLUMN IF NOT EXISTS issue_key TEXT, "
+           "ADD COLUMN IF NOT EXISTS provider TEXT, "
+           "ADD COLUMN IF NOT EXISTS cached_input_tokens INTEGER")
 
 
 def _connect():
@@ -56,8 +69,12 @@ def ensure_table():
 
 
 def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s,
-           run_id=None, issue_key=None):
-    """Insert one call's token usage. Best-effort — never raises to the caller."""
+           run_id=None, issue_key=None, provider=None, cached_input_tokens=None):
+    """Insert one call's token usage. Best-effort — never raises to the caller.
+
+    provider / cached_input_tokens are for hosted backends: pass the provider name and the
+    prompt-cache-hit token count the API reports, so spend stays comparable across a switch.
+    Ollama supplies neither and leaves both NULL."""
     global _ensured
     try:
         conn = _connect()
@@ -69,11 +86,13 @@ def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_dur
                     _ensured = True
                 cur.execute(
                     "INSERT INTO agent_token_usage "
-                    "(run_id, issue_key, agent, model, input_tokens, output_tokens, "
-                    "total_duration_s, eval_duration_s) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                    (run_id, issue_key, agent or "unknown", model,
-                     int(input_tokens or 0), int(output_tokens or 0),
+                    "(run_id, issue_key, agent, model, provider, input_tokens, "
+                    "cached_input_tokens, output_tokens, total_duration_s, eval_duration_s) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (run_id, issue_key, agent or "unknown", model, provider,
+                     int(input_tokens or 0),
+                     None if cached_input_tokens is None else int(cached_input_tokens),
+                     int(output_tokens or 0),
                      float(total_duration_s or 0), float(eval_duration_s or 0)))
         finally:
             conn.close()

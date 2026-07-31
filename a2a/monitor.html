@@ -33,6 +33,18 @@ display:inline-block;background:var(--panel2);color:var(--muted)}
 .node .tok{font-family:var(--mono);font-size:10px;color:var(--gold);margin-top:6px;min-height:12px;opacity:.9}
 .arrow{display:flex;align-items:center;padding:0 6px;color:var(--line);font-family:var(--mono);font-size:16px}
 .cols{display:grid;grid-template-columns:1fr 340px;gap:16px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
+.spend-win{font-size:11px;letter-spacing:0;text-transform:none;color:var(--muted);font-family:var(--mono);margin-left:8px}
+.spend{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;
+ font-family:var(--mono);font-size:12px;color:var(--muted);overflow-x:auto}
+.spend table{border-collapse:collapse;width:100%;min-width:520px}
+.spend th{text-align:left;font-weight:600;color:var(--muted);font-size:10.5px;letter-spacing:.6px;
+ text-transform:uppercase;padding:0 10px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+.spend td{padding:5px 10px 5px 0;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.spend td.n,.spend th.n{text-align:right}
+.spend .m{color:var(--gold)}
+.spend .pj{color:var(--artemis)}
+.spend .sub{color:var(--muted);font-size:11px}
+.spend .grp{padding-top:12px;color:var(--muted);font-size:10.5px;letter-spacing:.6px;text-transform:uppercase}
 .feed{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .rw{display:flex;gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12.5px}
 .rw:last-child{border-bottom:0}
@@ -111,6 +123,8 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Postgres + Neo4j graph + vector)</span><span class="f-tok" id="tok-apollo"></span></div>
 <div class="f-stats" id="kb-stats"><span class="kb">โหลด…</span></div>
 </div>
+<h2>Token spend <span class="spend-win" id="spend-win"></span></h2>
+<div class="spend" id="spend">โหลด…</div>
 <div class="cols">
 <div><h2>Event stream</h2><div class="feed" id="feed"></div></div>
 <div><h2>Dead-letter</h2><div id="dl"></div></div>
@@ -267,6 +281,49 @@ async function refreshLog(){
  }catch(e){}
 }
 tick();setInterval(tick,1500);
+
+// --- token spend by model / project (the baseline a provider switch gets judged against) ---
+// Its own slow interval: these are GROUP BY scans over the whole window, pointless to re-run at
+// the 1.5s cadence the live cards need.
+var SPEND_DAYS=parseInt(new URLSearchParams(location.search).get('days')||'7',10);
+function kf(n){n=n||0;return n>=1e6?(n/1e6).toFixed(2)+'M':n>=1000?(n/1000).toFixed(1)+'k':String(n);}
+function money(c){return c===null||c===undefined?'—':'$'+c.toFixed(2);}
+async function spend(){
+ const el=document.getElementById('spend');
+ try{
+  const d=await (await fetch('/token/breakdown?days='+SPEND_DAYS)).json();
+  if(!d.available){el.textContent='ยังอ่านตารางไม่ได้: '+(d.error||'');return;}
+  document.getElementById('spend-win').textContent=
+    'ย้อนหลัง '+d.days+' วัน · '+d.totals.calls+' calls · in '+kf(d.totals.input)
+    +' / out '+kf(d.totals.output)+' · GPU '+d.totals.gpu_hours+' ชม.'
+    +(d.totals.cost_usd!==null?' · '+money(d.totals.cost_usd):'');
+  var h='<table><thead><tr><th>Model</th><th>Provider</th><th class="n">Calls</th>'
+   +'<th class="n">Input</th><th class="n">Cached</th><th class="n">Output</th>'
+   +'<th class="n">GPU ชม.</th><th class="n">Cost</th></tr></thead><tbody>';
+  d.by_model.forEach(function(r){
+   h+='<tr><td class="m">'+r.model+'</td><td class="sub">'+r.provider+'</td>'
+    +'<td class="n">'+r.calls+'</td><td class="n">'+kf(r.input)+'</td>'
+    +'<td class="n sub">'+(r.cached_input?kf(r.cached_input):'—')+'</td>'
+    +'<td class="n">'+kf(r.output)+'</td><td class="n sub">'+r.gpu_hours+'</td>'
+    +'<td class="n">'+money(r.cost_usd)+'</td></tr>';});
+  h+='</tbody></table>';
+  // project x model — the slice that answers "what did THIS pilot cost on THIS model"
+  h+='<div class="grp">โปรเจกต์ × โมเดล</div><table><thead><tr><th>Project</th><th>Model</th>'
+   +'<th class="n">Calls</th><th class="n">Input</th><th class="n">Output</th>'
+   +'<th class="n">Cost</th></tr></thead><tbody>';
+  d.by_project_model.slice(0,12).forEach(function(r){
+   h+='<tr><td class="pj">'+r.project+'</td><td class="m">'+r.model+'</td>'
+    +'<td class="n">'+r.calls+'</td><td class="n">'+kf(r.input)+'</td>'
+    +'<td class="n">'+kf(r.output)+'</td><td class="n">'+money(r.cost_usd)+'</td></tr>';});
+  h+='</tbody></table>';
+  if(d.totals.unpriced_models&&d.totals.unpriced_models.length){
+   h+='<div class="sub" style="padding-top:10px">ยังไม่ได้ตั้งราคา: '
+    +d.totals.unpriced_models.join(', ')
+    +' — ตั้งใน MODEL_RATES_JSON ($/1M tokens) ถึงจะคิดเงินให้ (ไม่เดาราคาให้เอง)</div>';}
+  el.innerHTML=h;
+ }catch(e){el.textContent='โหลดไม่สำเร็จ';}
+}
+spend();setInterval(spend,60000);
 
 // --- self-service controls (call the host engine on :8090; monitor stays a pure dashboard) ---
 const ENGINE='http://localhost:8090';
