@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from core.config import settings
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.parser import sanitize_json_input
-from core.rules_sandbox import first_banned
+from core.rules_sandbox import first_banned, lookup_table_oracle
 from core.tools.apollo_client import get_design_contract
 from core.tools.jira_ops import get_jira_issue
 from core.utils import DualLogger
@@ -82,6 +82,23 @@ REQUIRED_KEYS = ["endpoints", "success", "error_contract", "business_rules",
                  "edge_cases", "worked_examples"]
 MIN_WORKED_EXAMPLES = 3
 MIN_TEST_CASES = 3
+
+
+# A section may legitimately be empty when the work-type has no such case — a sweep or a
+# cross-cutting middleware has no 4xx path at all. "Empty" and "forgotten" look identical from
+# here, so the contract must DECLARE it: an empty section passes only when its opt-out field
+# carries a real sentence. Without this, Prometheus loops inventing fake error cases to satisfy
+# the gate, or the card dead-ends (PLRS-22 quiesced here).
+_EMPTY_OPT_OUT = {"error_contract": "no_error_cases_reason"}
+
+
+def _empty_is_declared(contract: dict, key: str) -> bool:
+    """True when `key` is empty but the contract states WHY, in its opt-out field."""
+    field = _EMPTY_OPT_OUT.get(key)
+    if not field:
+        return False
+    reason = contract.get(field)
+    return isinstance(reason, str) and len(reason.strip()) >= 20
 
 
 def _skill(filename: str) -> str:
@@ -287,12 +304,25 @@ def review_design(issue_key: str) -> dict:
         return _result("design", {"verdict": "REJECT",
                                   "gaps": ["no Design Contract published (Prometheus must publish first)"],
                                   "summary": "no contract"})
-    gaps = [f"contract missing/empty section: {k}" for k in REQUIRED_KEYS if not contract.get(k)]
+    gaps = [f"contract missing/empty section: {k}" for k in REQUIRED_KEYS
+            if not contract.get(k) and not _empty_is_declared(contract, k)]
     we = contract.get("worked_examples") or []
     if isinstance(we, list) and len(we) < MIN_WORKED_EXAMPLES:
         gaps.append(f"only {len(we)} worked_examples (need >= {MIN_WORKED_EXAMPLES})")
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
+
+    # A contract can reach the KB without passing Prometheus's save gate (an older publish, a
+    # hand-edited record), so the reviewer re-checks the oracle is real rather than a lookup table
+    # keyed on its own examples — an oracle that agrees by construction proves nothing downstream.
+    fake = lookup_table_oracle(contract)
+    if fake:
+        return _result("design", {"verdict": "REJECT", "gaps": [
+            f"rules_code is a LOOKUP TABLE, not a computation: it branches on the example input "
+            f"value(s) {fake['keys']} and returns answers spelled out verbatim in the source "
+            f"({fake['answers']}). Put the DB state the rule reads into every example's `input` as "
+            f"explicit keys and DERIVE the answer from it."],
+            "summary": "fake oracle — rules_code looks its answers up instead of computing them"})
 
     requirement = _requirement(issue_key)
 

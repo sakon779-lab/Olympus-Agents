@@ -34,12 +34,15 @@ REQUIRED_KEYS = ["ticket", "summary", "endpoints", "request", "success",
 # SQL ที่หลุดเข้า worked_examples — ตัวอย่างคือ input ของ Python ไม่ใช่ของ Postgres (PLRS-11)
 _SQL_IN_EXAMPLE_RE = re.compile(r"NOW\s*\(\s*\)|INTERVAL\s+'|CURRENT_(?:DATE|TIMESTAMP)", re.IGNORECASE)
 # วันที่ absolute ใน worked_examples — match seed NOW()-relative ไม่ได้ (PLRS-25 date "2023-10-05")
-_ABS_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# ⚠️ ห้ามปิดท้ายด้วย \b: ใน ISO timestamp "2023-10-05T14:48:00Z" ตัวถัดจาก "05" คือ "T" ซึ่งเป็น word
+# char เหมือนกัน → ไม่มี word boundary → guard หลุด (PLRS-22 ผ่าน gate ไปทั้งที่ hardcode เวลาปี 2023).
+# ใช้ negative lookahead กันแค่ตัวเลข/ขีดต่อท้าย เพื่อไม่ตัดกลางเลขชุดยาว
+_ABS_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?![\d-])")
 
 # rules_code เป็น field บังคับ "เมื่อ feature คำนวณผลลัพธ์" — validator จะ exec แล้วตรวจ worked_examples
 # Banned-construct guard lives in core.rules_sandbox (single source of truth shared with Themis's
 # review gate) so the two can never drift and dead-end the design loop.
-from core.rules_sandbox import RULES_BANNED as _RULES_BANNED
+from core.rules_sandbox import RULES_BANNED as _RULES_BANNED, lookup_table_oracle
 
 
 # ==============================================================================
@@ -68,6 +71,17 @@ def _validate_contract(contract) -> list:
     errc = contract.get("error_contract")
     if not isinstance(errc, list):
         errors.append("'error_contract' must be a list (use [] only if the endpoint truly has no error path).")
+    elif not errc:
+        # A sweep endpoint or a cross-cutting middleware genuinely has no 4xx path — but an EMPTY
+        # error_contract is indistinguishable from a forgotten one, so the downstream gate rejects it.
+        # Make the emptiness a STATED DECISION: one sentence naming why no input can fail.
+        reason = contract.get("no_error_cases_reason")
+        if not isinstance(reason, str) or len(reason.strip()) < 20:
+            errors.append(
+                "'error_contract' is empty. If the endpoint truly has NO error path (a sweep, a "
+                "cross-cutting middleware), say so explicitly: add "
+                "\"no_error_cases_reason\": \"<one sentence naming why no input can fail>\" "
+                "(>= 20 chars). Otherwise list the error cases.")
     else:
         for i, e in enumerate(errc):
             if not isinstance(e, dict):
@@ -325,6 +339,23 @@ def save_design_contract(filename: str, content) -> str:
                 f"saved — your worked_examples (the oracle) disagree with your own rules_code.\n{error_list}\n"
                 f"Fix the examples (or the rule) so every example matches, then call "
                 f"save_design_contract again.{hint_block}")
+
+    # 🎭 Fake-oracle gate — rules_code ต้อง "คำนวณ" ไม่ใช่ "เปิดตาราง" คำตอบตาม input ของตัวอย่าง
+    # ผ่าน executable gate ได้ไม่ได้แปลว่า oracle เชื่อถือได้ — lookup table ก็ตรงกับตัวอย่างตัวเอง 100%
+    fake = lookup_table_oracle(contract)
+    if fake:
+        return ("❌ Fake-Oracle Check Failed. The contract was NOT saved — your `rules_code` does not "
+                "COMPUTE the answer, it LOOKS IT UP from the worked_examples' own inputs.\n"
+                f"  - it branches on the example input value(s): {fake['keys']}\n"
+                f"  - and returns answers spelled out verbatim in the source: {fake['answers']}\n"
+                "An oracle like this agrees with your examples by construction, so the executable "
+                "gate proves nothing, and Hephaestus and Athena inherit a rule that teaches them "
+                "nothing. Rewrite `expected(payload)` so it DERIVES the answer:\n"
+                "  • put the DB state the rule reads into every example's `input` as explicit keys "
+                "(e.g. {\"plate\": \"KK1234\", \"session_status\": \"ACTIVE\", \"lot_id\": 7}) — do "
+                "NOT embed a mock table of rows inside the function;\n"
+                "  • return values COMPUTED or ECHOED from that input — never a DB-assigned id and "
+                "never a wall-clock timestamp (rule C).")
 
     # 🗄️ Schema gate — setup/teardown ต้องอ้างตาราง/คอลัมน์ที่มีจริงใน DB ของ project
     schema_errors = _check_schema(contract)

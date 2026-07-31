@@ -24,6 +24,14 @@ Output ONE JSON object with EXACTLY these keys:
 - `success`     — the success response: `{ "status": <int>, "body": { field -> meaning } }`
 - `error_contract` — list of objects, ONE per distinct invalid input:
                      `{ "condition": "<what makes it invalid>", "status": <int>, "body": { "detail": "<EXACT message string>" } }`
+- `no_error_cases_reason` (required ONLY when `error_contract` is `[]`) — one sentence naming why no
+  input can fail. Some work-types genuinely have no 4xx path: a sweep returns `{marked: 0}` on an
+  empty DB, a cross-cutting middleware never rejects. But an empty list looks IDENTICAL to a
+  forgotten one, so the reviewer used to reject it and the card dead-ended (PLRS-22). Declare the
+  emptiness instead of inventing a fake error case to satisfy the gate:
+  `"no_error_cases_reason": "the sweep accepts no input — an empty result set is a 200 {marked: 0}, never a 4xx"`.
+  ⚠️ This is NOT an escape hatch: if ANY input can be rejected, list it in `error_contract`. Omitting
+  a real error case is the single most common way a card ships an untestable failure path.
 - `business_rules` — the computation/validation rules stated precisely enough that code and tests can BOTH derive from them (list of strings). If the feature COMPUTES a result (score, total, label), state every rule, threshold, and the exact output strings.
 - `edge_cases`  — enumerated inputs that MUST be covered (list of strings): boundaries, empty/whitespace, injection/XSS, not-found, etc.
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
@@ -129,7 +137,9 @@ is the whole game:
   SQL only — that is where the real timestamps get seeded.
 - **Idempotency comes from the STATE TRANSITION itself** (a marked row no longer matches the
   eligibility filter) — do not invent extra flags for it.
-- **error_contract is usually EMPTY** — an empty sweep is `{marked: 0}` 200, never a 4xx.
+- **error_contract is usually EMPTY** — an empty sweep is `{marked: 0}` 200, never a 4xx. When it
+  is, you MUST also set `no_error_cases_reason` (see the contract shape above) — an empty list
+  without that field is rejected as a forgotten section, not read as "no errors exist".
 - **setup**: seed ONE eligible scenario so the deploy smoke gets a truthful 2xx.
 - ⚠️ Note in business_rules that the sweep is GLOBAL (it touches every eligible row, including
   other tests' data) — downstream tests must scope their assertions per-row.

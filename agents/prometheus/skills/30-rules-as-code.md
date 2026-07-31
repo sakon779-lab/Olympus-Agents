@@ -41,6 +41,18 @@ timestamp; assert the **computed amount/status**, never a generated id. The endp
 id/timestamp at runtime — it is simply excluded from the deterministic oracle (and from the AC's
 `==` assertions; describe it as "returns an `id`" instead).
 
+**(D) The rule must COMPUTE its answer — a LOOKUP TABLE is rejected.**
+`if plate == "KK1234": return {…the example verbatim…}` agrees with your worked_examples by
+construction, so the executable gate proves nothing and both downstream agents inherit a rule that
+teaches them nothing. Same for embedding a mock DB inside the function
+(`reservations = {1: {…}}` — PLRS-14/PLRS-22 both did this). The state the rule reads belongs in
+every example's `input` as EXPLICIT keys:
+- ❌ `expected({"plate": "KK1234"})` with the session table hardcoded in the function
+- ✅ `expected({"plate": "kk 1234", "session_status": "ACTIVE", "session_lot_id": 7})`
+     → normalizes the plate, checks the status, and RETURNS values derived from that input
+The save gate detects this: it flags a `rules_code` that both (1) branches on a literal that is one
+of the examples' own input values and (2) spells out every non-echoed answer verbatim in the source.
+
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.
 - Any mismatch rejects the save and shows the computed value — fix the example (or the rule) until they agree.

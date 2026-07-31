@@ -33,3 +33,86 @@ def first_banned(rules_code: str):
         if banned in lowered:
             return banned
     return None
+
+
+# ==============================================================================
+# 🎭 FAKE-ORACLE DETECTOR — a rules_code that LOOKS UP its answers instead of computing them
+# ==============================================================================
+# The executable gate proves rules_code and the worked_examples AGREE. It cannot tell whether
+# they agree because the rule computes the answer or because the rule is a lookup table keyed on
+# the example inputs (`if plate == "KK1234": return {...the example verbatim...}`). Such an
+# oracle passes every gate and teaches Hephaestus and Athena NOTHING — it is worse than no
+# oracle, because it carries the gate's authority.
+#
+# This is the third occurrence: PLRS-25 hardcoded a computed value, PLRS-56 hardcoded rows
+# behind empty inputs (caught by the empty-input rule), PLRS-22 hardcoded a per-plate answer
+# table. The signature both share:
+#   (1) the source compares against a literal that IS one of the examples' input values, and
+#   (2) every non-trivial answer that is NOT echoed from the input appears verbatim in the source.
+# Requiring BOTH keeps legitimate rules clear: an enum branch (`kind == "PENALTY"`) satisfies (1)
+# but computes its numbers, so it fails (2). Probed against all 21 delivered contracts: the only
+# hits were PLRS-22 and PLRS-14, and both really are lookup tables.
+import re as _re
+
+_TRIVIAL_STR_LEN = 3
+
+
+def _leaves(node, out):
+    """Flatten a JSON-ish structure to its scalar leaves."""
+    if isinstance(node, dict):
+        for v in node.values():
+            _leaves(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _leaves(v, out)
+    else:
+        out.append(node)
+    return out
+
+
+def _significant(values):
+    """Leaves specific enough that appearing verbatim in the source means something.
+
+    Booleans, None, 0 and 1 are excluded: any rule inevitably spells those out.
+    """
+    keep = set()
+    for v in values:
+        if isinstance(v, bool) or v is None:
+            continue
+        if isinstance(v, str) and len(v) >= _TRIVIAL_STR_LEN:
+            keep.add(v)
+        elif isinstance(v, (int, float)) and abs(v) >= 2:
+            keep.add(v)
+    return keep
+
+
+def _appears_verbatim(value, src: str) -> bool:
+    if isinstance(value, str):
+        return f'"{value}"' in src or f"'{value}'" in src
+    return _re.search(r"(?<![\w.])%s(?![\w.])" % _re.escape(str(value)), src) is not None
+
+
+def lookup_table_oracle(contract: dict):
+    """Return {"keys": [...], "answers": [...]} when rules_code is a lookup table, else None."""
+    src = contract.get("rules_code")
+    if not isinstance(src, str) or not src.strip():
+        return None
+    successes = [w for w in (contract.get("worked_examples") or [])
+                 if isinstance(w, dict) and isinstance(w.get("expected"), dict) and w["expected"]]
+    if not successes:
+        return None
+
+    inputs = _leaves([w.get("input") for w in successes], [])
+    keys = {v for v in _significant(inputs) if _appears_verbatim(v, src)}
+    if not keys:
+        return None
+
+    answers = set()
+    for w in successes:
+        answers |= _significant(_leaves(w.get("expected"), []))
+    answers -= _significant(inputs)          # echoed fields are legitimately literal
+    if len(answers) < 2:                     # too little evidence to call it a table
+        return None
+    if all(_appears_verbatim(a, src) for a in answers):
+        return {"keys": sorted(map(str, keys))[:4], "answers": sorted(map(str, answers))[:6]}
+    return None
