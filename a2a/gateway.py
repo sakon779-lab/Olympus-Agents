@@ -287,9 +287,31 @@ def token_stats():
                     "FROM agent_token_usage WHERE ts >= date_trunc('day', now()) GROUP BY agent")
                 day_by_agent = {r[0]: {"tokens": int(r[1]), "tok_s": float(r[2] or 0)}
                                 for r in cur.fetchall()}
+
+                # LIVE ACTIVITY — the ground truth for the monitor's "working" light. An agent
+                # emitting tokens IS working, however it was launched (chain / direct runner /
+                # MCP). The event-derived state cannot see this: a direct `run_athena.py` emits
+                # no chain events at all, and a STOPPED chain leaves its last event unsettled
+                # forever — which pinned the light on the wrong agent card indefinitely.
+                # The window ADAPTS to how long this agent's calls actually take: a row is only
+                # written when a call COMPLETES, and a 72b generation runs 180s+, so a fixed
+                # short window would blink off mid-generation. Clamped so a finished agent
+                # still clears within a few minutes.
+                cur.execute(
+                    "SELECT DISTINCT ON (agent) agent, "
+                    "EXTRACT(EPOCH FROM (now() - ts)), eval_duration_s, issue_key "
+                    "FROM agent_token_usage ORDER BY agent, ts DESC")
+                active = {}
+                for agent, ago, dur, key in cur.fetchall():
+                    ago = float(ago or 0)
+                    window = min(max(float(dur or 0) * 2.0, 90.0), 420.0)
+                    if ago <= window:
+                        active[agent] = {"seconds_ago": round(ago, 1),
+                                         "window_s": round(window),
+                                         "issue_key": key}
         finally:
             conn.close()
-        return {"available": True, "run": run,
+        return {"available": True, "run": run, "active": active,
                 "day": {"total_tokens": int(day_tok), "by_agent": day_by_agent},
                 "month": {"total_tokens": int(month_tok)}}
     except Exception as e:

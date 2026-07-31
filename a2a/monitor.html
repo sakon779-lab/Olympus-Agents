@@ -162,9 +162,11 @@ async function tick(){
     el.innerHTML=html;
    }else{el.innerHTML='<span class="kb" style="color:var(--muted)">Neo4j offline — KB ไม่ตอบ</span>';}
   }catch(e){}
-  // live LLM token throughput (header badge)
+  // live LLM token throughput (header badge) + who is ACTUALLY burning tokens right now
+  var liveTok={};
   try{
    const tk=await (await fetch('/token/stats')).json();
+   liveTok=tk.active||{};
    const te=document.getElementById('tokrate');
    const kfmt=function(n){return n>=1e6?(n/1e6).toFixed(1)+'M':n>=1000?(n/1000).toFixed(1)+'k':n;};
    if(tk.available){
@@ -211,8 +213,15 @@ async function tick(){
    ags.forEach(function(a){if(st[a])return;st[a]={ticket:(e.payload&&e.payload.issue_key)||'',settled:agentSettled(e.id,a,fanout),age:age};});}
   NODES.forEach(x=>{const nd=document.getElementById('node-'+x.id),s=document.getElementById('s-'+x.id);
    nd.classList.remove('active','done');const a=st[x.id];
-   if(a&&!a.settled){nd.classList.add('active');s.textContent='● working · '+(a.ticket||'—');}
+   // TOKEN ACTIVITY WINS. An agent burning tokens is working, whatever launched it; an agent
+   // burning none is not, whatever the event log still says. Events are demoted to a
+   // fresh-dispatch hint (< IDLE_MS) — enough to light a card between "handler started" and its
+   // first completed LLM call, but never enough to keep a stopped chain's card lit forever.
+   const live=liveTok[x.n];
+   if(live){nd.classList.add('active');
+    s.textContent='● working · '+(live.issue_key||(a&&a.ticket)||'—');}
    else if(a&&a.settled&&(isNaN(a.age)||a.age<IDLE_MS)){nd.classList.add('done');s.textContent='✓ done · '+(a.ticket||'—');}
+   else if(a&&!a.settled&&!isNaN(a.age)&&a.age<IDLE_MS){nd.classList.add('active');s.textContent='● working · '+(a.ticket||'—');}
    else s.textContent='idle';});
   const last=evs[evs.length-1];
   const curEl=document.getElementById('cur');
