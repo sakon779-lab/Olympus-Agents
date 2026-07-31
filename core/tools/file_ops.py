@@ -92,6 +92,7 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
     #     modules (`from src.models import Session` + `from sqlalchemy.orm import Session`) is not.
     seen_bind = {}
     dup_bind = set()
+    bind_lines = {}          # name -> [line, line] so the message can point AT the two definitions
     for node in new_tree.body:
         bindings = []
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -106,20 +107,35 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
         elif isinstance(node, ast.Import):
             bindings = [((a.asname or a.name.split(".")[0]), "import", a.name) for a in node.names]
         for bname, kind, src in bindings:
+            bind_lines.setdefault(bname, []).append(getattr(node, "lineno", 0))
             prev = seen_bind.get(bname)
             if prev is None:
                 seen_bind[bname] = (kind, src)
             elif not (kind == "import" and prev[0] == "import" and prev[1] == src):
                 dup_bind.add(bname)
     if dup_bind:
+        # POINT AT BOTH DEFINITIONS. The advice used to be router-specific ("append your new
+        # endpoint on the existing router"), which is nonsense when the duplicate is a Pydantic
+        # model in schemas.py — the agent re-sent the same append eight times because the fix it
+        # was handed did not describe its situation (PLRS-22: StaffSessionResponse). Naming the
+        # LINES makes the required edit unambiguous whatever the file is.
+        where = "; ".join(f"`{n}` at line(s) {', '.join(str(x) for x in bind_lines.get(n, []))}"
+                          for n in sorted(dup_bind))
+        advice = ("Fix: the name is ALREADY in this file. If you meant to CHANGE that definition, "
+                  "replace the existing lines in place — do not append a second copy. If this is a "
+                  "genuinely different thing, give it its own name.")
+        if "router" in dup_bind:
+            advice = ("Fix: append ONLY your NEW endpoint function(s), decorated on the EXISTING "
+                      "router already in the file — a second `router = APIRouter(...)` "
+                      "UNREGISTERS every endpoint on the first one.")
         return (f"❌ REJECTED — {name} would define {sorted(dup_bind)} MORE THAN ONCE at top level. "
                 f"The file was NOT changed.\n"
-                f"A module has ONE namespace: the LAST definition silently REPLACES the first — a "
-                f"second `router = APIRouter(...)` UNREGISTERS every endpoint on the first router, "
-                f"and re-importing a name from a different module breaks the code above.\n"
-                f"Fix: append ONLY your NEW endpoint function(s), decorated on the EXISTING router "
-                f"that is already in the file. Do NOT repeat imports; if you truly need one new "
-                f"import, add it to the file's existing import block with edit_file.")
+                f"Duplicated: {where}\n"
+                f"A module has ONE namespace: the LAST definition silently REPLACES the first, so "
+                f"the earlier one is dead code that still looks alive.\n"
+                f"{advice}\n"
+                f"Do NOT repeat imports; if you truly need one new import, add it to the file's "
+                f"existing import block with edit_file.")
 
     # (G) TEST-FILE DISCIPLINE: tests receive `client`/`db` as conftest FIXTURE PARAMETERS —
     #     building a TestClient or touching dependency_overrides inside a test file re-creates
