@@ -322,6 +322,14 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         # opened a PR after unfixable failures). Flips True only when run_robot_test reports a pass,
         # and back to False whenever the .robot suite is rewritten. Gates git_commit/push/create_pr.
         tests_passed = False
+        # ⛔ WRITE-GUARD THRASH = the round is determined (mirrors Hephaestus's same cap). PLRS-26:
+        # chasing a MockServer schema error across many steps, Artemis kept narrowing the suite to
+        # isolate it — by the time anyone looked, 8 of 9 approved cases were gone and the survivor's
+        # data had drifted from the CSV. The scope-drop write-guard (core.tools.file_ops) now
+        # rejects that narrowing outright; count consecutive rejections and end the round at the
+        # same budget so a round that can't get a clean write doesn't burn 20+ steps regardless.
+        consecutive_write_rejects = 0
+        max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -415,6 +423,19 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                     tests_passed = "✅ Tests Passed" in result
                 elif action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
                     tests_passed = False
+
+                if action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+                    if "REJECTED" in str(result):
+                        consecutive_write_rejects += 1
+                        if consecutive_write_rejects >= max_interventions:
+                            print(f"❌ FAILED: {consecutive_write_rejects} write-guard rejections in "
+                                  f"a row without a green test run — round is determined; ending "
+                                  f"early for finalize. Last guard: "
+                                  f"{str(result).splitlines()[0][:160]}")
+                            return (f"❌ BLOCKED after {consecutive_write_rejects} consecutive "
+                                    f"write-guard rejections — round ended for finalize.")
+                    else:
+                        consecutive_write_rejects = 0
 
                 # 🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
                 # Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema —

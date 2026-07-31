@@ -335,6 +335,29 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
     return None
 
 
+def _find_test_design_csv(robot_full_path: str, ticket: str):
+    """Best-effort: walk up from a .robot file looking for a sibling 'test_designs/<ticket>.csv' —
+    the approved CSV lives in the QA repo root, the .robot file several dirs below it."""
+    d = os.path.dirname(os.path.abspath(robot_full_path))
+    for _ in range(6):
+        candidate = os.path.join(d, "test_designs", f"{ticket}.csv")
+        if os.path.isfile(candidate):
+            return candidate
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return None
+
+
+def _csv_case_ids(csv_path: str) -> set:
+    """The set of CaseID values (first column) in an Athena test-design CSV."""
+    import csv
+    with open(csv_path, encoding="utf-8") as f:
+        return {row["CaseID"].strip() for row in csv.DictReader(f)
+                if row.get("CaseID", "").strip()}
+
+
 def _robot_write_guard(full_path: str, new_content: str) -> str:
     """Deterministic pre-write gate for .robot TEST files: run `robot --dryrun` on the new content.
     Catches duplicate keyword definitions (e.g. importing common/keywords.robot on top of
@@ -358,6 +381,30 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                 "Only reach for `modules=random` / `modules=datetime` when you actually call that "
                 "library. (If you truly need builtins in py3 it is spelled `builtins`, but you "
                 "almost never do.)")
+
+    # SCOPE-DROP CHECK (static — a debugging spiral can silently narrow the suite): every CaseID in
+    # the ticket's APPROVED test_designs/<TICKET>.csv must appear as a Test Case in this file.
+    # PLRS-26: Artemis hit a MockServer 400 on TC-005 and, chasing the fix across many steps,
+    # ended up REWRITING the file down to 1 of 9 cases (and drifted that survivor's seed data +
+    # assertions away from the CSV entirely) — every earlier case silently vanished with no error
+    # anywhere. Best-effort: only fires when a matching CSV is actually found.
+    _m = re.search(r"([A-Z]+-\d+)\.robot$", full_path, re.IGNORECASE)
+    if _m:
+        _csv_path = _find_test_design_csv(full_path, _m.group(1))
+        if _csv_path:
+            try:
+                approved = _csv_case_ids(_csv_path)
+                present = set(re.findall(r"^\s*(TC-\d+)(?:_|\s|$)", new_content, re.MULTILINE))
+                missing = sorted(approved - present, key=lambda s: s)
+                if approved and missing:
+                    return (f"❌ REJECTED — this write DROPS {len(missing)} of {len(approved)} "
+                            f"approved test case(s) from {os.path.basename(_csv_path)}: "
+                            f"{', '.join(missing)}. The file was NOT written.\n"
+                            f"Every CaseID in the approved CSV must stay a Test Case here — if one "
+                            f"case is hard to get passing, keep it in the file and keep debugging "
+                            f"it, or ask for help; do not delete it to isolate a different failure.")
+            except Exception:
+                pass  # best-effort — a CSV parse hiccup must never block an otherwise-good write
 
     # LOCAL-CLOCK CHECK (static — passes dryrun AND passes a daytime live run, then fails the
     # NIGHTLY): the DB's NOW() and the app run UTC, the robot host runs UTC+7 — `date.today()` /

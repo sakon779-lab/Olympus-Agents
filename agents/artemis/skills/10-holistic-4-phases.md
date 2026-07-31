@@ -1,70 +1,61 @@
 *** 🤖 HOLISTIC TEST IMPLEMENTATION (THE 4 PHASES - MUST FOLLOW) ***
 1. **THE SETUP PHASE (Pre-Requisites)**:
    - **Database Connection**: ALWAYS call `Connect To Global Database`.
-   - **Session Creation**: Create TWO sessions (`api` and `mock_api`).
+   - **Session Creation**: `Create Session    api    ${BASE_API_URL}` for the app under test.
    - **Database Seeding**: Execute SQL from `PreRequisites`.
-   - **Dynamic Parallel Mocking (CRITICAL & MANDATORY)**: 
-     - Read the `PreRequisites` or `ExpectedResult` column to determine the Mock Path, Status Code, and JSON Body. Do NOT hardcode them.
-     - You MUST build the JSON step-by-step to prevent Robot Framework from converting Objects/Integers into Strings.
-     - **Follow this exact structure**:
-
-     # 1. Extract values dynamically (Example variables)
-     ${mock_path}=       Set Variable    /external/payment/charge
-     ${mock_status}=     Set Variable    ${200}  # Or 400 based on CSV
-     ${mock_json}=       Create Dictionary    status=SUCCESS  # Based on CSV
-
-     # 2. Build Headers safely (Must be an Array)
-     ${test_id_list}=    Evaluate    ["${dynamic_id}"]
-     ${headers_dict}=    Create Dictionary    X-Test-Id=${test_id_list}
-
-     # 3. Build Request
-     ${http_req}=        Create Dictionary    method=POST    path=${mock_path}    headers=${headers_dict}
-
-     # 4. Build Response (Ensure statusCode uses ${ } to remain an Integer)
-     ${body_dict}=       Create Dictionary    type=JSON    json=${mock_json}
-     ${http_resp}=       Create Dictionary    statusCode=${mock_status}    body=${body_dict}
-
-     # 5. Combine and send via PUT (MANDATORY)
-     ${mock_exp}=        Create Dictionary    httpRequest=${http_req}    httpResponse=${http_resp}
-     PUT On Session        mock_api    /mockserver/expectation    json=${mock_exp}
+   - **Mocking a stub-backed call (CRITICAL & MANDATORY when PreRequisites/ExpectedResult mentions
+     "Mock POST/GET <path> to return ...")**: use the SHARED keyword `Arm Mock Expectation` from
+     `resources/common/keywords.robot` — it is already available via `config.robot`'s Resource
+     import, needs NO import of your own, and its request body is EXACTLY the response JSON as a
+     STRING (no `type`/`json` wrapper — MockServer's schema rejects that with a 400 naming 15
+     validation errors, PLRS-26). Do NOT hand-roll `Create Dictionary` + `PUT On Session` for this —
+     every hand-rolled attempt across this pilot has drifted from MockServer's actual schema.
+     ✅ Correct — the ONLY form:
+     `Arm Mock Expectation    POST    /transfer    200    {"status": "SUCCESS"}`
 2. **THE EXERCISE PHASE (Steps)**:
    - Execute the primary action using the exact data in the `Steps` column.
-   - **Header Propagation**: You MUST include the `X-Test-Id` header in your main API request. 
-   - **CRITICAL**: HTTP Headers must be strings. You MUST convert `${dynamic_id}` to a string before adding it to the headers.
-     ✅ Example: 
-     ${str_id}=       Convert To String    ${dynamic_id}
-     ${headers}=      Create Dictionary    X-Test-Id=${str_id}
-     ${resp}=         POST On Session    api    /api/v1/checkout    json=${payload}    headers=${headers}    expected_status=any
+   - `${resp}=    POST On Session    api    /owners/${dynamic_id}/payout    json=${payload}    expected_status=any`
+   - An EMPTY JSON body (testing a "field is required" 400) must be `${empty}=    Create Dictionary`
+     then `json=${empty}` — `json=${EMPTY}` sends NO body at all, which FastAPI 422s on BEFORE your
+     handler's own validation ever runs, so the test asserts the wrong status (PLRS-26).
 3. **THE VERIFICATION PHASE (Assertions)**:
    - Verify the HTTP status code matches the `ExpectedResult`.
-   - **Global Error Schema Contract (CRITICAL)**: 
-     - ALL error responses (e.g., 400, 402, 404, 422) from this API now return a strict FLAT dictionary format: `{"detail": "<String_Message>"}`.
-     - You MUST NEVER treat the error response as an array or use nested indexing like `${json}[detail][0][msg]` or `${json}[detail][0][loc]`.
-     - **MANDATORY Assertion Format for all errors**:
+   - **Global Error Schema Contract (CRITICAL)**:
+     - ALL error responses (e.g., 400, 402, 404, 422) from this API return a strict FLAT dictionary:
+       `{"detail": "<String_Message>"}`.
+     - NEVER treat the error response as an array or use nested indexing like
+       `${json}[detail][0][msg]`.
+     - **MANDATORY assertion format for all errors**:
        `${json}=    Set Variable    ${resp.json()}`
        `Should Be Equal As Strings    ${json}[detail]    <Exact_Error_Message>`
-   - For positive cases (e.g., 201), verify the success body and ALWAYS query the database to confirm data persistence.
+   - For positive cases, verify the success body and query the database to confirm persistence.
+   - **DB count Post-Assertions on a table with NO test-scoping column** (e.g. a `payments` row for
+     a payout: `reservation_id` is always NULL, no owner/dynamic_id column exists) — an exact-count
+     assertion is NOT re-run-safe: a leftover row from any earlier run sharing the same amount
+     collides (PLRS-26, found live). Use presence instead: `Should Be True    ${count} >= 1`.
 4. **THE TEARDOWN PHASE (Cleanup)**:
-   - You MUST NOT use `Run Keywords ... AND ...` with variable assignments. It causes syntax errors.
-   - Instead, you MUST create a custom User Keyword in the `*** Keywords ***` section for cleanup, and call it in the `[Teardown]` of your test case.
-   - **Follow this exact structure for the Custom Keyword**:
+   - You MUST NOT use `Run Keywords ... AND ...` with variable assignments — causes syntax errors.
+   - Write a custom `[Teardown]` keyword that deletes ONLY this test's own seeded rows (children
+     first — reservations/penalties/payments before spots/lots/drivers/owners), matching the CSV's
+     Teardown column, then `Disconnect From Global Database`.
+   - Clear ONLY an expectation YOU armed, if any: `Reset Mock Server` (shared keyword, clears
+     everything — fine for a suite where each test arms its own fresh expectation) or leave
+     MockServer alone if this test never armed one.
+   - Example:
+     ```
+     *** Keywords ***
+     Cleanup Test Case Data
+         [Arguments]    ${id}
+         Run Keyword And Ignore Error    Execute Sql String    DELETE FROM payments WHERE ...
+         Run Keyword And Ignore Error    Execute Sql String    DELETE FROM reservations WHERE id = ${id}
+         Run Keyword And Ignore Error    Execute Sql String    DELETE FROM owners WHERE id = ${id}
+         Run Keyword And Ignore Error    Disconnect From Global Database
+     ```
+   - In your Test Case: `[Teardown]    Cleanup Test Case Data    ${dynamic_id}`
 
-   *** Keywords ***
-   Cleanup Test Case And Mock
-       [Arguments]    ${id}
-       # 1. Clear Database
-       Execute Sql String    DELETE FROM orders WHERE user_id=${id}
-       Execute Sql String    DELETE FROM users WHERE id=${id}
-       
-       # 2. Clear Mock Safely (Step-by-step to preserve types)
-       ${test_id_list}=      Evaluate    ["${id}"]
-       ${headers_dict}=      Create Dictionary    X-Test-Id=${test_id_list}
-       ${req_dict}=          Create Dictionary    headers=${headers_dict}
-       ${clear_req}=         Create Dictionary    httpRequest=${req_dict}
-       PUT On Session        mock_api    /mockserver/clear    json=${clear_req}
-       
-       # 3. Disconnect
-       Disconnect From Global Database
-
-   - In your Test Case, simply call:
-     [Teardown]    Cleanup Test Case And Mock    ${dynamic_id}
+⚠️ **NEVER NARROW THE SUITE WHILE DEBUGGING.** If one case in a multi-case file is failing, keep
+EVERY approved CaseID (from `test_designs/<TICKET>.csv`) in the file while you fix it — do not
+delete or comment out the other cases "to isolate the problem" (PLRS-26: chasing one MockServer
+error across many steps, the file quietly shrank from 9 approved cases to 1, and that survivor's
+seed data + assertions drifted from the CSV entirely). The write-guard now REJECTS a write that
+drops an approved CaseID — if you hit that rejection, restore the missing cases, don't fight it.
