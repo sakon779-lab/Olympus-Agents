@@ -101,13 +101,20 @@ def _validate_rows(rows: list) -> list:
             errors.append(f"[{case_id}] TestType='{test_type}' is invalid. Must be 'Positive' or 'Negative'.")
 
         expected = _normalize_cell(row.get("ExpectedResult"))
-        if "JSON contains" not in expected:
-            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
+        # A [WEB] card's endpoints answer a rendered page / htmx fragment, so it asserts
+        # `HTML contains [...]` — there is no JSON body to index (PLRS-47).
+        is_html = "HTML contains" in expected
+        if "JSON contains" not in expected and not is_html:
+            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
+                          f"(or 'HTML contains [...]' for a /web/* card). Got: '{expected[:80]}'")
 
         # TESTTYPE ↔ EXPECTED consistency (เคยหลุด: คาด 200 แต่ติดป้าย Negative)
         has_2xx = bool(re.search(r"HTTP 2\d\d", expected))
         has_err = bool(re.search(r"HTTP [45]\d\d", expected))
-        if test_type == "Negative" and has_2xx and not has_err:
+        # …except on a web card, where a REJECTED action still answers 200: htmx renders the
+        # error message into the fragment instead of failing the request. 'Negative + 200' is
+        # the correct shape there, so judge it by the asserted text, not the status code.
+        if test_type == "Negative" and has_2xx and not has_err and not is_html:
             errors.append(f"[{case_id}] TestType='Negative' but ExpectedResult is a success (2xx). "
                           f"Per TESTTYPE RULE it must be 'Positive' — and Description must not say 'returns error'.")
         elif test_type == "Positive" and has_err and not has_2xx:
@@ -393,8 +400,10 @@ def _validate_csv(content: str) -> list:
         if test_type not in VALID_TEST_TYPES:
             errors.append(f"[{case_id}] TestType='{test_type}' is invalid. Must be 'Positive' or 'Negative'.")
 
-        if "JSON contains" not in expected:
-            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}'. Got: '{expected[:80]}'")
+        # 'HTML contains [...]' is the [WEB]-card form — see _validate_rows for why
+        if "JSON contains" not in expected and "HTML contains" not in expected:
+            errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
+                          f"(or 'HTML contains [...]' for a /web/* card). Got: '{expected[:80]}'")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
