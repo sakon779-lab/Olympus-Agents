@@ -517,8 +517,24 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                                "rewrite. Modern quickref: FOR loops are `FOR ${x} IN @{list}` … "
                                "`END` (NO backslash continuations, no `:FOR`); keywords return "
                                "with `RETURN` (NOT `[Return]`); conditionals are `IF/ELSE/END`.")
+            # Robot phrases the separator error as a question about the KEYWORD, which reads like
+            # "the keyword name is wrong" — PLRS-56 burned its whole round renaming Should Be
+            # False -> Should Not Be True -> Should Be True while the real fault never moved.
+            # Translate it, because the model demonstrably cannot.
+            spacing_hint = ""
+            if "enough whitespace between keyword and arguments" in tail:
+                spacing_hint = (
+                    "\n⚠️ THIS IS A SPACING ERROR, NOT A KEYWORD-NAME ERROR. The keyword exists; it "
+                    "is separated from its arguments by only ONE space, and Robot needs at least "
+                    "TWO. Renaming the keyword will NOT fix it — put 4 spaces before every "
+                    "argument:\n"
+                    "  ❌ Should Be Equal ${a} ${b}\n"
+                    "  ✅ Should Be Equal    ${a}    ${b}\n"
+                    "Also delete any `${SPACE}` / `${EMPTY}` you defined in *** Variables *** — "
+                    "those are Robot built-ins and redefining them breaks argument splitting.")
             return ("❌ REJECTED — `robot --dryrun` FAILS on this file, so a real run would fail "
                     "the same way. The file was NOT changed. Robot's own errors:\n" + tail +
+                    spacing_hint +
                     "\nFix guide: 'Keyword with same name defined multiple times' → import ONLY "
                     "config.robot (it already provides common/keywords.robot — never import both); "
                     "'No keyword with name ...' → you called a keyword that does not exist: use the "
