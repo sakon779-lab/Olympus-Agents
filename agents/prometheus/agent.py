@@ -92,6 +92,46 @@ def _validate_contract(contract) -> list:
                 if k not in e:
                     errors.append(f"error_contract[{i}] missing '{k}'.")
 
+            # THE MESSAGE LIVES IN body.detail — ALWAYS, including on a [WEB] card.
+            # Every downstream gate keys on it: Athena's coverage check requires one Negative row
+            # per (status, detail), and Themis re-checks the same pairs. A body that carries the
+            # string under any other name reads as "an error with no message", so NOTHING is
+            # required and the errors ship untested — silently, which is worse than the
+            # unsatisfiable version. PLRS-48 declared all TEN that way (`html_contains`), with
+            # ten perfectly correct strings that no gate could see. A web page still DECLARES
+            # `detail`; the TEST asserts it via `HTML contains [...]`.
+            body = e.get("body")
+            if isinstance(body, dict) and "detail" not in body:
+                alias = next((k for k in ("html_contains", "message", "error", "text", "msg")
+                              if k in body), None)
+                if alias:
+                    value = body[alias]
+                    shown = value[0] if isinstance(value, list) and value else value
+                    errors.append(
+                        f"error_contract[{i}] puts the message under '{alias}' — it MUST be "
+                        f"`\"body\": {{\"detail\": \"{shown}\"}}`, on web cards too. Every gate "
+                        f"downstream matches on (status, detail); under any other key the error "
+                        f"looks message-less and nothing downstream is required to test it. The "
+                        f"page still SHOWS this string — that is the test's job, not the "
+                        f"contract's shape.")
+                else:
+                    errors.append(
+                        f"error_contract[{i}] has no 'detail' in its body. State the EXACT "
+                        f"message the endpoint returns: \"body\": {{\"detail\": \"<message>\"}}.")
+
+            # A description is not a message: "HTML fragment containing the API's 'Lot not found'"
+            # is prose ABOUT the message, and no test can assert it. PLRS-46 shipped exactly that
+            # and its Athena round dead-ended rewriting one cell five ways.
+            detail = body.get("detail") if isinstance(body, dict) else None
+            if isinstance(detail, str):
+                quoted = re.findall(r"['\"]([^'\"]{3,})['\"]", detail)
+                if quoted and len(detail) > len(quoted[0]) + 12:
+                    errors.append(
+                        f"error_contract[{i}]'s detail is a DESCRIPTION, not the message: "
+                        f"{detail[:70]!r}… The message is the quoted part — use "
+                        f"\"detail\": \"{quoted[0]}\" and move the explanation into 'condition'. "
+                        f"A test asserts this string literally, so it must BE the string.")
+
     ex = contract.get("worked_examples")
     if not isinstance(ex, list) or len(ex) < 3:
         errors.append("'worked_examples' must have AT LEAST 3 entries (normal + boundary + error).")
