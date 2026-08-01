@@ -478,27 +478,80 @@ def save_design_contract(filename: str, content) -> str:
             f"   Next: publish to Apollo (KB + linked Jira sub-ticket) — then Hephaestus & Athena consume it.")
 
 
+def _endpoint_index() -> dict:
+    """{"GET /lots/{}": "PLRS-8", …} — every delivered endpoint and the card that defines it.
+
+    Several cards can touch one endpoint — POST /bookings was created by PLRS-5, extended by
+    PLRS-55, then re-frozen by PLRS-12 — and the caller wants the CURRENT surface, so the most
+    recently DESIGNED contract wins. Ticket number is not that order: PLRS-12 is a backlog card
+    designed after PLRS-55 despite the lower number, and filename sort is pure string luck. File
+    mtime is the one signal that tracks when the contract was actually written.
+
+    Returns {signature: [ticket, …]} with the freshest first, so a caller can name the others
+    instead of silently hiding them.
+    """
+    from core.contract_compat import endpoint_keys
+    index = {}
+    try:
+        names = [f for f in os.listdir(DESIGN_CONTRACT_DIR) if f.endswith(".json")]
+    except OSError:
+        return index
+    entries = []
+    for name in names:
+        full = os.path.join(DESIGN_CONTRACT_DIR, name)
+        try:
+            with open(full, encoding="utf-8") as f:
+                contract = json.load(f)
+            mtime = os.path.getmtime(full)
+        except (OSError, ValueError):
+            continue
+        entries.append((mtime, name[:-5], contract))
+    for _mtime, ticket, contract in sorted(entries, key=lambda e: -e[0]):
+        for method, path in endpoint_keys(contract):
+            index.setdefault(f"{method} {path}", []).append(ticket)
+    return index
+
+
 def get_design_contract(issue_key: str) -> str:
     """Read the DELIVERED surface of an earlier card — the only ground truth for what already ships.
 
-    Prometheus used to have exactly three tools, none of which could see anything outside the
-    ticket text. For a greenfield card that is fine; for a card that EXTENDS a delivered endpoint
-    it is fatal, because the shipped response shape and error wording exist nowhere in the ticket.
-    PLRS-55 invented a whole new POST /bookings response that way. This is how it looks instead.
+    Accepts EITHER a ticket key ("PLRS-5") OR an endpoint path ("/sessions/checkin",
+    "POST /bookings"). The path form exists because the ticket key is usually the thing you do not
+    know: PLRS-48 needed the check-in and check-out contracts, could only look cards up by number,
+    and burned its entire step budget guessing — PLRS-20, 21, 22, 24, 25, 45, 46, 47 — never
+    reaching PLRS-14/15, the two it actually wanted.
 
     Returns the compatibility-relevant sections only — endpoints, request, success, error_contract,
     business_rules. rules_code and worked_examples belong to THAT card's oracle, not to this one,
     and would just burn context.
     """
-    key = (issue_key or "").strip().upper().replace("-DESIGN", "")
+    raw = (issue_key or "").strip()
+    key = raw.upper().replace("-DESIGN", "")
+
+    # ── endpoint lookup: "/sessions/checkin", "POST /bookings", "GET /lots/{id}" ──────────────
+    also_defined_by = []
+    if "/" in raw:
+        from core.contract_compat import normalize_path
+        index = _endpoint_index()
+        wanted_method, _, wanted_path = raw.rpartition(" ")
+        target = normalize_path(wanted_path)
+        method = wanted_method.strip().upper()
+        hits = [tickets for sig, tickets in index.items()
+                if sig.split(" ", 1)[1] == target and (not method or sig.startswith(method + " "))]
+        if not hits:
+            listing = "\n".join(f"  {sig}  ->  {', '.join(t)}" for sig, t in sorted(index.items()))
+            return (f"❌ No delivered contract defines '{raw}'. Every endpoint on file:\n{listing}\n"
+                    f"If yours is not listed, it is NEW — design it fresh, nothing to stay "
+                    f"compatible with.")
+        tickets = [t for group in hits for t in group]
+        key, also_defined_by = tickets[0], tickets[1:]
+
     path = os.path.join(DESIGN_CONTRACT_DIR, f"{key}.json")
     if not os.path.exists(path):
-        try:
-            available = sorted(f[:-5] for f in os.listdir(DESIGN_CONTRACT_DIR) if f.endswith(".json"))
-        except OSError:
-            available = []
-        return (f"❌ No design contract for '{key}'. Contracts on file: "
-                f"{', '.join(available) if available else '(none)'}")
+        listing = "\n".join(f"  {sig}  ->  {t}" for sig, t in sorted(_endpoint_index().items()))
+        return (f"❌ No design contract for '{key}'. Do NOT guess ticket numbers — look the "
+                f"ENDPOINT up instead, e.g. get_design_contract(\"/sessions/checkin\"). "
+                f"Everything on file:\n{listing}")
     try:
         with open(path, encoding="utf-8") as f:
             contract = json.load(f)
@@ -509,9 +562,12 @@ def get_design_contract(issue_key: str) -> str:
             ("ticket", "summary", "endpoints", "request", "success", "error_contract",
              "business_rules", "schema_changes")
             if k in contract}
+    others = (f"\n   ℹ️ {', '.join(also_defined_by)} also define this endpoint (older designs of "
+              f"the same surface); {key} is the most recent. Read them only if you need the history."
+              if also_defined_by else "")
     return (f"✅ Delivered contract {key} — this is what ALREADY SHIPS. Field names and error "
             f"`detail` strings below are asserted verbatim by delivered tests; reuse them exactly "
-            f"and add your new ones alongside.\n"
+            f"and add your new ones alongside.{others}\n"
             + json.dumps(view, ensure_ascii=False, indent=2))
 
 
@@ -600,7 +656,8 @@ You are "Prometheus", the Solution Architect of the Olympus agent team. You turn
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 Use these EXACT argument names:
 1. `get_jira_issue(issue_key)`
-2. `get_design_contract(issue_key)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
+2. `get_design_contract(issue_key_or_path)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
+   ⚠️ **Look it up by ENDPOINT, not by guessing ticket numbers** — you usually do not know which card owns a behaviour: `get_design_contract("/sessions/checkin")` or `get_design_contract("POST /bookings")`. Guessing numbers is how PLRS-48 burned its whole step budget. Any miss prints the full endpoint -> ticket index, so ONE wrong call tells you every answer.
 3. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
 4. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
 5. `task_complete(summary)`
