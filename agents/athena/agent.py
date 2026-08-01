@@ -420,7 +420,10 @@ def _validate_csv(content: str) -> list:
 
 
 def _extract_status_detail(expected: str):
-    """From an ExpectedResult cell → (status:int|None, detail:str|None)."""
+    """From an ExpectedResult cell → (status:int|None, detail:str|None).
+
+    Kept for callers that want the single JSON-shaped detail; coverage uses the plural form below.
+    """
     status = None
     m = re.search(r"HTTP\s+(\d{3})", expected)
     if m:
@@ -430,6 +433,25 @@ def _extract_status_detail(expected: str):
     if m:
         detail = m.group(1).strip()
     return status, detail
+
+
+def _extract_status_details(expected: str):
+    """(status, {every string this cell asserts}) — JSON `detail` AND the [WEB] HTML form.
+
+    A [WEB] card has no JSON body to assert, so its error row reads
+    `HTTP 200 OK. HTML contains ['Lot not found']`. Matching only on `'detail': '...'` found
+    nothing there, so the coverage gate declared the error untested no matter what was written —
+    unsatisfiable by construction. PLRS-46's Athena rewrote that one cell in five different
+    shapes, said "I'm going in circles", and ended the round having produced nothing. The page
+    shows the API's message as TEXT; that is the assertion.
+    """
+    status, detail = _extract_status_detail(expected)
+    details = {detail} if detail else set()
+    # HTML contains ['Lot not found']  /  html_contains ["…", "…"]
+    m = re.search(r"(?:HTML|html)[ _]contains\s*\[(.*?)\]", expected, re.DOTALL)
+    if m:
+        details |= {s.strip() for s in re.findall(r"""['"](.*?)['"]""", m.group(1)) if s.strip()}
+    return status, details
 
 
 def _error_contract_for_file(filename: str) -> list:
@@ -513,9 +535,9 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        status, detail = _extract_status_detail(_normalize_cell(row.get("ExpectedResult")))
-        if status is not None and detail is not None:
-            covered.add((status, detail))
+        status, details = _extract_status_details(_normalize_cell(row.get("ExpectedResult")))
+        if status is not None:
+            covered |= {(status, d) for d in details}
 
     missing = [(k, cond) for k, cond in required.items() if k not in covered]
     if not missing:
