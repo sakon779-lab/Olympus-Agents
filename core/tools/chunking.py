@@ -32,6 +32,29 @@ MIN_CHUNK_CHARS = 30          # below this a section carries no retrievable mean
 MAX_CHUNK_CHARS = 4000        # keep one embedding from swallowing a whole contract
 
 
+def _slug(header: str) -> str:
+    """A readable label from a section heading, in any script.
+
+    An ASCII-only slug turned "⚠️ อ่านก่อน ข้อ 2: overlap เป็น clock face" into
+    "2_overlap_clock_face", dropping the half of the heading that said what the section was about.
+    Python's `\\w` is no better here: Thai tone and vowel marks are combining marks (category Mn),
+    which `\\w` excludes, so "อ่านก่อน" came out as "อ_านก_อน". Keep letters, digits and marks;
+    collapse punctuation, symbols and spacing into single underscores.
+    """
+    import unicodedata
+    out = []
+    for ch in (header or "").strip().lower():
+        if ch.isalnum():
+            out.append(ch)
+        elif unicodedata.category(ch).startswith("M") and out and out[-1].isalnum():
+            # a combining mark belongs to the letter before it — but an emoji's variation
+            # selector (⚠️) has no base letter here and would otherwise lead the label
+            out.append(ch)
+        else:
+            out.append("_")
+    return re.sub(r"_+", "_", "".join(out)).strip("_")
+
+
 def _render(value: Any) -> str:
     """Flatten a contract section to text an embedding model can read."""
     if value is None:
@@ -109,6 +132,6 @@ def ticket_sections(raw_text: str) -> List[Tuple[str, str]]:
         body = text[match.end():end].strip()
         if len(body) < MIN_CHUNK_CHARS:
             continue
-        label = re.sub(r"[^a-z0-9]+", "_", match.group(1).lower()).strip("_") or f"section_{i}"
+        label = _slug(match.group(1)) or f"section_{i}"
         chunks.extend(_split_long(label, f"{match.group(1)}\n{body}"))
     return chunks or _split_long("full", text)

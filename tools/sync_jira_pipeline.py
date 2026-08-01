@@ -140,6 +140,7 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
     # 🟢 [LAZY LOAD]
     from core.tools.jira_ops import get_jira_issue
     from core.tools.knowledge_ops import save_knowledge
+    from core.tools.chunking import ticket_sections
     from core.llm_client import query_qwen_with_retry, get_text_embedding  # ✅ โหลด Tool สำหรับทำ Vector
 
     logger.info(f"🔄 Syncing Ticket to Databases: {issue_key}")
@@ -252,7 +253,11 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
             ticket_data=ticket_data,
             extracted_data=data,
             embedding_vector=embedding_vector,
-            raw_text=raw_content
+            raw_text=raw_content,
+            # A ticket written in the house `== Section ==` style becomes one chunk PER section, so
+            # a hit can point at "Acceptance criteria" rather than the whole card. The single
+            # embedding above stays as the fallback for descriptions with no headers.
+            chunks=ticket_sections(raw_content),
         )
 
         return f"✅ Sync Flow Completed for {issue_key}!\nDetails: {result}"
