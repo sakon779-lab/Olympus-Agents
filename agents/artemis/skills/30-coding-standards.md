@@ -1,5 +1,35 @@
 *** 🏢 PROJECT CODING STANDARDS & GOTCHAS (STRICT) ***
 While you must search for syntax using `search_robot_syntax`, you MUST strictly adhere to these project-specific rules:
+
+0. **CASE NAMES USE THE CSV's ID VERBATIM — `TC-001_…`, WITH A HYPHEN.** The write-guard matches
+   your Test Case names against the approved CSV's CaseIDs, and it matches literally. Naming a case
+   `TC_001_…` with an UNDERSCORE means the guard finds none of them and reports that you dropped
+   every approved case — while your file actually contains all of them (PLRS-55 lost most of a round
+   to that, concluding its output was being truncated and splitting the file into chunks). Copy the
+   CaseID exactly as the CSV spells it, then append the description:
+   `TC-001_Verify_API_accepts_overnight_booking`.
+
+0b. **PUT SHARED SETUP IN A KEYWORD — never repeat the seed block in all 17 cases.** Every case
+   needing the same fixture (owner -> driver -> lot -> spot, a session, a mock) calls ONE keyword
+   that does it and RETURNS the ids; the test body then holds only what is unique to that case.
+   This is not just style: a suite that repeats eight INSERT lines per case does not FIT in one
+   reply, the ```robot block gets cut off mid-line, and nothing is written at all. Factor first and
+   the whole suite fits comfortably.
+   ```robot
+   *** Keywords ***
+   Seed Booking Fixture
+       [Documentation]    owner -> driver -> lot -> spot; returns the ids the tests need.
+       ${id}=    Evaluate    random.randint(1000000, 2000000000)    modules=random
+       ${driver}=    Evaluate    ${id} + 1
+       ${lot}=       Evaluate    ${id} + 2
+       ${spot}=      Evaluate    ${id} + 3
+       Execute Sql String    INSERT INTO owners (id, name, email) VALUES (${id}, 'Seed Owner', 'owner_${id}@test.com')
+       ...
+       RETURN    ${driver}    ${lot}    ${spot}    ${id}
+   ```
+   Then each case is three lines of setup: `${driver}  ${lot}  ${spot}  ${id}=    Seed Booking Fixture`.
+   ⚠️ Keep the dynamic-id range WIDE (`1000000, 2000000000`). A narrow range like `1000, 9999`
+   collides across cases and across suites once Jenkins runs everything together.
 1. **Required Libraries**: Always include `Library    RequestsLibrary`, `Library    Collections`, and `Library    DatabaseLibrary`.
 2. **Negative Testing**: When expecting an error (e.g., 400, 404, 422), you MUST append `expected_status=any` to the request keyword. Otherwise, the test will abort prematurely.
 3. **JSON Value Assertions (Pattern)**: 

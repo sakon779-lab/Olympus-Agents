@@ -496,6 +496,24 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                 present = set(re.findall(r"^\s*(TC-\d+)(?:_|\s|$)", new_content, re.MULTILINE))
                 missing = sorted(approved - present, key=lambda s: s)
                 if approved and missing:
+                    # SEPARATOR NEAR-MISS FIRST. A suite whose tests are named `TC_001_…` instead
+                    # of `TC-001_…` contains every approved case yet matches none of them, so the
+                    # honest count reads "DROPS 17 of 17" and sends the model hunting for content
+                    # that is sitting right in front of it. PLRS-55 lost ~15 steps to that: it
+                    # concluded its output was being truncated and started splitting the file into
+                    # chunks, which the same guard then rejected again. Name the character.
+                    alt = set(re.findall(r"^\s*(TC[_ ]\d+)(?:_|\s|$)", new_content, re.MULTILINE))
+                    recovered = sorted(set(missing) & {a.replace("_", "-").replace(" ", "-")
+                                                       for a in alt})
+                    if recovered:
+                        sample = recovered[0]
+                        return (f"❌ REJECTED — WRONG SEPARATOR in the test-case names. The file was "
+                                f"NOT written.\n"
+                                f"You named {len(recovered)} case(s) `{sample.replace('-', '_')}_…` "
+                                f"but the approved CSV and every delivered suite use a HYPHEN: "
+                                f"`{sample}_…`. Nothing is missing from your file — rename the test "
+                                f"cases (TC_001 -> TC-001) and write it again unchanged otherwise. "
+                                f"Do NOT split the file into chunks; the content is fine.")
                     return (f"❌ REJECTED — this write DROPS {len(missing)} of {len(approved)} "
                             f"approved test case(s) from {os.path.basename(_csv_path)}: "
                             f"{', '.join(missing)}. The file was NOT written.\n"
