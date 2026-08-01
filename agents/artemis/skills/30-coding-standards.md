@@ -147,6 +147,20 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
      crosses a date depends on what time the suite happens to run.
    Interpolate into the URL / JSON body. Materialize AFTER the SQL seeds ran (placeholders and
    seeds share one clock read: seed first, stamp second). NEVER type a literal date/time.
+   - ⏱️ **KEEP THE CSV'S OFFSETS. If you must retime a seed, keep ≥30 s clear of a rounding
+     boundary.** Every duration in this API is `ceil(seconds/60)`, so a seed on a whole minute
+     rounds UP the instant any latency elapses — that is exactly why the CSV writes
+     `'29 minutes 30 seconds'` and not `'30 minutes'`. The half-minute is the margin; do not
+     "simplify" it away, and do not shift it onto the boundary from the other side.
+     Two traps make this easy to get wrong by accident:
+     - **In Postgres only the FIRST field of an interval takes the sign.**
+       `INTERVAL '-20 minutes 30 seconds'` is **-19:30**, not -20:30 — it reads as -20 min **+**
+       30 s. To go further back, add: `'-20 minutes -30 seconds'`.
+     - **`NOW()` is the TRANSACTION timestamp.** Two `NOW()` calls in the same transaction return
+       the SAME instant. A case that lands on exactly 9.0 minutes and needs `ceil` to give 10 is
+       passing only because the seed statements happen to commit separately; batch them and it
+       returns 9. PLRS-48's TC-012 shipped in exactly that state — green, and one transaction
+       boundary away from red.
 15. **SURGICAL TEARDOWN (parallel-ready): delete ONLY the rows YOUR test seeded.** Execute the
    CSV's Teardown SQL as written — the convention is per-row
    `DELETE FROM <table> WHERE id = ${dynamic_id}` children-first (penalties → sessions →
