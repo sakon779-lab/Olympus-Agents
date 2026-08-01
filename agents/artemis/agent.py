@@ -339,7 +339,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                 # model never silently loses early errors to the context window (core.history_trim)
                 from core.history_trim import compact_history
                 history = compact_history(history, agent="Artemis")
-                content = query_qwen_with_retry(history, agent="Artemis")
+                content = query_qwen_with_retry(history, agent="Artemis", think=False)
             except LLMQueryError as e:
                 logger.error(f"❌ LLM query failed after retries: {e}")
                 return f"Error: LLM Query Failed - {e}"

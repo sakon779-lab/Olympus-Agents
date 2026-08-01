@@ -129,7 +129,7 @@ def ask_database_analyst(question: str) -> str:
 
         for sql_step in range(MAX_SQL_STEPS):
             logger.info(f" Analyst step {sql_step + 1}/{MAX_SQL_STEPS}...")
-            raw_response = query_qwen_with_retry(messages, temperature=0.1)
+            raw_response = query_qwen_with_retry(messages, temperature=0.1, think=False)
 
             # ✅ จบงาน: LLM สรุปคำตอบแล้ว
             final_match = re.search(r"Final Answer:\s*(.*)", raw_response, re.DOTALL | re.IGNORECASE)
@@ -406,7 +406,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
         from core.history_trim import compact_history
         history = compact_history(history, agent="Apollo")
         try:
-            content = query_qwen_with_retry(history, agent="Apollo")
+            content = query_qwen_with_retry(history, agent="Apollo", think=False)
         except LLMQueryError as e:
             print(f"❌ LLM query failed after retries: {e}")
             return f"Error: LLM Query Failed - {e}"
