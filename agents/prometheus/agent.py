@@ -69,6 +69,27 @@ def _validate_contract(contract) -> list:
             if not isinstance(ep, dict) or "method" not in ep or "path" not in ep:
                 errors.append(f"endpoints[{i}] must have both 'method' and 'path'.")
 
+        # endpoints[0] IS the primary — the one the top-level `request` and `success` describe,
+        # and the one Hermes's deploy smoke calls with the first happy worked_example. A card that
+        # lists a GET page first while its top-level request holds form fields sends the smoke to
+        # the wrong endpoint: PLRS-48 listed `GET /web/checkin` first, so the smoke fetched the
+        # empty FORM and asserted the check-in RESULT's anchors against it. The deploy failed on a
+        # contract ordering mistake, and the advisor read it as broken application code.
+        first = eps[0] if isinstance(eps[0], dict) else {}
+        req = contract.get("request")
+        if (isinstance(req, dict) and req
+                and str(first.get("method", "")).upper() in ("GET", "HEAD", "DELETE")):
+            body_taking = [f"{e.get('method')} {e.get('path')}" for e in eps
+                           if isinstance(e, dict)
+                           and str(e.get("method", "")).upper() not in ("GET", "HEAD", "DELETE")]
+            errors.append(
+                f"endpoints[0] is {first.get('method')} {first.get('path')}, which takes no body, "
+                f"but the top-level 'request' describes one ({sorted(req)[:4]}). endpoints[0] is "
+                f"the PRIMARY endpoint: it is what 'request' and 'success' document and what the "
+                f"deploy smoke calls with your first happy worked_example. Put the endpoint that "
+                f"actually receives that request first"
+                + (f" — e.g. {body_taking[0]}." if body_taking else "."))
+
     errc = contract.get("error_contract")
     if not isinstance(errc, list):
         errors.append("'error_contract' must be a list (use [] only if the endpoint truly has no error path).")
