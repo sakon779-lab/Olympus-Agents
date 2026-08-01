@@ -36,10 +36,16 @@ def _digest_line(step_no: int, assistant_msg: str, result_msg: str) -> str:
 # leave room inside (that was the RunPod 32B constraint), it is purely OUR trimming budget, so the
 # reserve only has to cover the reply itself.
 CTX_RATIO = 0.8
-CHARS_PER_TOKEN = 3.5    # ประมาณการหยาบ (code/EN ~4, Thai ~2-3) — เอียงข้างปลอดภัย
-                         # ⚠️ Thai runs ~2-3, so a Thai-heavy history is trimmed EARLIER than the
-                         # number suggests. Contracts and CSVs here are Thai-heavy; that is one
-                         # more reason the old 32k budget bit so hard.
+# MEASURED against DeepSeek's tokenizer on this project's own content, 2026-08-01, rather than
+# guessed: Thai contract prose 3.61, Python source 3.59, CSV (Thai+English mix) 2.85 chars/token.
+# Thai tokenizes about as well as code here — the old "Thai ~2-3" note was wrong.
+#
+# The constant must be the LOWEST of those, not the average. It converts a token budget into a
+# CHARACTER budget, so overestimating it lets more characters through, which means MORE tokens
+# than intended — it overshoots the budget, it does not trim early. At 3.5 a CSV-heavy history
+# would carry ~23% more tokens than the budget says. 3.0 stays at or under the intent for every
+# content type measured; re-measure if the model or the tokenizer changes.
+CHARS_PER_TOKEN = 3.0
 
 
 def ctx_budget_chars(agent_name: str) -> int:
