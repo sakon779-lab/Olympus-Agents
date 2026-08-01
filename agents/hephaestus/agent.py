@@ -664,21 +664,17 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     validation_error = None
 
                     # 🧹 CLEANLINESS CHECK
-                    clean_preview = run_sandbox_command("git clean -nd", cwd=workspace)
+                    # `git status --porcelain` is the ONLY authority on uncommitted work, and it is
+                    # deliberately the only source here. This used to also treat every
+                    # `git clean -nd` line as dirt, which deadlocked PLRS-55: an EMPTY untracked
+                    # directory (tmp/) is reported by `git clean -nd` but git cannot track empty
+                    # directories, so `git add .` + `git commit` can never clear it and
+                    # `git status` never even mentions it. The agent kept answering, truthfully,
+                    # "the working tree is clean" and burned its whole remaining step budget.
+                    # A directory with nothing in it is not uncommitted work.
                     status = run_sandbox_command("git status --porcelain", cwd=workspace)
 
-                    # --- 🟢 FIX START: กรอง Noise ออก ---
                     dirty_items = []
-
-                    # 1. เช็ค Untracked Files (จาก git clean)
-                    if clean_preview.strip():
-                        for line in clean_preview.splitlines():
-                            line = line.strip()
-                            # ข้ามบรรทัดว่าง หรือข้อความที่ไม่ใช่ไฟล์
-                            if line and "Would remove" in line:
-                                dirty_items.append(line)
-
-                    # 2. เช็ค Modified Files (จาก git status --porcelain)
                     if status.strip():
                         for line in status.splitlines():
                             line = line.strip()
@@ -689,19 +685,31 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             # ถ้าเป็น ?? (Untracked) หรือ M (Modified) หรือ A (Added)
                             if line[:2].strip() in ["??", "M", "A", "D", "R", "C", "U"]:
                                 dirty_items.append(line)
-                    # --- 🔴 FIX END ---
 
                     if dirty_items:
-                        error_msg = (
-                            "❌ FATAL: WORKSPACE IS DIRTY.\n"
-                            "I found untracked/uncommitted changes:\n"
-                            f"{chr(10).join(dirty_items[:10])}\n"  # โชว์แค่ 10 บรรทัดแรกพอ
-                            "(...and more)\n\n" if len(dirty_items) > 10 else "\n"
-                                                                              f"--- [Suggested Cleanup] ---\n"
-                                                                              f"1. Commit them: `git add .` -> `git commit`\n"
-                                                                              f"2. Or delete them: `git clean -fd`\n"
-                                                                              "👉 ACTION: Cleanup is REQUIRED before completing the task."
-                        )
+                        # ⚠️ Build this with an explicit join, NOT a conditional expression spanning
+                        # concatenated literals: `"a" "b" if cond else "c" "d"` binds the ternary
+                        # across the WHOLE concatenation, so the previous version silently threw the
+                        # file list away whenever there were <= 10 items — i.e. always. The operator
+                        # log printed the dirty paths while the model received nothing but
+                        # subject-less boilerplate telling it to clean up something it was never
+                        # shown. Naming the paths and the exact command is the whole point.
+                        shown = dirty_items[:10]
+                        paths = [ln[2:].strip().strip('"') for ln in shown]
+                        error_msg = "\n".join([
+                            "❌ FATAL: WORKSPACE IS DIRTY.",
+                            "I found untracked/uncommitted changes:",
+                            *shown,
+                            (f"(...and {len(dirty_items) - 10} more)" if len(dirty_items) > 10 else ""),
+                            "",
+                            "--- [Suggested Cleanup] ---",
+                            "1. Commit them (if they are part of the deliverable):",
+                            '   {"action": "git_commit", "args": {"message": "<what these files are>"}}',
+                            "2. Or delete them (if they are scratch files):",
+                            '   {"action": "run_command", "args": {"command": "git clean -fd '
+                            + " ".join(paths) + '"}}',
+                            "👉 ACTION: Cleanup is REQUIRED before completing the task.",
+                        ])
                         history.append({"role": "user", "content": error_msg})
                         print(f"🚫 blocked task_complete due to dirty files: {dirty_items}")
                         continue
