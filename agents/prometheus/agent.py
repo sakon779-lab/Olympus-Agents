@@ -611,6 +611,8 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
         contract_published = False
         final_result = "Prometheus finished without an explicit summary."
 
+        no_action_turns = 0
+        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
@@ -631,11 +633,20 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
 
             tool_calls = _extract_all_jsons(sanitize_json_input(content))
             if not tool_calls:
+                # NO-PROGRESS CAP — see the same guard in Athena. Re-asking is worth doing a
+                # couple of times (a model that rambled once will usually comply); repeating it
+                # twenty times just spends the budget on the same answer.
+                no_action_turns += 1
+                if no_action_turns >= max_no_action:
+                    print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
+                          f"round rather than re-asking until max_steps.")
+                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
                 history.append({"role": "assistant", "content": content})
                 history.append({"role": "user",
                                 "content": "No action JSON found. Respond with exactly one action, e.g. "
                                            '{ "action": "get_jira_issue", "args": { "issue_key": "SCRUM-XX" } }'})
                 continue
+            no_action_turns = 0
 
             tool_call = tool_calls[0]
             action = tool_call.get("action")

@@ -1040,6 +1040,8 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
 
+        no_action_turns = 0
+        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             # ทุก save ที่โดน reject = ร่าง JSON เต็มชุด (~6KB) ค้างใน history — PLRS-24 วน 4 ร่าง
@@ -1089,8 +1091,21 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
             if not tool_calls:
                 if "complete" in content.lower() or "completed" in content.lower():
                     print("ℹ️ Athena likely finished thinking without explicit tool call.")
+                # NO-PROGRESS CAP. A turn that produces no tool call moves nothing; a RUN of them
+                # is a stuck agent, and max_steps is far too generous a place to notice. PLRS-55:
+                # Athena repeated "I need to fetch the design contract via ask_apollo … I don't see
+                # ask_apollo in my tool list" for twenty straight turns and died at max_steps —
+                # 26 calls, 924k input tokens, two tool executions. Three is enough to tell a
+                # pause from a loop.
+                no_action_turns += 1
+                if no_action_turns >= max_no_action:
+                    print(f"❌ FAILED: {no_action_turns} turns with no tool call — the agent is not "
+                          f"progressing (it usually means the prompt asks for something it has no "
+                          f"tool for). Ending the round instead of burning the step budget.")
+                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no tool call."
                 history.append({"role": "assistant", "content": content})
                 continue
+            no_action_turns = 0
 
             step_outputs = []
             task_finished = False
