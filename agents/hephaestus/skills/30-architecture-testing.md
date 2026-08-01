@@ -32,6 +32,13 @@
    - **Interaction = htmx ATTRIBUTES only** (`hx-get`, `hx-post`, `hx-target`, `hx-swap`,
      `hx-trigger="every 30s"`). `fetch(`/`axios`/`XMLHttpRequest` in a template is REJECTED at write
      time by the guard — the whole point of this stack is not hand-writing a JS client.
+   - ⚠️ **A SELF-POLLING fragment must swap `outerHTML`, never `innerHTML`.** When the element that
+     carries `hx-get` + `hx-trigger="every 30s"` is ALSO what the response returns, an `innerHTML`
+     swap nests a fresh polling element inside the old one on every refresh: after N refreshes
+     there are N pollers hammering the endpoint and the markup grows without bound. It looks fine
+     for the first 30 seconds and in every test, because a test fires one request (PLRS-46 shipped
+     exactly this). `hx-swap="outerHTML"` makes the element replace itself. Either that, or point
+     `hx-target` at a wrapper the response does NOT contain.
    - **Form POSTs are form-encoded**: declare `field: str = Form(...)` (never a JSON body model) and
      return the result FRAGMENT — success markup or the inline error. Inline error text MUST be the
      SAME string the JSON API returns for that condition (the contract copies it verbatim).
