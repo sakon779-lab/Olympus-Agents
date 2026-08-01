@@ -541,8 +541,28 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
             {"role": "user", "content": task}
         ]
 
+        # EXPLORATION BUDGET. Compaction drops old tool results, so a file read early falls out of
+        # context and gets read again — PLRS-48 spent 65 of 75 steps on read_file/list_files,
+        # re-reading pages.py 8 times and PLRS-47's tests 6 times, and never wrote a line. PLRS-46
+        # did the same and only just finished, then ran out before it could commit. The model
+        # cannot see its own budget, so it is told, once, at the point where reading has to stop.
+        wrote_anything = False
+        budget_warned = False
+        read_only_streak = 0
+
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
+
+            if not budget_warned and not wrote_anything and step >= max_steps * 0.4:
+                budget_warned = True
+                history.append({"role": "user", "content":
+                    f"⏳ BUDGET CHECK — step {step + 1} of {max_steps}, and you have not written "
+                    f"any code yet. Reading is not progress. STOP exploring now and start PHASE 3: "
+                    f"write the failing test, then the implementation. If a file you read earlier "
+                    f"has scrolled out of context, do NOT re-read it — write what you know and fix "
+                    f"what the tests tell you. You must still commit, push and open a PR before "
+                    f"step {max_steps}, and that takes several steps."})
+                print(f"⏳ budget nudge at step {step + 1}: no code written yet")
 
             # --- LLM Query ---
             try:
@@ -1018,6 +1038,21 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 if action in ["write_file", "append_file", "edit_file"] and res_data["success"]:
                     persistent_code_block = None
                     print("DEBUG: Memory flushed.", file=sys.stderr)
+
+                # exploration budget: a successful write means the round is producing something
+                if action in ("write_file", "append_file", "edit_file") and res_data["success"]:
+                    wrote_anything = True
+                    read_only_streak = 0
+                elif action in ("read_file", "list_files"):
+                    read_only_streak += 1
+                    if read_only_streak == 12:
+                        step_outputs.append(
+                            "⏳ That is 12 reads in a row with nothing written. Whatever you are "
+                            "looking for, decide without it — write the test and let it fail; a "
+                            "failing test tells you more than another file will.")
+                        print("⏳ read-only streak 12 — nudged")
+                else:
+                    read_only_streak = 0
 
                 # ⛔ WRITE-GUARD THRASH = the round is determined too. The pytest cap below only
                 # counts FAILED TEST RUNS, so a round that never gets a file written never trips it:
