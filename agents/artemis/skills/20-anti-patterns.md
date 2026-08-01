@@ -21,6 +21,23 @@
   `users` when the real schema is `owners` — which fail on execution and mislead everyone. Instead call
   `task_complete` with a summary like: `"BLOCKED: no test design CSV at test_designs/<TICKET>.csv —
   Athena must publish it (merge the test-design PR) before Artemis can run."`
+- ❌ **Asserting a SWEEP's global counter as a literal number.** `{"marked": 1}` from
+  `POST /bookings/sweep-noshows` counts every eligible row in the DATABASE, not the one your test
+  seeded — so the assertion silently requires the entire QA database to be pristine. It is not: a
+  suite killed mid-run, a teardown that never fired, or a case running in parallel leaves eligible
+  rows behind, and the sweep marks those too. PLRS-21 TC-001 failed `3 != 1` on Jenkins #35 that
+  way, with nothing whatsoever wrong in the product. ✅ Count before and after, and assert the
+  counter tells the truth about what IT changed — then assert your own row's transition:
+  ```
+  ${before}=  Query  SELECT count(*) FROM reservations WHERE status = 'NO_SHOW'
+  ...sweep...
+  ${after}=   Query  SELECT count(*) FROM reservations WHERE status = 'NO_SHOW'
+  ${delta}=   Evaluate    ${after[0][0]} - ${before[0][0]}
+  Should Be Equal As Integers    ${json}[marked]    ${delta}
+  ```
+  When the case is "the sweep SKIPS this kind of row", the literal count was what pinned the
+  exclusion — so replace it with a direct assertion that the skipped row kept its old status,
+  or the coverage leaves with the number.
 - ❌ Skipping the `PreRequisites`, `Post-Assertions`, or `Teardown` columns from the CSV. You MUST read and implement them ALL.
 - ❌ Writing literal spaces for a whitespace-only value: `password=   ` -> **Robot Framework TRIMS leading/trailing spaces**, so the API receives an EMPTY string and the test silently tests the wrong input.
 - ✅ Use the `${SPACE}` variable to build whitespace payloads: `password=${SPACE}${SPACE}${SPACE}` (or `${SPACE * 3}`). Rule of thumb: if the CSV's payload value looks blank (spaces/tabs), it MUST be written with `${SPACE}` — the request log must show the actual whitespace string, not `''`.
