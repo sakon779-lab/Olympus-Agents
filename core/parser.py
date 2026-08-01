@@ -5,8 +5,45 @@ import sys
 from typing import List, Dict, Any
 
 
+# DeepSeek's native tool-call syntax. The model understands the task perfectly — the tool and
+# parameter names it emits are OURS, verbatim — it just answers in the format it was trained to
+# emit instead of the {"action": …} block this pipeline asks for:
+#
+#   <｜｜DSML｜｜tool_calls>
+#   <｜｜DSML｜｜invoke name="get_jira_issue">
+#   <｜｜DSML｜｜parameter name="issue_key" string="true">PLRS-55</｜｜DSML｜｜parameter>
+#   </｜｜DSML｜｜invoke>
+#   </｜｜DSML｜｜tool_calls>
+#
+# It recovers on the next turn when the parse fails ("I need to respond with exactly one action
+# in JSON format"), so this is not fatal — it just burns a step every time, and PLRS-55's
+# Prometheus ran out of budget doing exactly that. Translating is faithful rather than lenient:
+# the names are already the pipeline's own, so nothing is being guessed.
+_DSML_INVOKE = re.compile(r'<[^>]*DSML[^>]*invoke\s+name="([^"]+)"\s*>(.*?)</[^>]*DSML[^>]*invoke>',
+                          re.DOTALL)
+_DSML_PARAM = re.compile(r'<[^>]*DSML[^>]*parameter\s+name="([^"]+)"[^>]*>(.*?)</[^>]*DSML[^>]*parameter>',
+                         re.DOTALL)
+
+
+def _dsml_to_action_json(text: str) -> str:
+    """Rewrite any DeepSeek DSML tool-call block into this pipeline's {"action", "args"} JSON."""
+    def one(match):
+        tool, body = match.group(1), match.group(2)
+        args = {}
+        for name, value in _DSML_PARAM.findall(body):
+            raw = value.strip()
+            try:                      # a nested object/array/number arrives as its literal text
+                args[name] = json.loads(raw)
+            except (ValueError, TypeError):
+                args[name] = raw
+        return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
+
+    return _DSML_INVOKE.sub(one, text)
+
+
 def sanitize_json_input(raw_text: str) -> str:
     """Cleans LLM response to produce extractable JSON (strips markdown, fixes quotes)."""
+    raw_text = _dsml_to_action_json(raw_text)
     # 1. Markdown Cleanup
     clean_text = re.sub(r'^```json\s*', '', raw_text, flags=re.MULTILINE)
     clean_text = re.sub(r'^```\s*', '', clean_text, flags=re.MULTILINE)
@@ -41,6 +78,10 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
     Robust JSON extractor — scans text for all JSON objects that contain an 'action' key.
     Falls back to ast.literal_eval for Python-style dict strings.
     """
+    # The agent loops scan the raw reply with THIS function, not through sanitize_json_input,
+    # so the DSML translation has to happen here too or a tool call still reads as prose.
+    if "DSML" in text:
+        text = _dsml_to_action_json(text)
     results = []
     decoder = json.JSONDecoder()
     pos = 0
