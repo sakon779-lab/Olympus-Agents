@@ -47,4 +47,18 @@ so tests pass in ANY order and are safe to re-run. Never assume data "just exist
 ⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
    - Use SQL in PreRequisites/Post-Assertions/Teardown ONLY for endpoints that read/write the DB (see core rule 5). For a stateless endpoint (no DB interaction) leave PreRequisites=`Mock: None`, Post-Assertions=`None`, Teardown=`None`.
    - Use HTTP mock definitions (e.g., WireMock) in PreRequisites for external service simulations.
-   - Do NOT design test cases that require manual steps, browser interaction, or race conditions.
+   - Do NOT design test cases that require manual steps or browser interaction.
+   - **CONCURRENCY / RACE cases: design them ONLY when the contract asks for one, and then make
+     them ORDER-INDEPENDENT.** Most cards have no race to test, and inventing one produces noise.
+     But a card whose whole deliverable is a concurrency guard (PLRS-12) is untestable without
+     firing two calls at once — sending them one after the other passes against the BROKEN code
+     and proves nothing. When you do design one:
+     - say **"Fire … CONCURRENTLY (async/thread)"** in Steps, never sequential calls;
+     - ⚠️ **never assert WHICH request won.** The winner is whichever thread takes the lock first
+       — a coin flip — so "request 1 gets 201, request 2 gets 409" fails about half the time, and
+       a flaky case in the regression suite is worse than no case: it teaches everyone to ignore
+       red. Write the ExpectedResult as the SET of outcomes ("exactly one 201 and exactly one
+       409; the two responses may arrive in EITHER order — do NOT assert the first request won");
+     - put the REAL proof in Post-Assertions, as a DB count that is true regardless of order:
+       `SELECT count(*) FROM reservations WHERE spot_id = <id> AND status = 'SOFT_LOCKED'` → 1.
+       That single number is what actually distinguishes a working guard from a broken one.
