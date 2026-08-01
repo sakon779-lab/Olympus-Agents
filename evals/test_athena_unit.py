@@ -132,10 +132,22 @@ import agents.athena.agent as agent_mod  # noqa: E402
 out_dir = tempfile.mkdtemp(prefix="athena_unit_")
 
 
+# AGENT_WORKSPACE must be redirected too, not just TEST_DESIGN_DIR. save_test_design AUTO-DELIVERS
+# on success — git_commit / git_push / create_pr against settings.AGENT_WORKSPACE — so stubbing
+# only the output directory left this "offline unit test" committing in the live QA repo. It did:
+# a run of this file swept an unrelated work-in-progress edit into a commit titled "Add test design
+# for SCRUM-99". Pointing the workspace at an empty temp dir makes the git calls fail inside
+# save_test_design's own try/except, which is exactly the "deliver manually" path it already
+# handles, so the assertions below are unaffected.
+work_dir = tempfile.mkdtemp(prefix="athena_unit_ws_")
+
+
 class FakeSettings:
     def __getattr__(self, name):
         if name == "TEST_DESIGN_DIR":
             return out_dir
+        if name == "AGENT_WORKSPACE":
+            return work_dir
         return getattr(settings, name)
 
 
@@ -155,6 +167,23 @@ legacy_csv = "CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Pos
              "TC-001,Positive,Verify,Pre,Step,HTTP 200. JSON contains {'a': 1},Post,Tear"
 res = agent_mod.save_test_design("SCRUM-97", legacy_csv)
 check("legacy csv path still works", res.startswith("✅") and "1 test cases" in res, res)
+
+# THE REAL REGRESSION: this file must leave no trace in the live QA repo. Everything above went
+# through save_test_design, which auto-commits — so if the workspace stub ever stops working, the
+# next run silently commits whatever happens to be uncommitted there.
+_live_ws = getattr(settings, "AGENT_WORKSPACE", None)
+if _live_ws and os.path.isdir(os.path.join(_live_ws, ".git")):
+    import subprocess
+    _head = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=_live_ws,
+                           capture_output=True, text=True).stdout.strip()
+    check("no commit landed in the live QA repo",
+          not _head.startswith("Add test design for SCRUM-9"), f"HEAD is: {_head!r}")
+    for stray in ("SCRUM-99.csv", "SCRUM-97.csv"):
+        check(f"{stray} not written to the live repo",
+              not os.path.exists(os.path.join(_live_ws, "test_designs", stray)))
+else:
+    print("  SKIP live-repo side-effect check (workspace is not a git repo here)")
+
 agent_mod.settings = settings
 
 print("== 7. prompt assembly from skill files ==")
