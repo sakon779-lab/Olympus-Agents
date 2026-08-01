@@ -445,6 +445,31 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                 f"Fix: anchor to the Thai calendar, the form PLRS-56 already proves green —\n"
                 f"  date_trunc('{_m.group(1)}', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok'")
 
+    # IN-PROCESS LOCK AS A CONCURRENCY GUARD (static — every test passes and the guard still does
+    # nothing): a `threading.Lock` serializes threads inside ONE Python process. Run uvicorn with
+    # two workers, or two containers behind a load balancer — the normal way to scale — and two
+    # racing requests land in different processes, each taking its own lock. PLRS-12 shipped exactly
+    # this for the double-hold guard, with a comment explaining that SQLite ignores FOR UPDATE, so
+    # the mechanism was chosen to suit the UNIT-TEST engine rather than the production database.
+    # Nothing downstream can catch it: pytest is one process and so is a single-worker QA deploy, so
+    # the concurrency tests go green against a guard that protects nothing.
+    if re.search(r"(?:src[/\\])?(?:routers|web|api)[/\\]", full_path.replace("\\", "/"), re.I) \
+            and re.search(r"\bthreading\.(?:Lock|RLock|Semaphore|BoundedSemaphore)\s*\(", new_content):
+        return ("❌ REJECTED — `threading.Lock` is not a concurrency guard for a request handler. "
+                "The file was NOT written.\n"
+                "It serializes threads inside ONE process only. With more than one uvicorn worker "
+                "or more than one container — the normal way this is deployed — two racing requests "
+                "run in different processes, each takes its own lock, and the race is wide open. "
+                "Every test still passes, because pytest and a single-worker deploy are both one "
+                "process, so the guard looks finished while protecting nothing.\n"
+                "Put the guarantee where the DATA is, in one transaction:\n"
+                "  rows = db.query(Model).filter(...).with_for_update().all()   # row lock\n"
+                "  ...check, then insert, then db.commit()                      # releases it\n"
+                "or `SELECT pg_advisory_xact_lock(<key>)` when there is no row to lock. SQLite "
+                "renders no FOR UPDATE, so the unit tests cannot prove serialization — that proof "
+                "belongs to the Robot suite against real Postgres. Do NOT pick the mechanism the "
+                "test engine can demonstrate over the one the production database needs.")
+
     # CSV-STEP-AS-KEYWORD CHECK (static; the dryrun DOES catch the consequence, but names it as an
     # argument-count error two layers from the cause): the CSV's Steps column is PROSE describing
     # the call — "Call GET /staff/sessions?plate=KK1234". Artemis read it as a keyword NAME and
