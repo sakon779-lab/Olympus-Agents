@@ -26,9 +26,41 @@ RULES_BANNED = (
 )
 
 
+def _strip_comments_and_strings(source: str) -> str:
+    """Blank out comments and string literals so the banned-token scan sees CODE only.
+
+    The scan is a substring match over the whole source, so any prose that happens to contain a
+    banned word tripped it: a docstring reading "proven by tests that fire two requests at once"
+    was rejected as `rules_code contains forbidden construct 'requests'`, which is both false and
+    unactionable — nothing in that function imports anything. The tokens that actually matter
+    (`exec(`, `eval(`, `__import__`, `open(`) are CODE and survive this stripping, and reaching
+    them from inside a string still requires eval/exec, which are themselves banned.
+    """
+    try:
+        import io
+        import tokenize
+        out, last = [], (1, 0)
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            kind, text, start, end, _ = tok
+            if start[0] != last[0]:                    # new line — reset the column cursor
+                last = (start[0], 0)
+            out.append(" " * max(0, start[1] - last[1]))
+            if kind in (tokenize.COMMENT, tokenize.STRING):
+                out.append(" " * len(text.replace("\n", "")))
+                out.append("\n" * text.count("\n"))
+            else:
+                out.append(text)
+            last = end
+            if text.endswith("\n"):
+                last = (end[0] + 1, 0)
+        return "".join(out)
+    except Exception:                                  # noqa: BLE001 — unparseable: scan it raw
+        return source
+
+
 def first_banned(rules_code: str):
     """Return the first forbidden construct present in rules_code, else None."""
-    lowered = (rules_code or "").lower()
+    lowered = _strip_comments_and_strings(rules_code or "").lower()
     for banned in RULES_BANNED:
         if banned in lowered:
             return banned
