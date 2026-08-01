@@ -285,10 +285,19 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                 r = session.request(method, url, timeout=8, **kwargs)
                 expected_html = (happy.get("expected") or {}).get("html_contains") \
                     if isinstance(happy.get("expected"), dict) else None
+                # html_contains is normally a LIST of anchors ("name", "฿40/ชม.", "3/10") — the
+                # natural form when a page asserts several strings. `list in str` raises
+                # TypeError, and because this sits inside the request's try/except the crash was
+                # reported as "request error", pointing the diagnosis at the app instead of here
+                # (PLRS-46's deploy). A single string still works.
+                if isinstance(expected_html, str):
+                    expected_html = [expected_html]
                 if 200 <= r.status_code < 300:
-                    # a web/page card asserts the rendered marker, not a JSON body
-                    if expected_html and expected_html not in r.text:
-                        lines.append(f"  BAD happy-path: 2xx but HTML lacks {expected_html!r}")
+                    # a web/page card asserts the rendered markers, not a JSON body
+                    missing = [a for a in (expected_html or [])
+                               if isinstance(a, str) and a not in r.text]
+                    if missing:
+                        lines.append(f"  BAD happy-path: 2xx but HTML lacks {missing!r}")
                     else:
                         passed = 1
                 elif unfilled and 400 <= r.status_code < 500:
