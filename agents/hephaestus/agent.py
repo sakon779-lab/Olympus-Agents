@@ -527,6 +527,8 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         intervention_count = 0
         consecutive_write_rejects = 0
         max_interventions = int(os.getenv("HEPHAESTUS_MAX_INTERVENTIONS", "8"))
+        no_action_turns = 0
+        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
 
         history = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -630,9 +632,23 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                        "args": {"file_path": found_path, "content": persistent_code_block}}]
 
             if not tool_calls:
+                # NO-PROGRESS CAP — matches Prometheus/Athena/Artemis. Nothing parsed means no tool
+                # runs, so no result is appended and the next turn's input is identical: the model
+                # gives the identical answer and the round grinds to max_steps having done nothing.
                 print("❌ No valid action found.")
+                no_action_turns += 1
                 history.append({"role": "assistant", "content": content})
+                if no_action_turns >= max_no_action:
+                    print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
+                          f"round rather than re-asking until max_steps.")
+                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
+                history.append({"role": "user",
+                                "content": "No action JSON found. Do NOT describe the call in prose "
+                                           "or markdown (`**Action:** ...`). Respond with exactly one "
+                                           'JSON object, e.g. { "action": "read_file", '
+                                           '"args": { "file_path": "src/main.py" } }'})
                 continue
+            no_action_turns = 0
 
             # =========================================================
             # 🟢 3. EXECUTION LOOP

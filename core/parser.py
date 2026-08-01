@@ -41,6 +41,51 @@ def _dsml_to_action_json(text: str) -> str:
     return _DSML_INVOKE.sub(one, text)
 
 
+# The other format DeepSeek reaches for when it does not emit the {"action": …} block: a prose
+# "action" written as markdown, with OUR tool name and OUR argument names, just not as JSON.
+#
+#   I'll start by setting up the workspace and reading the test design CSV for PLRS-55.
+#
+#   **Action:** `git_setup_workspace`
+#   **Args:** `{"issue_key": "PLRS-55"}`
+#
+# This is worse than the DSML case because it is a perfect deadlock rather than a wasted step:
+# nothing parses, so no tool runs, so no tool result is appended, so the next turn's input is
+# byte-identical and the model replies identically. PLRS-55's Artemis did this 50 times in a row
+# and produced nothing at all. Translating is faithful for the same reason DSML is — the names are
+# already the pipeline's own — and it runs ONLY as a last resort, after the real parsers found
+# nothing, so it can never override a well-formed action.
+_MD_ACTION_RE = re.compile(
+    r"\*{0,2}\s*Action\s*\*{0,2}\s*:\s*\*{0,2}\s*[`'\"]?([A-Za-z_][A-Za-z0-9_]*)[`'\"]?",
+    re.IGNORECASE)
+_MD_ARGS_RE = re.compile(r"\*{0,2}\s*Arg(?:ument)?s?\s*\*{0,2}\s*:", re.IGNORECASE)
+
+
+def _markdown_action_to_action_json(text: str) -> Dict[str, Any]:
+    """Read a `**Action:** tool` / `**Args:** {...}` block as an action dict. {} if absent."""
+    match = _MD_ACTION_RE.search(text)
+    if not match:
+        return {}
+    tool = match.group(1)
+    if tool.lower() in ("none", "null", "n", "a"):     # "**Action:** none" is not a tool call
+        return {}
+
+    args: Dict[str, Any] = {}
+    rest = text[match.end():]
+    args_match = _MD_ARGS_RE.search(rest)
+    if args_match:
+        tail = rest[args_match.end():]
+        brace = tail.find("{")
+        if brace != -1:
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(tail[brace:])
+                if isinstance(obj, dict):
+                    args = obj
+            except ValueError:
+                pass                                    # no args is still a valid call
+    return {"action": tool, "args": args}
+
+
 def sanitize_json_input(raw_text: str) -> str:
     """Cleans LLM response to produce extractable JSON (strips markdown, fixes quotes)."""
     raw_text = _dsml_to_action_json(raw_text)
@@ -111,5 +156,12 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
                     continue
         except Exception:
             pass
+
+    # LAST RESORT: the model described the call in markdown instead of emitting JSON. Only reached
+    # when every parser above found nothing, so a well-formed action always wins over this.
+    if not results:
+        md = _markdown_action_to_action_json(text)
+        if md:
+            results.append(md)
 
     return results

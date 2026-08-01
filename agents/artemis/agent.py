@@ -331,6 +331,8 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         # same budget so a round that can't get a clean write doesn't burn 20+ steps regardless.
         consecutive_write_rejects = 0
         max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
+        no_action_turns = 0
+        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -352,8 +354,24 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
             if not tool_calls:
                 if "complete" in content.lower():
                     print("ℹ️ Artemis finished thinking.")
+                # NO-PROGRESS CAP — the same guard Prometheus and Athena already had, and the one
+                # whose absence cost PLRS-55 its entire run: with nothing parsed, no tool executes,
+                # so no result is appended, so the next turn's input is identical and the model
+                # replies identically. It emitted the same markdown "**Action:** git_setup_workspace"
+                # fifty times and produced nothing. Re-asking twice is worth it; fifty times is not.
+                no_action_turns += 1
                 history.append({"role": "assistant", "content": content})
+                if no_action_turns >= max_no_action:
+                    print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
+                          f"round rather than re-asking until max_steps.")
+                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
+                history.append({"role": "user",
+                                "content": "No action JSON found. Do NOT describe the call in prose "
+                                           "or markdown (`**Action:** ...`). Respond with exactly one "
+                                           'JSON object, e.g. { "action": "git_setup_workspace", '
+                                           '"args": { "issue_key": "PLRS-55" } }'})
                 continue
+            no_action_turns = 0
 
             step_outputs = []
             task_finished = False
