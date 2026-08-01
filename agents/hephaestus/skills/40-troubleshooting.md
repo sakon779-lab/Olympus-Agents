@@ -14,4 +14,3 @@
    - ✅ Validate your work by running the test file YOU created for THIS ticket, by path: `pytest tests/test_<feature>.py -v` (e.g. `pytest tests/test_loyalty.py`). That file passing green is your completion gate.
    - 🚫 Do NOT run a bare `pytest` and then try to fix RED tests in OTHER feature files (e.g. `test_checkout_validation.py`, `test_password_validation.py`). Those belong to other tickets and were already failing before you started — fixing them is OUT OF SCOPE and wastes your steps. Your only duty toward them is: do not introduce a NEW regression.
    - 🛑 ANTI-CHEATING: running a legacy/unrelated test file to fake a 100% pass rate is STRICTLY FORBIDDEN.
-   - You MUST NOT create a `Dockerfile` until YOUR feature's test file has been fully executed and passed.

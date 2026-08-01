@@ -36,7 +36,7 @@ AGENTS = {
                     "40-troubleshooting.md", "50-technical-constraints.md", "60-docker-rules.md",
                     "70-database-testing-fix.md"],
                    ["SAFE CONTENT WRITING PROTOCOL", "SPECIALIZED CODING RULES", "CORE PHILOSOPHY",
-                    "ARCHITECTURE & TESTING STANDARDS", "WORKFLOW", "DOCKER RULES",
+                    "ARCHITECTURE & TESTING STANDARDS", "WORKFLOW", "DOCKER — NOT YOURS TO RUN",
                     "FINAL INSTRUCTIONS"]),
 }
 
