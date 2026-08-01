@@ -176,9 +176,16 @@ Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract sh
 - `success` = `{ "status": 200, "body": "HTML fragment showing <what>" }` — describe the rendered
   markup in words; do NOT invent a JSON body for a page.
 - `worked_examples`: `input` = the form fields (or `{}` for a GET page), `expected` =
-  **`{ "html_contains": "<the exact user-visible string that proves it worked>" }`**. Pick a string
-  the page must show (a price, a status word, an error sentence) — that is the machine-checkable
-  anchor for both Hephaestus's pytest and Athena's cases, and Hermes's deploy smoke asserts it too.
+  `{ "html_contains": "…" }` holding the exact user-visible string that proves it worked — a price,
+  a status word, an error sentence. That string is the machine-checkable anchor for Hephaestus's
+  pytest, Athena's cases, and Hermes's deploy smoke.
+  ⚠️ **An `html_contains` value is asserted CHARACTER FOR CHARACTER. Never put a placeholder in
+  one** — not an angle-bracket description, not a template slot. PLRS-48 shipped
+  `"html_contains": ["COMPLETED", "<the duration in minutes, as a number>"]`; that literal is on no
+  page, so the case was unsatisfiable AND the duration it stood for went unchecked. When the value
+  varies per run, anchor the **stable** part and let the test compute the rest:
+  ✅ `"duration_min:"` / `"เกินมา"`  ❌ `"<the duration…>"` / `"เกินมา {billable_min} นาที"`.
+  (`save_design_contract` rejects both forms.)
 - `error_contract`: the page shows errors INLINE, and the message string MUST be the SAME one the
   JSON API already returns for that condition (copy it verbatim from the earlier card's contract) —
   the web layer displays the API's error, it never invents its own wording.

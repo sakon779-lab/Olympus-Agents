@@ -40,6 +40,26 @@ _SQL_IN_EXAMPLE_RE = re.compile(r"NOW\s*\(\s*\)|INTERVAL\s+'|CURRENT_(?:DATE|TIM
 # ใช้ negative lookahead กันแค่ตัวเลข/ขีดต่อท้าย เพื่อไม่ตัดกลางเลขชุดยาว
 _ABS_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?![\d-])")
 
+# `html_contains` entries are asserted LITERALLY by the robot suite, so a placeholder in one is an
+# assertion that can never hold. PLRS-48 shipped
+# `"html_contains": ["COMPLETED", "<the duration in minutes, as a number>"]` — Athena copied the
+# angle-bracket text into a test case, and the value it stood for (a number that changes every run)
+# was never checked at all. A real HTML literal DOES contain '<' (`<div id="x"`), so the tell is not
+# the bracket: it is a first word that is not an HTML tag.
+# Captures the tag-ish word and whatever follows it up to '>' (or end, since assertions are often
+# an unterminated opening tag like `<div id="x"`). A tag name alone is not enough to clear an entry:
+# `<a number>` starts with the real tag `a`. What follows must be empty or look like attributes.
+_ANGLE_RE = re.compile(r"<\s*/?\s*([A-Za-z][\w-]*)([^>]*)>?")
+_HTML_TAGS = {
+    "a", "abbr", "article", "aside", "b", "body", "br", "button", "canvas", "caption", "code",
+    "col", "dd", "details", "dialog", "div", "dl", "dt", "em", "fieldset", "figure", "footer",
+    "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "i", "iframe",
+    "img", "input", "label", "legend", "li", "link", "main", "meta", "nav", "ol", "option", "p",
+    "path", "picture", "pre", "script", "section", "select", "small", "span", "strong", "style",
+    "summary", "svg", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead",
+    "time", "title", "tr", "u", "ul", "video",
+}
+
 # rules_code เป็น field บังคับ "เมื่อ feature คำนวณผลลัพธ์" — validator จะ exec แล้วตรวจ worked_examples
 # Banned-construct guard lives in core.rules_sandbox (single source of truth shared with Themis's
 # review gate) so the two can never drift and dead-end the design loop.
@@ -49,6 +69,49 @@ from core.rules_sandbox import RULES_BANNED as _RULES_BANNED, lookup_table_oracl
 # ==============================================================================
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
+
+def _check_html_literals(contract: dict) -> list:
+    """Every `html_contains` entry is asserted verbatim — so it must BE the rendered text.
+
+    Two kinds of placeholder get written instead, and both produce a test that proves nothing:
+    an angle-bracket description (`<the duration in minutes, as a number>`) and a template slot
+    (`เกินมา {billable_min} นาที`). Neither string is ever on the page. The fix is always the same:
+    assert the STABLE part — the label or prefix — and let the test compute the varying value.
+    """
+    errors = []
+
+    def scan(where: str, success):
+        if not isinstance(success, dict):
+            return
+        entries = success.get("html_contains")
+        if isinstance(entries, str):
+            entries = [entries]
+        if not isinstance(entries, list):
+            return
+        for entry in entries:
+            if not isinstance(entry, str):
+                continue
+            bad = next((m.group(1) for m in _ANGLE_RE.finditer(entry)
+                        if m.group(1).lower() not in _HTML_TAGS
+                        or (m.group(2).strip(" /") and "=" not in m.group(2))), None)
+            slot = re.search(r"\{[^{}]{2,}\}", entry)
+            if bad is None and slot is None:
+                continue
+            shown = entry if len(entry) <= 60 else entry[:57] + "…"
+            stable = re.split(r"[<{]", entry, 1)[0].strip()
+            errors.append(
+                f"{where}.html_contains has a PLACEHOLDER, not page text: {shown!r}. This string "
+                f"is asserted literally by the test suite, so it can never match — and the value "
+                f"it stands for ends up unchecked. Assert the stable text that IS rendered"
+                + (f" (here: {stable!r})" if stable else "")
+                + " and leave the varying number to the test's own arithmetic.")
+
+    scan("success", contract.get("success"))
+    for i, ep in enumerate(contract.get("endpoints") or []):
+        if isinstance(ep, dict):
+            scan(f"endpoints[{i}] ({ep.get('method')} {ep.get('path')}) success", ep.get("success"))
+    return errors
+
 
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
@@ -191,6 +254,8 @@ def _validate_contract(contract) -> list:
     for list_key in ("business_rules", "edge_cases", "files_to_touch", "out_of_scope"):
         if list_key in contract and not isinstance(contract[list_key], list):
             errors.append(f"'{list_key}' must be a list.")
+
+    errors.extend(_check_html_literals(contract))
 
     return errors
 
