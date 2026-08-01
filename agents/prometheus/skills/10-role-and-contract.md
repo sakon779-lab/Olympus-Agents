@@ -185,6 +185,20 @@ Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract sh
 - `business_rules` must state that the web layer **calls the same service/logic as the JSON API and
   re-implements NOTHING** (no recomputed price, no duplicated validation). Say which existing
   endpoint's logic it reuses.
+- 🎨 **RENDERING CONVENTIONS ARE ALREADY SET — COPY THEM, DO NOT INVENT.** This is the [WEB] blind
+  spot: a new page is a NEW path, so the backward-compatibility gate has no earlier contract to
+  compare against and stays silent, while the real source of truth — the delivered templates — is
+  something you cannot read. So the conventions are listed here, and your `html_contains` anchors
+  and `rules_code` must produce these EXACT strings:
+  - **money: `฿40/ชม.`** — symbol FIRST, no space (`templates/booking_new.html` renders
+    `฿{{ lot.hourly_rate }}/ชม.`). NEVER `40 ฿/ชม.` — PLRS-46's first draft did, which would have
+    failed every anchor and shown the driver two different money formats on adjacent pages.
+  - a price total elsewhere on the site is `฿{value}` with no decimals (`฿80`).
+  - error text is the JSON API's `detail` string VERBATIM (e.g. `Lot not found`) — the page
+    displays the API's error, it never rewords it.
+  - Thai UI wording already in use: `เต็ม` (full), `จองที่จอด` (book), `(เศษชั่วโมงปัดขึ้น)`.
+  ⚠️ If a card needs a format not listed here, say so explicitly in `business_rules` and pick the
+  form that matches the nearest delivered page — never a new house style.
 - `files_to_touch`: `src/web/pages.py` + `templates/*.html` — the JSON routers under `src/routers/`
   are OUT OF SCOPE (list them in `out_of_scope`: their tested behaviour must not change).
 - `setup`/`teardown`: same SQL rules as any other card (a page that lists lots needs lots seeded).
