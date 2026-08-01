@@ -213,7 +213,15 @@ You MUST use these exact argument names — any other argument name FAILS:
 {_SKILLS["30-coding-standards.md"]}
 
 *** ⚡ CONTENT DELIVERY ***
+⚠️ **NEVER put file content inside the JSON.** A .robot suite is thousands of characters; inlined
+into `"content"` it exceeds the output limit, your reply is cut off mid-string, the JSON never
+closes, and NOTHING is executed. Write the COMPLETE file in a ```robot fenced block FIRST, then a
+short JSON action with only the file_path — the system substitutes the code block automatically.
 **CORRECT FORMAT:**
+```robot
+*** Settings ***
+...the whole suite...
+```
 {{ "action": "write_file", "args": {{ "file_path": "tests/SCRUM-26.robot" }} }}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
@@ -365,11 +373,28 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                     print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
                           f"round rather than re-asking until max_steps.")
                     return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                history.append({"role": "user",
-                                "content": "No action JSON found. Do NOT describe the call in prose "
-                                           "or markdown (`**Action:** ...`). Respond with exactly one "
-                                           'JSON object, e.g. { "action": "git_setup_workspace", '
-                                           '"args": { "issue_key": "PLRS-55" } }'})
+                # The re-ask must name the ACTUAL mistake or the model repeats it. Two distinct
+                # failure shapes reach this branch, and the generic "emit JSON" hint fixes only one:
+                # a reply containing a write_file whose inline "content" swallowed the whole file is
+                # a reply that got TRUNCATED at the output cap — the JSON never closes, nothing
+                # parses, and telling the model "respond with one JSON object" makes it re-send the
+                # same too-long reply. PLRS-12's Artemis burned all 3 strikes exactly that way.
+                if re.search(r'"action"\s*:\s*"(?:write_file|append_file)"', content) \
+                        and '"content"' in content:
+                    reask = ("Your reply was CUT OFF: you inlined the whole file into the JSON "
+                             '"content" field, which exceeds the output limit, so the JSON never '
+                             "closed and nothing was executed. Do NOT put file content inside the "
+                             "JSON. Use the detachment protocol:\n"
+                             "1) write the COMPLETE file in a ```robot fenced block,\n"
+                             '2) then a SHORT JSON action with NO content field: '
+                             '{ "action": "write_file", "args": { "file_path": '
+                             '"tests/parking_service/<TICKET>.robot" } }\n'
+                             "The system substitutes the code block as the file content.")
+                else:
+                    reask = ("No action JSON found. Do NOT describe the call in prose or markdown "
+                             "(`**Action:** ...`). Respond with exactly one JSON object, e.g. "
+                             '{ "action": "git_setup_workspace", "args": { "issue_key": "PLRS-55" } }')
+                history.append({"role": "user", "content": reask})
                 continue
             no_action_turns = 0
 
