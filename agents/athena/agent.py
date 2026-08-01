@@ -1051,6 +1051,8 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        consecutive_save_rejects = 0
+        max_save_rejects = int(os.getenv("ATHENA_MAX_INTERVENTIONS", "8"))
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             # ทุก save ที่โดน reject = ร่าง JSON เต็มชุด (~6KB) ค้างใน history — PLRS-24 วน 4 ร่าง
@@ -1214,6 +1216,24 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
                 print(f"📄 Result: {str(result_for_ai)[:300]}...")
                 step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
+
+                # REJECTION CAP. The no-action cap above cannot see this loop: Athena DOES call
+                # save_test_design every turn, it just gets refused every turn. PLRS-55 refused
+                # the same 67 errors until max_steps — and the cause was on our side (the CSV
+                # extractor was grabbing the rules-as-code python block), so no amount of retrying
+                # could ever have fixed it. Hephaestus and Artemis already cap consecutive
+                # write-guard rejections; this is the same guard for the same shape of stall.
+                if action == "save_test_design":
+                    if is_success_output(result_for_ai):
+                        consecutive_save_rejects = 0
+                    else:
+                        consecutive_save_rejects += 1
+                        if consecutive_save_rejects >= max_save_rejects:
+                            print(f"❌ FAILED: {consecutive_save_rejects} save_test_design "
+                                  f"rejections in a row — the round is determined. When the error "
+                                  f"count does not move, suspect the harness, not the rows.")
+                            return (f"❌ Stalled: {consecutive_save_rejects} consecutive "
+                                    f"save_test_design rejections.")
 
                 # Athena usually does 1 thing at a time
                 break
