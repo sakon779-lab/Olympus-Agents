@@ -324,6 +324,19 @@ def review_design(issue_key: str) -> dict:
             f"explicit keys and DERIVE the answer from it."],
             "summary": "fake oracle — rules_code looks its answers up instead of computing them"})
 
+    # A contract that REUSES a delivered endpoint must extend it, not redefine it. Every other gate
+    # here judges the contract against ITSELF (structure, oracle, its own examples), so a contract
+    # that is perfectly self-consistent but describes a different endpoint sharing the same URL
+    # passes them all — PLRS-55 renamed every field of POST /bookings and flipped its status from
+    # SOFT_LOCKED to CONFIRMED, and this reviewer APPROVED it. The earlier contract is the oracle.
+    from core.contract_compat import check_endpoint_compat
+    from core.tools.apollo_client import DESIGN_CONTRACT_DIR
+    incompat = check_endpoint_compat(contract, DESIGN_CONTRACT_DIR)
+    if incompat:
+        return _result("design", {"verdict": "REJECT", "gaps": incompat,
+                                  "summary": "breaks an endpoint that already ships — the contract "
+                                             "redefines a delivered response instead of extending it"})
+
     requirement = _requirement(issue_key)
 
     # deterministic numeric gate — execute rules_code vs the requirement's own truth

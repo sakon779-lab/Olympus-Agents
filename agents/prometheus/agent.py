@@ -250,6 +250,13 @@ def _render_markdown(contract: dict) -> str:
     return "\n".join(lines)
 
 
+def _check_endpoint_compat(contract: dict) -> list:
+    """A contract that reuses a delivered endpoint may not silently redefine it.
+    Implementation is shared with Themis's design review — see core.contract_compat."""
+    from core.contract_compat import check_endpoint_compat
+    return check_endpoint_compat(contract, DESIGN_CONTRACT_DIR)
+
+
 def _check_schema(contract: dict) -> list:
     """Validate every setup/teardown statement against the project's live schema.
     Implementation is shared with Athena's row check — see core.schema_gate."""
@@ -415,6 +422,15 @@ def save_design_contract(filename: str, content) -> str:
             "Schema (setup/teardown SQL)", schema_errors,
             "Rewrite the SQL against the REAL schema listed above."))
 
+    compat_errors = _guarded(_check_endpoint_compat, contract)
+    if compat_errors:
+        sections.append((
+            "Backward compatibility (endpoint already ships)", compat_errors,
+            "You are EXTENDING an endpoint, not designing a new one. Open the earlier contract "
+            "with get_design_contract(<that ticket>) and copy its `success.body` and its error "
+            "`detail` strings VERBATIM, then add what this ticket asks for alongside them. Renaming "
+            "a field or rewording a message breaks every delivered test that asserts it."))
+
     if sections:
         total = sum(len(items) for _, items, _ in sections)
         parts = [f"❌ Contract REJECTED — {total} problem(s) across {len(sections)} check(s). "
@@ -462,10 +478,48 @@ def save_design_contract(filename: str, content) -> str:
             f"   Next: publish to Apollo (KB + linked Jira sub-ticket) — then Hephaestus & Athena consume it.")
 
 
+def get_design_contract(issue_key: str) -> str:
+    """Read the DELIVERED surface of an earlier card — the only ground truth for what already ships.
+
+    Prometheus used to have exactly three tools, none of which could see anything outside the
+    ticket text. For a greenfield card that is fine; for a card that EXTENDS a delivered endpoint
+    it is fatal, because the shipped response shape and error wording exist nowhere in the ticket.
+    PLRS-55 invented a whole new POST /bookings response that way. This is how it looks instead.
+
+    Returns the compatibility-relevant sections only — endpoints, request, success, error_contract,
+    business_rules. rules_code and worked_examples belong to THAT card's oracle, not to this one,
+    and would just burn context.
+    """
+    key = (issue_key or "").strip().upper().replace("-DESIGN", "")
+    path = os.path.join(DESIGN_CONTRACT_DIR, f"{key}.json")
+    if not os.path.exists(path):
+        try:
+            available = sorted(f[:-5] for f in os.listdir(DESIGN_CONTRACT_DIR) if f.endswith(".json"))
+        except OSError:
+            available = []
+        return (f"❌ No design contract for '{key}'. Contracts on file: "
+                f"{', '.join(available) if available else '(none)'}")
+    try:
+        with open(path, encoding="utf-8") as f:
+            contract = json.load(f)
+    except (OSError, ValueError) as e:
+        return f"❌ Could not read the contract for {key}: {e}"
+
+    view = {k: contract[k] for k in
+            ("ticket", "summary", "endpoints", "request", "success", "error_contract",
+             "business_rules", "schema_changes")
+            if k in contract}
+    return (f"✅ Delivered contract {key} — this is what ALREADY SHIPS. Field names and error "
+            f"`detail` strings below are asserted verbatim by delivered tests; reuse them exactly "
+            f"and add your new ones alongside.\n"
+            + json.dumps(view, ensure_ascii=False, indent=2))
+
+
 from core.tools.apollo_client import publish_design_contract
 
 TOOLS = {
     "get_jira_issue": get_jira_issue,
+    "get_design_contract": get_design_contract,
     "save_design_contract": save_design_contract,
     "publish_design_contract": publish_design_contract,
 }
@@ -546,12 +600,13 @@ You are "Prometheus", the Solution Architect of the Olympus agent team. You turn
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 Use these EXACT argument names:
 1. `get_jira_issue(issue_key)`
-2. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
-3. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
-4. `task_complete(summary)`
+2. `get_design_contract(issue_key)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
+3. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
+4. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
+5. `task_complete(summary)`
 
 *** ⚡ WORKFLOW ORDER ***
-get_jira_issue -> save_design_contract (until it passes) -> publish_design_contract -> task_complete
+get_jira_issue -> [get_design_contract for each endpoint you are EXTENDING] -> save_design_contract (until it passes) -> publish_design_contract -> task_complete
 
 *** ⚡ CORRECT FORMAT ***
 {{ "action": "save_design_contract", "args": {{ "filename": "SCRUM-29.json" }} }}
