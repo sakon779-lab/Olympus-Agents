@@ -276,7 +276,11 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
         # spans any realistic step gap; the model still unloads once the chain goes idle.
         "keep_alive": settings.OLLAMA_KEEP_ALIVE,
         "options": {
-            # per-agent num_ctx (default 32k) — 64k ทำ KV cache บวมจน pod 32B แฮงค์/timeout 524
+            # per-agent num_ctx. The old 32k ceiling was an OLLAMA constraint — a bigger window
+            # blew up the KV cache on the self-hosted 32B and hung the pod (timeout 524). It still
+            # applies HERE, on the Ollama path. It does NOT apply to a hosted provider: this whole
+            # options block is skipped for OpenAI-compatible calls, where num_ctx survives only as
+            # core.history_trim's budget and can be far larger (DeepSeek serves 1M).
             "num_ctx": num_ctx,
             # per-agent num_predict (default 8k) — cap กัน degeneration loop ปั่น output ไม่หยุด
             "num_predict": num_predict,

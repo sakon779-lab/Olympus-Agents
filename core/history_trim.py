@@ -32,19 +32,37 @@ def _digest_line(step_no: int, assistant_msg: str, result_msg: str) -> str:
     return f"  step {step_no}: {action} → {result}" if result else f"  step {step_no}: {action}"
 
 
-CTX_RATIO = 0.7          # ใช้ได้ 70% ของ num_ctx — เหลือ 30% ให้ generation + กันเหนียว
+# 0.8 since the provider became hosted: num_ctx is no longer a KV-cache allocation we have to
+# leave room inside (that was the RunPod 32B constraint), it is purely OUR trimming budget, so the
+# reserve only has to cover the reply itself.
+CTX_RATIO = 0.8
 CHARS_PER_TOKEN = 3.5    # ประมาณการหยาบ (code/EN ~4, Thai ~2-3) — เอียงข้างปลอดภัย
+                         # ⚠️ Thai runs ~2-3, so a Thai-heavy history is trimmed EARLIER than the
+                         # number suggests. Contracts and CSVs here are Thai-heavy; that is one
+                         # more reason the old 32k budget bit so hard.
 
 
 def ctx_budget_chars(agent_name: str) -> int:
-    """งบ chars ของ history ต่อ agent = num_ctx (per-agent .env override ได้) × 0.7 × 3.5.
-    default 32k ctx → ~78k chars. เกินงบนี้แล้วยังส่งต่อ = Ollama ตัด "หัว" context เงียบๆ
-    (system prompt + task หายก่อนเพื่อน — โมเดลลืมกติกาแต่ยังตอบต่อหน้าตาเฉย)."""
+    """งบ chars ของ history ต่อ agent = num_ctx (per-agent .env override ได้) × CTX_RATIO × 3.5.
+
+    128k ctx → ~358k chars ≈ 100k tokens of history. The old default was 32k ctx (~78k chars,
+    ~22k tokens) — sized for a self-hosted 32B on RunPod, where a bigger window blew up the KV
+    cache. That model is gone; DeepSeek v4-flash serves a 1M-token window, so 32k was spending
+    3% of what was available and paying for it in RE-READS: PLRS-48's Hephaestus read
+    src/web/pages.py eight times because it kept falling out of the budget, and spent 65 of its
+    75 steps reading. A re-read is a fresh, fully-billed turn; a longer prefix is mostly a CACHE
+    HIT (85-91% for Hephaestus/Prometheus today). Bigger is both cheaper and more likely to
+    finish.
+
+    Trimming still exists, and still matters: exceeding the REAL window makes the server drop the
+    HEAD of the context — system prompt and task go first, so the model forgets the rules while
+    answering confidently.
+    """
     try:
         from core.config import settings
         num_ctx = settings.get_llm_config(agent_name)["num_ctx"]
     except Exception:
-        num_ctx = 32000
+        num_ctx = 128000
     return int(num_ctx * CTX_RATIO * CHARS_PER_TOKEN)
 
 

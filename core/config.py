@@ -136,8 +136,13 @@ class Settings(BaseSettings):
     # --- 🎛️ Global LLM tuning defaults (per-agent override ผ่าน <AGENT>_<PARAM> ใน .env) ---
     # AI Temperature (0.0 = แม่นยำ/coding, 0.7 = ความคิดสร้างสรรค์)
     TEMPERATURE: float = float(os.getenv("TEMPERATURE", "0.2"))
-    # context window — 32k default (64k ทำ KV cache บวมจน pod 32B แฮงค์)
-    NUM_CTX: int = int(os.getenv("NUM_CTX", "32000"))
+    # History budget for core.history_trim (NOT sent to a hosted provider — the server owns its
+    # real window). Was 32k, sized for the self-hosted 32B on RunPod where a bigger window blew up
+    # the KV cache. DeepSeek v4-flash serves 1M tokens, so 32k spent 3% of what was there and paid
+    # for it in re-reads — PLRS-48's Hephaestus read one file eight times and used 65 of 75 steps
+    # reading. 128k leaves a wide margin under the real window while staying bounded, and a longer
+    # prefix is mostly a cache hit (85-91% today) rather than new billable input.
+    NUM_CTX: int = int(os.getenv("NUM_CTX", "128000"))
     # cap output กัน degeneration loop
     NUM_PREDICT: int = int(os.getenv("NUM_PREDICT", "8000"))
     # timeout วินาที (Hephaestus งานหนักควร 300 — ตั้ง HEPHAESTUS_TIMEOUT=300 ใน .env)
