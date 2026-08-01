@@ -60,8 +60,32 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
         logging.getLogger("Neo4jOps").error(f"❌ Graph Search Error: {e}")
         return f"❌ Graph Search Error: {e}"
 
-def sync_unstructured_to_graph(issue_key: str, extracted_data: dict, embedding_vector: list = None, raw_text: str = ""):
-    """นำข้อมูลที่ LLM สกัดได้ (Components) และ Vector Embeddings ไปผูกกับตั๋วใน Graph"""
+def sync_unstructured_to_graph(issue_key: str, extracted_data: dict, embedding_vector: list = None,
+                               raw_text: str = "", chunks: list = None):
+    """นำข้อมูลที่ LLM สกัดได้ (Components) และ Vector Embeddings ไปผูกกับตั๋วใน Graph
+
+    `chunks` is an optional list of (label, text) SECTIONS — see core.tools.chunking. When given,
+    each section gets its own embedding and its own :Chunk node, and stale sections from a previous
+    sync of the same ticket are removed. Everything used to be one chunk holding the entire raw
+    text, which for a design contract averages a dozen unrelated topics into a single vector and
+    retrieves nothing usefully. The old (embedding_vector, raw_text) pair still works unchanged, so
+    callers that have not been migrated behave exactly as before.
+    """
+    section_rows = []
+    if chunks:
+        from core.llm_client import get_text_embedding
+        for label, text in chunks:
+            if not text or not str(text).strip():
+                continue
+            try:
+                vector = get_text_embedding(text)
+            except Exception as e:                      # noqa: BLE001 — one bad section must not
+                logger.warning(f"embedding failed for {issue_key}::{label}: {e}")   # lose the rest
+                continue
+            if not vector:
+                continue
+            section_rows.append({"chunk_id": f"{issue_key}::{label}", "label": label,
+                                 "text": text, "embedding": vector})
 
     def _create_unstructured_nodes(tx):
         # 1. วาดโหนด Component และลากเส้น IMPACTS
@@ -78,8 +102,28 @@ def sync_unstructured_to_graph(issue_key: str, extracted_data: dict, embedding_v
             """
             tx.run(query_comp, id=issue_key, comp_name=comp_name)
 
+        # 2a. SECTION CHUNKS — one :Chunk per section, each with its own embedding.
+        if section_rows:
+            tx.run("""
+                MATCH (t:Ticket {id: $id})
+                UNWIND $rows AS row
+                MERGE (ch:Chunk {chunk_id: row.chunk_id})
+                SET ch.text = row.text,
+                    ch.embedding = row.embedding,
+                    ch.label = row.label
+                MERGE (t)-[:HAS_CHUNK]->(ch)
+            """, id=issue_key, rows=section_rows)
+            # Drop sections this ticket no longer has (a contract that lost its schema_changes
+            # must not keep answering queries from the previous version).
+            tx.run("""
+                MATCH (t:Ticket {id: $id})-[:HAS_CHUNK]->(ch:Chunk)
+                WHERE ch.chunk_id STARTS WITH $prefix AND NOT ch.chunk_id IN $keep
+                DETACH DELETE ch
+            """, id=issue_key, prefix=f"{issue_key}::",
+                 keep=[r["chunk_id"] for r in section_rows])
+
         # 2. เก็บ Chunk และ Vector Embedding ลง Graph (แทนที่ ChromaDB)
-        if embedding_vector and raw_text:
+        if embedding_vector and raw_text and not section_rows:
             # สร้าง ID เฉพาะให้ Chunk ของตั๋วใบนี้
             chunk_id = f"{issue_key}_chunk_1"
 

@@ -37,7 +37,7 @@ def save_knowledge(issue_key: str, summary: str, status: str, business_logic: st
                    test_scenarios: Any, issue_type: str = "Task", parent_key=None, issue_links=None,
                    assignee: str = None, story_point: float = None, epic_key: str = None, epic_name: str = None,  #  [NEW]  4  in 
                    ticket_data: dict = None, extracted_data: dict = None, embedding_vector: list = None,
-                   raw_text: str = None) -> str:
+                   raw_text: str = None, chunks: list = None) -> str:
     """
     บันทึกความรู้ลง Database (รองรับ issue_type เพื่อกัน Error NotNull)
     """
@@ -93,7 +93,8 @@ def save_knowledge(issue_key: str, summary: str, status: str, business_logic: st
 
         # 2.2 เซฟข้อมูลเชิงลึกและ Vector (Unstructured Data)
         if extracted_data:
-            sync_unstructured_to_graph(issue_key, extracted_data, embedding_vector, raw_text)
+            sync_unstructured_to_graph(issue_key, extracted_data, embedding_vector, raw_text,
+                                       chunks=chunks)
             graph_status += "[Graph Vector OK]"
 
         return f"✅ Knowledge Saved for {issue_key} (Type: {issue_type}) | {graph_status}"

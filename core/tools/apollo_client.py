@@ -61,6 +61,12 @@ def publish_design_contract(issue_key: str) -> str:
         "parent_key": issue_key,
         "issue_links": [],
     }
+    # SEMANTIC SEARCH: split the contract into its sections and let each carry its own embedding.
+    # Publishing used to pass no vector at all, so every *-DESIGN ticket reached the graph with no
+    # :Chunk and was reachable ONLY by exact key — "which contract defines POST /bookings?" found
+    # nothing. `extracted_data` must be truthy for save_knowledge to reach the vector branch.
+    from core.tools.chunking import contract_sections
+    sections = contract_sections(contract)
     try:
         save_knowledge(
             issue_key=design_key,
@@ -72,6 +78,8 @@ def publish_design_contract(issue_key: str) -> str:
             issue_type="Design",
             parent_key=issue_key,
             ticket_data=contract_ticket_data,
+            extracted_data={"components": []} if sections else None,
+            chunks=sections,
         )
     except Exception as e:
         logger.exception("publish_design_contract failed")
