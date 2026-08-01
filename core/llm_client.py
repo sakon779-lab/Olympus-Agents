@@ -104,7 +104,8 @@ def _record_usage(cfg, model_name, provider, in_tokens, out_tokens,
         pass
 
 
-def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_predict) -> str:
+def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_predict,
+                 think=None) -> str:
     """Stream from any OpenAI-compatible /chat/completions (DeepSeek, OpenRouter, …).
 
     Differences from Ollama that matter here:
@@ -116,8 +117,16 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
       the reply for a single {"action": …} JSON, and thinking full of braces would poison it.
     - The API reports no timings, so tokens/sec is measured here (first token → last) to keep the
       throughput panels meaningful.
-    - Ollama-only knobs (keep_alive, num_ctx, think, top_k, repeat_penalty) are not sent; the
+    - Ollama-only knobs (keep_alive, num_ctx, top_k, repeat_penalty) are not sent; the
       server owns its context window.
+    - `think` IS forwarded, as DeepSeek's `thinking: {type: enabled|disabled}`. Thinking is the
+      DEFAULT on v4-flash/v4-pro, and it does not always arrive in `reasoning_content` — the very
+      first probe came back as "We need answer capital Thailand: Bangkok. Single word.Bangkok",
+      i.e. the reasoning landed inside `content`, where the filter below cannot reach it. For the
+      agents that must emit a parseable {"action": …} block that is fatal, so the existing
+      per-call `think=False` (which every structured-output caller already passes) has to mean the
+      same thing here as it does on Ollama. `think=None` sends nothing and leaves the provider's
+      default alone.
     """
     api_url = f"{base_url.rstrip('/')}/chat/completions"
     api_key = cfg.get("api_key") or ""
@@ -135,6 +144,8 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
     }
     if num_predict and num_predict > 0:
         payload["max_tokens"] = num_predict
+    if think is not None:
+        payload["thinking"] = {"type": "enabled" if think else "disabled"}
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
     logger.info(f"📡 Connecting to {cfg['provider']} at {api_url} | agent={cfg['agent'] or '-'} | "
@@ -218,9 +229,10 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     agent: ชื่อ agent — resolve config ต่อ agent (provider/model/base_url/temperature/num_ctx/
            num_predict/timeout) จาก settings.get_llm_config() ถ้าไม่ระบุ ใช้ CURRENT_AGENT_NAME
     ค่าที่ส่งมาตรงๆ (model, base_url, temperature, timeout, ...) จะ override config ต่อ agent เสมอ
-    think: Qwen3 thinking mode — True=enable, False=disable, None=model default
+    think: thinking mode — True=enable, False=disable, None=model default
            ปิดสำหรับ structured output (CSV, JSON) เพื่อลด hallucination
-           (ไม่มีผลกับ provider แบบ hosted — โมเดลฝั่งนั้นตัดสินใจเอง)
+           ใช้ได้ทั้ง Ollama (think) และ DeepSeek (thinking.type) — ฝั่ง hosted จำเป็นกว่าอีก
+           เพราะ v4-flash/v4-pro เปิด thinking เป็น default และข้อความคิดหลุดมาใน content ได้
 
     Provider ถูกเลือกต่อ agent (LLM_PROVIDER / <AGENT>_PROVIDER) จึงย้ายทีละตัวได้
     """
@@ -241,7 +253,7 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     if cfg["provider"] != "ollama":
         try:
             return _chat_openai(messages, cfg, model_name, base_url, temperature,
-                                timeout, num_predict)
+                                timeout, num_predict, think)
         except requests.exceptions.Timeout:
             logger.error(f"Connection Timed Out after {timeout}s")
             return f"Error: Timeout ({cfg['provider']} took too long)"
