@@ -26,18 +26,20 @@
   seeded — so the assertion silently requires the entire QA database to be pristine. It is not: a
   suite killed mid-run, a teardown that never fired, or a case running in parallel leaves eligible
   rows behind, and the sweep marks those too. PLRS-21 TC-001 failed `3 != 1` on Jenkins #35 that
-  way, with nothing whatsoever wrong in the product. ✅ Count before and after, and assert the
-  counter tells the truth about what IT changed — then assert your own row's transition:
+  way, with nothing whatsoever wrong in the product. A before/after DELTA is not the fix either —
+  it is exact only while your test is the sole writer, and under pabot a concurrent sweep lands
+  between the two reads. ✅ Assert the bound that holds under ANY concurrency, then assert your own
+  rows:
   ```
-  ${before}=  Query  SELECT count(*) FROM reservations WHERE status = 'NO_SHOW'
-  ...sweep...
-  ${after}=   Query  SELECT count(*) FROM reservations WHERE status = 'NO_SHOW'
-  ${delta}=   Evaluate    ${after[0][0]} - ${before[0][0]}
-  Should Be Equal As Integers    ${json}[marked]    ${delta}
+  Should Be True    ${json}[marked] >= 2        # at least the rows THIS test seeded
+  ${mine}=    Query    SELECT count(*) FROM reservations WHERE id IN (${id}, ${id} + 1) AND status = 'NO_SHOW'
+  Should Be Equal As Integers    ${mine[0][0]}    2
   ```
   When the case is "the sweep SKIPS this kind of row", the literal count was what pinned the
   exclusion — so replace it with a direct assertion that the skipped row kept its old status,
   or the coverage leaves with the number.
+  Pinning a global counter EXACTLY requires the suite to be the only writer, i.e. a serial lane.
+  That is a pabot-configuration decision, never something to fake with an assertion.
 - ❌ Skipping the `PreRequisites`, `Post-Assertions`, or `Teardown` columns from the CSV. You MUST read and implement them ALL.
 - ❌ Writing literal spaces for a whitespace-only value: `password=   ` -> **Robot Framework TRIMS leading/trailing spaces**, so the API receives an EMPTY string and the test silently tests the wrong input.
 - ✅ Use the `${SPACE}` variable to build whitespace payloads: `password=${SPACE}${SPACE}${SPACE}` (or `${SPACE * 3}`). Rule of thumb: if the CSV's payload value looks blank (spaces/tabs), it MUST be written with `${SPACE}` — the request log must show the actual whitespace string, not `''`.
