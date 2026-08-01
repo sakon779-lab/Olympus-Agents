@@ -247,29 +247,39 @@ def token_stats():
                 # day/month boundaries follow the viewer's wall clock, not UTC — otherwise
                 # "today" flips at 07:00 local for a UTC+7 user. Override via DASHBOARD_TZ.
                 cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
-                # "this run" = the most recent chain run, identified EXACTLY by its run_id
-                # (tagged on every token row at kickoff — no timestamp-gap guessing).
-                cur.execute(
-                    "SELECT run_id FROM agent_token_usage "
-                    "WHERE run_id IS NOT NULL ORDER BY ts DESC LIMIT 1")
-                row = cur.fetchone()
-                run_id = row[0] if row else None
-
-                run = {"calls": 0, "total_tokens": 0, "avg_tokens_per_s": 0.0, "by_agent": {}}
-                if run_id is not None:
-                    cur.execute(
-                        "SELECT COUNT(*), COALESCE(SUM(input_tokens+output_tokens),0), "
-                        "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
-                        "FROM agent_token_usage WHERE run_id = %s", (run_id,))
-                    c, t, tps = cur.fetchone()
-                    cur.execute(
-                        "SELECT agent, COUNT(*), COALESCE(SUM(input_tokens+output_tokens),0), "
-                        "ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) "
-                        "FROM agent_token_usage WHERE run_id = %s GROUP BY agent", (run_id,))
-                    run = {"calls": int(c), "total_tokens": int(t), "avg_tokens_per_s": float(tps or 0),
-                           "run_id": run_id,
-                           "by_agent": {r[0]: {"calls": int(r[1]), "tokens": int(r[2]),
-                                               "tok_s": float(r[3] or 0)} for r in cur.fetchall()}}
+                # "this run" used to mean ONE run_id — the most recent row's — and every agent
+                # outside it showed a blank box. That breaks the pipeline's normal shape: Athena
+                # and Hephaestus run as SEPARATE processes in parallel, so they get DIFFERENT
+                # run_ids, and whichever wrote last hid the other completely (PLRS-46: Hephaestus
+                # showed 600k while Athena, mid-run with 90 calls recorded, showed nothing).
+                #
+                # Each agent box now reports that AGENT's own most recent run — which is what the
+                # box was always meant to answer, "what is this agent burning right now". The
+                # headline totals sum those per-agent runs.
+                cur.execute("""
+                    SELECT u.agent, COUNT(*), COALESCE(SUM(u.input_tokens+u.output_tokens),0),
+                           ROUND((SUM(u.output_tokens)/NULLIF(SUM(u.eval_duration_s),0))::numeric,1),
+                           MAX(u.ts)
+                    FROM agent_token_usage u
+                    JOIN (
+                        SELECT DISTINCT ON (agent) agent, run_id
+                        FROM agent_token_usage
+                        WHERE run_id IS NOT NULL
+                        ORDER BY agent, ts DESC
+                    ) latest ON latest.agent = u.agent AND latest.run_id = u.run_id
+                    GROUP BY u.agent
+                """)
+                per_agent = {r[0]: {"calls": int(r[1]), "tokens": int(r[2]),
+                                    "tok_s": float(r[3] or 0), "last_ts": r[4]}
+                             for r in cur.fetchall()}
+                run = {
+                    "calls": sum(a["calls"] for a in per_agent.values()),
+                    "total_tokens": sum(a["tokens"] for a in per_agent.values()),
+                    "avg_tokens_per_s": round(
+                        sum(a["tok_s"] for a in per_agent.values()), 1),
+                    "by_agent": {k: {kk: vv for kk, vv in v.items() if kk != "last_ts"}
+                                 for k, v in per_agent.items()},
+                }
 
                 # rolling calendar-day / calendar-month totals (server tz) for the header
                 cur.execute(
