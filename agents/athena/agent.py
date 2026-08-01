@@ -993,9 +993,18 @@ def extract_csv_block(text: str) -> str:
     if csv_matches:
         return csv_matches[-1].strip()
 
-    matches = re.findall(r"```(?:\w+)?\n(.*?)```", text, re.DOTALL)
-    for content in reversed(matches):
+    # Skip the ```python block: rules-as-code asks for one in the SAME reply, and this fallback
+    # takes the LAST non-action block — which is that one. Its lines then reach the legacy CSV
+    # parser and come back as "[    start_time = payload.get(...)] Has 1 columns, expected 8",
+    # 67 of them, with no hint that the wrong block was picked. PLRS-55: Athena re-sent the same
+    # reply until max_steps trying to satisfy an error about code it was told to include.
+    matches = re.findall(r"```(\w+)?\n(.*?)```", text, re.DOTALL)
+    for lang, content in reversed(matches):
         cleaned = content.strip()
+        if (lang or "").lower() == "python":
+            continue
+        if cleaned.startswith("def ") or "payload.get(" in cleaned:
+            continue                      # an unfenced/mislabelled rules block
         if not (cleaned.startswith("{") and "action" in cleaned):
             return cleaned
     return ""

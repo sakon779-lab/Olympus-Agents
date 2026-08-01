@@ -424,6 +424,27 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     if "*** Test Cases ***" not in new_content:
         return None  # resource/keyword files have no tests — robot can't dry-run them standalone
 
+    # BUSINESS-CALENDAR CHECK: `date_trunc('day'|'month', NOW())` truncates on the DATABASE clock,
+    # which is Etc/UTC, while this project's business calendar is Asia/Bangkok (PLRS-56). The two
+    # disagree for the first seven hours of every Thai day — and for a month anchor, for the first
+    # seven hours of the 1st. Jenkins #29 went UNSTABLE at 05:06 on the 1st: PLRS-26 seeded JULY
+    # reservations and asked for the AUGUST payout, six cases down, 159 others green. Invisible to
+    # anyone running the suite during working hours, which is what makes it worth a write-time
+    # check rather than a review note. After PLRS-56 there is no case left that legitimately
+    # truncates on the DB clock, so this has no false positives to trade against.
+    _DATE_TRUNC_UTC = re.compile(r"date_trunc\(\s*'(day|month|week|year)'\s*,\s*NOW\(\)\s*\)",
+                                 re.IGNORECASE)
+    _m = _DATE_TRUNC_UTC.search(new_content)
+    if _m:
+        return (f"❌ REJECTED — `{_m.group(0)}` truncates on the DATABASE clock (Etc/UTC), but this "
+                f"project's business calendar is Asia/Bangkok. The file was NOT changed.\n"
+                f"They differ for the first 7 hours of every Thai day, so a seed anchored this way "
+                f"lands in the WRONG day/month whenever the suite runs before 07:00 Thai — which is "
+                f"exactly when the nightly runs (Jenkins #29: seeded July, asked August, 6 cases "
+                f"red).\n"
+                f"Fix: anchor to the Thai calendar, the form PLRS-56 already proves green —\n"
+                f"  date_trunc('{_m.group(1)}', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok'")
+
     # CSV-STEP-AS-KEYWORD CHECK (static; the dryrun DOES catch the consequence, but names it as an
     # argument-count error two layers from the cause): the CSV's Steps column is PROSE describing
     # the call — "Call GET /staff/sessions?plate=KK1234". Artemis read it as a keyword NAME and
