@@ -280,7 +280,16 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                 body, body_unfilled = _smoke_body(request_shape, payload)
                 unfilled += body_unfilled
                 if body is not None:
-                    kwargs["json"] = body
+                    # A [WEB] form POST is FORM-ENCODED, not JSON — the handler declares
+                    # `field: str = Form(...)`, so a JSON body leaves every field unset and the
+                    # page renders "<field> is required". PLRS-48's deploy failed twice that way
+                    # while the endpoint was perfectly correct: sending the same values as a form
+                    # returned the success fragment. The contract says which it is — its request
+                    # shape spells out "(form-encoded)" — and /web/ paths are forms by definition.
+                    is_form = str(ep.get("path", "")).startswith("/web/") or any(
+                        "form-encoded" in str(v).lower()
+                        for v in (request_shape or {}).values())
+                    kwargs["data" if is_form else "json"] = body
             try:
                 r = session.request(method, url, timeout=8, **kwargs)
                 expected_html = (happy.get("expected") or {}).get("html_contains") \
