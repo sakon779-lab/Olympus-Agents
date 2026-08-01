@@ -69,3 +69,29 @@ Delete Owner By Email
     Run Keyword And Ignore Error    Execute Sql String    DELETE FROM owners WHERE email = '${email}'
     Disconnect From Global Database
 ```
+
+*** 🏁 CONCURRENT / RACE CASES (when the CSV says "Fire ... CONCURRENTLY") ***
+Robot has no built-in parallel-request keyword — do NOT invent one (`concurrent_fire_...` is a
+NameError) and do NOT call it sequentially (a sequential replay passes against the BROKEN code and
+proves nothing). The working pattern is ONE `Evaluate` that maps both payloads over a
+ThreadPoolExecutor, so both requests are submitted before either is waited on:
+
+```robot
+Fire Two Bookings Concurrently
+    [Arguments]    ${p1}    ${p2}
+    ${results}=    Evaluate
+    ...    [[r.status_code, r.json()] for r in concurrent.futures.ThreadPoolExecutor(max_workers=2).map(lambda kw: requests.post('${BASE_API_URL}/bookings', json=kw, timeout=15), [$p1, $p2])]
+    ...    modules=concurrent.futures,requests
+    RETURN    ${results}
+```
+
+Rules that make this correct:
+- **raw `requests.post` inside the threads, never `POST On Session`** — a RequestsLibrary session
+  is NOT thread-safe; sharing one across threads corrupts connections.
+- `$p1` / `$p2` (no braces) passes the actual dict objects into the Evaluate namespace;
+  `${p1}` would interpolate text and break.
+- **assert the SET of outcomes, never the order**: the winner is whichever transaction takes the
+  lock first, a coin flip. `sorted(r[0] for r in $results)` == `[201, 409]`, then pick the winner
+  and loser with `next(r[1] for r in $results if r[0] == 201/409)` and assert their bodies.
+- the decisive, order-independent proof is the DB count from the CSV's Post-Assertions
+  (e.g. exactly 1 SOFT_LOCKED row on the spot) — always keep it.
