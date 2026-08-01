@@ -96,6 +96,12 @@ class Settings(BaseSettings):
     #          PROMETHEUS_API_KEY=sk-…        (or the global LLM_API_KEY)
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "ollama")
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
+    # Global endpoint for a hosted provider. Without this the base_url fallback was
+    # OLLAMA_BASE_URL — fine while only named agents moved, but it left every caller that does
+    # NOT set an agent name (agent="Common", 366 calls in six days) pointing at the pod. Moving
+    # the whole pipeline off Ollama would have silently stranded those the moment the pod went
+    # down. Empty = keep using OLLAMA_BASE_URL, so nothing changes until it is set.
+    LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "")
 
     # Default model (fallback สำหรับทุก agent ที่ไม่ได้ set override)
     MODEL_NAME: str = os.getenv("MODEL_NAME", "qwen3-coder:30b")
@@ -197,7 +203,7 @@ class Settings(BaseSettings):
             "model": self.get_model_for(agent),
             "provider": pick("PROVIDER", self.LLM_PROVIDER, str).strip().lower(),
             "api_key": pick("API_KEY", self.LLM_API_KEY, str),
-            "base_url": pick("BASE_URL", self.OLLAMA_BASE_URL, str),
+            "base_url": pick("BASE_URL", self.LLM_BASE_URL or self.OLLAMA_BASE_URL, str),
             "temperature": pick("TEMPERATURE", self.TEMPERATURE, float),
             # For a hosted provider num_ctx is NOT sent (the server owns its context window) —
             # it stays the budget core.history_trim trims against, so the same knob keeps working.
