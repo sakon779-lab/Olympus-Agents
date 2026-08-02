@@ -143,6 +143,16 @@ def lookup_table_oracle(contract: dict):
     for w in successes:
         answers |= _significant(_leaves(w.get("expected"), []))
     answers -= _significant(inputs)          # echoed fields are legitimately literal
+
+    # A declared error message is the contract's own vocabulary, not a looked-up answer: the rule
+    # is REQUIRED to return that exact string, so its presence in the source proves nothing. Without
+    # this, every validation-shaped rule reads as a table — PLRS-14's rewrite mapped states to the
+    # seven declared details, derived each one, and still tripped (2) because all seven answers are,
+    # necessarily, spelled out. Computed values are untouched, so a real table (a per-plate driver
+    # name, a hardcoded price) is still caught.
+    answers -= {e.get("body", {}).get("detail")
+                for e in (contract.get("error_contract") or [])
+                if isinstance(e, dict) and isinstance(e.get("body"), dict)}
     if len(answers) < 2:                     # too little evidence to call it a table
         return None
     if all(_appears_verbatim(a, src) for a in answers):

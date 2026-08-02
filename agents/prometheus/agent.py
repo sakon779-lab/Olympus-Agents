@@ -200,6 +200,62 @@ def _check_delegated_errors(contract: dict) -> list:
           "   \"inherited_errors_waived\": {\"<the error string>\": \"<why no input can reach it>\"}"]
 
 
+# "#owner-result", or the literal "self" for a fragment that REPLACES itself. A self-poller
+# (hx-swap="outerHTML" + hx-trigger="every 30s") has no separate target by design — PLRS-46's
+# availability span and PLRS-48's overstay div both work that way — so demanding an anchor there
+# would force a fake one into the template.
+_ANCHOR_RE = re.compile(r"^(#[A-Za-z][\w-]*|self)$")
+
+
+def _check_htmx_wiring(contract: dict) -> list:
+    """On a [WEB] card the element ids ARE an interface — three agents have to agree on them.
+
+    Hephaestus writes `hx-target="#owner-result"` in the template, Athena asserts that same string
+    in a test case, and neither reads the other's output. On PLRS-49 the contract named no ids at
+    all: Athena invented `owner-register-form` / `lot-create-form` / `spots-add-form`, Hephaestus
+    gave its forms no id whatsoever, and three assertions could never pass. The fragment targets
+    only matched because both happened to pick the obvious name — a coin flip, not a contract.
+
+    So a card that ships fragments must name each target up front.
+    """
+    eps = [e for e in (contract.get("endpoints") or []) if isinstance(e, dict)]
+    if not any(str(e.get("path", "")).startswith("/web/") for e in eps):
+        return []                                   # not a [WEB] card
+
+    fragment_eps = [f"{str(e.get('method','')).upper()} {e.get('path')}" for e in eps
+                    if str(e.get("method", "")).upper() not in ("GET", "HEAD")
+                    or "fragment" in str(e.get("path", "")).lower()]
+    if not fragment_eps:
+        return []                                   # pages only, nothing swaps
+
+    wiring = contract.get("htmx_wiring")
+    if not isinstance(wiring, dict) or not wiring:
+        return [
+            "[WEB] card ships fragments but declares no 'htmx_wiring'. The element ids are the "
+            "interface between the template, the fragment and the test — leave them unnamed and "
+            "each agent invents its own, which is how PLRS-49 ended up asserting three form ids "
+            "that were never written.\n"
+            "   Add, for every endpoint that returns a fragment:\n"
+            '   "htmx_wiring": {' + ", ".join(f'"{k}": {{"hx_target": "#…", "hx_swap": "innerHTML"}}'
+                                              for k in fragment_eps[:2]) + ", …}"]
+
+    problems = []
+    for key in fragment_eps:
+        entry = wiring.get(key)
+        if not isinstance(entry, dict):
+            problems.append(f"   - '{key}' has no entry (keys must be exactly \"METHOD /path\")")
+            continue
+        target = entry.get("hx_target")
+        if not isinstance(target, str) or not _ANCHOR_RE.match(target.strip()):
+            problems.append(f"   - '{key}' needs an 'hx_target' like \"#owner-result\" "
+                            f"(got {target!r})")
+    if problems:
+        return ["'htmx_wiring' does not cover every fragment endpoint:\n" + "\n".join(problems)
+                + "\n   Whatever you name here is what Hephaestus writes into the template and "
+                  "what Athena asserts — it only works if all three read the same value."]
+    return []
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -344,6 +400,7 @@ def _validate_contract(contract) -> list:
 
     errors.extend(_check_html_literals(contract))
     errors.extend(_guarded(_check_delegated_errors, contract))
+    errors.extend(_guarded(_check_htmx_wiring, contract))
 
     return errors
 
