@@ -69,11 +69,11 @@ from core.rules_sandbox import RULES_BANNED as _RULES_BANNED, lookup_table_oracl
 # ==============================================================================
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
-_SOURCE_SYNCED = False
+_SOURCE_FETCHED = False
 
 
 def read_source_file(path: str) -> str:
-    """Read a file from the dev repo's current main (lazy clone/sync on first call).
+    """Read a file straight out of the dev repo's origin/main — no working tree involved.
 
     PLRS-73's contract invented element ids — `#estimate-result` for a template whose real
     div is `#estimate`, and a made-up `#booking-result` where the page's `#result` is ALSO
@@ -81,16 +81,38 @@ def read_source_file(path: str) -> str:
     would have broken a shipped flow. Ids, error strings, and attributes of anything you
     EXTEND are facts sitting in a file; this is the tool that reads the file, so the
     contract can quote instead of guess.
+
+    `git show origin/main:<path>` rather than checking a workspace out: the first version
+    of this went through git_setup_workspace and served a tree three commits behind, so
+    PLRS-76 was told static/sandbox_scenarios.json did not exist and designed a schema for
+    a file that was sitting in main all along. A read that can be stale is worse than no
+    read — it is a wrong answer wearing the costume of a verified one. This form has no
+    working tree to go stale, and no pip install on the way.
     """
-    global _SOURCE_SYNCED
-    if not _SOURCE_SYNCED:
+    global _SOURCE_FETCHED
+    from core.tools.git_ops import run_git_cmd
+    workspace = settings.AGENT_WORKSPACE
+    if not os.path.isdir(os.path.join(workspace, ".git")):
         from core.tools.git_ops import git_setup_workspace
-        # read-only sync: the local branch this creates is never pushed; what matters is
-        # that the workspace ends up at origin/main as of NOW.
         print(str(git_setup_workspace("design-read", agent_name="prometheus"))[:120])
-        _SOURCE_SYNCED = True
-    from core.tools.file_ops import read_file
-    return read_file(path)
+        _SOURCE_FETCHED = True
+    elif not _SOURCE_FETCHED:
+        run_git_cmd("git fetch --quiet origin main", cwd=workspace, check=False)
+        _SOURCE_FETCHED = True
+
+    rel = str(path).strip().lstrip("/").replace("\\", "/")
+    # check=False returns stdout only, so a missing path comes back EMPTY rather than raising
+    out = run_git_cmd(f'git show "origin/main:{rel}"', cwd=workspace, check=False)
+    if not str(out or "").strip():
+        listing = run_git_cmd(f'git ls-tree --name-only origin/main "{os.path.dirname(rel) or "."}/"',
+                              cwd=workspace, check=False)
+        return (f"❌ '{rel}' is not in origin/main.\n"
+                f"Files in that directory:\n{str(listing)[:800]}\n"
+                f"DO NOT invent this file's contents or shape. Either read the correct path from "
+                f"the listing above, or — if the file genuinely does not exist yet — say so in the "
+                f"contract explicitly (name the schema YOU are defining and that the file is to be "
+                f"created), never describe a file you could not read as though you had read it.")
+    return str(out)
 
 def _check_html_literals(contract: dict) -> list:
     """Every `html_contains` entry is asserted verbatim — so it must BE the rendered text.
