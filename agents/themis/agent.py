@@ -23,6 +23,7 @@ import glob
 import logging
 import functools
 from contextlib import contextmanager
+from datetime import datetime
 
 from core.config import settings
 from core.llm_client import query_qwen_with_retry, LLMQueryError
@@ -57,7 +58,8 @@ def _review_log(checkpoint: str, issue_key: str):
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - [Themis] %(message)s"))
     logger.addHandler(handler)
-    print(f"===== Themis {checkpoint} review: {issue_key} @ {ts} =====")
+    print(f"===== Themis {checkpoint} review: {issue_key} @ "
+          f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} =====")
     try:
         yield path
     finally:

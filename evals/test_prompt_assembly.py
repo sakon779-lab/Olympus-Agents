@@ -62,6 +62,29 @@ for agent_name, (mod_path, skill_files, headers) in AGENTS.items():
     check("no unresolved placeholder", "_SKILLS[" not in prompt)
     check("no doubled braces leaked", "{{" not in prompt and "}}" not in prompt)
 
+
+# ---------------------------------------------------------------------------------------------
+# Log plumbing. Every agent builds its log path at the top of its run function, which no eval
+# reaches without an LLM — so the log-naming refactor left Themis's review header referring to a
+# `ts` that no longer existed, and it stayed broken until a live review crashed on it. These calls
+# cost nothing and cover the one path that otherwise only executes on a real run.
+print("\n=== LOG PLUMBING ===")
+from core.utils import agent_log_path  # noqa: E402
+
+for _agent in ("prometheus", "themis", "athena", "hephaestus", "artemis", "hermes", "apollo"):
+    _name = os.path.basename(agent_log_path(_agent, issue_key="PLRS-1", job_id="deadbeef"))
+    check(f"{_agent} log path", _name.startswith(f"{_agent}_PLRS-1_"), _name)
+
+_name = os.path.basename(agent_log_path("athena", task="Design test cases for PLRS-49"))
+check("ticket read out of the task text", "PLRS-49" in _name, _name)
+
+try:
+    from agents.themis.agent import _review_log
+    with _review_log("design", "PLRS-1") as _p:
+        check("themis review-log context opens", bool(_p))
+except Exception as _e:
+    check("themis review-log context opens", False, f"{type(_e).__name__}: {_e}")
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} FAILURE(S): {FAILURES}")
