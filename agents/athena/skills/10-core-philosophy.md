@@ -87,6 +87,11 @@ Copying a payment example verbatim into another domain is the #1 recurring mista
      that gets swapped INTO that anchor — it contains content only, so asserting `hx-target="#x"`
      or `id="#x"` on a POST response can never pass. PLRS-49 did it in three cases at once.
      ✅ the `GET /web/<page>` case asserts the wiring · ❌ the POST cases assert it
+   - 🔀 **`html_contains` IN A CONTRACT IS WHAT THE ENDPOINT *CAN* RENDER, NOT WHAT ONE RESPONSE
+     CARRIES.** A session page prints `ACTIVE` **or** `COMPLETED`; the contract lists both because
+     either is possible. Asserting both in ONE case is unsatisfiable — PLRS-50's TC-015 did exactly
+     that. Write one case per state, each asserting only the strings true for the row IT seeded,
+     and let the pair cover the enumeration.
    - 🚫 **NEVER INVENT AN ELEMENT ID.** Assert only ids the contract's `htmx_wiring` declares.
      PLRS-49 asserted `owner-register-form` / `lot-create-form` / `spots-add-form`, which nobody
      had ever written — Hephaestus reads the same contract you do, and anything you make up is a
