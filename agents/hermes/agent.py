@@ -189,6 +189,65 @@ def _smoke_body(request_shape, payload) -> tuple:
     return body, unfilled
 
 
+def _is_route_missing(response) -> bool:
+    """Tell Starlette's "no such route" 404 from a handler's own 404.
+
+    Both are 404, and a handler answering `{"detail": "Session not found"}` for row id 1 is a
+    perfectly routed endpoint — the surface check flagged PLRS-48's session page as unimplemented
+    on exactly that. Only the framework's default body means nothing is routed.
+    """
+    try:
+        return response.json() == {"detail": "Not Found"}
+    except Exception:
+        return False        # an HTML 404 page came from a handler, so the route exists
+
+
+def _surface_check(issue_key: str, cfg: dict) -> tuple:
+    """Angle 1.5 — does the DEPLOYED app expose every endpoint the contract declares, by that METHOD?
+
+    Every gate up to here reads the contract. None of them read the code, so an implementation that
+    quietly picks a different shape sails through design review and only fails much later, wearing a
+    disguise. PLRS-23's contract says `GET /web/staff/search?plate=`; the implementation shipped
+    `POST /web/staff/search`. Eleven of Athena's cases and the deploy smoke would all have failed on
+    a page that works fine — with nothing pointing at the mismatch.
+
+    The probe is the method itself and the answer is unambiguous:
+        404 → nothing is routed at that path
+        405 → the path exists, but not by this method
+        anything else (200, 400, 422 …) → the route is there and the handler ran
+    Bodies are deliberately EMPTY: a handler validates before it writes, so an empty POST answers
+    with its own "field is required" rather than creating anything. Returns (ok, report).
+    """
+    from core.tools.apollo_client import get_design_contract
+    contract = get_design_contract(issue_key)
+    if not contract:
+        return True, "no design contract in Apollo — surface check skipped"
+
+    session = make_session()
+    problems, checked = [], 0
+    for ep in contract.get("endpoints") or []:
+        if not isinstance(ep, dict) or not ep.get("method") or not ep.get("path"):
+            continue
+        method = str(ep["method"]).upper()
+        path = re.sub(r"\{[^}]+\}", "1", str(ep["path"])).partition("?")[0]
+        try:
+            r = session.request(method, cfg["url"] + path, timeout=8)
+        except Exception as e:                       # network trouble is not a contract verdict
+            return True, f"surface check skipped — {type(e).__name__}: {str(e)[:60]}"
+        checked += 1
+        if r.status_code == 404 and _is_route_missing(r):
+            problems.append(f"  ❌ {method} {ep['path']} — 404, nothing routed there")
+        elif r.status_code == 405:
+            allow = r.headers.get("allow", "?")
+            problems.append(f"  ❌ {method} {ep['path']} — 405, the path exists but answers "
+                            f"[{allow}]. The contract and the code disagree about the method.")
+
+    if problems:
+        return False, (f"contract declares {checked} endpoint(s); the deployed app disagrees:\n"
+                       + "\n".join(problems))
+    return True, f"all {checked} declared endpoint(s) answer by the declared method"
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -515,6 +574,17 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             print(f"{'✅' if mig_ok else '❌'} Schema ritual: {mig_report}")
             if not mig_ok:
                 return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"
+
+            # 3.8 does the deployed surface match the contract's? Before the smoke, because a
+            #     method mismatch makes the smoke fail for a reason that reads like broken code.
+            surface_ok, surface_report = _surface_check(issue_key, cfg)
+            print(f"{'✅' if surface_ok else '❌'} Contract surface: {surface_report}")
+            if not surface_ok:
+                return (f"❌ Deploy halted — the code does not expose what the contract "
+                        f"declares:\n{surface_report}\n"
+                        f"   Fix whichever is wrong. Every downstream artifact (Athena's cases, "
+                        f"the robot suite) is written from the contract, so shipping the other "
+                        f"shape fails all of them at once, far from here.")
 
             # 4. contract-driven smoke test (angle 2)
             smoke_ok, smoke_report = _smoke_test(issue_key, cfg, ws)
