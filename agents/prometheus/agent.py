@@ -204,6 +204,73 @@ def _check_delegated_errors(contract: dict) -> list:
 # (hx-swap="outerHTML" + hx-trigger="every 30s") has no separate target by design — PLRS-46's
 # availability span and PLRS-48's overstay div both work that way — so demanding an anchor there
 # would force a fake one into the template.
+def _check_smoke_pairing(contract: dict) -> list:
+    """Hermes's deploy smoke calls endpoints[0] with worked_examples[0]. They must be the same
+    endpoint.
+
+    The existing primary-endpoint rule compares endpoints[0] against the top-level `request`, and
+    PLRS-49 slipped past it with `"request": {}` — nothing to disagree with. But its
+    worked_examples[0] was `{"name": "Somchai", "email": …}`, an example of POST /web/owner/register,
+    while endpoints[0] was the GET page. The smoke fetched the empty form and asserted "Somchai"
+    against it, the deploy failed, and the advisor read a coherent app as broken code.
+
+    So compare the pair the smoke actually uses.
+    """
+    eps = [e for e in (contract.get("endpoints") or []) if isinstance(e, dict)]
+    examples = [w for w in (contract.get("worked_examples") or []) if isinstance(w, dict)]
+    if not eps or not examples:
+        return []
+
+    # The smoke asserts ONLY when the first example carries html_contains. Everywhere else the
+    # example is an oracle payload (derivable aggregates for rules_code), never an HTTP body, so
+    # comparing input keys to a request shape would flag a dozen perfectly good contracts.
+    expected = examples[0].get("expected")
+    anchors = expected.get("html_contains") if isinstance(expected, dict) else None
+    if isinstance(anchors, str):
+        anchors = [anchors]
+    if not isinstance(anchors, list) or not anchors:
+        return []
+
+    def declared(ep):
+        s = ep.get("success") if isinstance(ep.get("success"), dict) else {}
+        got = s.get("html_contains") or []
+        if not got and ep is eps[0]:
+            top = contract.get("success") if isinstance(contract.get("success"), dict) else {}
+            got = top.get("html_contains") or []
+        return [got] if isinstance(got, str) else list(got)
+
+    first_anchors = declared(eps[0])
+    missing = [a for a in anchors if isinstance(a, str)
+               and not any(a in d for d in first_anchors)]
+    if not missing:
+        return []
+
+    # Undeclared anchors on endpoints[0] are NOT evidence: PLRS-46 declares none and its example
+    # expects the lot name and price, which that page really does render. The tell is a SECOND
+    # endpoint whose request shape is exactly this example's input — then the example plainly
+    # describes that endpoint, and pairing it with endpoints[0] is a mistake, not an omission.
+    ex_keys = set(examples[0].get("input") or {}) if isinstance(examples[0].get("input"), dict) else set()
+    owner = next((f"{e.get('method')} {e.get('path')}" for e in eps[1:]
+                  if ex_keys and isinstance(e.get("request"), dict)
+                  and ex_keys <= set(e["request"])), None)
+    if not owner:
+        return []
+
+    sig = f"{eps[0].get('method')} {eps[0].get('path')}"
+    return [
+        f"worked_examples[0] expects {missing} from endpoints[0], which does not render it.\n"
+        f"     endpoints[0]       = {sig} — declares {first_anchors or 'no html anchors'}\n"
+        + (f"     that expectation matches {owner}\n" if owner else "")
+        + f"   Hermes's deploy smoke calls endpoints[0] and asserts worked_examples[0]'s "
+          f"html_contains against the response, so this pair alone decides GO / NO-GO. Mismatched, "
+          f"it asserts one endpoint's output against another's: PLRS-49 fetched the empty owner "
+          f"FORM and looked for 'Somchai', the deploy was refused, and the advisor reported healthy "
+          f"application code as broken.\n"
+        + (f"   Move {owner} to endpoints[0], or make worked_examples[0] an example of {sig}."
+           if owner else
+           f"   Make worked_examples[0] an example of {sig}, or put the endpoint it describes first.")]
+
+
 _ANCHOR_RE = re.compile(r"^(#[A-Za-z][\w-]*|self)$")
 
 
@@ -401,6 +468,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_check_html_literals(contract))
     errors.extend(_guarded(_check_delegated_errors, contract))
     errors.extend(_guarded(_check_htmx_wiring, contract))
+    errors.extend(_guarded(_check_smoke_pairing, contract))
 
     return errors
 
