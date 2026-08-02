@@ -369,6 +369,64 @@ def _check_htmx_wiring(contract: dict) -> list:
     return []
 
 
+# A status code stated as an OUTCOME: after an arrow, or after returns/answers/status/HTTP.
+# The window is short on purpose — "40 baht", "300 seconds", "128 metres" and wall code "1234"
+# all live in this prose, and none of them follow one of those words.
+_PROSE_STATUS = re.compile(
+    r"(?:→|->|\breturns?\b|\banswers?\b|\bstatus\b|\bHTTP\b)[^0-9]{0,30}?([1-5][0-9]{2})(?![\w.%])",
+    re.I)
+# A sentence explaining what does NOT happen is describing a mistake, not prescribing behaviour:
+# "a form whose action contains a literal {lot_id} ... the server answers 422" is a warning.
+_PROSE_COUNTERFACTUAL = re.compile(
+    r"\b(cannot|can't|must not|never|would|instead|not a|no longer|used to)\b", re.I)
+
+
+def _check_prose_statuses(contract: dict) -> list:
+    """business_rules and edge_cases must not prescribe a status the contract never declares.
+
+    This is the split-a-card gate. When PLRS-50 was cut into 50/71/72 the endpoints, the
+    files and the out_of_scope list were narrowed, and business_rules and edge_cases were
+    left describing the whole original card — including "the subscribe endpoint is
+    idempotent: return the existing subscription (200)" sitting beside an error_contract
+    that declared 409 for that very condition. Athena wrote both: one case expecting two
+    201s and another expecting a 409 for the same request. Artemis found the contradiction
+    at runtime and resolved it by rewriting a test.
+
+    A status appearing in the prose and nowhere in `success` or `error_contract` is the
+    machine-visible symptom of a section that was not narrowed with the rest.
+    """
+    declared = set()
+    success = contract.get("success")
+    if isinstance(success, dict) and isinstance(success.get("status"), int):
+        declared.add(success["status"])
+    for ep in contract.get("endpoints") or []:
+        if isinstance(ep, dict) and isinstance(ep.get("success"), dict) \
+                and isinstance(ep["success"].get("status"), int):
+            declared.add(ep["success"]["status"])
+    for err in contract.get("error_contract") or []:
+        if isinstance(err, dict) and isinstance(err.get("status"), int):
+            declared.add(err["status"])
+    if not declared:
+        return []
+
+    problems = []
+    for field in ("business_rules", "edge_cases"):
+        for item in contract.get(field) or []:
+            text = str(item)
+            if _PROSE_COUNTERFACTUAL.search(text):
+                continue
+            for found in _PROSE_STATUS.findall(text):
+                if int(found) not in declared:
+                    problems.append(
+                        f"{field} states an outcome of HTTP {found}, but the contract declares "
+                        f"only {sorted(declared)} — either add {found} to 'error_contract' "
+                        f"(or 'success'), or delete the rule. If this rule came from a card that "
+                        f"was SPLIT, it belongs to the other half: narrowing 'endpoints', "
+                        f"'files_to_touch' and 'out_of_scope' is not enough, every section has to "
+                        f"be narrowed with them.\n     → {text[:160]}")
+    return problems
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -515,6 +573,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_guarded(_check_delegated_errors, contract))
     errors.extend(_guarded(_check_htmx_wiring, contract))
     errors.extend(_guarded(_check_smoke_pairing, contract))
+    errors.extend(_guarded(_check_prose_statuses, contract))
 
     return errors
 

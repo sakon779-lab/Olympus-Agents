@@ -32,6 +32,138 @@ logger = logging.getLogger("Artemis")
 # ==============================================================================
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
+def _csv_expectations(csv_path: str) -> dict:
+    """What each CSV row demands: {CaseID: {statuses, details, body_keys}}.
+
+    Only what can be read mechanically. A row whose ExpectedResult never says
+    "HTTP nnn" contributes no status set and is simply not checked — the gate stays
+    quiet where it cannot be certain.
+    """
+    import csv as _csv
+    out = {}
+    with open(csv_path, encoding="utf-8-sig") as f:
+        for row in _csv.DictReader(f):
+            case_id = (row.get("CaseID") or "").strip().upper()
+            if not case_id:
+                continue
+            expected = row.get("ExpectedResult") or ""
+            body_keys = set()
+            for blob in re.findall(r"JSON contains\s*\{(.*?)\}", expected, re.S):
+                body_keys |= {k for k in re.findall(r"'(\w+)'\s*:", blob)}
+            out[case_id] = {
+                "statuses": set(re.findall(r"HTTP\s+(\d{3})", expected)),
+                # a detail carrying a <placeholder> is not a literal the suite can contain
+                "details": [d for d in re.findall(r"'detail'\s*:\s*'([^']+)'", expected)
+                            if "<" not in d],
+                "body_keys": body_keys,
+            }
+    return out
+
+
+def _robot_section(robot_text: str, header: str) -> dict:
+    """{name: body} for a *** ... *** section — entries start at column 0, bodies are indented."""
+    parts = re.split(rf"(?mi)^\*+\s*{header}\s*\*+\s*$", robot_text)
+    if len(parts) < 2:
+        return {}
+    block = re.split(r"(?m)^\*+\s*\w", parts[1])[0]
+    entries, current = {}, None
+    for line in block.splitlines():
+        if line.strip() and not line[0].isspace():
+            current = line.strip()
+            entries[current] = []
+        elif current:
+            entries[current].append(line)
+    return {k: "\n".join(v) for k, v in entries.items()}
+
+
+def _robot_cases(robot_text: str) -> dict:
+    """{CaseID: body text}, with the bodies of any locally-defined keyword the case calls.
+
+    A case may hand its status check to a keyword — `Assert Exactly One Winner` owns the
+    201/409 in PLRS-12 — and reading only the case body would call that a missing
+    assertion. Two levels of resolution is enough for how these suites are written.
+    """
+    keywords = _robot_section(robot_text, "Keywords")
+    lowered = {k.lower(): v for k, v in keywords.items()}
+
+    def _expand(body: str, depth: int = 2) -> str:
+        if depth <= 0:
+            return body
+        called = []
+        for line in body.splitlines():
+            token = line.strip().split("    ")[0].strip()
+            # a keyword call may be assigned: ${x}=    Some Keyword    arg
+            if token.startswith("$") or token.startswith("["):
+                parts = [p for p in line.strip().split("    ") if p]
+                token = parts[1].strip() if len(parts) > 1 else ""
+            hit = lowered.get(token.lower())
+            if hit:
+                called.append(_expand(hit, depth - 1))
+        return body + "\n" + "\n".join(called)
+
+    cases = {}
+    for name, body in _robot_section(robot_text, "Test Cases").items():
+        match = re.match(r"(TC-\d+)", name, re.I)
+        if match:
+            cases[match.group(1).upper()] = _expand(body)
+    return cases
+
+
+def _check_csv_fidelity(robot_path: str, workspace: str) -> list:
+    """The suite must assert what the CSV says, not what the app happens to do.
+
+    PLRS-50 shipped a fully green suite in which TC-005 asserted 422 under a name
+    ending "returns_400", TC-007 and TC-008 asserted 201 under the same kind of name,
+    and TC-001 quietly dropped a response field the CSV required. Three of those were
+    real defects in the app and one was a contradiction in the contract; all four were
+    erased by moving the expectation. A red test that names a defect is the deliverable
+    here, so this refuses the DELIVERY, never the run.
+    """
+    ticket = os.path.splitext(os.path.basename(robot_path))[0]
+    csv_path = os.path.join(workspace, "test_designs", f"{ticket}.csv")
+    if not os.path.exists(csv_path):
+        return []
+    try:
+        with open(robot_path, encoding="utf-8") as f:
+            robot_text = f.read()
+        expectations = _csv_expectations(csv_path)
+        cases = _robot_cases(robot_text)
+    except Exception as e:                      # a parse failure must not block delivery
+        logger.warning(f"CSV fidelity check skipped: {e}")
+        return []
+
+    problems = []
+    for case_id, want in expectations.items():
+        body = cases.get(case_id)
+        if body is None:
+            problems.append(f"{case_id}: in the CSV but not in the suite — every CaseID must be automated")
+            continue
+
+        # Only the contradiction is reported, never mere thinness. A case may assert MORE
+        # statuses than the CSV names — a 201 to set up the 409 is normal — and it may
+        # assert none in its own body because a keyword owns the check (Assert Exactly One
+        # Winner). What cannot be excused is asserting statuses of which the CSV names not
+        # one: that is the expectation having been moved to wherever the app landed.
+        got = set(re.findall(r"Status Should Be\s+(\d{3})", body))
+        got |= {s for s in re.findall(r"expected_status\s*=\s*(\d{3})", body)}
+        if want["statuses"] and got and not (got & want["statuses"]):
+            problems.append(
+                f"{case_id}: the CSV expects HTTP {'/'.join(sorted(want['statuses']))} "
+                f"but the test asserts {'/'.join(sorted(got))} — and never the expected one")
+
+        # Strings and field names are searched across the WHOLE suite, since the assertion
+        # may live in a shared keyword. Absent from the entire file means genuinely absent.
+        for detail in want["details"]:
+            if detail not in robot_text:
+                problems.append(f"{case_id}: the CSV expects the error detail '{detail}' "
+                                f"— that string appears nowhere in the suite")
+        for key in sorted(want["body_keys"] - {"detail"}):
+            if key not in robot_text:
+                problems.append(f"{case_id}: the CSV requires '{key}' in the response body "
+                                f"— the suite never looks at that field")
+    return problems
+
+
 def run_robot_test(file_path: str) -> str:
     """Executes Robot Framework tests."""
     workspace = settings.AGENT_WORKSPACE
@@ -62,6 +194,20 @@ def run_robot_test(file_path: str) -> str:
         # zero LLM steps — same rationale as Athena's save_test_design (mechanical git
         # choreography wastes model steps and invites ordering mistakes). ────────────────
         ticket = os.path.splitext(os.path.basename(file_path))[0]
+
+        # Green is necessary, not sufficient — a suite can be green because it agrees
+        # with the CSV, or because it was rewritten to agree with the app.
+        fidelity = _check_csv_fidelity(file_path, workspace)
+        if fidelity:
+            return ("🛑 Tests are green but they do NOT assert what the CSV says. NOT delivered.\n\n"
+                    + "\n".join(f"  ❌ {p}" for p in fidelity)
+                    + "\n\nThe CSV is the specification and it does not move. If the app answers "
+                      "something else, that is the FINDING — write the assertion the CSV asks for, "
+                      "let the test go red, and report which case failed and what the app returned "
+                      "instead. A green test that asserts the bug hides it from everyone downstream.\n"
+                      "If you believe the CSV itself is wrong, say so in task_complete and stop — "
+                      "do not edit the expectation to make the run pass.")
+
         delivery = []
         try:
             from core.tools.git_ops import run_git_cmd

@@ -248,6 +248,38 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
     return True, f"all {checked} declared endpoint(s) answer by the declared method"
 
 
+def _missing_success_fields(happy: dict, expected_html, response) -> list:
+    """Field NAMES the contract's success body declares that the response does not have.
+
+    Names only, never values. A declared `session_id` comes back as whatever id the seed
+    got and a `price` is Artemis's to verify, but a field that is simply ABSENT means the
+    deployed handler is not returning the shape that was published — the same class of
+    problem as a route answering the wrong method, which is why it belongs in the deploy
+    gate and not in the functional suite.
+
+    PLRS-50 is why this exists: the contract declared {session_id, endpoint, subscribed}
+    and the handler returned everything except `subscribed`. A status-only smoke saw a
+    201 and passed it, and the suite that should have caught it had dropped the assertion.
+    """
+    if expected_html:                       # a page card asserts markup, not fields
+        return []
+    expected = happy.get("expected")
+    if not isinstance(expected, dict) or not expected:
+        return []
+    # An error-wrapper example nests the real body under "body"; unwrap before reading names.
+    declared = expected.get("body") if isinstance(expected.get("body"), dict) else expected
+    names = [k for k in declared if k not in ("status", "html_contains")]
+    if not names:
+        return []
+    try:
+        body = response.json()
+    except Exception:
+        return []                           # not JSON — nothing this check can say
+    if not isinstance(body, dict):
+        return []
+    return [k for k in names if k not in body]
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -364,8 +396,13 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                     # a web/page card asserts the rendered markers, not a JSON body
                     missing = [a for a in (expected_html or [])
                                if isinstance(a, str) and a not in r.text]
+                    missing_fields = _missing_success_fields(happy, expected_html, r)
                     if missing:
                         lines.append(f"  BAD happy-path: 2xx but HTML lacks {missing!r}")
+                    elif missing_fields:
+                        lines.append(
+                            f"  BAD happy-path: 2xx but the success body is missing "
+                            f"{missing_fields!r} — the contract declares them")
                     else:
                         passed = 1
                 elif unfilled and 400 <= r.status_code < 500:

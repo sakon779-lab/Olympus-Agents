@@ -85,6 +85,139 @@ try:
 except Exception as _e:
     check("themis review-log context opens", False, f"{type(_e).__name__}: {_e}")
 
+# ---------------------------------------------------------------------------------------------
+# Artemis CSV fidelity. The gate exists because a green suite is not evidence of a working
+# product — PLRS-50 shipped ten green tests with four expectations moved to wherever the app
+# landed. Both halves are checked here: it must catch a moved expectation, and it must stay
+# silent on a suite that merely asserts MORE than the CSV names (a 201 to set up a 409) or that
+# delegates its status check to a keyword. A gate that cries wolf gets worked around.
+print("\n=== ARTEMIS CSV FIDELITY GATE ===")
+import tempfile  # noqa: E402
+
+from agents.artemis.agent import _check_csv_fidelity  # noqa: E402
+
+_CSV = ('CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown\n'
+        'TC-001,Positive,ok,None,call it,"HTTP 201 Created. JSON contains {\'id\': 1, \'subscribed\': true}",None,None\n'
+        'TC-002,Negative,blank,None,call it,"HTTP 400 Bad Request. JSON contains {\'detail\': \'Endpoint is required\'}",None,None\n'
+        'TC-003,Negative,dup,None,call it twice,"HTTP 409 Conflict. JSON contains {\'detail\': \'Already registered\'}",None,None\n')
+
+_GOOD = """*** Test Cases ***
+TC-001_ok
+    ${r}=    POST On Session    api    /x    expected_status=any
+    Status Should Be    201    ${r}
+    Should Be Equal    ${r.json()}[subscribed]    ${True}
+    Should Be Equal As Integers    ${r.json()}[id]    1
+
+TC-002_blank
+    ${r}=    POST On Session    api    /x    expected_status=any
+    Status Should Be    400    ${r}
+    Should Be Equal As Strings    ${r.json()}[detail]    Endpoint is required
+
+TC-003_dup
+    ${a}=    POST On Session    api    /x    expected_status=any
+    ${b}=    POST On Session    api    /x    expected_status=any
+    Status Should Be    201    ${a}
+    Assert Conflict    ${b}
+
+*** Keywords ***
+Assert Conflict
+    [Arguments]    ${r}
+    Status Should Be    409    ${r}
+    Should Be Equal As Strings    ${r.json()}[detail]    Already registered
+"""
+
+# TC-002 asserts 422 where the CSV says 400 — the app's answer, not the specification's.
+_MOVED = _GOOD.replace("    Status Should Be    400    ${r}\n"
+                       "    Should Be Equal As Strings    ${r.json()}[detail]    Endpoint is required",
+                       "    Status Should Be    422    ${r}")
+
+_dir = tempfile.mkdtemp()
+os.makedirs(os.path.join(_dir, "test_designs"), exist_ok=True)
+with open(os.path.join(_dir, "test_designs", "PLRS-0.csv"), "w", encoding="utf-8") as _f:
+    _f.write(_CSV)
+
+
+def _fidelity(text):
+    path = os.path.join(_dir, "PLRS-0.robot")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return _check_csv_fidelity(path, _dir)
+
+
+_clean = _fidelity(_GOOD)
+check("faithful suite passes", not _clean, str(_clean))
+_moved = _fidelity(_MOVED)
+check("moved expectation is caught", any("TC-002" in p and "422" in p for p in _moved), str(_moved))
+_dropped = _fidelity(_GOOD.replace("    Should Be Equal    ${r.json()}[subscribed]    ${True}\n", ""))
+check("dropped response field is caught",
+      any("subscribed" in p for p in _dropped), str(_dropped))
+_missing = _fidelity(_GOOD.replace("TC-003_dup", "TC-999_dup"))
+check("unautomated CaseID is caught", any("TC-003" in p for p in _missing), str(_missing))
+
+# ---------------------------------------------------------------------------------------------
+# Hermes smoke: a declared success field that the handler never returns. Names only — values
+# are Artemis's. PLRS-50 deployed a 201 whose body lacked the contract's `subscribed`, and a
+# status-only smoke waved it through.
+print("\n=== HERMES SUCCESS-FIELD SMOKE ===")
+from agents.hermes.agent import _missing_success_fields  # noqa: E402
+
+
+class _Resp:
+    def __init__(self, payload):
+        self._p = payload
+
+    def json(self):
+        if self._p is None:
+            raise ValueError("not json")
+        return self._p
+
+
+_happy = {"input": {"session_id": 1},
+          "expected": {"session_id": 1, "endpoint": "https://x", "subscribed": True}}
+check("absent declared field is caught",
+      _missing_success_fields(_happy, None, _Resp({"id": 3, "session_id": 1, "endpoint": "https://x"}))
+      == ["subscribed"])
+check("faithful body is silent",
+      not _missing_success_fields(
+          _happy, None, _Resp({"session_id": 9, "endpoint": "https://y", "subscribed": True})),
+      "different VALUES must not be reported — only missing names")
+check("page card is skipped",
+      not _missing_success_fields({"expected": {"html_contains": ["x"]}}, ["x"], _Resp(None)))
+check("non-JSON response is skipped",
+      not _missing_success_fields(_happy, None, _Resp(None)))
+
+# ---------------------------------------------------------------------------------------------
+# Prometheus: prose that prescribes a status the contract never declares. The PLRS-50 split
+# narrowed endpoints/files/out_of_scope and left business_rules promising an idempotent 200
+# beside an error_contract declaring 409 — Athena then wrote both, and Artemis "resolved" it.
+print("\n=== PROMETHEUS PROSE-STATUS GATE ===")
+from agents.prometheus.agent import _check_prose_statuses  # noqa: E402
+
+_base = {
+    "success": {"status": 201},
+    "error_contract": [{"condition": "dup", "status": 409, "body": {"detail": "x"}},
+                       {"condition": "bad", "status": 400, "body": {"detail": "y"}}],
+}
+_leaked = dict(_base, business_rules=[
+    "The subscribe endpoint is idempotent: if the same endpoint is already stored for the "
+    "same session, return the existing subscription (200, subscribed=true)."])
+check("prose status the contract never declares is caught",
+      any("200" in p for p in _check_prose_statuses(_leaked)),
+      str(_check_prose_statuses(_leaked)))
+check("edge_cases are read too",
+      bool(_check_prose_statuses(dict(_base, edge_cases=[
+          "Subscribe twice with the same endpoint → idempotent 200, no duplicate row"]))))
+check("declared statuses are silent",
+      not _check_prose_statuses(dict(_base, business_rules=[
+          "A duplicate endpoint returns 409 and a malformed body returns 400."])))
+check("a counterfactual warning is not a prescription",
+      not _check_prose_statuses(dict(_base, business_rules=[
+          "It cannot post to /web/owner/lots/{id}/spots — the server answers 422 and the "
+          "button is simply dead."])))
+check("units and ids are not statuses",
+      not _check_prose_statuses(dict(_base, business_rules=[
+          "The lock lives 300 seconds, the geofence radius is 180 metres, wall code 1234."])))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} FAILURE(S): {FAILURES}")

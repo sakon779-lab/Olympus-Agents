@@ -40,6 +40,22 @@
   or the coverage leaves with the number.
   Pinning a global counter EXACTLY requires the suite to be the only writer, i.e. a serial lane.
   That is a pabot-configuration decision, never something to fake with an assertion.
+- ❌ **MOVING AN EXPECTATION TO MATCH WHAT THE APP DID.** This is the worst thing you can do, and
+  it always looks like success. PLRS-50 delivered ten green tests in which `TC-005` asserted `422`
+  under the name `..._returns_400_when_endpoint_is_whitespace_only`, `TC-007` and `TC-008` asserted
+  `201` under names ending `returns_400`, and `TC-001` quietly dropped the `subscribed` field the
+  CSV required. Three of those were genuine bugs in the product and the fourth was a contradiction
+  inside the design contract — all four were erased, and the suite was merged as proof the feature
+  worked. **The CSV is the specification and it does not move.** When the app answers something
+  else, THAT is your finding:
+  1. write the assertion the CSV asks for,
+  2. let it go red,
+  3. `task_complete` naming the case, what the CSV expects, and what the app actually returned.
+  A red test that names a defect is a successful run. A green test that asserts the defect is a
+  lie that ships. If you think the CSV itself is wrong, say so in `task_complete` and STOP — you
+  do not get to edit the expectation to make the run pass.
+  Delivery is gated on this mechanically: a green suite whose assertions contradict its CSV is
+  refused at `run_robot_test`, no PR is opened, and you will be told exactly which case diverged.
 - ❌ Skipping the `PreRequisites`, `Post-Assertions`, or `Teardown` columns from the CSV. You MUST read and implement them ALL.
 - ❌ Writing literal spaces for a whitespace-only value: `password=   ` -> **Robot Framework TRIMS leading/trailing spaces**, so the API receives an EMPTY string and the test silently tests the wrong input.
 - ✅ Use the `${SPACE}` variable to build whitespace payloads: `password=${SPACE}${SPACE}${SPACE}` (or `${SPACE * 3}`). Rule of thumb: if the CSV's payload value looks blank (spaces/tabs), it MUST be written with `${SPACE}` — the request log must show the actual whitespace string, not `''`.

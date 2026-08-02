@@ -20,5 +20,7 @@
 
 7. **STATELESS vs STATEFUL** — state plainly whether the endpoint reads/writes a database. If it is pure computation (no DB), say so in business_rules — it tells Athena there is nothing to seed or clean up.
 
+8. **A SPLIT CARD MUST BE NARROWED IN EVERY SECTION** — when a ticket is cut into smaller cards, narrowing `endpoints`, `files_to_touch` and `out_of_scope` is the easy half. `business_rules`, `edge_cases`, `worked_examples` and `rules_code` describe the WHOLE original card until you rewrite them too, and nothing about them looks stale. PLRS-50 kept the sentence "the subscribe endpoint is idempotent: return the existing subscription (200)" next to an `error_contract` that declared **409** for that exact condition — plus edge_cases about a service worker and a warn endpoint the card no longer delivered, and a `rules_code` that still dispatched on three endpoints. Athena then wrote both a 201-twice case and a 409 case for the same request, and Artemis resolved the contradiction by rewriting a test until it passed. Read every section against the narrowed `endpoints` list and delete what is not yours. A status code in your prose that appears in neither `success` nor `error_contract` is refused at save time.
+
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).
