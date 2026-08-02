@@ -78,10 +78,21 @@ for _agent in ("prometheus", "themis", "athena", "hephaestus", "artemis", "herme
 _name = os.path.basename(agent_log_path("athena", task="Design test cases for PLRS-49"))
 check("ticket read out of the task text", "PLRS-49" in _name, _name)
 
+# _review_log OPENS a real file — left unredirected it dropped a phantom
+# "themis_PLRS-1_<ts>_design.log" into logs/themis/ on every eval run, and the monitor
+# showed each one as a Themis review of PLRS-1 that never happened. Point _ROOT at a
+# temp dir for the duration so the check still exercises the real path-building code.
 try:
+    import tempfile
+
+    import core.utils as _cu
     from agents.themis.agent import _review_log
-    with _review_log("design", "PLRS-1") as _p:
-        check("themis review-log context opens", bool(_p))
+    _real_root, _cu._ROOT = _cu._ROOT, tempfile.mkdtemp()
+    try:
+        with _review_log("design", "PLRS-1") as _p:
+            check("themis review-log context opens", bool(_p))
+    finally:
+        _cu._ROOT = _real_root
 except Exception as _e:
     check("themis review-log context opens", False, f"{type(_e).__name__}: {_e}")
 
