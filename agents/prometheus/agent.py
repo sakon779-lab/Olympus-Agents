@@ -306,6 +306,7 @@ def _check_htmx_wiring(contract: dict) -> list:
             '   "htmx_wiring": {' + ", ".join(f'"{k}": {{"hx_target": "#…", "hx_swap": "innerHTML"}}'
                                               for k in fragment_eps[:2]) + ", …}"]
 
+    by_key = {f"{str(e.get('method','')).upper()} {e.get('path')}": e for e in eps}
     problems = []
     for key in fragment_eps:
         entry = wiring.get(key)
@@ -316,6 +317,35 @@ def _check_htmx_wiring(contract: dict) -> list:
         if not isinstance(target, str) or not _ANCHOR_RE.match(target.strip()):
             problems.append(f"   - '{key}' needs an 'hx_target' like \"#owner-result\" "
                             f"(got {target!r})")
+
+        # THE FORM'S FIELDS MUST BE RECEIVABLE BY THE ENDPOINT IT POSTS TO.
+        # PLRS-49 described "an add-spots form with fields lot_id and codes" in the page's prose,
+        # and declared the endpoint as POST /web/owner/lots/{id}/spots taking {codes}. Those two
+        # cannot both be true: hx-post is a static attribute, so a lot_id typed at submit time
+        # never reaches the path. Hephaestus implemented the contradiction literally and shipped a
+        # form that POSTed to the text "/web/owner/lots/{lot_id}/spots" — a dead button that every
+        # test missed, because tests call routes and only a browser presses buttons.
+        fields = entry.get("form_fields")
+        ep = by_key.get(key)
+        if fields is None or not isinstance(ep, dict):
+            continue
+        if not isinstance(fields, list):
+            problems.append(f"   - '{key}' has a 'form_fields' that is not a list")
+            continue
+        req = ep.get("request") if isinstance(ep.get("request"), dict) else {}
+        path_params = set(re.findall(r"\{(\w+)\}", str(ep.get("path", ""))))
+        for field in fields:
+            if not isinstance(field, str) or field in req:
+                continue
+            hint = (f" — it is a PATH parameter of this endpoint ({sorted(path_params)}), and a "
+                    f"form cannot put a typed value into the path without JS. Give the form an "
+                    f"endpoint that takes it in the BODY."
+                    if path_params and (field in path_params
+                                        or field.endswith("_id") and "id" in path_params)
+                    else ". Either add it to this endpoint's 'request', or point the form at the "
+                         "endpoint that does accept it.")
+            problems.append(f"   - '{key}' collects form field {field!r}, which the endpoint "
+                            f"cannot receive{hint}")
     if problems:
         return ["'htmx_wiring' does not cover every fragment endpoint:\n" + "\n".join(problems)
                 + "\n   Whatever you name here is what Hephaestus writes into the template and "

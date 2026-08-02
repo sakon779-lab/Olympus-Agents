@@ -204,6 +204,27 @@ Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract sh
 - `business_rules` must state that the web layer **calls the same service/logic as the JSON API and
   re-implements NOTHING** (no recomputed price, no duplicated validation). Say which existing
   endpoint's logic it reuses.
+- 🔌 **DECLARE THE htmx WIRING — the element ids are an interface, not a detail.** Hephaestus
+  writes them into the template and Athena asserts them; neither reads the other's output, so
+  anything you leave unnamed gets invented twice and matches by luck. For every endpoint that
+  returns a fragment:
+  ```
+  "htmx_wiring": {
+    "POST /web/owner/spots": {"hx_target": "#spots-result", "hx_swap": "innerHTML",
+                              "form_fields": ["lot_id", "codes"]},
+    "GET /web/sessions/{id}/overstay-fragment": {"hx_target": "self", "hx_swap": "outerHTML"}
+  }
+  ```
+  `"self"` is for a fragment that replaces its own element (a poller). **`form_fields` is what the
+  FORM collects, and every one of them must appear in that endpoint's `request`.**
+  ⚠️ **A form cannot put a typed value into the URL path.** `hx-post` is a static attribute and
+  this stack has no JS build, so `{id}` in the path can only come from what the SERVER rendered
+  (the session page knows its own session_id). PLRS-49 described "an add-spots form with fields
+  lot_id and codes" pointing at `POST /web/owner/lots/{id}/spots`; those cannot both hold.
+  Hephaestus built the contradiction exactly as written — a form posting to the literal text
+  `/web/owner/lots/{lot_id}/spots`, which answers 422 — and no test saw it, because tests call
+  routes and only a browser presses buttons. If the user types the id, the endpoint takes it in
+  the BODY.
 - 🎨 **RENDERING CONVENTIONS ARE ALREADY SET — COPY THEM, DO NOT INVENT.** This is the [WEB] blind
   spot: a new page is a NEW path, so the backward-compatibility gate has no earlier contract to
   compare against and stays silent, while the real source of truth — the delivered templates — is
