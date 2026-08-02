@@ -52,6 +52,13 @@ so tests pass in ANY order and are safe to re-run. Never assume data "just exist
 - **Why:** deploy-time smoke + Artemis E2E then need no external seeding — each case provisions and
   tidies its own world. (Doing stories in dependency order — owner→lot→spot→booking — keeps these
   setups short because the parent's create-API already exists.)
+- **A robot test CANNOT change the app's ENVIRONMENT.** Env vars (feature gates like SANDBOX_MODE)
+  are fixed when the container starts — there is no per-test toggle. So design cases ONLY for the
+  configuration the QA stack actually runs; behaviour under other env values belongs to the app's
+  unit tests, where the environment can be patched in-process. PLRS-75 got 9 cases of which 7 each
+  demanded a different SANDBOX_MODE value — unrunnable as written, every one. For a gated endpoint
+  the QA-observable case is usually the GATE-CLOSED side, and it is the one worth pinning forever
+  (assert the declared error AND that seeded rows SURVIVED the call).
 
 ⚠️ All test cases in this section MUST be automatable by an Artemis Robot Framework runner:
    - Use SQL in PreRequisites/Post-Assertions/Teardown ONLY for endpoints that read/write the DB (see core rule 5). For a stateless endpoint (no DB interaction) leave PreRequisites=`Mock: None`, Post-Assertions=`None`, Teardown=`None`.

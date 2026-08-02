@@ -383,36 +383,56 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                     kwargs["data" if is_form else "json"] = body
             try:
                 r = session.request(method, url, timeout=8, **kwargs)
-                expected_html = (happy.get("expected") or {}).get("html_contains") \
-                    if isinstance(happy.get("expected"), dict) else None
-                # html_contains is normally a LIST of anchors ("name", "฿40/ชม.", "3/10") — the
-                # natural form when a page asserts several strings. `list in str` raises
-                # TypeError, and because this sits inside the request's try/except the crash was
-                # reported as "request error", pointing the diagnosis at the app instead of here
-                # (PLRS-46's deploy). A single string still works.
-                if isinstance(expected_html, str):
-                    expected_html = [expected_html]
-                if 200 <= r.status_code < 300:
-                    # a web/page card asserts the rendered markers, not a JSON body
-                    missing = [a for a in (expected_html or [])
-                               if isinstance(a, str) and a not in r.text]
-                    missing_fields = _missing_success_fields(happy, expected_html, r)
-                    if missing:
-                        lines.append(f"  BAD happy-path: 2xx but HTML lacks {missing!r}")
-                    elif missing_fields:
-                        lines.append(
-                            f"  BAD happy-path: 2xx but the success body is missing "
-                            f"{missing_fields!r} — the contract declares them")
-                    else:
+
+                # A contract may declare that on THIS (deploy-gate) stack the correct
+                # answer is not the happy path at all. PLRS-75's /sandbox/reset deletes
+                # the whole database behind an env gate that QA deliberately leaves
+                # closed — there, 403 with the declared detail is the answer that PROVES
+                # the deploy is safe, and a 2xx would itself be the defect. The override
+                # is explicit, per-contract, and carries its reason; it is never implied.
+                smoke_exp = contract.get("smoke_expectation")
+                if isinstance(smoke_exp, dict) and smoke_exp.get("status"):
+                    want_status = int(smoke_exp["status"])
+                    want_detail = smoke_exp.get("detail")
+                    if r.status_code == want_status and (not want_detail or want_detail in r.text):
                         passed = 1
-                elif unfilled and 400 <= r.status_code < 500:
-                    # we could not build a valid request (params the contract never valued) — the
-                    # 4xx still proves deployed + routed + handler ran, which is the smoke's scope
-                    passed = 1
-                    lines.append(f"  ⚠️ query params {unfilled} not derivable from the worked example"
-                                 f" — accepted {r.status_code} as routed-and-running")
+                        lines.append(f"  ℹ️ smoke_expectation met: {want_status} — "
+                                     f"{smoke_exp.get('reason', 'declared by the contract')[:110]}")
+                    else:
+                        lines.append(f"  BAD: contract's smoke_expectation wants "
+                                     f"{want_status} ({want_detail!r}), got {r.status_code}: "
+                                     f"{r.text[:120]}")
                 else:
-                    lines.append(f"  BAD happy-path {payload!r}: got {r.status_code} (expected 2xx)")
+                    expected_html = (happy.get("expected") or {}).get("html_contains") \
+                        if isinstance(happy.get("expected"), dict) else None
+                    # html_contains is normally a LIST of anchors ("name", "฿40/ชม.", "3/10") — the
+                    # natural form when a page asserts several strings. `list in str` raises
+                    # TypeError, and because this sits inside the request's try/except the crash was
+                    # reported as "request error", pointing the diagnosis at the app instead of here
+                    # (PLRS-46's deploy). A single string still works.
+                    if isinstance(expected_html, str):
+                        expected_html = [expected_html]
+                    if 200 <= r.status_code < 300:
+                        # a web/page card asserts the rendered markers, not a JSON body
+                        missing = [a for a in (expected_html or [])
+                                   if isinstance(a, str) and a not in r.text]
+                        missing_fields = _missing_success_fields(happy, expected_html, r)
+                        if missing:
+                            lines.append(f"  BAD happy-path: 2xx but HTML lacks {missing!r}")
+                        elif missing_fields:
+                            lines.append(
+                                f"  BAD happy-path: 2xx but the success body is missing "
+                                f"{missing_fields!r} — the contract declares them")
+                        else:
+                            passed = 1
+                    elif unfilled and 400 <= r.status_code < 500:
+                        # we could not build a valid request (params the contract never valued) — the
+                        # 4xx still proves deployed + routed + handler ran, which is the smoke's scope
+                        passed = 1
+                        lines.append(f"  ⚠️ query params {unfilled} not derivable from the worked example"
+                                     f" — accepted {r.status_code} as routed-and-running")
+                    else:
+                        lines.append(f"  BAD happy-path {payload!r}: got {r.status_code} (expected 2xx)")
             except Exception as e:
                 lines.append(f"  BAD happy-path {payload!r}: request error {e}")
     finally:
