@@ -1,22 +1,25 @@
-"""Generate the sandbox's scenario file FROM Athena's test designs.
+"""Generate what the sandbox page shows: a guided tour of the REAL screens, and the API view.
 
-    python -m tools.generate_sandbox_scenarios          # writes into the app repo
+    python -m tools.generate_sandbox_scenarios          # writes both files into the app repo
     python -m tools.generate_sandbox_scenarios --check  # regenerate + diff, write nothing
 
-The sandbox page (PLRS-76, GET /web/sandbox) renders static/sandbox_scenarios.json: a
-guided tour where every step is a real request the visitor can fire. This tool is why
-that tour cannot rot: each step's method, path, payload, and expected outcome are pulled
-out of a named row of a test-design CSV — the same row Artemis automates — so when a
-card changes the behaviour, regenerating the file changes the tour. Only the NARRATIVES
-(the teaching text) are hand-written, in the spec below; everything checkable is not.
+TWO audiences, one page. The first version generated only an API console — every step fired
+a JSON request and showed the status and body. That answers a developer's question ("what
+does this endpoint return?"), not the one the sandbox exists for: someone who has never seen
+the product opening it and understanding what it DOES. So the page now leads with a walk
+through the actual screens, by persona, and keeps the API console below it for whoever wants
+to see the wiring.
 
-A step is (ticket, case_id, narrative, substitutions). The CSV rows use placeholder ids
-(<dynamic_id>, <dynamic_driver_id>) because tests seed their own worlds; the sandbox
-instead runs against the demo seed, so the spec pins each placeholder to a demo id.
-This assumes PLRS-75's reset restores ids 1,2,... (TRUNCATE ... RESTART IDENTITY).
+  sandbox_tour.json       — personas -> screens: what you are doing, what you should see,
+                            and a button that opens the real page
+  sandbox_scenarios.json  — the API console steps (unchanged shape)
 
-If a referenced row cannot be parsed, generation FAILS — a tour silently missing steps
-teaches wrong things.
+Both are DERIVED from Athena's test designs — the same rows Artemis automates — so a card
+that changes behaviour changes this when it is re-run. The persona framing and the Thai
+narration are the only hand-written layer.
+
+If a referenced row cannot be parsed, generation FAILS — a tour quietly missing a step
+teaches the wrong thing.
 """
 import argparse
 import ast
@@ -31,125 +34,178 @@ except Exception:
     pass
 
 QA_DESIGNS = r"D:\WorkSpace\qa-automation-repo_Artemis\test_designs"
-APP_TARGET = r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus\static\sandbox_scenarios.json"
+APP_STATIC = r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus\static"
+TOUR_TARGET = APP_STATIC + r"\sandbox_tour.json"
+API_TARGET = APP_STATIC + r"\sandbox_scenarios.json"
 
+_CONTAINS = re.compile(r"(?:JSON|HTML) contains\s+(\[.*?\]|\{.*?\})(?:\s*\||$)", re.S)
 _CALL = re.compile(r"Call\s+(GET|POST|PUT|PATCH|DELETE)\s+(\S+?)(?:\s+with JSON\s+(\{.*\}))?\s*(?:\||$)", re.S)
 _STATUS = re.compile(r"HTTP\s+(\d{3})")
-_CONTAINS = re.compile(r"JSON contains\s+(\{.*?\})(?:\s*\||$)", re.S)
+
+
+def _facts(ticket: str, case_id: str) -> dict:
+    """Pull the concrete values a row asserts — prices, error strings — from the CSV.
+
+    These are what the screen really shows, so the tour quotes the test design instead of
+    a number someone typed into a template and forgot about.
+    """
+    with open(f"{QA_DESIGNS}\\{ticket}.csv", encoding="utf-8-sig") as f:
+        row = next((r for r in csv.DictReader(f) if r["CaseID"].strip() == case_id), None)
+    if row is None:
+        raise SystemExit(f"❌ {ticket} {case_id}: no such row — the tour cites a case that is gone")
+
+    expected = row["ExpectedResult"]
+    values = []
+    for blob in _CONTAINS.findall(expected):
+        try:
+            parsed = ast.literal_eval(blob.replace("true", "True").replace("false", "False")
+                                      .replace("null", "None"))
+        except (ValueError, SyntaxError):
+            continue
+        items = parsed.values() if isinstance(parsed, dict) else parsed
+        values += [str(v) for v in items if isinstance(v, (str, int, float))]
+    if not values:
+        raise SystemExit(f"❌ {ticket} {case_id}: nothing quotable in ExpectedResult — "
+                         f"the tour would be citing an empty promise")
+    return {"source": f"{ticket} {case_id}", "shows": values}
+
 
 # ---------------------------------------------------------------------------------------------
-# The spec: which CSV rows become tour steps, in what order, told how. (Editorial layer —
-# the ONLY hand-maintained part.)
-SCENARIOS = [
+# The tour: three people, in the order a real day happens. Editorial layer — the only part
+# written by hand. `cites` names the test-design row that proves what the screen shows.
+TOUR = [
     {
-        "id": "booking-basics",
-        "title": "จองที่จอดผ่าน API — ราคาคิดยังไง และฟอร์มผิดตรงไหนระบบว่ายังไง",
-        "intro": "ลานเดโม Demo Lot 1 มี 2 ช่องจอด ราคา ฿40/ชม. (เศษชั่วโมงปัดขึ้น) — "
-                 "กดลองได้เลย ถ้าช่องเต็มให้กด 'เริ่มใหม่ทั้งหมด' ด้านบน",
+        "id": "driver",
+        "persona": "คนขับรถ",
+        "icon": "🚗",
+        "title": "ผมจะไปห้าง หาที่จอดไว้ก่อน",
+        "intro": "ไล่ตามลำดับนี้ได้เลย — จองที่จอด → ไปถึงลาน → เช็คอิน → ดูสถานะ. "
+                 "ใช้รหัสผู้ขับ 1 (Demo Driver One) ได้ทุกขั้น",
         "steps": [
-            ("PLRS-5", "TC-001", "จอง 2 ชั่วโมง (10:00→12:00) — ระบบล็อกช่องให้ 300 วินาที "
-                                 "ระหว่างรอจ่ายเงิน ราคา 2 ชม. × ฿40 = ฿80",
-             {"<dynamic_driver_id>": 1, "<dynamic_lot_id>": 1}),
-            ("PLRS-5", "TC-002", "จองแค่ 30 นาที — เศษชั่วโมงปัดขึ้นเสมอ จึงคิดเต็มชั่วโมง ฿40",
-             {"<dynamic_driver_id>": 2, "<dynamic_lot_id>": 1}),
-            ("PLRS-5", "TC-004", "ใส่เวลากลับหัว (ออกก่อนเข้า) — ระบบปฏิเสธพร้อมบอกตรงๆ ว่าผิดตรงไหน",
-             {"<dynamic_driver_id>": 1, "<dynamic_lot_id>": 1}),
-            ("PLRS-5", "TC-006", "ลืมใส่รหัสผู้ขับ — ทุก field ที่ขาดมีข้อความของตัวเอง ไม่ใช่ error รวมๆ",
-             {"<dynamic_lot_id>": 1}),
+            {"title": "ดูว่าลานไหนมีที่ว่าง",
+             "do": "เปิดหน้ารวมลานจอด ดูจำนวนช่องว่างของแต่ละลานแบบสดๆ",
+             "url": "/web/lots",
+             "cites": ("PLRS-46", "TC-001")},
+            {"title": "จองที่จอด 2 ชั่วโมง",
+             "do": "กรอกรหัสผู้ขับ 1, เวลาเข้า 10:00, เวลาออก 12:00 — ราคาจะขึ้นให้ดูก่อนกดจอง "
+                   "แล้วระบบจะล็อกช่องไว้ให้ 300 วินาทีระหว่างรอจ่ายเงิน",
+             "url": "/web/bookings/new?lot_id=1",
+             "cites": ("PLRS-47", "TC-001")},
+            {"title": "ลองจองข้ามคืน",
+             "do": "ติ๊ก 'จองข้ามคืน' แล้วใส่ 23:00 → 01:00 — ราคาจะเปลี่ยนทันทีที่ติ๊ก "
+                   "ถ้าติ๊กแล้วใส่เวลาแบบวันเดียวกัน ระบบจะบอกว่าผิดตรงไหน",
+             "url": "/web/bookings/new?lot_id=2",
+             "cites": ("PLRS-73", "TC-004")},
+            {"title": "ไปถึงลานแล้ว เช็คอิน",
+             "do": "กรอกหมายเลขจองที่ได้จากขั้นก่อน กับรหัสหน้าลาน 1234 "
+                   "(ลองใส่รหัสผิดดูก่อนก็ได้ จะได้เห็นว่าระบบตอบว่าอะไร)",
+             "url": "/web/checkin",
+             "cites": ("PLRS-48", "TC-002")},
+            {"title": "เช็คอินด้วย GPS แทนก็ได้",
+             "do": "ถ้าอยู่ในรัศมีลานจริง กดเช็คอินได้เลยไม่ต้องกรอกรหัส — อยู่ไกลเกินระบบจะปฏิเสธ",
+             "url": "/web/checkin/gps",
+             "cites": ("PLRS-16", "TC-001")},
         ],
     },
     {
-        "id": "overnight-booking",
-        "title": "จองข้ามคืน — เวลาออก 'ก่อน' เวลาเข้าได้ ถ้าบอกระบบว่าข้ามคืน",
-        "intro": "flag overnight บอกระบบว่าเวลาออกคือของวันถัดไป — 23:00→01:00 จึงเป็น 2 ชั่วโมง "
-                 "ไม่ใช่เวลาย้อนหลัง (ใช้ลาน Demo Lot 2)",
+        "id": "owner",
+        "persona": "เจ้าของลานจอด",
+        "icon": "🏢",
+        "title": "ผมมีที่ว่างหน้าบ้าน อยากปล่อยเช่า",
+        "intro": "สมัคร → สร้างลาน → เพิ่มช่องจอด จบใน 3 ฟอร์มบนหน้าเดียว",
         "steps": [
-            ("PLRS-55", "TC-001", "ข้ามเที่ยงคืน 23:00→01:00 = 2 ชม. = ฿80",
-             {"<dynamic_id> + 1": 1, "<dynamic_id> + 2": 2}),
-            ("PLRS-55", "TC-003", "เวลาเข้า-ออกเท่ากันพอดี + overnight = จองเต็ม 24 ชั่วโมง (฿960)",
-             {"<dynamic_id> + 1": 2, "<dynamic_id> + 2": 2}),
-            ("PLRS-55", "TC-004", "ติ๊ก overnight แต่ใส่เวลาแบบวันเดียวกัน (09:00→17:00) — "
-                                  "ขัดกันเอง ระบบไม่เดาให้ แต่บอกว่าต้องแก้ยังไง",
-             {"<dynamic_id> + 1": 1, "<dynamic_id> + 2": 2}),
+            {"title": "สมัคร สร้างลาน และเพิ่มช่องจอด",
+             "do": "ทั้งสามฟอร์มอยู่บนหน้าเดียวกัน ทำจากบนลงล่าง — รหัสหน้าลานต้องเป็นตัวเลข 4 หลัก "
+                   "(ลองใส่ '12a4' ดูจะเห็นว่าระบบบอกอะไร)",
+             "url": "/web/owner",
+             "cites": ("PLRS-49", "TC-002")},
         ],
     },
     {
-        "id": "push-subscription-errors",
-        "title": "Web Push subscription — ระบบกันข้อมูลพังยังไง",
-        "intro": "endpoint นี้เก็บที่อยู่สำหรับส่งแจ้งเตือนของเบราว์เซอร์ — เคสในนี้ตั้งใจส่งของผิด "
-                 "เพื่อดูว่า error contract ตอบอะไร (แต่ละเงื่อนไขมีข้อความเฉพาะของมัน)",
+        "id": "staff",
+        "persona": "พนักงานหน้าลาน",
+        "icon": "👮",
+        "title": "มีรถจอดเกินเวลา ผมต้องเช็ค",
+        "intro": "ค้นจากทะเบียนรถอย่างเดียว เห็นว่าใครกำลังจอดอยู่และเกินเวลาหรือยัง",
         "steps": [
-            ("PLRS-50", "TC-003", "ไม่บอกว่า subscription เป็นของ session ไหน — 400 ทันที ไม่แตะฐานข้อมูล",
-             {"<dynamic_id>": 999999}),
-            ("PLRS-50", "TC-006", "มี endpoint แต่ไม่มีกุญแจเข้ารหัส (keys) — เก็บไปก็ส่งแจ้งเตือนไม่ได้ จึงถูกปฏิเสธ",
-             {"<dynamic_id>": 999999}),
-            ("PLRS-50", "TC-009", "อ้าง session ที่ไม่มีอยู่จริง — 404 พร้อมข้อความตรงตัว",
-             {"<non_existent_integer_id>": 999999, "<dynamic_id>": 999999}),
+            {"title": "ค้นด้วยทะเบียนรถ",
+             "do": "พิมพ์ทะเบียนของ Demo Driver One แล้วดูสถานะการจอดปัจจุบัน "
+                   "(ทะเบียนที่ไม่มีในระบบจะขึ้นข้อความบอก ไม่ใช่หน้าว่าง)",
+             "url": "/web/staff/search",
+             "cites": ("PLRS-23", "TC-001")},
         ],
     },
+]
+
+# The API console below the tour — for whoever wants to see the wiring. Same rows, read as
+# requests rather than as screens.
+API_STEPS = [
+    ("PLRS-5", "TC-001", "จอง 2 ชั่วโมง — ล็อกช่องไว้ 300 วินาที ราคา 2 ชม. × ฿40 = ฿80",
+     {"<dynamic_driver_id>": 1, "<dynamic_lot_id>": 1}),
+    ("PLRS-5", "TC-002", "จอง 30 นาที — เศษชั่วโมงปัดขึ้น จึงคิดเต็มชั่วโมง ฿40",
+     {"<dynamic_driver_id>": 2, "<dynamic_lot_id>": 1}),
+    ("PLRS-5", "TC-006", "ลืมใส่รหัสผู้ขับ — ทุก field ที่ขาดมีข้อความของตัวเอง",
+     {"<dynamic_lot_id>": 1}),
+    ("PLRS-55", "TC-001", "ข้ามเที่ยงคืน 23:00→01:00 = 2 ชม. = ฿80",
+     {"<dynamic_id> + 1": 1, "<dynamic_id> + 2": 2}),
+    ("PLRS-55", "TC-004", "ติ๊กข้ามคืนแต่ใส่เวลาแบบวันเดียวกัน — ขัดกันเอง ระบบไม่เดาให้",
+     {"<dynamic_id> + 1": 1, "<dynamic_id> + 2": 2}),
+    ("PLRS-50", "TC-009", "อ้าง session ที่ไม่มีอยู่จริง — 404 พร้อมข้อความตรงตัว",
+     {"<non_existent_integer_id>": 999999, "<dynamic_id>": 999999}),
 ]
 # ---------------------------------------------------------------------------------------------
 
 
 def _substitute(text: str, subs: dict) -> str:
-    # longest token first, so "<dynamic_id> + 1" wins over plain "<dynamic_id>"
-    for token in sorted(subs, key=len, reverse=True):
+    for token in sorted(subs, key=len, reverse=True):   # longest first: "<x> + 1" beats "<x>"
         text = text.replace(token, str(subs[token]))
     return text
 
 
-def _parse_row(ticket: str, case_id: str, narrative: str, subs: dict) -> dict:
+def _api_step(ticket: str, case_id: str, narrative: str, subs: dict) -> dict:
     with open(f"{QA_DESIGNS}\\{ticket}.csv", encoding="utf-8-sig") as f:
         row = next((r for r in csv.DictReader(f) if r["CaseID"].strip() == case_id), None)
     if row is None:
-        raise SystemExit(f"❌ {ticket} {case_id}: no such row — the tour references a case that is gone")
-
-    steps_text = _substitute(row["Steps"], subs)
-    call = _CALL.search(steps_text)
+        raise SystemExit(f"❌ {ticket} {case_id}: no such row")
+    call = _CALL.search(_substitute(row["Steps"], subs))
     if not call:
-        raise SystemExit(f"❌ {ticket} {case_id}: Steps cell has no parseable 'Call METHOD /path' — {steps_text[:80]!r}")
-    method, path, payload_text = call.group(1), call.group(2), call.group(3)
-
+        raise SystemExit(f"❌ {ticket} {case_id}: Steps has no parseable 'Call METHOD /path'")
     payload = None
-    if payload_text:
+    if call.group(3):
         try:
-            payload = ast.literal_eval(payload_text.replace("true", "True").replace("false", "False")
-                                       .replace("null", "None"))
+            payload = ast.literal_eval(call.group(3).replace("true", "True")
+                                       .replace("false", "False").replace("null", "None"))
         except (ValueError, SyntaxError) as e:
-            raise SystemExit(f"❌ {ticket} {case_id}: payload does not parse after substitution: {e}\n"
-                             f"   {payload_text[:120]}")
-
+            raise SystemExit(f"❌ {ticket} {case_id}: payload does not parse: {e}")
     expected = _substitute(row["ExpectedResult"], subs)
     status = _STATUS.search(expected)
     if not status:
         raise SystemExit(f"❌ {ticket} {case_id}: ExpectedResult declares no HTTP status")
-    contains = []
-    m = _CONTAINS.search(expected)
-    if m:
-        try:
-            declared = ast.literal_eval(m.group(1).replace("true", "True").replace("false", "False"))
-            contains = [str(v) for v in declared.values() if isinstance(v, (str, int))]
-        except (ValueError, SyntaxError):
-            pass  # the status assertion still stands; contains is best-effort by design
+    return {"source": f"{ticket} {case_id}", "narrative": narrative,
+            "method": call.group(1), "path": call.group(2), "payload": payload,
+            "expect_status": int(status.group(1)),
+            "expect_contains": _facts(ticket, case_id)["shows"][:4]}
 
-    return {
-        "source": f"{ticket} {case_id}",       # the row this step IS — the anti-rot link
-        "narrative": narrative,
-        "method": method,
-        "path": path,
-        "payload": payload,
-        "expect_status": int(status.group(1)),
-        "expect_contains": contains,
-    }
+
+def build_api() -> list:
+    return [{"id": "api-console",
+             "title": "เบื้องหลัง: ยิง API ตรงๆ",
+             "intro": "ขั้นตอนเดียวกับที่หน้าจอทำ แต่เห็น request และคำตอบดิบๆ",
+             "steps": [_api_step(*s) for s in API_STEPS]}]
 
 
 def build() -> list:
-    return [{
-        "id": s["id"],
-        "title": s["title"],
-        "intro": s["intro"],
-        "steps": [_parse_row(*step) for step in s["steps"]],
-    } for s in SCENARIOS]
+    tour = []
+    for scenario in TOUR:
+        steps = []
+        for step in scenario["steps"]:
+            facts = _facts(*step["cites"])
+            steps.append({"title": step["title"], "do": step["do"], "url": step["url"],
+                          "source": facts["source"], "shows": facts["shows"][:6]})
+        tour.append({"id": scenario["id"], "persona": scenario["persona"],
+                     "icon": scenario["icon"], "title": scenario["title"],
+                     "intro": scenario["intro"], "steps": steps})
+    return tour
 
 
 def main():
@@ -157,24 +213,32 @@ def main():
     ap.add_argument("--check", action="store_true", help="regenerate and diff; write nothing")
     args = ap.parse_args()
 
-    doc = build()
-    rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-    if args.check:
-        try:
-            with open(APP_TARGET, encoding="utf-8") as f:
-                current = f.read()
-        except FileNotFoundError:
-            current = ""
-        if current == rendered:
-            print("✅ up to date")
-            return 0
-        print("❌ static/sandbox_scenarios.json is stale — regenerate and commit")
-        return 1
+    outputs = {TOUR_TARGET: build(), API_TARGET: build_api()}
+    stale = []
+    for path, doc in outputs.items():
+        rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+        if args.check:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    current = f.read()
+            except FileNotFoundError:
+                current = ""
+            if current != rendered:
+                stale.append(path)
+            continue
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(rendered)
 
-    with open(APP_TARGET, "w", encoding="utf-8") as f:
-        f.write(rendered)
-    total = sum(len(s["steps"]) for s in doc)
-    print(f"✅ wrote {len(doc)} scenarios / {total} steps to {APP_TARGET}")
+    if args.check:
+        if stale:
+            print("❌ stale — regenerate and commit:\n  " + "\n  ".join(stale))
+            return 1
+        print("✅ up to date")
+        return 0
+
+    tour, api = outputs[TOUR_TARGET], outputs[API_TARGET]
+    print(f"✅ tour: {len(tour)} personas / {sum(len(s['steps']) for s in tour)} screens")
+    print(f"✅ api : {sum(len(s['steps']) for s in api)} requests")
     return 0
 
 
