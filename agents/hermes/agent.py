@@ -24,7 +24,7 @@ except Exception:
     pass
 
 from core.config import settings
-from core.utils import DualLogger
+from core.utils import DualLogger, agent_log_path
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Hermes] %(message)s')
 logger = logging.getLogger("Hermes")
@@ -452,8 +452,7 @@ def _go_no_go(issue_key: str, workspace: str) -> tuple:
 def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
     """Deploy merged main to the QA env, smoke-test it against the design contract, and
     signal Artemis. Deterministic pipeline + LLM brain-on-demand (self-heal + advisory gate)."""
-    log_filename = os.path.join("logs", "hermes", f"job_{job_id or issue_key}.log")
-    os.makedirs(os.path.dirname(log_filename), exist_ok=True)
+    log_filename = agent_log_path("hermes", issue_key=issue_key, job_id=job_id)
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
     try:

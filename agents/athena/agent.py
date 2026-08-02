@@ -15,7 +15,7 @@ import core.network_fix
 from core.config import settings
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
-from core.utils import DualLogger
+from core.utils import DualLogger, agent_log_path
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
 # ✅ Core Tools
@@ -1043,11 +1043,7 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
         job_id = f"qa_{uuid.uuid4().hex[:8]}"
 
     # --- Path Setup ---
-    current_script_path = os.path.abspath(__file__)
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(current_script_path)))
-    logs_dir = os.path.join(project_root, "logs", "athena")
-    os.makedirs(logs_dir, exist_ok=True)
-    log_filename = os.path.join(logs_dir, f"job_{job_id}.log")
+    log_filename = agent_log_path("athena", job_id=job_id, task=task)
 
     # Setup Dual Logger
     dual_logger = DualLogger(log_filename)

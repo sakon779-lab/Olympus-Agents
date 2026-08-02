@@ -31,7 +31,7 @@ from core.parser import sanitize_json_input
 from core.rules_sandbox import first_banned, lookup_table_oracle
 from core.tools.apollo_client import get_design_contract
 from core.tools.jira_ops import get_jira_issue
-from core.utils import DualLogger
+from core.utils import DualLogger, agent_log_path
 
 logger = logging.getLogger("Themis")
 logger.setLevel(logging.INFO)  # ensure INFO verdicts reach our per-review file handler
@@ -49,9 +49,9 @@ def _review_log(checkpoint: str, issue_key: str):
     judge's streamed output — and attach a temporary FileHandler to the Themis logger —
     captures every verdict / rules-as-code / advisory line. Both are torn down after.
     """
-    os.makedirs(_LOG_DIR, exist_ok=True)
-    ts = time.strftime("%Y%m%d_%H%M%S")
-    path = os.path.join(_LOG_DIR, f"job_{checkpoint}_{issue_key}_{ts}.log")
+    # checkpoint rides in the job slot ("themis_PLRS-49_20260802-121500_design.log") — Themis is the
+    # one agent that reviews the same ticket at several gates, and the gate is what tells them apart.
+    path = agent_log_path("themis", issue_key=issue_key, job_id=checkpoint)
     dual_logger = DualLogger(path)
     sys.stdout = dual_logger
     handler = logging.StreamHandler(dual_logger)

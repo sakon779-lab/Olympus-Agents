@@ -13,7 +13,7 @@ import core.network_fix
 from core.config import settings
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
-from core.utils import DualLogger
+from core.utils import DualLogger, agent_log_path
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
 
 # ✅ Core Tools
@@ -916,8 +916,7 @@ RESPONSE FORMAT: ONE JSON action per turn. Wait for the tool result before the n
 # ==============================================================================
 def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
     job_id = job_id or str(uuid.uuid4())[:8]
-    log_filename = os.path.join("logs", "prometheus", f"job_{job_id}.log")
-    os.makedirs(os.path.dirname(log_filename), exist_ok=True)
+    log_filename = agent_log_path("prometheus", job_id=job_id, task=task)
 
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger

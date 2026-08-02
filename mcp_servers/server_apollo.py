@@ -124,10 +124,8 @@ def background_worker(job_id: str, action_type: str, args: dict):
     # (งานซ้อนกันหลาย job = handler ซ้อน → บรรทัดแทรกกันข้ามไฟล์ได้ ยอมรับได้ระดับ pilot)
     _log_fh = None
     try:
-        _log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                "logs", "apollo")
-        os.makedirs(_log_dir, exist_ok=True)
-        _log_fh = logging.FileHandler(os.path.join(_log_dir, f"{job_id}.log"), encoding="utf-8")
+        from core.utils import agent_log_path
+        _log_fh = logging.FileHandler(agent_log_path("apollo", job_id=job_id), encoding="utf-8")
         _log_fh.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
         logging.getLogger().addHandler(_log_fh)
     except OSError:

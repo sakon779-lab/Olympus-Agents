@@ -1,5 +1,38 @@
+import os
+import re
 import sys
 import threading
+from datetime import datetime
+
+_TICKET_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+
+# The repo root — core/utils.py -> core -> <root>. Agents resolved this ad hoc, three different ways.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def agent_log_path(agent: str, issue_key: str = None, job_id: str = None,
+                   task: str = None) -> str:
+    """`logs/<agent>/<agent>_<TICKET>_<YYYYMMDD-HHMMSS>_<job>.log` — one shape for every agent.
+
+    Each agent had invented its own: `job_<hash>`, `job_qa_<hash>`, `job_rf_<hash>`,
+    `job_manual_<hash>`, `job_<TICKET>`, `recentcode-<hash>`. Five of the six carried no ticket
+    and no timestamp, so finding the run behind a question meant opening files one by one; and
+    Hermes, keyed on the ticket alone, silently OVERWROTE its own log every time a card was
+    redeployed — the PLRS-48 first-deploy log is simply gone.
+
+    The ticket comes from `issue_key`, else from the task text ("Implement PLRS-49" -> PLRS-49).
+    """
+    agent = (agent or "agent").strip().lower()
+    ticket = (issue_key or "").strip().upper()
+    if not ticket and task:
+        m = _TICKET_RE.search(task)
+        ticket = m.group(1) if m else ""
+    parts = [agent, ticket or "no-ticket", datetime.now().strftime("%Y%m%d-%H%M%S")]
+    if job_id:
+        parts.append(str(job_id)[:8])
+    directory = os.path.join(_ROOT, "logs", agent)
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, "_".join(parts) + ".log")
 
 
 class DualLogger:
