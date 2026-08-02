@@ -340,6 +340,21 @@ def review_design(issue_key: str) -> dict:
 
     requirement = _requirement(issue_key)
 
+    # Deterministic completeness gate — every literal the CARD quotes must be in the contract.
+    # This exists because the LLM advisor demonstrably cannot see this class of gap: given a
+    # PLRS-76 contract with the 'ลองดู' button, the 'เริ่มใหม่ทั้งหมด' reset and the step fields
+    # deleted, it returned APPROVE and its summary asserted "reset button POSTs to /sandbox/reset"
+    # — a requirement that was no longer in the document it had just read. A reviewer that can
+    # hallucinate coverage cannot be the thing that checks for missing coverage.
+    from agents.prometheus.agent import _check_card_literals
+    _issue = get_jira_issue(issue_key)
+    card_desc = _issue.get("description", "") if isinstance(_issue, dict) else ""
+    literal_gaps = _check_card_literals(contract, card_desc)
+    if literal_gaps:
+        return _result("design", {"verdict": "REJECT", "gaps": literal_gaps,
+                                  "summary": "the contract drops literals the card specifies — "
+                                             "it delivers less than was asked for"})
+
     # deterministic numeric gate — execute rules_code vs the requirement's own truth
     ran, failures, verified = _rules_as_code_gate(contract, requirement)
     if failures:
