@@ -52,6 +52,17 @@ so tests pass in ANY order and are safe to re-run. Never assume data "just exist
 - **Why:** deploy-time smoke + Artemis E2E then need no external seeding — each case provisions and
   tidies its own world. (Doing stories in dependency order — owner→lot→spot→booking — keeps these
   setups short because the parent's create-API already exists.)
+- **NEVER let a case depend on a row it did not seed — including the DEMO seed.** The demo rows
+  (`@demo.plrs`) are for humans clicking around, not for tests: any endpoint or page that takes an
+  id must be given a `<dynamic_id>` this case inserted. A page called with NO id falls back to a
+  default (`/web/bookings/new` → `lot_id=1`) and then quietly renders its not-found branch the day
+  that row is not lot 1 — PLRS-73 TC-017 passed two builds that way and failed on Jenkins #51 when
+  redeploys had moved the demo lot to id 8. If the case asserts page CONTENT, also assert something
+  that only appears when the row was really found (the seeded lot's name), so the not-found branch
+  can never masquerade as a pass. A page that renders a STATIC form and reads no row needs no seed.
+- **A URL with `=` in it must not be written into the path of a Robot call.** Robot reads any token
+  containing `=` as a NAMED argument, so `GET On Session api /web/x?lot_id=${id}` fails with
+  "missing 1 required positional argument: 'url'". Pass `params=${dict}` instead.
 - **A robot test CANNOT change the app's ENVIRONMENT.** Env vars (feature gates like SANDBOX_MODE)
   are fixed when the container starts — there is no per-test toggle. So design cases ONLY for the
   configuration the QA stack actually runs; behaviour under other env values belongs to the app's
