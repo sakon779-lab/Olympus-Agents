@@ -10,6 +10,16 @@ from core.llm_client import get_text_embedding
 
 logger = logging.getLogger("SyncTestPipeline")
 
+# This pipeline IS Apollo's work — see the same note in tools/sync_jira_pipeline.py. Claiming the
+# identity here means a direct call cannot land its LLM usage in the anonymous "Common" bucket,
+# and cannot pick the wrong model. A caller that already chose an identity keeps it.
+from core.config import settings  # noqa: E402
+
+# "Common" is the DEFAULT the thread-local returns when nobody set a name — it is truthy, so a
+# plain falsy check never fires. Claim Apollo unless a caller genuinely chose something else.
+if getattr(settings, "CURRENT_AGENT_NAME", None) in (None, "", "Common"):
+    settings.CURRENT_AGENT_NAME = "Apollo"
+
 
 def get_neo4j_driver():
     return GraphDatabase.driver(

@@ -17,6 +17,19 @@ import ast
 import re
 from typing import Dict, Any, List
 
+# This pipeline IS Apollo's work, so it claims Apollo's identity itself rather than trusting
+# every caller to remember. Run directly (python -c, a one-off script) the identity was never
+# set, so `get_llm_config` fell back to the "Common" bucket — a whole day of KB syncing showed
+# up as 212 anonymous calls while the token dashboard showed Apollo doing nothing at all.
+# Identity also picks the model and the workspace, so getting it wrong is not only a reporting
+# problem. A caller that has already chosen an identity keeps it.
+from core.config import settings  # noqa: E402
+
+# "Common" is the DEFAULT the thread-local returns when nobody set a name — it is truthy, so a
+# plain falsy check never fires. Claim Apollo unless a caller genuinely chose something else.
+if getattr(settings, "CURRENT_AGENT_NAME", None) in (None, "", "Common"):
+    settings.CURRENT_AGENT_NAME = "Apollo"
+
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Jira Sync] %(message)s')
 logger = logging.getLogger("JiraSyncPipeline")

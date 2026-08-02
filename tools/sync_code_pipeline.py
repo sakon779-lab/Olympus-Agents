@@ -19,6 +19,16 @@ from core.llm_client import query_qwen_with_retry, get_text_embedding
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s: %(message)s')
 logger = logging.getLogger("SyncPipeline")
 
+# This pipeline IS Apollo's work — see the same note in tools/sync_jira_pipeline.py. Claiming the
+# identity here means a direct call cannot land its LLM usage in the anonymous "Common" bucket,
+# and cannot pick the wrong model. A caller that already chose an identity keeps it.
+from core.config import settings  # noqa: E402
+
+# "Common" is the DEFAULT the thread-local returns when nobody set a name — it is truthy, so a
+# plain falsy check never fires. Claim Apollo unless a caller genuinely chose something else.
+if getattr(settings, "CURRENT_AGENT_NAME", None) in (None, "", "Common"):
+    settings.CURRENT_AGENT_NAME = "Apollo"
+
 
 # ========================= CODE INGESTOR FUNCTIONS =========================
 class PythonCodeVisitor(ast.NodeVisitor):
