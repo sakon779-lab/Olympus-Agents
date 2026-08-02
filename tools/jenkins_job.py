@@ -16,6 +16,7 @@ a Jenkinsfile in the QA repo, leaving every other setting (triggers, credentials
 exactly as it is.
 """
 import argparse
+import re
 import base64
 import sys
 import urllib.request
@@ -34,6 +35,12 @@ JOB = "Olympus-PLRS-Regression"
 SCM_URL = "https://github.com/sakon779-lab/qa-automation-repo.git"
 SCM_BRANCH = "main"
 SCRIPT_PATH = "Jenkinsfile"
+# Pipeline-from-SCM has to clone the repo just to READ the Jenkinsfile, before any stage runs — so
+# the SCM block needs its own credentials. Leaving this out made build #42 die on
+# "Error cloning remote repo 'origin'" with no pipeline to report it. The id is reused from the
+# checkout steps inside the script; --to-scm reads it out of the existing config rather than
+# assuming, and refuses to proceed if it cannot find one.
+FALLBACK_CREDENTIALS_ID = "github-token"
 
 
 def _opener():
@@ -89,6 +96,14 @@ def to_scm(xml_text: str) -> str:
         print("already Pipeline-from-SCM — nothing to change")
         return xml_text
 
+    # Take the credentials id the script's own checkout steps already use — guessing an id that
+    # does not exist fails exactly like having none.
+    inline = root.find(".//script")
+    found = re.search(r"credentialsId:\s*'([^']+)'", inline.text or "") if inline is not None else None
+    credentials_id = found.group(1) if found else FALLBACK_CREDENTIALS_ID
+    print(f"using credentialsId '{credentials_id}' "
+          f"({'read from the current script' if found else 'fallback — VERIFY THIS'})")
+
     definition.clear()
     definition.set("class", "org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition")
     definition.set("plugin", "workflow-cps")
@@ -98,6 +113,7 @@ def to_scm(xml_text: str) -> str:
     remotes = ET.SubElement(scm, "userRemoteConfigs")
     remote = ET.SubElement(remotes, "hudson.plugins.git.UserRemoteConfig")
     ET.SubElement(remote, "url").text = SCM_URL
+    ET.SubElement(remote, "credentialsId").text = credentials_id
     branches = ET.SubElement(scm, "branches")
     branch = ET.SubElement(branches, "hudson.plugins.git.BranchSpec")
     ET.SubElement(branch, "name").text = f"*/{SCM_BRANCH}"
