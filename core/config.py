@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     JIRA_API_TOKEN: str = os.getenv("JIRA_API_TOKEN", "")
 
     # --- 📊 GRAFANA ---
+    # Jenkins. The crumb + job-token ritual in tools/trigger_jenkins.py can START a build
+    # anonymously, but READING or WRITING a job's config needs a real user — /job/X/config.xml
+    # answers 403 otherwise. Fill these in .env to let the tooling manage the job definition
+    # (e.g. switching it to Pipeline-from-SCM); leave them empty and everything else still works.
+    # The token is a Jenkins API token, NOT the account password: Jenkins → your user → Configure
+    # → API Token → Add new token.
+    JENKINS_URL: str = os.getenv("JENKINS_URL", "http://localhost:8080")
+    JENKINS_USER: str = os.getenv("JENKINS_USER", "")
+    JENKINS_API_TOKEN: str = os.getenv("JENKINS_API_TOKEN", "")
+
     GRAFANA_URL: str = os.getenv("GRAFANA_URL", "http://localhost:3000")
     GRAFANA_API_KEY: str = os.getenv("GRAFANA_API_KEY", "")
     GRAFANA_POSTGRES_UID: str = os.getenv("GRAFANA_POSTGRES_UID", "")

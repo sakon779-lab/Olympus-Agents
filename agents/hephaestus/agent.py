@@ -548,6 +548,21 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
 
+            # A nudge that gets ignored costs the WHOLE budget. PLRS-50: warned at step 31 with
+            # "no code written yet", then read files for 44 more steps and finished with no branch,
+            # no commit, nothing — 75 steps to produce zero. Past two thirds with still nothing
+            # written, the round cannot land anyway (committing, pushing and opening a PR takes
+            # several steps on its own), so end it while the reason is still legible.
+            if not wrote_anything and step >= max_steps * 0.67:
+                print(f"\n❌ FAILED: {step + 1} of {max_steps} steps, no code written.")
+                return (f"❌ Round ended at step {step + 1}/{max_steps} with NOTHING written — "
+                        f"the budget nudge at step {int(max_steps * 0.4) + 1} was ignored and the "
+                        f"remaining steps could not have delivered a PR anyway.\n"
+                        f"   This is what an oversized card looks like from the inside: the "
+                        f"contract's files_to_touch is large enough that reading it all consumes "
+                        f"the round. Split the card, or hand the implementation over — re-running "
+                        f"as-is will spend the same 75 steps the same way.")
+
             if not budget_warned and not wrote_anything and step >= max_steps * 0.4:
                 budget_warned = True
                 history.append({"role": "user", "content":
