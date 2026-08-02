@@ -253,6 +253,11 @@ def _check_smoke_pairing(contract: dict) -> list:
     owner = next((f"{e.get('method')} {e.get('path')}" for e in eps[1:]
                   if ex_keys and isinstance(e.get("request"), dict)
                   and ex_keys <= set(e["request"])), None)
+    # Only a resolved owner counts. Tempting alternative — "endpoints[0] declares anchors and the
+    # example's are not among them" — is wrong: `html_contains` lists what MUST appear, not
+    # everything rendered. PLRS-49's register fragment declares "ลงทะเบียนแล้ว" and also prints the
+    # owner's name, so that rule flagged a pair whose smoke passes. An under-declared success is
+    # not evidence of a mismatch.
     if not owner:
         return []
 
@@ -289,9 +294,20 @@ def _check_htmx_wiring(contract: dict) -> list:
     if not any(str(e.get("path", "")).startswith("/web/") for e in eps):
         return []                                   # not a [WEB] card
 
-    fragment_eps = [f"{str(e.get('method','')).upper()} {e.get('path')}" for e in eps
-                    if str(e.get("method", "")).upper() not in ("GET", "HEAD")
-                    or "fragment" in str(e.get("path", "")).lower()]
+    wiring_keys = set(contract.get("htmx_wiring") or {}) \
+        if isinstance(contract.get("htmx_wiring"), dict) else set()
+    # A fragment endpoint is any non-GET, anything named …-fragment, OR anything the author put in
+    # htmx_wiring. That last clause matters: a GET search that swaps its results into an anchor is
+    # a fragment endpoint by behaviour and by neither of the first two tests — PLRS-23's
+    # `GET /web/staff/search` declared form_fields that nothing then checked, because the whole gate
+    # returned early on an empty fragment list.
+    fragment_eps = [k for k in
+                    (f"{str(e.get('method','')).upper()} {e.get('path')}" for e in eps)
+                    if k in wiring_keys] + \
+                   [f"{str(e.get('method','')).upper()} {e.get('path')}" for e in eps
+                    if (str(e.get("method", "")).upper() not in ("GET", "HEAD")
+                        or "fragment" in str(e.get("path", "")).lower())
+                    and f"{str(e.get('method','')).upper()} {e.get('path')}" not in wiring_keys]
     if not fragment_eps:
         return []                                   # pages only, nothing swaps
 
