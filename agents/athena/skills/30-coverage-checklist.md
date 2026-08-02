@@ -40,6 +40,15 @@ so tests pass in ANY order and are safe to re-run. Never assume data "just exist
 - **MockServer (external stubs):** set the expectation in **PreRequisites**
   (`POST /mockserver/expectation`) and **reset it in Teardown** (`PUT /mockserver/reset`, or clear that
   path) so a stub never leaks into another test. Same pattern as the payment QA stack.
+- **MockServer has TWO addresses — pick by WHO makes the call.** The robot talks to it as
+  `${MOCK_SERVER_URL}` (host side, e.g. `http://127.0.0.1:1083`); the APP, running inside the compose
+  network, reaches the same MockServer only as `http://mockserver:1080`. So any URL you *seed into the
+  database* for the app to call later (a push subscription's `endpoint`, a callback/webhook URL) MUST
+  be the app-side `http://mockserver:1080/...` — while the `Mock POST ...` arming and the
+  `Verify MockServer recorded ...` assertions in the SAME case keep using `${MOCK_SERVER_URL}`.
+  Seeding `${MOCK_SERVER_URL}` into the DB makes the app POST to `127.0.0.1` INSIDE ITS OWN CONTAINER:
+  the send dies silently (best-effort), MockServer records nothing, and the verify fails against a
+  perfectly correct app. (Found in PLRS-71's design, caught before it ran.)
 - **Why:** deploy-time smoke + Artemis E2E then need no external seeding — each case provisions and
   tidies its own world. (Doing stories in dependency order — owner→lot→spot→booking — keeps these
   setups short because the parent's create-API already exists.)
