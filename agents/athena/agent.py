@@ -1132,7 +1132,18 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                           f"progressing (it usually means the prompt asks for something it has no "
                           f"tool for). Ending the round instead of burning the step budget.")
                     return f"❌ Stalled: {no_action_turns} consecutive turns produced no tool call."
+                # PUSH BACK, don't just wait. Athena's PLRS-76 round reasoned correctly — it saw
+                # that three file-state edge cases collapse into one runnable test — and then
+                # deliberated the trade-off for three turns and died with nothing written. The
+                # earlier version appended the reply and looped in silence, so the model had no
+                # reason to stop weighing and start acting. Prometheus has said this for a while;
+                # Athena now says it too.
                 history.append({"role": "assistant", "content": content})
+                history.append({"role": "user", "content":
+                    "You produced no action. If you are weighing a trade-off, DECIDE it now and "
+                    "write it down in the row's Description instead of continuing to weigh it — "
+                    "an imperfect design that ships beats a perfect one that is never emitted. "
+                    "Respond with exactly ONE action JSON and nothing else."})
                 continue
             no_action_turns = 0
 

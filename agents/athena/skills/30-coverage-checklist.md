@@ -63,6 +63,16 @@ so tests pass in ANY order and are safe to re-run. Never assume data "just exist
 - **A URL with `=` in it must not be written into the path of a Robot call.** Robot reads any token
   containing `=` as a NAMED argument, so `GET On Session api /web/x?lot_id=${id}` fails with
   "missing 1 required positional argument: 'url'". Pass `params=${dict}` instead.
+- **An edge case you cannot INDUCE does not become a test case — and it must not stall you.**
+  The contract lists edge cases from the app's point of view; some of their preconditions are
+  outside a robot's reach (an env var, a file on disk, a missing config). Writing three cases that
+  all fire the same request and assert the same thing is not coverage, it is the same test three
+  times. **Decide, do not deliberate:** write ONE case for the state that actually holds, and name
+  the ones you dropped in its Description ("file-missing / file-empty are not inducible from a
+  robot; covered by the app's unit tests"). Then move on and emit the action. PLRS-76's design
+  round died here — the reasoning was RIGHT (it saw that three file-state edge cases collapse into
+  one runnable test) but no decision followed, three turns produced no action, and the round ended
+  with nothing written. An imperfect CSV that ships beats a perfect one that never gets emitted.
 - **A robot test CANNOT change the app's ENVIRONMENT.** Env vars (feature gates like SANDBOX_MODE)
   are fixed when the container starts — there is no per-test toggle. So design cases ONLY for the
   configuration the QA stack actually runs; behaviour under other env values belongs to the app's
