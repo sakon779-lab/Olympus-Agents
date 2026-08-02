@@ -113,6 +113,93 @@ def _check_html_literals(contract: dict) -> list:
     return errors
 
 
+# "Delegates to POST /owners (PLRS-9)" — the phrase a wrapper card uses to name the handler it
+# reuses. The ticket in parentheses is optional; without it the endpoint index resolves the owner.
+_DELEGATES_RE = re.compile(
+    r"delegat\w*\s+to\s+(GET|POST|PUT|PATCH|DELETE)\s+(/[^\s,;)'\"]+)"
+    r"(?:\s*\(([A-Z]+-\d+)\))?", re.IGNORECASE)
+
+
+def _check_delegated_errors(contract: dict) -> list:
+    """A card that delegates inherits the handler's ENTIRE error surface, not the parts it recalls.
+
+    PLRS-49 wrapped three delivered handlers in web forms and declared 3 of their 7 error strings.
+    The four it dropped were the plainest ones — submit the form with a blank field — and because
+    Athena's coverage gate requires one Negative row per DECLARED (status, detail), the undeclared
+    four would have shipped with no test at all. Silently: the card looks complete, every declared
+    error is covered, and nothing reports the gap.
+
+    So: every `detail` string of every endpoint this contract says it delegates to must be either
+    declared here, or waived by name with a reason.
+    """
+    text = json.dumps(contract, ensure_ascii=False)
+    targets = {}   # (METHOD, path) -> ticket hint
+    for m in _DELEGATES_RE.finditer(text):
+        method, path, ticket = m.group(1).upper(), m.group(2).rstrip("."), m.group(3)
+        from core.contract_compat import normalize_path
+        targets[(method, normalize_path(path))] = ticket
+    if not targets:
+        return []
+
+    index = _endpoint_index()
+    declared = {str(e.get("body", {}).get("detail"))
+                for e in (contract.get("error_contract") or [])
+                if isinstance(e, dict) and isinstance(e.get("body"), dict)}
+    waived = contract.get("inherited_errors_waived") or {}
+    if not isinstance(waived, dict):
+        return ["'inherited_errors_waived' must be an object mapping the error string to the "
+                "reason that error cannot be reached from this card."]
+
+    me = str(contract.get("ticket") or "").strip()
+    # Resolve to the source CONTRACT, not the source endpoint. A delivered contract usually covers
+    # several endpoints (PLRS-4 defines POST /lots AND POST /lots/{id}/spots) and its error entries
+    # do not carry a structured endpoint, so attributing every string to each delegated path would
+    # blame the spots handler for the lot form's "Owner ID is required". Contract granularity is
+    # the finest split the data actually supports.
+    sources = {}   # ticket -> [delegated endpoint labels]
+    for (method, path), hint in sorted(targets.items()):
+        owners = [hint] if hint else index.get(f"{method} {path}", [])
+        for owner in owners[:1]:                       # freshest contract defines the surface
+            if owner and owner != me:
+                sources.setdefault(owner, []).append(f"{method} {path}")
+
+    # Keyed by (detail, ticket): the SAME string can be inherited from two different contracts —
+    # "Name is required" guards both the owner form and the lot form — and collapsing them to one
+    # line hides half the work. Declaring it once satisfies this gate, but the author has to SEE
+    # that two forms produce it, because each form needs its own Negative case downstream.
+    missing = {}   # (detail, "TICKET via METHOD /path") -> None
+    for owner, eps in sorted(sources.items()):
+        try:
+            with open(os.path.join(DESIGN_CONTRACT_DIR, f"{owner}.json"), encoding="utf-8") as f:
+                src = json.load(f)
+        except (OSError, ValueError):
+            continue                                   # unknown target is the compat gate's job
+        for e in src.get("error_contract") or []:
+            if not isinstance(e, dict) or not isinstance(e.get("body"), dict):
+                continue
+            detail = e["body"].get("detail")
+            if isinstance(detail, str) and detail not in declared and detail not in waived:
+                missing[(detail, f"{owner} via {', '.join(eps)}")] = None
+
+    if not missing:
+        return []
+    lines = "\n".join(f"     - {d!r}  ← from {where}" for d, where in sorted(missing))
+    shared = "   NOTE: a string above is listed for more than one handler — each form reaches it " \
+             "through its own route, so each needs its own case downstream. Name the form in the " \
+             "'condition' of each entry.\n" if len({d for d, _ in missing}) < len(missing) else ""
+    return [
+        f"{len(missing)} inherited error(s) neither declared nor waived:\n{lines}\n" + shared
+        + "   Delegating inherits the WHOLE error surface: a blank form field reaches the same "
+          "validation the JSON API runs, and the page shows that exact string. Athena writes one "
+          "Negative case per DECLARED (status, detail), so anything left out ships untested "
+          "— silently, which is worse than failing here.\n"
+          "   Add each to 'error_contract' with the detail string COPIED EXACTLY. The status is "
+          "your card's own — a [WEB] card answers 200 and renders the string inline, even where "
+          "the JSON API returns 400/409 — but the string itself is never reworded.\n"
+          "   If a form genuinely cannot produce one, waive it by name:\n"
+          "   \"inherited_errors_waived\": {\"<the error string>\": \"<why no input can reach it>\"}"]
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -256,6 +343,7 @@ def _validate_contract(contract) -> list:
             errors.append(f"'{list_key}' must be a list.")
 
     errors.extend(_check_html_literals(contract))
+    errors.extend(_guarded(_check_delegated_errors, contract))
 
     return errors
 

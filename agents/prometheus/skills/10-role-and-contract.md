@@ -189,6 +189,18 @@ Jinja2 + htmx + daisyUI — no JS build, no client-side state**. The contract sh
 - `error_contract`: the page shows errors INLINE, and the message string MUST be the SAME one the
   JSON API already returns for that condition (copy it verbatim from the earlier card's contract) —
   the web layer displays the API's error, it never invents its own wording.
+  ⚠️ **DELEGATING INHERITS THE WHOLE ERROR SURFACE, NOT THE PART YOU REMEMBER.** Open the contract
+  of every handler you delegate to and walk its `error_contract` top to bottom: each string is
+  reachable from your form, because your form feeds that exact validation. PLRS-49 wrapped three
+  delivered handlers and declared 3 of their 7 strings; the four it dropped were the plainest ones
+  (submit with a field blank), and since Athena writes one Negative case per DECLARED
+  (status, detail), those four would have shipped untested while the card looked complete.
+  The status is yours (200 + inline fragment) — **the string is theirs, copied exactly.** If one
+  truly cannot be reached, say so by name:
+  `"inherited_errors_waived": {"<string>": "<why no input can reach it>"}`.
+  Note that ONE string can come from TWO handlers ("Name is required" guards both the owner form
+  and the lot form) — declare it once per form and name the form in each `condition`, or only one
+  of the two gets a test.
 - `business_rules` must state that the web layer **calls the same service/logic as the JSON API and
   re-implements NOTHING** (no recomputed price, no duplicated validation). Say which existing
   endpoint's logic it reuses.
