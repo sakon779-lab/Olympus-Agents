@@ -41,6 +41,42 @@ def _dsml_to_action_json(text: str) -> str:
     return _DSML_INVOKE.sub(one, text)
 
 
+# A third shape from the same family — plain XML-ish tags, no DSML markers, args as a JSON blob:
+#
+#   <tools>
+#   <tool_name>get_jira_issue</tool_name>
+#   <args>
+#   {"issue_key": "PLRS-23"}
+#   </args>
+#   </tools>
+#
+# Athena emitted this on PLRS-23 and produced nothing for three turns until the no-action cap
+# ended the round — the tool name and the argument names were ours, exactly right, in a wrapper
+# the parser did not know. Same reasoning as DSML: translating is faithful, not lenient.
+_XML_TOOL = re.compile(
+    r"<tool_name>\s*([A-Za-z_][\w]*)\s*</tool_name>\s*(?:<args>\s*(.*?)\s*</args>)?",
+    re.DOTALL)
+
+
+def _xml_tool_to_action_json(text: str) -> str:
+    def one(match):
+        tool, raw = match.group(1), (match.group(2) or "").strip()
+        args = {}
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                args = parsed if isinstance(parsed, dict) else {"value": parsed}
+            except (ValueError, TypeError):
+                try:
+                    parsed = ast.literal_eval(raw)
+                    args = parsed if isinstance(parsed, dict) else {"value": parsed}
+                except (ValueError, SyntaxError):
+                    return match.group(0)      # unparseable args — leave it for the retry prompt
+        return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
+
+    return _XML_TOOL.sub(one, text)
+
+
 # The other format DeepSeek reaches for when it does not emit the {"action": …} block: a prose
 # "action" written as markdown, with OUR tool name and OUR argument names, just not as JSON.
 #
@@ -88,7 +124,7 @@ def _markdown_action_to_action_json(text: str) -> Dict[str, Any]:
 
 def sanitize_json_input(raw_text: str) -> str:
     """Cleans LLM response to produce extractable JSON (strips markdown, fixes quotes)."""
-    raw_text = _dsml_to_action_json(raw_text)
+    raw_text = _xml_tool_to_action_json(_dsml_to_action_json(raw_text))
     # 1. Markdown Cleanup
     clean_text = re.sub(r'^```json\s*', '', raw_text, flags=re.MULTILINE)
     clean_text = re.sub(r'^```\s*', '', clean_text, flags=re.MULTILINE)
@@ -127,6 +163,8 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
     # so the DSML translation has to happen here too or a tool call still reads as prose.
     if "DSML" in text:
         text = _dsml_to_action_json(text)
+    if "<tool_name>" in text:
+        text = _xml_tool_to_action_json(text)
     results = []
     decoder = json.JSONDecoder()
     pos = 0
