@@ -153,6 +153,20 @@ def lookup_table_oracle(contract: dict):
     answers -= {e.get("body", {}).get("detail")
                 for e in (contract.get("error_contract") or [])
                 if isinstance(e, dict) and isinstance(e.get("body"), dict)}
+
+    # An html_contains ANCHOR is the same kind of thing as a declared error detail: the page is
+    # required to render that exact text, so the rule has no choice but to return it verbatim and
+    # its presence in the source proves nothing. Without this every [WEB] page card whose oracle
+    # branches on a state name reads as a table — PLRS-76's oracle picks between two render states
+    # (file present / no usable file) and was rejected for "looking up" the very strings the
+    # contract obliges it to produce. Only anchors are exempt; a computed value that happens to be
+    # displayed is still judged, and a non-page oracle is untouched.
+    for w in successes:
+        anchors = w["expected"].get("html_contains")
+        if isinstance(anchors, str):
+            anchors = [anchors]
+        if isinstance(anchors, list):
+            answers -= _significant(_leaves(anchors, []))
     if len(answers) < 2:                     # too little evidence to call it a table
         return None
     if all(_appears_verbatim(a, src) for a in answers):
