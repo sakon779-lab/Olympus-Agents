@@ -69,6 +69,28 @@ from core.rules_sandbox import RULES_BANNED as _RULES_BANNED, lookup_table_oracl
 # ==============================================================================
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
+_SOURCE_SYNCED = False
+
+
+def read_source_file(path: str) -> str:
+    """Read a file from the dev repo's current main (lazy clone/sync on first call).
+
+    PLRS-73's contract invented element ids — `#estimate-result` for a template whose real
+    div is `#estimate`, and a made-up `#booking-result` where the page's `#result` is ALSO
+    where PLRS-47's confirm-pay fragment lands. An agent following that contract verbatim
+    would have broken a shipped flow. Ids, error strings, and attributes of anything you
+    EXTEND are facts sitting in a file; this is the tool that reads the file, so the
+    contract can quote instead of guess.
+    """
+    global _SOURCE_SYNCED
+    if not _SOURCE_SYNCED:
+        from core.tools.git_ops import git_setup_workspace
+        # read-only sync: the local branch this creates is never pushed; what matters is
+        # that the workspace ends up at origin/main as of NOW.
+        print(str(git_setup_workspace("design-read", agent_name="prometheus"))[:120])
+        _SOURCE_SYNCED = True
+    from core.tools.file_ops import read_file
+    return read_file(path)
 
 def _check_html_literals(contract: dict) -> list:
     """Every `html_contains` entry is asserted verbatim — so it must BE the rendered text.
@@ -1020,6 +1042,7 @@ from core.tools.apollo_client import publish_design_contract
 TOOLS = {
     "get_jira_issue": get_jira_issue,
     "get_design_contract": get_design_contract,
+    "read_source_file": read_source_file,
     "save_design_contract": save_design_contract,
     "publish_design_contract": publish_design_contract,
 }
@@ -1102,12 +1125,16 @@ Use these EXACT argument names:
 1. `get_jira_issue(issue_key)`
 2. `get_design_contract(issue_key_or_path)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
    ⚠️ **Look it up by ENDPOINT, not by guessing ticket numbers** — you usually do not know which card owns a behaviour: `get_design_contract("/sessions/checkin")` or `get_design_contract("POST /bookings")`. Guessing numbers is how PLRS-48 burned its whole step budget. Any miss prints the full endpoint -> ticket index, so ONE wrong call tells you every answer.
-3. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
-4. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
-5. `task_complete(summary)`
+3. `read_source_file(path)` — read a file from the dev repo's CURRENT main (path relative to repo root, e.g. "templates/booking_new.html" or "src/routers/sessions.py"). **MANDATORY for a [WEB] card or any card EXTENDING an existing handler/template**: element ids, hx-* attributes, and error strings in your contract must be QUOTED from the real file, never invented. A contract that names an id the page does not have sends Hephaestus to rename a div that a shipped feature already posts into.
+4. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
+5. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
+6. `task_complete(summary)`
 
 *** ⚡ WORKFLOW ORDER ***
-get_jira_issue -> [get_design_contract for each endpoint you are EXTENDING] -> save_design_contract (until it passes) -> publish_design_contract -> task_complete
+get_jira_issue -> [get_design_contract for each endpoint you are EXTENDING] -> [read_source_file for each file you are EXTENDING] -> save_design_contract (until it passes) -> publish_design_contract -> task_complete
+
+*** ⚡ READ BUDGET (HARD) ***
+Reads are counted. An identical read is refused (the answer is already in your history), and past 2/3 of your step budget with nothing saved EVERY read is refused — missing details are yours to DECIDE and record, that is what an architect does. Plan reads up front: one Jira read, the delivered contracts you extend, the files you extend, then WRITE.
 
 *** ⚡ CORRECT FORMAT ***
 {{ "action": "save_design_contract", "args": {{ "filename": "SCRUM-29.json" }} }}
@@ -1144,7 +1171,7 @@ RESPONSE FORMAT: ONE JSON action per turn. Wait for the tool result before the n
 # ==============================================================================
 # 🚀 AGENT LOOP
 # ==============================================================================
-_READ_TOOLS = ("get_jira_issue", "get_design_contract")
+_READ_TOOLS = ("get_jira_issue", "get_design_contract", "read_source_file")
 
 
 def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
@@ -1175,7 +1202,11 @@ def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
     return None
 
 
-def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
+def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
+    # 25, up from 15: PLRS-71 round 2 saved at step 14 and published at 15 — a run doing
+    # everything RIGHT (guarded reads, one gate round-trip) fits 15 with zero slack, and a
+    # single gate rejection costs a full draft. The read guard keeps the extra room from
+    # being spent on more reading.
     job_id = job_id or str(uuid.uuid4())[:8]
     log_filename = agent_log_path("prometheus", job_id=job_id, task=task)
 
@@ -1304,6 +1335,14 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
                 history.append({"role": "assistant", "content": content})
             history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
 
+        # Saved AND published = the deliverable exists and downstream agents can consume it.
+        # PLRS-71 round 2 published on its literal last step, then had no step left for
+        # task_complete — reporting that as failure was false and would have sent a human
+        # to redo finished work.
+        if contract_saved and contract_published:
+            print("✅ Contract saved and published — budget ran out only before task_complete.")
+            return final_result if final_result != "Prometheus finished without an explicit summary." \
+                else "Contract saved and published (run ended at max_steps before task_complete)."
         print("❌ FAILED: Max steps reached.")
         return "Failed: Maximum steps reached."
     finally:
