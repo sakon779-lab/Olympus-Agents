@@ -82,6 +82,15 @@ Copying a payment example verbatim into another domain is the #1 recurring mista
      contract's `detail` string as an HTML substring instead:
      ✅ `HTTP 200 OK. HTML contains ['No free spot available']`
      ❌ `HTTP 409 Conflict. JSON contains {'detail': 'No free spot available...'}`
+   - 🎯 **htmx WIRING BELONGS TO THE PAGE CASE, NEVER TO A FRAGMENT CASE.** `hx-post`, `hx-target`
+     and the result anchors (`id="…"`) are written in the full page. A POST returns the FRAGMENT
+     that gets swapped INTO that anchor — it contains content only, so asserting `hx-target="#x"`
+     or `id="#x"` on a POST response can never pass. PLRS-49 did it in three cases at once.
+     ✅ the `GET /web/<page>` case asserts the wiring · ❌ the POST cases assert it
+   - 🚫 **NEVER INVENT AN ELEMENT ID.** Assert only ids the contract's `htmx_wiring` declares.
+     PLRS-49 asserted `owner-register-form` / `lot-create-form` / `spots-add-form`, which nobody
+     had ever written — Hephaestus reads the same contract you do, and anything you make up is a
+     coin flip he loses. No `htmx_wiring` in the contract? Then assert no ids at all.
    - Everything else (own-seeded rows with `<dynamic_id>`, scoped Post-Assertions on the DB,
      surgical Teardown) is UNCHANGED — the database assertions are what prove the page really did
      the work, so keep them.
