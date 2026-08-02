@@ -142,6 +142,15 @@ def create_or_update_design_subtask(parent_key: str, summary: str, body_text: st
     parent_key = parent_key.strip().upper()
     project_key = parent_key.split("-")[0]
     base = settings.JIRA_URL
+
+    # Jira caps `summary` at 255 characters and answers a longer one with a bare 400 naming the
+    # field. PLRS-49's contract summary was 254 on its own, so "Design Contract: " pushed it to 271
+    # and the mirror silently did not happen — the card looked like Prometheus had never designed
+    # it, while the KB copy was there all along. The caller cannot be expected to know Jira's limit,
+    # so clamp it here, where the constraint lives.
+    summary = " ".join(str(summary or parent_key).split())
+    if len(summary) > 255:
+        summary = summary[:254].rstrip() + "…"
     # This one IS a Prometheus-generated contract in JSON — the only caller the header fits.
     adf = _text_to_adf(body_text, header=DESIGN_SUBTASK_HEADER, as_code=True)
 
