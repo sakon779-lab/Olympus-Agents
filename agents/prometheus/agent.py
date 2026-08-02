@@ -1144,6 +1144,37 @@ RESPONSE FORMAT: ONE JSON action per turn. Wait for the tool result before the n
 # ==============================================================================
 # 🚀 AGENT LOOP
 # ==============================================================================
+_READ_TOOLS = ("get_jira_issue", "get_design_contract")
+
+
+def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
+                contract_saved: bool, seen_reads: dict) -> str | None:
+    """Refusal text for a read that should not run, or None to let it through.
+
+    PLRS-71 spent 13 of 15 steps on get_design_contract — four keys fetched twice, plus
+    endpoints the card never touches — and hit max_steps with nothing saved. Reading is
+    preparation, and preparation that consumes the budget IS the failure, so an identical
+    read is answered from history and past 2/3 of the budget with nothing saved every
+    read is refused. Allowed reads are recorded in seen_reads as a side effect.
+    """
+    if action not in _READ_TOOLS:
+        return None
+    read_key = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+    if read_key in seen_reads:
+        return (f"❌ REFUSED: you already called this exact tool with these exact args at "
+                f"step {seen_reads[read_key]} — the result is in your history above. "
+                f"Re-reading changes nothing. Write the contract NOW: one "
+                f"save_design_contract action with the full JSON block below it.")
+    if step_no > (max_steps * 2) // 3 and not contract_saved:
+        return (f"❌ REFUSED: step {step_no} of {max_steps} and no contract saved — reading "
+                f"is over. You have everything you fetched in the history above; missing "
+                f"details are yours to DECIDE and record in the contract (that is the "
+                f"architect's job). Respond with save_design_contract and the full JSON "
+                f"block, nothing else.")
+    seen_reads[read_key] = step_no
+    return None
+
+
 def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
     job_id = job_id or str(uuid.uuid4())[:8]
     log_filename = agent_log_path("prometheus", job_id=job_id, task=task)
@@ -1168,6 +1199,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
 
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
@@ -1246,6 +1278,14 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 15):
                     history.append({"role": "user", "content":
                         "Error: the design contract JSON block was missing below the action."})
                     continue
+
+            refusal = _read_guard(action, args, step + 1, max_steps, contract_saved, seen_reads)
+            if refusal:
+                print(f"🚫 read refused: {action} {str(args)[:60]}")
+                history.append({"role": "assistant",
+                                "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
+                history.append({"role": "user", "content": refusal})
+                continue
 
             print(f"🔧 Executing: {action}")
             res = execute_tool_dynamic(action, args)

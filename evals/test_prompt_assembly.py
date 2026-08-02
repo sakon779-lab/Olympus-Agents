@@ -218,6 +218,27 @@ check("units and ids are not statuses",
       not _check_prose_statuses(dict(_base, business_rules=[
           "The lock lives 300 seconds, the geofence radius is 180 metres, wall code 1234."])))
 
+# ---------------------------------------------------------------------------------------------
+# Prometheus read guard. PLRS-71 spent 13 of 15 steps on get_design_contract (four keys
+# fetched twice) and hit max_steps with nothing saved. The guard answers duplicates from
+# history and refuses all reads past 2/3 budget while nothing is saved.
+print("\n=== PROMETHEUS READ GUARD ===")
+from agents.prometheus.agent import _read_guard  # noqa: E402
+
+_seen = {}
+check("first read allowed",
+      _read_guard("get_design_contract", {"issue_key": "PLRS-19"}, 2, 15, False, _seen) is None)
+check("identical read refused",
+      "REFUSED" in (_read_guard("get_design_contract", {"issue_key": "PLRS-19"}, 5, 15, False, _seen) or ""))
+check("different key still allowed",
+      _read_guard("get_design_contract", {"issue_key": "PLRS-50"}, 6, 15, False, _seen) is None)
+check("read past 2/3 with nothing saved refused",
+      "REFUSED" in (_read_guard("get_jira_issue", {"issue_key": "PLRS-71"}, 11, 15, False, _seen) or ""))
+check("read past 2/3 allowed once the contract is saved",
+      _read_guard("get_jira_issue", {"issue_key": "PLRS-71"}, 11, 15, True, _seen) is None)
+check("write actions are never the guard's business",
+      _read_guard("save_design_contract", {"filename": "x"}, 14, 15, False, _seen) is None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} FAILURE(S): {FAILURES}")
