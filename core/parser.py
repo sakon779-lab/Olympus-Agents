@@ -53,9 +53,16 @@ def _dsml_to_action_json(text: str) -> str:
 # Athena emitted this on PLRS-23 and produced nothing for three turns until the no-action cap
 # ended the round — the tool name and the argument names were ours, exactly right, in a wrapper
 # the parser did not know. Same reasoning as DSML: translating is faithful, not lenient.
+# …and the args inside come BOTH ways — a JSON blob, or one XML element per argument:
+#
+#   <args>{"issue_key": "PLRS-23"}</args>      <args><issue_key>PLRS-23</issue_key></args>
+#
+# Athena produced the first on one run and the second on the very next, so handling only one of
+# them buys a single retry and nothing more.
 _XML_TOOL = re.compile(
     r"<tool_name>\s*([A-Za-z_][\w]*)\s*</tool_name>\s*(?:<args>\s*(.*?)\s*</args>)?",
     re.DOTALL)
+_XML_ARG = re.compile(r"<([A-Za-z_][\w]*)>\s*(.*?)\s*</\1>", re.DOTALL)
 
 
 def _xml_tool_to_action_json(text: str) -> str:
@@ -63,15 +70,22 @@ def _xml_tool_to_action_json(text: str) -> str:
         tool, raw = match.group(1), (match.group(2) or "").strip()
         args = {}
         if raw:
-            try:
-                parsed = json.loads(raw)
-                args = parsed if isinstance(parsed, dict) else {"value": parsed}
-            except (ValueError, TypeError):
+            for loads in (json.loads, ast.literal_eval):
                 try:
-                    parsed = ast.literal_eval(raw)
-                    args = parsed if isinstance(parsed, dict) else {"value": parsed}
-                except (ValueError, SyntaxError):
-                    return match.group(0)      # unparseable args — leave it for the retry prompt
+                    parsed = loads(raw)
+                except (ValueError, TypeError, SyntaxError):
+                    continue
+                args = parsed if isinstance(parsed, dict) else {"value": parsed}
+                break
+            else:
+                pairs = _XML_ARG.findall(raw)
+                if not pairs:
+                    return match.group(0)   # unparseable — leave it for the retry prompt
+                for name, value in pairs:
+                    try:                    # a nested object/array/number arrives as literal text
+                        args[name] = json.loads(value)
+                    except (ValueError, TypeError):
+                        args[name] = value
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 
     return _XML_TOOL.sub(one, text)
