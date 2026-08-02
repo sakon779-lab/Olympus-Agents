@@ -1258,6 +1258,23 @@ def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
     return None
 
 
+def _themis_verdict(issue_key: str) -> dict | None:
+    """Run the tier-2 reviewer on the just-published contract and hand back its verdict.
+
+    Themis restores nothing on its way out — it sets CURRENT_AGENT_NAME to itself — so the
+    caller's identity is saved and put back, otherwise every later Prometheus call would
+    resolve Themis's model and workspace.
+    """
+    if not issue_key:
+        return None
+    previous = settings.CURRENT_AGENT_NAME
+    try:
+        from agents.themis.agent import review_design
+        return review_design(issue_key)
+    finally:
+        settings.CURRENT_AGENT_NAME = previous
+
+
 def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
     # 25, up from 15: PLRS-71 round 2 saved at step 14 and published at 15 — a run doing
     # everything RIGHT (guarded reads, one gate round-trip) fits 15 with zero slack, and a
@@ -1404,7 +1421,25 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
                     continue
                 contract_saved = True
             if action == "publish_design_contract" and res.get("success"):
-                contract_published = True
+                # THEMIS REVIEWS BEFORE THE ROUND CAN END. The reviewer was wired only into the
+                # A2A chain, so every card driven a different way (a manual run, an MCP call)
+                # skipped the tier-2 gate entirely — and a rejection inside the chain merely
+                # logged and dead-ended, never reaching the agent that could fix it. Putting the
+                # review here fixes both: it runs however the agent was launched, and a REJECT
+                # comes back as the next thing Prometheus reads, with the gaps to close.
+                verdict = _guarded(_themis_verdict, args.get("issue_key"))
+                if verdict and not verdict.get("approved"):
+                    contract_published = False
+                    gaps = "\n".join(f"  - {g}" for g in (verdict.get("gaps") or []))
+                    result_for_ai = (f"⛔ THEMIS REJECTED the published contract: "
+                                     f"{verdict.get('summary')}\n{gaps}\n"
+                                     f"Fix these in the contract and save + publish again. "
+                                     f"Do NOT call task_complete until Themis approves.")
+                    print(f"⛔ Themis REJECT: {verdict.get('summary')}")
+                else:
+                    contract_published = True
+                    if verdict:
+                        print("✅ Themis APPROVED the contract")
             print(f"📄 Result: {str(result_for_ai)[:300]}...")
 
             # non-save turns: เก็บเฉพาะ action ที่รันจริง (กัน mid-turn hallucination ปนใน history)

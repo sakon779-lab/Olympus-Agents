@@ -45,13 +45,27 @@ def _key(event: dict) -> str:
 
 # --- handlers -------------------------------------------------------------
 
+MAX_DESIGN_REVISIONS = 2
+
+
 def on_design_requested(event):
     key = _key(event)
+    payload = event.get("payload", {})
     settings.CURRENT_AGENT_NAME = "Prometheus"
     from agents.prometheus.agent import run_prometheus_task
-    res = run_prometheus_task(f"Design the technical Design Contract for Jira Ticket: {key}")
+    task = f"Design the technical Design Contract for Jira Ticket: {key}"
+    # A revision carries the reviewer's own words into the new round — Prometheus starts from
+    # the gaps rather than from a blank page, which is the whole point of having a reviewer.
+    if payload.get("gaps"):
+        gaps = "\n".join(f"  - {g}" for g in payload["gaps"])
+        task += (f"\n\nTHIS IS A REVISION. Themis REJECTED the previous contract: "
+                 f"{payload.get('summary', '')}\n{gaps}\n"
+                 f"Read the ticket and the published contract, then save + publish a version "
+                 f"that closes every gap above.")
+    res = run_prometheus_task(task)
     if _ok(res):
-        return [make_event("design.ready", {"issue_key": key})]
+        return [make_event("design.ready", {"issue_key": key,
+                                            "revision": payload.get("revision", 0)})]
     return []
 
 
@@ -66,16 +80,31 @@ def on_design_ready_review(event):
         return [make_event("design.approved", {"issue_key": key})]
     return [make_event("design.rejected", {"issue_key": key,
                                            "gaps": res.get("gaps", []),
-                                           "summary": res.get("summary", "")})]
+                                           "summary": res.get("summary", ""),
+                                           "revision": event.get("payload", {}).get("revision", 0)})]
 
 
 def on_design_rejected(event):
-    """A rejected design dead-ends here with its reasons surfaced (never silently dropped).
-    Sending it back to Prometheus for a revision is the obvious next iteration."""
+    """Send it BACK to Prometheus with the reasons — a review nobody acts on is not a gate.
+
+    This used to log and stop, so a rejected design simply never became anything: the one
+    agent that could fix it never heard. Now the gaps ride back into a fresh design round,
+    bounded by MAX_DESIGN_REVISIONS so a contract the reviewer will never accept stops
+    instead of looping forever.
+    """
     key = _key(event)
     payload = event.get("payload", {})
-    logger.warning(f"⛔ design.rejected for {key}: {payload.get('summary')} | gaps={payload.get('gaps')}")
-    return []
+    revision = int(payload.get("revision", 0)) + 1
+    logger.warning(f"⛔ design.rejected for {key} (revision {revision}): "
+                   f"{payload.get('summary')} | gaps={payload.get('gaps')}")
+    if revision > MAX_DESIGN_REVISIONS:
+        logger.error(f"⛔ {key}: {MAX_DESIGN_REVISIONS} revisions did not satisfy Themis — "
+                     f"stopping. A human decides whether the contract or the reviewer is wrong.")
+        return []
+    return [make_event("design.requested", {"issue_key": key,
+                                            "gaps": payload.get("gaps", []),
+                                            "summary": payload.get("summary", ""),
+                                            "revision": revision})]
 
 
 def on_design_approved_athena(event):
