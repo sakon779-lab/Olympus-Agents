@@ -818,7 +818,7 @@ def _parse_error_hint(raw: str, err: Exception) -> str:
     return ("\n" + "\n".join(hints)) if hints else ""
 
 
-def _guarded(check, contract):
+def _guarded(check, *args):
     """Run one gate; a crash inside it must not hide the gates that already reported.
 
     A structurally broken contract can make a later gate raise (rules_code absent,
@@ -826,7 +826,7 @@ def _guarded(check, contract):
     structural gate had already returned. Now it would lose the whole report.
     """
     try:
-        return check(contract)
+        return check(*args)
     except Exception as e:                       # noqa: BLE001 — any gate crash is just "skipped"
         logger.warning(f"gate {getattr(check, '__name__', check)} crashed: {e}")
         return None
@@ -1195,6 +1195,40 @@ RESPONSE FORMAT: ONE JSON action per turn. Wait for the tool result before the n
 # ==============================================================================
 _READ_TOOLS = ("get_jira_issue", "get_design_contract", "read_source_file")
 
+# A literal the CARD puts in quotes: a button caption, an error string, a JSON field, a path.
+# Only tokens WITHOUT whitespace are treated as requirements — a quoted Thai phrase like
+# 'ที่เก็บ subscription' is narrative, while 'ลองดู', 'expect_status' and '/bookings' are things
+# the delivery must contain. Measured across all 27 live cards before being turned on.
+_CARD_LITERAL = re.compile(r"[\"']([^\"'\s]{3,60})[\"']")
+
+
+def _check_card_literals(contract: dict, description: str) -> list:
+    """Every literal the card quotes must appear somewhere in the contract.
+
+    PLRS-75's card specified 403 "Sandbox mode is not enabled"; the contract came back with
+    `error_contract: []` and no gate at all — on an endpoint that deletes the database.
+    PLRS-76's card specified a "ลองดู" button per step, a "เริ่มใหม่ทั้งหมด" reset button, the
+    step fields (narrative/method/path/expect_status) and the "ยังไม่มีสถานการณ์ให้ลอง" empty
+    state; the contract kept none of them and described a read-only list of cards instead.
+    Both times the contract passed every structural gate while quietly delivering less than
+    the card asked for, and both times a human had to notice.
+    """
+    if not description:
+        return []
+    contract_text = json.dumps(contract, ensure_ascii=False)
+    missing = sorted({
+        literal for literal in _CARD_LITERAL.findall(description)
+        if any(ch.isalnum() for ch in literal) and literal not in contract_text
+    })
+    if not missing:
+        return []
+    return [f"the card quotes {len(missing)} literal(s) that appear NOWHERE in your contract: "
+            f"{missing}. Each one is something the delivery must contain — a button caption, an "
+            f"error string, a JSON field, a path. Put it in the section that owns it "
+            f"(error_contract / business_rules / edge_cases / worked_examples / htmx_wiring), or, "
+            f"if the card was merely narrating rather than specifying, say so explicitly in a "
+            f"business rule that names the string. Do not silently deliver less than the card asks."]
+
 
 def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
                 contract_saved: bool, seen_reads: dict) -> str | None:
@@ -1253,6 +1287,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
+        card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
             # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
@@ -1343,7 +1378,30 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
             print(f"🔧 Executing: {action}")
             res = execute_tool_dynamic(action, args)
             result_for_ai = res["output"]
+
+            # Remember the card's own words — the literals check below compares against them.
+            # ONLY the description: the tool's own envelope keys ('issue_key', 'assignee', …)
+            # are quoted in its repr and would otherwise be read as card requirements.
+            if action == "get_jira_issue" and res.get("success"):
+                try:
+                    import ast
+                    parsed = ast.literal_eval(str(res["output"]))
+                    card_description = str(parsed.get("description", "")) if isinstance(parsed, dict) else ""
+                except (ValueError, SyntaxError):
+                    card_description = ""
+
             if action == "save_design_contract" and res.get("success"):
+                literal_problems = _guarded(_check_card_literals,
+                                            args.get("content"), card_description)
+                if literal_problems:
+                    result_for_ai = ("❌ REJECTED — the contract is structurally valid but does "
+                                     "not carry what the card asks for:\n"
+                                     + "\n".join(literal_problems)
+                                     + "\nSave again with those covered.")
+                    print("🚫 rejected: card literals missing from the contract")
+                    history.append({"role": "assistant", "content": content})
+                    history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
+                    continue
                 contract_saved = True
             if action == "publish_design_contract" and res.get("success"):
                 contract_published = True

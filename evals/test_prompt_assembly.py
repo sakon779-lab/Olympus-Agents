@@ -250,6 +250,33 @@ check("read past 2/3 allowed once the contract is saved",
 check("write actions are never the guard's business",
       _read_guard("save_design_contract", {"filename": "x"}, 14, 15, False, _seen) is None)
 
+# ---------------------------------------------------------------------------------------------
+# Prometheus card-literals gate. Two cards in one day passed every structural gate while
+# quietly delivering less than the card asked: PLRS-75 dropped the 403 gate from an endpoint
+# that deletes the database, PLRS-76 dropped the tour's buttons, step fields and empty state.
+print("\n=== PROMETHEUS CARD-LITERALS GATE ===")
+from agents.prometheus.agent import _check_card_literals  # noqa: E402
+
+_card = ('ปุ่ม "ลองดู" ยิง request แล้วแสดงผล · ปุ่ม "เริ่มใหม่ทั้งหมด" เรียก reset · '
+         'แต่ละ step มี "narrative" และ "expect_status" · ไฟล์หาย -> "ยังไม่มีสถานการณ์ให้ลอง" · '
+         'อ่านจาก "static/x.json" ซึ่ง "Claude ดูแล เป็นคนละส่วน"')
+_covered = {"business_rules": ["ปุ่ม ลองดู ยิง fetch, ปุ่ม เริ่มใหม่ทั้งหมด เรียก reset"],
+            "edge_cases": ["ไฟล์หาย -> ยังไม่มีสถานการณ์ให้ลอง"],
+            "endpoints": [{"request": {"narrative": "str", "expect_status": "int"}}],
+            "files_to_touch": ["static/x.json"]}
+check("fully covered card is silent", not _check_card_literals(_covered, _card),
+      str(_check_card_literals(_covered, _card)))
+
+_dropped = {"business_rules": ["renders a list of cards"], "files_to_touch": ["static/x.json"]}
+_problems = _check_card_literals(_dropped, _card)
+check("dropped button caption is caught", any("ลองดู" in p for p in _problems))
+check("dropped step field is caught", any("expect_status" in p for p in _problems))
+check("dropped empty-state string is caught", any("ยังไม่มีสถานการณ์ให้ลอง" in p for p in _problems))
+check("quoted PHRASE (has whitespace) is treated as narrative, not a requirement",
+      not any("Claude" in p for p in _problems), str(_problems))
+check("no card description -> nothing to check",
+      not _check_card_literals(_dropped, ""))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} FAILURE(S): {FAILURES}")
