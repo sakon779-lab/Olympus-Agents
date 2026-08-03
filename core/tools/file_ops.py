@@ -75,13 +75,19 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
     name = os.path.basename(full_path)
     try:
         new_tree = ast.parse(new_content)
+        # `ast.parse` builds the tree but never runs the compiler's scope checks, so a stray
+        # module-level `return`/`yield`/`await` sails straight through it. PLRS-82 left exactly
+        # that behind while deleting a duplicated handler: `ast.parse` said OK, the guard let the
+        # write land, and the module could not be imported at all. `compile()` runs the same
+        # checks the interpreter will, so it is the honest gate.
+        compile(new_content, name, "exec")
     except SyntaxError as e:
         bad_line = ""
         if e.lineno and new_content:
             lines = new_content.splitlines()
             if 0 < e.lineno <= len(lines):
                 bad_line = f"\n    line {e.lineno}: {lines[e.lineno - 1].strip()[:120]}"
-        return (f"❌ REJECTED — the new {name} does not parse: {e.msg} (line {e.lineno}).{bad_line}\n"
+        return (f"❌ REJECTED — the new {name} does not compile: {e.msg} (line {e.lineno}).{bad_line}\n"
                 f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
 
     # (F) DUPLICATE TOP-LEVEL BINDINGS: appending a "second file" (fresh import block + a second

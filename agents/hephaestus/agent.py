@@ -5,6 +5,7 @@ import re
 import os
 import subprocess
 import ast
+import inspect
 import time
 from datetime import datetime
 import uuid
@@ -450,6 +451,24 @@ TOOL_SCHEMAS = {
     }
 }
 
+
+def _is_degenerate_repetition(content: str, min_repeats: int = 3) -> bool:
+    """True when the reply is the same long sentence over and over.
+
+    A stuck model does not stop — it paraphrases its own dead end until the output budget is gone
+    (PLRS-82 spent all 8000 tokens this way). Short lines repeat legitimately in code, so only
+    substantial prose lines count.
+    """
+    counts = {}
+    for line in content.splitlines():
+        line = line.strip()
+        if len(line) < 60:
+            continue
+        counts[line] = counts.get(line, 0) + 1
+        if counts[line] >= min_repeats:
+            return True
+    return False
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
@@ -467,6 +486,15 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
         # ✅ FIX 3: เติม file_path (ถ้ามี)
         if schema.get("file_path"):
             valid_keys.add("file_path")
+
+        # ✅ FIX 4: เติมพารามิเตอร์จริงของฟังก์ชัน — schema ห้ามโกหกว่ารับอะไรได้
+        # PLRS-82 รอบ 1: edit_file รับ occurrence= ได้จริง และ error message ก็บอกให้ใช้
+        # แต่ schema ไม่ได้ประกาศ → validator ตอบว่า "Invalid arguments: ['occurrence']"
+        # agent ทำถูกแล้วโดนปฏิเสธ เลยวนซ้ำจนหมด output budget
+        try:
+            valid_keys.update(inspect.signature(TOOLS[tool_name]).parameters)
+        except (KeyError, TypeError, ValueError):
+            pass
 
         # 🕵️‍♂️ Check: มีตัวแปรแปลกปลอมไหม?
         raw_unknown = set(args.keys()) - valid_keys
@@ -664,6 +692,13 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
                     new_code_block = big_block
 
+            # An EMPTY fenced block is how a deletion is expressed: "replace this anchor with
+            # nothing". It is not a missing block. PLRS-82 round 2 died on this — the agent sent
+            # ```python``` with nothing in it, memory strip()ed to "", and the delivery guard then
+            # reported "no Markdown block found" for a block that was right there. Deleting dead
+            # code is ordinary work; it must not require rewriting the whole file.
+            wants_empty_replacement = new_code_block is not None and not new_code_block.strip()
+
             # Update Memory (Update เฉพาะถ้าไม่ใช่การจบงาน หรือถ้ามี Block ใหม่)
             if new_code_block:
                 persistent_code_block = new_code_block.strip()
@@ -738,6 +773,21 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             '"content": "LAST_CODE_BLOCK" } } — appended code continues the SAME '
                             "module, so do not repeat imports or the router line. Put the JSON "
                             "on the FIRST line if you are unsure it will fit.")
+                # The fourth face: the reply never reached an action because it repeated the SAME
+                # paragraph until the output budget ran out (PLRS-82: 12 copies of "Let me try a
+                # different approach"). Degenerate repetition always means the model is stuck on a
+                # constraint it thinks is unsolvable — so answer the constraint, not the format.
+                elif _is_degenerate_repetition(content):
+                    hint = ("You repeated the same paragraph until your output budget ran out. "
+                            "That means you believe you are stuck. You are not — pick the escape "
+                            "that matches your case and emit the JSON on the FIRST line:\n"
+                            "  • anchor appears more than once → add \"occurrence\": <n> "
+                            "(1-based, the error lists the line numbers). Do NOT lengthen the "
+                            "anchor into multiple lines.\n"
+                            "  • you need to DELETE a block → anchor on its first line and "
+                            "replace it with the code that should remain.\n"
+                            "  • nothing else works → rewrite the whole file with write_file.\n"
+                            "Do not explain the plan again. Emit the action.")
                 else:
                     hint = ("No action JSON found. Do NOT describe the call in prose "
                             "or markdown (`**Action:** ...`). Respond with exactly one "
@@ -953,7 +1003,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
                     # กรณีที่ 1: AI เชื่อฟัง ใช้ LAST_CODE_BLOCK
                     if current_payload == "LAST_CODE_BLOCK" or current_payload == "":
-                        if not persistent_code_block:
+                        # A deliberate empty block on edit_file means "delete this anchor".
+                        if action == "edit_file" and wants_empty_replacement:
+                            args[target_key] = ""
+                            print(f"🗑️  Empty block → deleting the anchor in {target_file}.")
+                        elif not persistent_code_block:
                             msg = "🛑 ERROR: You used 'LAST_CODE_BLOCK' but didn't write a Markdown block before this. Please write the Markdown block first."
                             step_outputs.append(msg)
                             history.append({"role": "assistant", "content": content})

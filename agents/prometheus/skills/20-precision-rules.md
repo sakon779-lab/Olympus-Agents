@@ -51,5 +51,15 @@
     the round dies between two rules that are each correct. Copying an error forward is not
     caution; it is publishing a case that cannot exist.
 
+12. **RETIRING A REQUEST FIELD IS A REPO-WIDE EVENT — NAME THE FIELDS** — if your card changes
+    the name or shape of a request field, list the OLD names in `retired_request_fields`.
+    Every merged robot suite that still sends them will go red the moment this card deploys, and
+    nothing else in the pipeline can see that: each gate only ever looks at the ticket in hand.
+    PLRS-81 renamed `start_time`/`end_time`/`overnight` to `start_at`/`end_at`, passed its own
+    suite 19/19, and the very next regression run came back UNSTABLE with 61 failures across
+    five older suites. With the list declared, the test-automation gate refuses delivery and
+    names those suites BEFORE the red run instead of after it. `retired_messages` covers the
+    strings the implementation must delete; this covers the callers that must be migrated.
+
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).
