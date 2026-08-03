@@ -21,7 +21,11 @@ $CF = "C:\Program Files (x86)\cloudflared\cloudflared.exe"
 
 $SERVICES = @(
     @{ name = "sandbox"; port = 8004; metrics = 20301; path = "/web/sandbox" }
-    @{ name = "swagger"; port = 8003; metrics = 20302; path = "/docs" }
+    # swagger points at the SANDBOX app (8004), not QA (8003): whoever is handed this link is
+    # exploring, and Execute writes real rows. On the sandbox stack that is harmless and the
+    # tour's reset button undoes it; on QA those writes land in the database the regression
+    # suite asserts against.
+    @{ name = "swagger"; port = 8004; metrics = 20302; path = "/docs" }
     @{ name = "grafana"; port = 3000; metrics = 20303; path = "/d/olympus-token-usage/agent-token-usage?orgId=1" }
     @{ name = "jenkins"; port = 8080; metrics = 20304; path = "/job/Olympus-PLRS-Regression/" }
     @{ name = "apollo";  port = 8200; metrics = 20305; path = "/mcp" }
@@ -68,6 +72,17 @@ foreach ($s in $wanted) {
 if (-not $live) { throw "no service to tunnel" }
 
 foreach ($s in $live) {
+    # Replace THIS service's tunnel if one is already up. Without this, -Only starts a second
+    # tunnel for the same service and the old URL keeps working — pointing at whatever the old
+    # entry said, which is exactly the confusion a re-point is meant to end. The metrics port is
+    # per-service, so whoever holds it is this service's tunnel and nobody else's.
+    $holder = Get-NetTCPConnection -State Listen -LocalPort $s.metrics -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty OwningProcess
+    if ($holder) {
+        Stop-Process -Id $holder -Force -ErrorAction SilentlyContinue
+        "replacing the running $($s.name) tunnel (its old URL stops working)"
+        Start-Sleep -Seconds 1
+    }
     $log = Join-Path $logDir "$($s.name).log"
     Start-Process -FilePath $CF -WindowStyle Minimized -ArgumentList @(
         "tunnel", "--no-autoupdate",

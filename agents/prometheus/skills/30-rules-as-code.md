@@ -74,6 +74,10 @@ Corollary 2 (env-gated behaviour): if the delivered behaviour only renders under
 the QA deployment does not run with (e.g. SANDBOX_MODE=true), the contract MUST declare
 `smoke_expectation` {status, detail, reason} describing what QA DOES answer — otherwise Hermes
 smokes the happy body against QA and fails on markup QA is correct not to render (PLRS-83).
+`detail` is a SHORT LITERAL Hermes searches for inside the QA response body — a caption, a
+field name, an error string ("Reservation ID"). It is NOT prose: PLRS-89 put the explanation
+there and the smoke failed looking for a whole paragraph inside the page. The explanation
+belongs in `reason`, which is only ever printed.
 
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.
