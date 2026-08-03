@@ -26,7 +26,7 @@ from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
 from core.tools.file_ops import (read_file, write_file, append_file, list_files, edit_file,
-                                revert_file, replace_function)
+                                revert_file, replace_function, move_functions)
 from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
@@ -172,6 +172,7 @@ def main():
      - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
      - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
    - ✅ **append_file is the PREFERRED way to ADD a new endpoint/function/class to an existing .py** (send ONLY the new code — the write tool validates syntax and blocks deletions, so appending is always safe). Use `edit_file` for small in-place changes; full `write_file` rewrites are a last resort. NEVER append a second copy of imports or a `router = APIRouter(...)` line — appended code continues the SAME module.
+   - ✂️ **SPLITTING AN OVERSIZED MODULE → `move_functions`**: name the functions, not their line numbers — `{{ "action": "move_functions", "args": {{ "file_path": "src/web/pages.py", "target_file": "src/web/lots.py", "function_names": "lots_page, lot_availability_fragment" }} }}`. Nothing is retyped, so nothing can be lost in transcription, and it is the ONLY write that may remove code: an ordinary write dropping those functions is refused by the additive rule. Do NOT hunt for line numbers with `run_command` — a whole round has been spent dumping the AST one line at a time to plan a move that needs no line numbers at all. Move a group, add the imports the new file needs, run the tests, repeat.
    - 🔁 **CHANGING AN EXISTING FUNCTION → `replace_function`, never `edit_file`**: `edit_file` anchors on ONE short line, so it cannot express "this function now reads like this". Anchoring on a docstring or a decorator and pasting a whole function over it leaves the ORIGINAL body dangling underneath — the function then runs its query twice and the next attempt trips the duplicate-definition guard. Send the COMPLETE new function (decorators included) in the ```python block, then `{{ "action": "replace_function", "args": {{ "file_path": "<path>", "function_name": "<name>" }} }}`. Boundaries are found from the syntax tree, so you never describe where the function ends.
    - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based; the error lists the line numbers) — do NOT lengthen the anchor into multiple lines, which puts newlines in the JSON and truncates the action.
    - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
@@ -332,6 +333,7 @@ from core.tools.apollo_client import ask_apollo
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
     "edit_file": edit_file, "replace_function": replace_function,
+    "move_functions": move_functions,
     "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
     "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr, "write_file": write_file,
@@ -404,6 +406,15 @@ TOOL_SCHEMAS = {
                        "in the Markdown block BEFORE this JSON. NO 'replacement_text' argument. "
                        "Use this whenever the change is bigger than one line — edit_file anchors "
                        "on a single line and cannot express 'this function now reads like this'."
+    },
+    "move_functions": {
+        "required": ["target_file", "function_names"],
+        "file_path": True,
+        "description": "Moves whole top-level functions (decorators included) from file_path to "
+                       "target_file. `function_names` is a comma-separated list. NO code block "
+                       "needed — nothing is retyped, so nothing can be lost in transcription. "
+                       "This is the ONLY way to split an oversized module: an ordinary write that "
+                       "removed those functions would be refused by the additive rule."
     },
     "revert_file": {
         "required": [],
