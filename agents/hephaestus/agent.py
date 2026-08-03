@@ -20,7 +20,8 @@ from core.config import settings
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger, agent_log_path
-from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_input,
+                         is_degenerate_repetition as _is_degenerate_repetition)
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
@@ -451,23 +452,6 @@ TOOL_SCHEMAS = {
     }
 }
 
-
-def _is_degenerate_repetition(content: str, min_repeats: int = 3) -> bool:
-    """True when the reply is the same long sentence over and over.
-
-    A stuck model does not stop — it paraphrases its own dead end until the output budget is gone
-    (PLRS-82 spent all 8000 tokens this way). Short lines repeat legitimately in code, so only
-    substantial prose lines count.
-    """
-    counts = {}
-    for line in content.splitlines():
-        line = line.strip()
-        if len(line) < 60:
-            continue
-        counts[line] = counts.get(line, 0) + 1
-        if counts[line] >= min_repeats:
-            return True
-    return False
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:

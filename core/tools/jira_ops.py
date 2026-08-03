@@ -243,6 +243,8 @@ def get_jira_issue(issue_key: str) -> dict:
             type_obj = fields.get('issuetype') or {}
             issue_type = type_obj.get('name', 'Task') if isinstance(type_obj, dict) else str(type_obj)
 
+            labels = [str(x) for x in (fields.get('labels') or [])]
+
             parent_obj = fields.get('parent') or {}
             parent_key = parent_obj.get('key') if isinstance(parent_obj, dict) and parent_obj.get('key') else None
 
@@ -311,6 +313,11 @@ def get_jira_issue(issue_key: str) -> dict:
                 f"PARENT: {parent_key if parent_key else 'None'}\n"
                 f"EPIC: {epic_key if epic_key else 'None'}\n"
                 f"LINKS: {links_text_for_ai}\n"
+                # Labels carry status a description cannot: `superseded` says this ticket's rules
+                # are dead even to a reader who never reaches the banner in its body. PLRS-55 and
+                # PLRS-73 were both Done and both describing a product that no longer exists, and
+                # every agent reads this text before designing.
+                f"LABELS: {', '.join(labels) if labels else 'None'}\n"
                 f"REQUIREMENTS: {description_text}"
             )
 

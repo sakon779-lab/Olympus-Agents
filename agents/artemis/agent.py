@@ -13,7 +13,8 @@ from core.config import settings
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger, agent_log_path
-from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_input,
+                         is_degenerate_repetition as _is_degenerate_repetition)
 
 # ✅ Core Tools
 from core.tools.file_ops import read_file, list_files, write_file, append_file
@@ -590,6 +591,23 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                              '{ "action": "write_file", "args": { "file_path": '
                              '"tests/parking_service/<TICKET>.robot" } }\n'
                              "The system substitutes the code block as the file content.")
+                # The third shape: a red test whose cause is not in the suite. PLRS-82 TC-002
+                # expected '0/1' from a lot the CSV seeds with one free spot and no reservation,
+                # so the page truthfully said 1/1. Artemis had found a real defect in the CSV and
+                # had nowhere to put it, so it re-theorised the same paragraph until its output
+                # budget was gone. Reporting a wrong CSV is a DELIVERABLE here, not a dead end.
+                elif _is_degenerate_repetition(content):
+                    reask = ("You repeated the same paragraph until your output budget ran out. "
+                             "That means you are stuck on a test you cannot make pass honestly. "
+                             "You have two legitimate moves and neither is to keep theorising:\n"
+                             "  • If you have not SEEN the response, log it — assign the body to a "
+                             "variable and `Log    ${resp.text}`, run, and read the report. Do not "
+                             "guess at markup.\n"
+                             "  • If the CSV asks for something the app truthfully does not do, "
+                             "that is the FINDING. Call task_complete and state which case, what "
+                             "the CSV expects, and what the app returned instead. Do NOT edit the "
+                             "expectation to make the run pass.\n"
+                             "Emit an action now.")
                 else:
                     reask = ("No action JSON found. Do NOT describe the call in prose or markdown "
                              "(`**Action:** ...`). Respond with exactly one JSON object, e.g. "
