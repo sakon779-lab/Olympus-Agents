@@ -202,6 +202,28 @@ check("non-JSON response is skipped",
 # renders under SANDBOX_MODE=true, which the QA robot can never set — the gate itself trapped
 # Athena into a row guaranteed to fail. Env-gated entries are exempt from coverage, and a row
 # that still positively asserts one is rejected.
+# ---------------------------------------------------------------------------------------------
+# Tool-call wrappers. The model answers in whatever shape it was trained to emit; the tool and
+# argument names are always OURS, so translating is faithful, not lenient. Each shape that went
+# unrecognised cost a whole round (DSML: PLRS-55 · <tool_name>: PLRS-23 · <action>: PLRS-81).
+print("\n=== TOOL-CALL WRAPPER PARSING ===")
+from core.parser import extract_all_jsons  # noqa: E402
+
+_wrappers = {
+    "<action> wrapper": "<tool_operation>\n<action>get_jira_issue</action>\n"
+                        "<args>\n<issue_key>PLRS-81</issue_key>\n</args>\n</tool_operation>",
+    "<tool_name> wrapper": '<tool_name>save_test_design</tool_name>'
+                           '<args>{"filename": "PLRS-81.csv"}</args>',
+    "plain json": '{"action": "get_jira_issue", "args": {"issue_key": "PLRS-81"}}',
+}
+for _label, _text in _wrappers.items():
+    _got = extract_all_jsons(_text)
+    check(f"{_label} parses to an action", bool(_got) and bool(_got[0].get("action")))
+check("<action> wrapper keeps its args",
+      extract_all_jsons(_wrappers["<action> wrapper"])[0]["args"] == {"issue_key": "PLRS-81"})
+check("prose without a tool call yields nothing",
+      not extract_all_jsons("I will now read the ticket and think about the design."))
+
 print("\n=== ATHENA ENV-GATED ERROR GATE ===")
 from agents.athena.agent import _validate_env_gated, _validate_error_coverage  # noqa: E402
 

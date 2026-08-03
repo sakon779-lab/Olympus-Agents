@@ -702,6 +702,30 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             '{ "action": "write_file", "args": { "file_path": "tests/_probe.py", '
                             '"content": "LAST_CODE_BLOCK" } }, then run_command '
                             '"python tests/_probe.py".')
+                # A multi-line `target_text` is the same failure in a different tool: PLRS-81 put
+                # a whole class definition (newlines + escaped quotes) inside the JSON and the
+                # object was cut off mid-string. LAST_CODE_BLOCK detaches the REPLACEMENT, never
+                # the anchor — so the anchor itself has to be small.
+                elif '"edit_file"' in content and ('\\n' in content or '\\"' in content):
+                    hint = ("Your edit_file `target_text` spans multiple lines, so the JSON was "
+                            "cut off before it closed. `target_text` must be ONE short unique "
+                            "line to anchor on (e.g. `    driver_id: int | None = None`). If the "
+                            "change is bigger than that, do NOT anchor on a block: rewrite the "
+                            "whole file with a ```python block followed by "
+                            '{ "action": "write_file", "args": { "file_path": "<path>", '
+                            '"content": "LAST_CODE_BLOCK" } }.')
+                # A very long reply with no action is the third face of the same problem: the
+                # model tried to REWRITE a big file, spent its whole output budget inside the
+                # code block, and never reached the JSON (PLRS-86: 656 lines of pages.py). For
+                # an ADDITIVE change that rewrite was never necessary.
+                elif len(content) > 6000 and "```" in content:
+                    hint = ("Your reply spent its whole output budget inside a code block and "
+                            "never reached the action JSON. Do NOT rewrite a large file to add "
+                            "to it: send ONLY THE NEW CODE in the ```python block and use "
+                            '{ "action": "append_file", "args": { "file_path": "<path>", '
+                            '"content": "LAST_CODE_BLOCK" } } — appended code continues the SAME '
+                            "module, so do not repeat imports or the router line. Put the JSON "
+                            "on the FIRST line if you are unsure it will fit.")
                 else:
                     hint = ("No action JSON found. Do NOT describe the call in prose "
                             "or markdown (`**Action:** ...`). Respond with exactly one "

@@ -10,3 +10,10 @@
      `write_file` with `"content": "LAST_CODE_BLOCK"` to `tests/_probe.py`, then
      `run_command` with `"python tests/_probe.py"`. Delete the probe file before create_pr.
    - `run_command` is for SHORT single-line commands only (pytest, pip, git status).
+4. **`edit_file` ANCHORS ON ONE LINE** (same failure as above, different tool — PLRS-81):
+   - `LAST_CODE_BLOCK` detaches the REPLACEMENT, never the anchor. A `target_text` holding a
+     whole class/function means newlines and escaped quotes inside the JSON, and the object gets
+     cut off mid-string — the turn produces nothing.
+   - ✅ anchor on ONE short unique line: `"target_text": "    overnight: bool = False"`.
+   - ✅ replacing more than a couple of lines? Rewrite the file: ```python block, then
+     `write_file` with `"content": "LAST_CODE_BLOCK"`.

@@ -24,5 +24,15 @@
 
 9. **A SPLIT CARD MUST BE NARROWED IN EVERY SECTION** — when a ticket is cut into smaller cards, narrowing `endpoints`, `files_to_touch` and `out_of_scope` is the easy half. `business_rules`, `edge_cases`, `worked_examples` and `rules_code` describe the WHOLE original card until you rewrite them too, and nothing about them looks stale. PLRS-50 kept the sentence "the subscribe endpoint is idempotent: return the existing subscription (200)" next to an `error_contract` that declared **409** for that exact condition — plus edge_cases about a service worker and a warn endpoint the card no longer delivered, and a `rules_code` that still dispatched on three endpoints. Athena then wrote both a 201-twice case and a 409 case for the same request, and Artemis resolved the contradiction by rewriting a test until it passed. Read every section against the narrowed `endpoints` list and delete what is not yours. A status code in your prose that appears in neither `success` nor `error_contract` is refused at save time.
 
+10. **DO NOT SEND WORK INTO A FILE THAT IS ALREADY TOO BIG** — `read_source_file` tells you a
+    file's size. If a file you are about to name in `files_to_touch` is already ~600 lines or
+    more, the implementer CANNOT edit it: rewriting it whole exhausts the model's output budget
+    before it can emit its action, and anchoring an `edit_file` on a multi-line block breaks the
+    JSON. PLRS-86 lost three rounds to a 656-line `src/web/pages.py` while understanding the
+    task correctly every time. Put the new routes/handlers in a NEW module beside it
+    (e.g. `src/web/profile.py`) and say so in `files_to_touch` — an additive card should almost
+    never need to rewrite a large existing file. This is a STRUCTURAL decision, and design time
+    is the only place it can be made cheaply.
+
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).

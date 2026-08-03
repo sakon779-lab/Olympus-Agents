@@ -59,8 +59,13 @@ def _dsml_to_action_json(text: str) -> str:
 #
 # Athena produced the first on one run and the second on the very next, so handling only one of
 # them buys a single retry and nothing more.
+# …and the tool name arrives under either tag. Athena answered PLRS-81 with
+#   <tool_operation><action>get_jira_issue</action><args><issue_key>PLRS-81</issue_key></args></tool_operation>
+# — same wrapper family, `<action>` instead of `<tool_name>`, and it repeated it until the
+# no-action cap ended the round without a single test case written.
 _XML_TOOL = re.compile(
-    r"<tool_name>\s*([A-Za-z_][\w]*)\s*</tool_name>\s*(?:<args>\s*(.*?)\s*</args>)?",
+    r"<(?:tool_name|action)>\s*([A-Za-z_][\w]*)\s*</(?:tool_name|action)>\s*"
+    r"(?:<args>\s*(.*?)\s*</args>)?",
     re.DOTALL)
 _XML_ARG = re.compile(r"<([A-Za-z_][\w]*)>\s*(.*?)\s*</\1>", re.DOTALL)
 
@@ -177,7 +182,7 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
     # so the DSML translation has to happen here too or a tool call still reads as prose.
     if "DSML" in text:
         text = _dsml_to_action_json(text)
-    if "<tool_name>" in text:
+    if "<tool_name>" in text or "<action>" in text:
         text = _xml_tool_to_action_json(text)
     results = []
     decoder = json.JSONDecoder()
