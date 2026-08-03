@@ -86,6 +86,12 @@ def run_command(command: str, cwd: str = None, timeout: int = 300) -> str:
                 # logger.info(f"🔌 Auto-activated venv: {venv_path}")
         # =========================================================
 
+        # PYTHONIOENCODING must be a PLAIN encoding name: the Claude Code shell exports
+        # "utf-8:surrogateescape", and Robot Framework's console_encode passes the whole
+        # string to codecs.lookup → LookupError that replaces the REAL error message
+        # (PLRS-83). Force the plain form for every child process, whoever launched us.
+        env["PYTHONIOENCODING"] = "utf-8"
+
         # 3. รันคำสั่งจริง
         result = subprocess.run(
             command,

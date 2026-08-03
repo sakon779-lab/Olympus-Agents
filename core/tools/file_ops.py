@@ -626,10 +626,16 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(new_content)
+        # PYTHONIOENCODING must be a PLAIN encoding name here: the Claude Code shell exports
+        # "utf-8:surrogateescape", and robot's console_encode feeds the whole string to
+        # codecs.lookup → LookupError — which crashes the ERROR REPORT, so the model sees the
+        # encoding traceback instead of its actual suite error (PLRS-83 burned a round on this).
+        _env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [_sys.executable, "-m", "robot", "--dryrun", "--output", "NONE",
              "--report", "NONE", "--log", "NONE", os.path.basename(tmp)],
-            capture_output=True, text=True, timeout=120, cwd=d)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120, cwd=d, env=_env)
         if proc.returncode != 0:
             tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1800:]
             syntax_hint = ""

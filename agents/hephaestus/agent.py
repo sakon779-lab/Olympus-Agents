@@ -544,6 +544,20 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         wrote_anything = False
         budget_warned = False
         read_only_streak = 0
+        # Duplicate-read cache (ported from Prometheus after PLRS-83 round 2: 63 reads, ~30 of
+        # them repeats — pages.py ×7, the card ×6 — and zero writes). Compaction drops old file
+        # contents, so "it's in your history" is a lie; a repeat read is answered from this cache
+        # instead of re-executing, and a round that keeps replaying reads it already has is ended.
+        # A write to a file invalidates its entry — re-reading AFTER an edit is legitimate.
+        seen_reads = {}          # key -> {"step": n, "snippet": str}
+        # What counts as a LOOP, learned the hard way across PLRS-83/85:
+        #   - duplicates "since the last write" killed a round mid-progress (too broad)
+        #   - consecutive duplicates of DIFFERENT files killed a round that was rehydrating its
+        #     context after compaction dropped every tool result (also too broad — serving those
+        #     from cache is cheap and correct, and the model needs them all before it can write)
+        # A loop is the SAME read repeating. Rehydration is bounded separately, generously.
+        same_read_repeats = {}   # read key -> times served from cache
+        cache_serves_since_write = 0
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -678,11 +692,22 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
                           f"round rather than re-asking until max_steps.")
                     return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                history.append({"role": "user",
-                                "content": "No action JSON found. Do NOT describe the call in prose "
-                                           "or markdown (`**Action:** ...`). Respond with exactly one "
-                                           'JSON object, e.g. { "action": "read_file", '
-                                           '"args": { "file_path": "src/main.py" } }'})
+                # A quote-heavy `python -c "..."` one-liner inside the JSON is the classic way to
+                # get here (PLRS-83: nested quotes + {braces} in the command string broke three
+                # turns in a row and killed the round) — name the escape hatch explicitly.
+                if '"run_command"' in content and ("python -c" in content or '\\"' in content):
+                    hint = ("Your run_command string embeds quotes/braces that break the JSON. "
+                            "Do NOT retry it inline. Write the probe as a file instead: a "
+                            "```python code block, then "
+                            '{ "action": "write_file", "args": { "file_path": "tests/_probe.py", '
+                            '"content": "LAST_CODE_BLOCK" } }, then run_command '
+                            '"python tests/_probe.py".')
+                else:
+                    hint = ("No action JSON found. Do NOT describe the call in prose "
+                            "or markdown (`**Action:** ...`). Respond with exactly one "
+                            'JSON object, e.g. { "action": "read_file", '
+                            '"args": { "file_path": "src/main.py" } }')
+                history.append({"role": "user", "content": hint})
                 continue
             no_action_turns = 0
 
@@ -1037,12 +1062,59 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
                     print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
 
+                # --- 🚧 DUPLICATE-READ CACHE ---
+                if action in ("read_file", "list_files", "get_jira_issue"):
+                    _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                    _prev = seen_reads.get(_rk)
+                    # A TRUNCATED cache entry is not a substitute for the read: PLRS-85 round 1
+                    # died because pages.py is 24k chars and the cache stored 4k — the model got
+                    # a prefix that lacked what it needed, asked again, got the same prefix, and
+                    # the replay counter killed a round that was starving, not looping. Only a
+                    # complete cached copy may answer a repeat; anything truncated re-reads.
+                    if _prev and _prev.get("snippet") and _prev.get("complete"):
+                        same_read_repeats[_rk] = same_read_repeats.get(_rk, 0) + 1
+                        cache_serves_since_write += 1
+                        if same_read_repeats[_rk] >= 3:
+                            print(f"❌ FAILED: the same read was requested "
+                                  f"{same_read_repeats[_rk] + 1} times — genuine loop.")
+                            return (f"❌ Stalled: {action} {str(args)[:80]} requested "
+                                    f"{same_read_repeats[_rk] + 1} times with the full content "
+                                    f"served back each time.")
+                        if cache_serves_since_write >= 12:
+                            print(f"❌ FAILED: {cache_serves_since_write} cached reads without a "
+                                  f"single write — exploration is consuming the round.")
+                            return (f"❌ Stalled: {cache_serves_since_write} cached reads with no "
+                                    f"file written.")
+                        print(f"♻️ duplicate read served from cache: {action} {str(args)[:60]}")
+                        step_outputs.append(
+                            f"♻️ You already read this at step {_prev['step']} — full cached "
+                            f"result below (it has NOT changed since; asking again returns this "
+                            f"same text):\n{_prev['snippet']}\n"
+                            f"⚠️ You have everything you asked for. Write the failing test or the "
+                            f"implementation now.")
+                        continue
+
                 # --- Record & Execute ---
                 agent_action_history.append({"action": action, "args": args})
                 print(f"🔧 Executing: {action}")
 
                 res_data = execute_tool_dynamic(action, args)
                 result_for_ai = res_data["output"]
+
+                # cache read results; a successful write invalidates the touched file's entry
+                if action in ("read_file", "list_files", "get_jira_issue"):
+                    _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                    _full = str(result_for_ai)
+                    # Cap only to stop a pathological megafile from living in memory forever;
+                    # 60k covers every source file in these repos, so the cached copy is the
+                    # WHOLE read and re-serving it is exactly what the tool would have returned.
+                    seen_reads[_rk] = {"step": step + 1, "snippet": _full[:60000],
+                                       "complete": len(_full) <= 60000}
+                elif action in ("write_file", "append_file", "edit_file") and res_data["success"]:
+                    cache_serves_since_write = 0
+                    same_read_repeats.clear()
+                    _touched = args.get("file_path", "")
+                    seen_reads = {k: v for k, v in seen_reads.items() if _touched not in k}
 
                 # Memory Flush
                 if action in ["write_file", "append_file", "edit_file"] and res_data["success"]:

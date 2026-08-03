@@ -1199,7 +1199,30 @@ _READ_TOOLS = ("get_jira_issue", "get_design_contract", "read_source_file")
 # Only tokens WITHOUT whitespace are treated as requirements — a quoted Thai phrase like
 # 'ที่เก็บ subscription' is narrative, while 'ลองดู', 'expect_status' and '/bookings' are things
 # the delivery must contain. Measured across all 27 live cards before being turned on.
-_CARD_LITERAL = re.compile(r"[\"']([^\"'\s]{3,60})[\"']")
+# BACKTICKS COUNT TOO: PLRS-85's card wrote every requirement in `...` (`/web/signup`, `users`,
+# `plrs_session`) — the quote-only pattern saw ZERO literals, and the contract shipped with a
+# different path set, an ALTER on a table the card forbade touching, and no users table at all.
+_CARD_LITERAL = re.compile(r"[\"']([^\"'\s]{3,60})[\"']|`([^`]{3,80})`")
+
+
+def _card_literal_tokens(description: str):
+    """Requirement tokens from quoted/backticked card text.
+
+    Quoted text keeps the original rule: whitespace-free only. Backticked text may be a
+    phrase (`GET /web/signup`) — from those, keep the whitespace-free sub-tokens that are
+    SHAPED like requirements (contain '/' or '_'): the path survives, the verb is dropped,
+    and a backticked Thai phrase contributes nothing.
+    """
+    for quoted, ticked in _CARD_LITERAL.findall(description):
+        if quoted:
+            yield quoted
+        elif ticked:
+            if not any(ch.isspace() for ch in ticked):
+                yield ticked
+            else:
+                for token in ticked.split():
+                    if 3 <= len(token) <= 60 and ("/" in token or "_" in token):
+                        yield token
 
 
 def _check_card_literals(contract: dict, description: str) -> list:
@@ -1215,9 +1238,26 @@ def _check_card_literals(contract: dict, description: str) -> list:
     """
     if not description:
         return []
-    contract_text = json.dumps(contract, ensure_ascii=False)
+    # Compare against the contract's TEXT, not its JSON encoding. json.dumps escapes every
+    # double quote, so a literal containing one — `name="reservation_id">`, which is exactly
+    # how a [WEB] card writes an anchor — could never match anything, and PLRS-89 burned a
+    # whole round being told to add a string it had already written.
+    def _strings(node):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                yield str(k)
+                yield from _strings(v)
+        elif isinstance(node, (list, tuple)):
+            for v in node:
+                yield from _strings(v)
+        elif node is not None:
+            yield str(node)
+
+    contract_text = "\n".join(_strings(contract))
     missing = sorted({
-        literal for literal in _CARD_LITERAL.findall(description)
+        literal for literal in _card_literal_tokens(description)
         if any(ch.isalnum() for ch in literal) and literal not in contract_text
     })
     if not missing:
@@ -1244,17 +1284,26 @@ def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
         return None
     read_key = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
     if read_key in seen_reads:
+        prev = seen_reads[read_key]
+        # "The result is in your history above" used to be a LIE after compact_history
+        # squashed it — PLRS-83 round 2 re-requested pages.py 12 straight turns because the
+        # content really was gone. Serve the cached result once instead of insisting.
+        snippet = (prev.get("snippet") or "").strip()
+        # Serve the WHOLE cached read, never a prefix — a truncated "here it is again" starves
+        # the model into asking a third time (that is what killed Hephaestus on PLRS-85).
+        replay = (f"\nThe transcript is compacted mid-run, so here is that result again — do "
+                  f"NOT request it a third time:\n{snippet}\n" if snippet else " ")
         return (f"❌ REFUSED: you already called this exact tool with these exact args at "
-                f"step {seen_reads[read_key]} — the result is in your history above. "
-                f"Re-reading changes nothing. Write the contract NOW: one "
-                f"save_design_contract action with the full JSON block below it.")
+                f"step {prev['step']}.{replay}"
+                f"Your NEXT reply must be the save_design_contract action with the full "
+                f"JSON block below it — no more reads.")
     if step_no > (max_steps * 2) // 3 and not contract_saved:
         return (f"❌ REFUSED: step {step_no} of {max_steps} and no contract saved — reading "
                 f"is over. You have everything you fetched in the history above; missing "
                 f"details are yours to DECIDE and record in the contract (that is the "
                 f"architect's job). Respond with save_design_contract and the full JSON "
                 f"block, nothing else.")
-    seen_reads[read_key] = step_no
+    seen_reads[read_key] = {"step": step_no, "snippet": ""}
     return None
 
 
@@ -1303,6 +1352,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
 
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        refused_reads_in_a_row = 0
         seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
         card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
         for step in range(max_steps):
@@ -1333,10 +1383,19 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
                     print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
                           f"round rather than re-asking until max_steps.")
                     return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                history.append({"role": "assistant", "content": content})
+                # Do NOT feed the full ramble back: PLRS-83 died replaying an identical 8k-token
+                # analysis twice because the first copy sat in history as a template. Keep only the
+                # tail (whatever conclusion it reached) and demand JSON-first so the next turn
+                # cannot spend its whole output budget thinking before the action.
+                history.append({"role": "assistant",
+                                "content": "[analysis without an action — truncated]\n…"
+                                           + content[-1200:]})
                 history.append({"role": "user",
-                                "content": "No action JSON found. Respond with exactly one action, e.g. "
-                                           '{ "action": "get_jira_issue", "args": { "issue_key": "SCRUM-XX" } }'})
+                                "content": "Your reply contained no action JSON (it may have been cut "
+                                           "off by the output limit). Do NOT restart the analysis. "
+                                           "Put the single action JSON on the FIRST line of your "
+                                           "reply, then any code block it references. E.g. "
+                                           '{ "action": "save_design_contract", "args": { ... } }'})
                 continue
             no_action_turns = 0
 
@@ -1386,15 +1445,32 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
 
             refusal = _read_guard(action, args, step + 1, max_steps, contract_saved, seen_reads)
             if refusal:
+                # Same fail-fast contract as the no-action cap: a model that ignores the
+                # refusal twice will ignore it ten times (PLRS-83 round 2 burned 12 steps
+                # re-issuing one refused read) — end the round instead of draining max_steps.
+                refused_reads_in_a_row += 1
+                if refused_reads_in_a_row >= 3:
+                    print(f"❌ FAILED: {refused_reads_in_a_row} consecutive refused reads — "
+                          f"ending the round rather than replaying the refusal until max_steps.")
+                    return (f"❌ Stalled: {refused_reads_in_a_row} consecutive refused reads "
+                            f"({action} {str(args)[:80]}) with no contract saved.")
                 print(f"🚫 read refused: {action} {str(args)[:60]}")
                 history.append({"role": "assistant",
                                 "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
                 history.append({"role": "user", "content": refusal})
                 continue
+            refused_reads_in_a_row = 0
 
             print(f"🔧 Executing: {action}")
             res = execute_tool_dynamic(action, args)
             result_for_ai = res["output"]
+
+            # Cache read results so a repeat request can be answered with the content itself —
+            # after compact_history squashes the original, "it's in your history" stops being true.
+            if action in _READ_TOOLS:
+                _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                if _rk in seen_reads:
+                    seen_reads[_rk]["snippet"] = str(result_for_ai)[:60000]
 
             # Remember the card's own words — the literals check below compares against them.
             # ONLY the description: the tool's own envelope keys ('issue_key', 'assignee', …)

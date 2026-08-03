@@ -524,6 +524,14 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
     for e in error_contract:
         if not isinstance(e, dict):
             continue
+        # An env-gated error (its condition needs an environment the QA deployment does not run
+        # with, e.g. SANDBOX_MODE=true) CANNOT be induced by a robot — env vars are fixed at
+        # container start. Requiring coverage anyway is what trapped PLRS-83's TC-004 into
+        # asserting a string the QA app can never render: this gate demanded the row, the
+        # environment guaranteed it fails. Such entries are exempt here; _validate_env_gated
+        # below rejects any row that still asserts them positively.
+        if _ENV_GATED_RE.search(str(e.get("condition") or "")):
+            continue
         st, body = e.get("status"), e.get("body") if isinstance(e.get("body"), dict) else {}
         det = body.get("detail")
         if isinstance(st, int) and isinstance(det, str):
@@ -548,6 +556,50 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
             f"Every error the contract declares must have a Negative row whose ExpectedResult "
             f"asserts that exact status and detail — an untested error path is how a wrong "
             f"message ships. Add one row per missing case."]
+
+
+_ENV_GATED_RE = re.compile(r"SANDBOX_MODE|environment variable|env var", re.IGNORECASE)
+
+
+def _validate_env_gated(rows: list, error_contract: list) -> list:
+    """Deterministic gate: a row may not POSITIVELY assert a string the contract declares only
+    under an environment the robot cannot induce (env vars are fixed at container start).
+
+    PLRS-83's TC-004 asserted the SANDBOX_MODE=true empty-state message on the QA deployment
+    (SANDBOX_MODE=false) — its own Description even said the state was "not inducible from a
+    robot", and the ExpectedResult asserted it anyway. The runnable form of that row is the
+    ABSENCE assertion on the gate-off side ("does NOT contain …"); the env-on behaviour belongs
+    to the app's unit tests.
+    """
+    gated_details = []
+    for e in error_contract:
+        if not isinstance(e, dict) or not _ENV_GATED_RE.search(str(e.get("condition") or "")):
+            continue
+        body = e.get("body") if isinstance(e.get("body"), dict) else {}
+        det = body.get("detail")
+        if isinstance(det, str) and det.strip():
+            gated_details.append((det.strip(), str(e.get("condition"))))
+    if not gated_details:
+        return []
+
+    errors = []
+    for i, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        # everything before a "does NOT contain" clause is a positive assertion
+        positive_part = re.split(r"does\s+NOT\s+contain", expected, flags=re.IGNORECASE)[0]
+        for det, cond in gated_details:
+            if det in positive_part:
+                case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+                errors.append(
+                    f"[{case_id}] positively asserts '{det}', but the contract declares it only "
+                    f"when {cond} — an environment state a robot on QA cannot induce (env vars "
+                    f"are fixed at container start), so this row is guaranteed to fail. Assert "
+                    f"the gate-OFF side instead: the page renders WITHOUT this string "
+                    f"(put it in a 'does NOT contain' clause). The env-on behaviour is the "
+                    f"app's unit tests' job, not this CSV's.")
+    return errors
 
 
 _INSERT_RE = re.compile(r"\bINSERT\s+INTO\s+(\w+)", re.IGNORECASE)
@@ -691,6 +743,8 @@ def save_test_design(filename: str, content) -> str:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right
                 validation_errors = validation_errors + _validate_error_coverage(rows, error_contract)
+                # …but an env-gated error must NOT be asserted positively (robot can't set env)
+                validation_errors = validation_errors + _validate_env_gated(rows, error_contract)
             # deterministic gate: seed/cleanup SQL must match the project's real schema
             validation_errors = validation_errors + _validate_row_schema(filename, rows)
             case_count = len(rows)

@@ -88,12 +88,20 @@ def compact_history(history: list, keep_recent_pairs: int = 6, head: int = 2,
     - เรียกซ้ำได้ทุก step: digest เดิมจะถูกรวมเข้า digest ใหม่ (ข้อความขึ้นต้นด้วย marker)
     """
     budget = ctx_budget_chars(agent) if agent else None
-    if budget and _total_chars(history) > budget:
-        # ขนาดคือเหตุ compact — ปลดเกณฑ์จำนวนคู่ แล้วบีบแรงขึ้นเป็นขั้นถ้ายังไม่พอ
+    if budget:
+        # SIZE IS THE ONLY REASON TO COMPACT. The step-count path below used to run
+        # unconditionally, so a run over 10 pairs was trimmed even at 50% of budget — with a
+        # 1M-token window that threw away context we had already paid for and had room to
+        # keep, and every dropped file came straight back as a re-read (PLRS-83/85 spent whole
+        # rounds re-reading pages.py). Under budget = keep everything.
+        if _total_chars(history) <= budget:
+            return history
+        # Over budget: relax the pair threshold and squeeze harder in steps until it fits.
         for keep in (keep_recent_pairs, 4, 2):
             out = _compact(history, keep, head, min_pairs_to_compact=1)
             if _total_chars(out) <= budget or keep == 2:
                 return out
+    # No agent given (so no budget): fall back to the pair-count heuristic.
     return _compact(history, keep_recent_pairs, head, min_pairs_to_compact)
 
 
@@ -138,8 +146,9 @@ def _compact(history: list, keep_recent_pairs: int, head: int,
         "role": "user",
         "content": (
             f"{MARKER}\n" + "\n".join(lines) +
-            "\n[END compacted — older details were dropped to keep context small. Do NOT assume you "
-            "remember old file contents: read_file again before editing. Do NOT retry an approach a "
+            "\n[END compacted — older details were dropped to keep context small. Re-read a file "
+            "ONLY if you are about to edit one whose content is no longer above; a repeated read "
+            "is answered from cache and counts against this round. Do NOT retry an approach a "
             "compacted step already shows failing.]"),
     }
     return history[:head] + [digest] + recent
