@@ -385,7 +385,12 @@ TOOL_SCHEMAS = {
     "edit_file": {
         "required": ["target_text"], # ลบ "replacement_text" ออก
         "file_path": True,
-        "description": "Replaces text. Put the NEW code in a Markdown block BEFORE this JSON. NO 'replacement_text' argument needed."
+        "description": "Replaces text. Put the NEW code in a Markdown block BEFORE this JSON. NO "
+                       "'replacement_text' argument needed. `target_text` must be ONE SHORT LINE "
+                       "— if that line appears several times, add \"occurrence\": <n> (1-based; "
+                       "the error lists the line numbers) instead of lengthening the anchor. A "
+                       "multi-line anchor puts newlines in the JSON and truncates the action. "
+                       "This is how a file too large to rewrite is still edited."
     },
     "revert_file": {
         "required": [],
@@ -549,6 +554,12 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         # contents, so "it's in your history" is a lie; a repeat read is answered from this cache
         # instead of re-executing, and a round that keeps replaying reads it already has is ended.
         # A write to a file invalidates its entry — re-reading AFTER an edit is legitimate.
+        # How much file text fits in ONE reply for THIS agent's configured output budget —
+        # computed, because a hardcoded number is wrong the moment num_predict or the model
+        # changes (see core/edit_budget.py for the derivation).
+        from core.edit_budget import max_editable_chars
+        _edit_budget_chars = max_editable_chars("Hephaestus")
+
         seen_reads = {}          # key -> {"step": n, "snippet": str}
         # What counts as a LOOP, learned the hard way across PLRS-83/85:
         #   - duplicates "since the last write" killed a round mid-progress (too broad)
@@ -718,10 +729,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # model tried to REWRITE a big file, spent its whole output budget inside the
                 # code block, and never reached the JSON (PLRS-86: 656 lines of pages.py). For
                 # an ADDITIVE change that rewrite was never necessary.
-                elif len(content) > 6000 and "```" in content:
-                    hint = ("Your reply spent its whole output budget inside a code block and "
-                            "never reached the action JSON. Do NOT rewrite a large file to add "
-                            "to it: send ONLY THE NEW CODE in the ```python block and use "
+                elif "```" in content and len(content) > _edit_budget_chars:
+                    hint = (f"Your reply spent its whole output budget (~{_edit_budget_chars} "
+                            f"characters of file text per reply) inside a code block and never "
+                            f"reached the action JSON. Do NOT rewrite a large file to add to it: "
+                            f"send ONLY THE NEW CODE in the ```python block and use "
                             '{ "action": "append_file", "args": { "file_path": "<path>", '
                             '"content": "LAST_CODE_BLOCK" } } — appended code continues the SAME '
                             "module, so do not repeat imports or the router line. Put the JSON "

@@ -884,10 +884,16 @@ def append_file(file_path: str, content: str) -> str:
         return f"❌ Error appending: {e}"
 
 
-def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
-    """
-    Replace specific text in a file with new text.
-    Safe: Will fail if target_text is not found or is ambiguous.
+def edit_file(file_path: str, target_text: str, replacement_text: str,
+              occurrence: int = None) -> str:
+    """Replace text in a file. Fails if target_text is missing, or ambiguous with no occurrence.
+
+    `occurrence` is what keeps LARGE files editable. A file bigger than one reply's output
+    budget cannot be rewritten (that is what killed PLRS-86), so the only way to change it is a
+    small anchored edit — but the old ambiguity check answered a repeated one-line anchor with
+    "include more context lines", which puts newlines and escaped quotes back into the JSON and
+    truncates the action. Naming WHICH occurrence (1-based) keeps the anchor one short line
+    while staying unambiguous, so file size stops being a limit on editability.
     """
     try:
         full_path = _get_safe_path(file_path)  # ใช้ฟังก์ชันเดิมที่คุณมีเพื่อ validate path
@@ -902,11 +908,34 @@ def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
         if target_text not in content:
             return "❌ Error: 'target_text' not found in file. Please Read file first and ensure EXACT match."
 
-        if content.count(target_text) > 1:
-            return "❌ Error: 'target_text' is ambiguous (found multiple times). Include more context lines."
+        hits = content.count(target_text)
+        if hits > 1 and occurrence is None:
+            numbered = []
+            index = -1
+            for n in range(1, hits + 1):
+                index = content.find(target_text, index + 1)
+                numbered.append(f"  {n}: line {content.count(chr(10), 0, index) + 1}")
+            return (f"❌ Error: 'target_text' appears {hits} times. Do NOT lengthen the anchor — "
+                    f"a multi-line anchor breaks the action JSON. Pass occurrence=<n> instead:\n"
+                    + "\n".join(numbered))
+        if occurrence is not None:
+            try:
+                occurrence = int(occurrence)
+            except (TypeError, ValueError):
+                return f"❌ Error: occurrence must be a number, got {occurrence!r}."
+            if not 1 <= occurrence <= hits:
+                return f"❌ Error: occurrence={occurrence} but 'target_text' appears {hits} time(s)."
 
         # ✅ EXECUTE REPLACEMENT
-        new_content = content.replace(target_text, replacement_text)
+        if occurrence is None or hits == 1:
+            new_content = content.replace(target_text, replacement_text)
+        else:
+            # replace ONLY the nth hit — split on the anchor and rejoin around the chosen one
+            head, sep, tail = "", "", content
+            for _ in range(occurrence):
+                part, sep, tail = tail.partition(target_text)
+                head += part + (sep if _ < occurrence - 1 else "")
+            new_content = head + replacement_text + tail
 
         guard_error = _write_guard(full_path, new_content, content)
         if guard_error:

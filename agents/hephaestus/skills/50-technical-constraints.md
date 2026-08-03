@@ -15,5 +15,10 @@
      whole class/function means newlines and escaped quotes inside the JSON, and the object gets
      cut off mid-string — the turn produces nothing.
    - ✅ anchor on ONE short unique line: `"target_text": "    overnight: bool = False"`.
+   - ✅ that line appears more than once? Add `"occurrence": 2` (1-based — the error message
+     lists each hit's line number). **Never lengthen the anchor to disambiguate.**
    - ✅ replacing more than a couple of lines? Rewrite the file: ```python block, then
      `write_file` with `"content": "LAST_CODE_BLOCK"`.
+   - **A file too large to rewrite is still fully editable this way**: the anchor stays one
+     line, the new code rides in the markdown block, and neither grows with the file. Size
+     limits where you can put NEW code, never whether you can change existing code.
