@@ -310,6 +310,23 @@ def review_design(issue_key: str) -> dict:
     we = contract.get("worked_examples") or []
     if isinstance(we, list) and len(we) < MIN_WORKED_EXAMPLES:
         gaps.append(f"only {len(we)} worked_examples (need >= {MIN_WORKED_EXAMPLES})")
+    # A 3xx has no body worth asserting — its contract is the Location header. PLRS-86 declared
+    # three auth redirects as `body.detail = "redirect to /web/login?next=/web/profile"`, which is
+    # a DESCRIPTION of the behaviour written into a field that means a literal delivered string.
+    # The test designer copies that field verbatim, so four cases went out asking a robot to find
+    # that English sentence inside an empty body — unpassable however correct the app is.
+    for e in contract.get("error_contract") or []:
+        if not isinstance(e, dict):
+            continue
+        status = e.get("status")
+        body = e.get("body") if isinstance(e.get("body"), dict) else {}
+        if isinstance(status, int) and 300 <= status < 400 and body.get("detail"):
+            gaps.append(
+                f"error_contract entry '{str(e.get('condition'))[:70]}' answers {status} with "
+                f"body.detail={body['detail']!r}. A redirect carries no body: declare "
+                f"\"location\": \"<path>\" instead and drop `body`, or the test designer will "
+                f"assert that sentence as a literal the response can never contain.")
+
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
 
