@@ -25,7 +25,8 @@ from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
-from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file, revert_file
+from core.tools.file_ops import (read_file, write_file, append_file, list_files, edit_file,
+                                revert_file, replace_function)
 from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
@@ -171,7 +172,8 @@ def main():
      - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
      - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
    - ✅ **append_file is the PREFERRED way to ADD a new endpoint/function/class to an existing .py** (send ONLY the new code — the write tool validates syntax and blocks deletions, so appending is always safe). Use `edit_file` for small in-place changes; full `write_file` rewrites are a last resort. NEVER append a second copy of imports or a `router = APIRouter(...)` line — appended code continues the SAME module.
-   - 🎯 **PRECISION edit_file**: If a line exists multiple times, your `target_text` MUST include the unique context around it.
+   - 🔁 **CHANGING AN EXISTING FUNCTION → `replace_function`, never `edit_file`**: `edit_file` anchors on ONE short line, so it cannot express "this function now reads like this". Anchoring on a docstring or a decorator and pasting a whole function over it leaves the ORIGINAL body dangling underneath — the function then runs its query twice and the next attempt trips the duplicate-definition guard. Send the COMPLETE new function (decorators included) in the ```python block, then `{{ "action": "replace_function", "args": {{ "file_path": "<path>", "function_name": "<name>" }} }}`. Boundaries are found from the syntax tree, so you never describe where the function ends.
+   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based; the error lists the line numbers) — do NOT lengthen the anchor into multiple lines, which puts newlines in the JSON and truncates the action.
    - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
      - 🚫 NEVER use `write_file` to rewrite `requirements.txt`.
      - ✅ ALWAYS use `run_command` to append missing packages. (e.g., `run_command("echo psycopg2-binary >> requirements.txt")`)
@@ -329,7 +331,8 @@ from core.tools.apollo_client import ask_apollo
 
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
-    "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
+    "edit_file": edit_file, "replace_function": replace_function,
+    "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
     "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr, "write_file": write_file,
     "append_file": append_file, "revert_file": revert_file,
@@ -393,6 +396,14 @@ TOOL_SCHEMAS = {
                        "the error lists the line numbers) instead of lengthening the anchor. A "
                        "multi-line anchor puts newlines in the JSON and truncates the action. "
                        "This is how a file too large to rewrite is still edited."
+    },
+    "replace_function": {
+        "required": ["function_name"],
+        "file_path": True,
+        "description": "Replaces a WHOLE top-level function (decorators included) with the code "
+                       "in the Markdown block BEFORE this JSON. NO 'replacement_text' argument. "
+                       "Use this whenever the change is bigger than one line — edit_file anchors "
+                       "on a single line and cannot express 'this function now reads like this'."
     },
     "revert_file": {
         "required": [],
@@ -981,8 +992,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # =========================================================
                 # 💉 5. STRICT MIDDLEWARE INJECTION (LAST_CODE_BLOCK ONLY)
                 # =========================================================
-                if action in ["write_file", "append_file", "edit_file"]:
-                    target_key = "replacement_text" if action == "edit_file" else "content"
+                if action in ["write_file", "append_file", "edit_file",
+                              "replace_function"]:
+                    target_key = ("replacement_text"
+                                  if action in ("edit_file", "replace_function")
+                                  else "content")
                     current_payload = str(args.get(target_key, ""))
 
                     # กรณีที่ 1: AI เชื่อฟัง ใช้ LAST_CODE_BLOCK
@@ -1072,7 +1086,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # error is a TEST-FILE bug (the fixture wasn't injected), NOT a conftest bug — so do
                 # NOT let the agent rewrite the working conftest and break it (the PLRS-4 fixture loop
                 # where it patched a correct conftest 5× and never touched the real bug in test_lots.py).
-                if action in ["write_file", "append_file", "edit_file"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"]:
                     conftest_path = os.path.join(settings.AGENT_WORKSPACE, "tests", "conftest.py")
                     if target_file.replace("\\", "/").endswith("tests/conftest.py") and os.path.exists(conftest_path):
                         msg = (
@@ -1191,7 +1205,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     seen_reads = {k: v for k, v in seen_reads.items() if _touched not in k}
 
                 # Memory Flush
-                if action in ["write_file", "append_file", "edit_file"] and res_data["success"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"] and res_data["success"]:
                     persistent_code_block = None
                     print("DEBUG: Memory flushed.", file=sys.stderr)
 
@@ -1216,7 +1230,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # (inventing src/schemas.py, an src/integrations/ package shadowing
                 # src/integrations.py, phantom services). Count consecutive rejected writes and end
                 # the round at the same budget.
-                if action in ["write_file", "append_file", "edit_file"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"]:
                     if "REJECTED" in str(result_for_ai):
                         consecutive_write_rejects += 1
                         if consecutive_write_rejects >= max_interventions:

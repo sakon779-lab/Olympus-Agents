@@ -996,6 +996,68 @@ def edit_file(file_path: str, target_text: str, replacement_text: str,
     except Exception as e:
         return f"❌ Error editing file: {e}"
 
+
+def replace_function(file_path: str, function_name: str, replacement_text: str) -> str:
+    """Replace a whole top-level function (its decorators included) with new code.
+
+    The missing verb. A file past the rewrite budget can only be changed by anchoring, and an
+    anchor is ONE short line — but the change an agent most often needs on such a file is
+    "this function should now read like this", which no single line can express. PLRS-86 lost a
+    round to exactly that: it anchored on the docstring of a function it had just written,
+    pasted guard + docstring + body over it, and left the original body dangling underneath, so
+    the function ran its query twice and the next attempt tripped the duplicate-definition
+    guard. Eight rejections, none of them about the code it was actually trying to write.
+
+    Boundaries come from the AST, so nested defs, decorators and trailing comments inside the
+    body are handled without the agent describing any of it.
+    """
+    import ast
+    try:
+        full_path = _get_safe_path(file_path)
+        if not os.path.exists(full_path):
+            return f"❌ Error: File not found: {file_path}"
+
+        with open(full_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        try:
+            tree = ast.parse(content)
+        except SyntaxError as e:
+            return (f"❌ Error: {os.path.basename(full_path)} does not parse ({e.msg}, line "
+                    f"{e.lineno}), so its functions cannot be located. Fix the syntax first.")
+
+        targets = [n for n in tree.body
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and n.name == function_name]
+        if not targets:
+            names = [n.name for n in tree.body
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            return (f"❌ Error: no top-level function named '{function_name}' in {file_path}. "
+                    f"Defined here: {', '.join(names[-25:]) or '(none)'}")
+        if len(targets) > 1:
+            return (f"❌ Error: '{function_name}' is defined {len(targets)} times in {file_path} "
+                    f"— fix the duplicate before replacing it.")
+
+        node = targets[0]
+        start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+        end = node.end_lineno                     # inclusive, 1-based -> exclusive 0-based
+
+        lines = content.splitlines(keepends=True)
+        body = replacement_text.rstrip("\n") + "\n"
+        new_content = "".join(lines[:start]) + body + "".join(lines[end:])
+
+        guard_error = _write_guard(full_path, new_content, content)
+        if guard_error:
+            return guard_error
+
+        with open(full_path, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        return (f"✅ Replaced '{function_name}' in {file_path} "
+                f"(was lines {start + 1}-{end}, now {len(body.splitlines())} lines)")
+    except Exception as e:
+        return f"❌ Error replacing function: {e}"
+
+
 def list_files(directory: str = ".") -> str:
     try:
         target_dir = _get_safe_path(directory)
