@@ -95,3 +95,30 @@ Rules that make this correct:
   and loser with `next(r[1] for r in $results if r[0] == 201/409)` and assert their bodies.
 - the decisive, order-independent proof is the DB count from the CSV's Post-Assertions
   (e.g. exactly 1 SOFT_LOCKED row on the spot) — always keep it.
+
+*** 🔀 REDIRECT CASES (CSV says "HTTP 303 ... Location = /some/path") ***
+A form post that signs someone in answers `303` + `Location` + `Set-Cookie`, never a 2xx body.
+RequestsLibrary FOLLOWS redirects by default, so what comes back is the LANDING page's 200 and the
+303 is gone — PLRS-85's Artemis spent a whole round searching for this. Turn following off:
+
+```robot
+Signup Redirects To The Requested Page
+    ${data}=    Create Dictionary    name=สมชาย    email=a_${rand}@qa.plrs.test
+    ...    phone=0812345678    password=12345678    next=/web/bookings/new
+    ${resp}=    POST On Session    api    /web/signup    data=${data}
+    ...    expected_status=any    allow_redirects=${False}
+    Should Be Equal As Integers    ${resp.status_code}    303
+    Should Be Equal    ${resp.headers}[Location]    /web/bookings/new
+    # to assert the LOGGED-IN page, carry the cookie the redirect set into a separate GET
+    ${jar}=    Create Dictionary    plrs_session=${resp.cookies}[plrs_session]
+    ${page}=    GET On Session    api    /web    cookies=${jar}    expected_status=any
+    Should Contain    ${page.text}    ออกจากระบบ
+```
+
+Rules:
+- `allow_redirects=${False}` — Robot's boolean, not the string. Without it a 303 row can NEVER
+  pass, and "fixing" the row to expect 200 would be inventing a different test (forbidden).
+- A 3xx body is EMPTY: never `Should Contain ${resp.text}` on a redirect. Assert the header.
+- `data=` for a form post (`json=` sends JSON and a /web/ form endpoint answers 422).
+- `${resp.headers}[Location]` / `${resp.cookies}[name]` are the accessors — no `Get From
+  Dictionary`, no deprecated `Get Request`.

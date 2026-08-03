@@ -59,8 +59,13 @@ def _dsml_to_action_json(text: str) -> str:
 #
 # Athena produced the first on one run and the second on the very next, so handling only one of
 # them buys a single retry and nothing more.
+# …and the tool name arrives under either tag. Athena answered PLRS-81 with
+#   <tool_operation><action>get_jira_issue</action><args><issue_key>PLRS-81</issue_key></args></tool_operation>
+# — same wrapper family, `<action>` instead of `<tool_name>`, and it repeated it until the
+# no-action cap ended the round without a single test case written.
 _XML_TOOL = re.compile(
-    r"<tool_name>\s*([A-Za-z_][\w]*)\s*</tool_name>\s*(?:<args>\s*(.*?)\s*</args>)?",
+    r"<(?:tool_name|action)>\s*([A-Za-z_][\w]*)\s*</(?:tool_name|action)>\s*"
+    r"(?:<args>\s*(.*?)\s*</args>)?",
     re.DOTALL)
 _XML_ARG = re.compile(r"<([A-Za-z_][\w]*)>\s*(.*?)\s*</\1>", re.DOTALL)
 
@@ -177,7 +182,7 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
     # so the DSML translation has to happen here too or a tool call still reads as prose.
     if "DSML" in text:
         text = _dsml_to_action_json(text)
-    if "<tool_name>" in text:
+    if "<tool_name>" in text or "<action>" in text:
         text = _xml_tool_to_action_json(text)
     results = []
     decoder = json.JSONDecoder()
@@ -217,3 +222,27 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
             results.append(md)
 
     return results
+
+
+def is_degenerate_repetition(content: str, min_repeats: int = 3) -> bool:
+    """True when a reply is the same long sentence over and over.
+
+    A model that hits a wall it believes is impassable does not stop — it paraphrases its own
+    dead end until the output budget is gone, and the step ends with no action. Both agents that
+    have done this were RIGHT about the wall (Hephaestus could not express a deletion; Artemis
+    had found a CSV that asked for something the app truthfully does not do) and neither had
+    anywhere to put the finding. Detecting the shape is what lets the caller answer the actual
+    obstacle instead of repeating the format rule.
+
+    Lives in core because it is agent-independent: it was written for Hephaestus, and Artemis hit
+    the identical failure two hours later against a private copy that did not exist.
+    """
+    counts = {}
+    for line in content.splitlines():
+        line = line.strip()
+        if len(line) < 60:          # short lines repeat legitimately in code and tables
+            continue
+        counts[line] = counts.get(line, 0) + 1
+        if counts[line] >= min_repeats:
+            return True
+    return False

@@ -56,7 +56,7 @@ def read_file(file_path: str) -> str:
     return f"❌ Error: File not found at {full_path}"
 
 
-def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
+def _python_write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
     """Deterministic pre-write gate for .py files. Returns an error string (write must be refused)
     or None (write may proceed).
 
@@ -75,13 +75,19 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
     name = os.path.basename(full_path)
     try:
         new_tree = ast.parse(new_content)
+        # `ast.parse` builds the tree but never runs the compiler's scope checks, so a stray
+        # module-level `return`/`yield`/`await` sails straight through it. PLRS-82 left exactly
+        # that behind while deleting a duplicated handler: `ast.parse` said OK, the guard let the
+        # write land, and the module could not be imported at all. `compile()` runs the same
+        # checks the interpreter will, so it is the honest gate.
+        compile(new_content, name, "exec")
     except SyntaxError as e:
         bad_line = ""
         if e.lineno and new_content:
             lines = new_content.splitlines()
             if 0 < e.lineno <= len(lines):
                 bad_line = f"\n    line {e.lineno}: {lines[e.lineno - 1].strip()[:120]}"
-        return (f"❌ REJECTED — the new {name} does not parse: {e.msg} (line {e.lineno}).{bad_line}\n"
+        return (f"❌ REJECTED — the new {name} does not compile: {e.msg} (line {e.lineno}).{bad_line}\n"
                 f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
 
     # (F) DUPLICATE TOP-LEVEL BINDINGS: appending a "second file" (fresh import block + a second
@@ -345,9 +351,10 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                 names.add(node.target.id)
         return names
 
-    lost = top_symbols(old_tree) - top_symbols(new_tree)
+    lost = set() if relocating else (top_symbols(old_tree) - top_symbols(new_tree))
     router_re = re.compile(r"include_router\(\s*([A-Za-z_][\w.]*)")
-    lost_routers = set(router_re.findall(old_content)) - set(router_re.findall(new_content))
+    lost_routers = set() if relocating else (
+        set(router_re.findall(old_content)) - set(router_re.findall(new_content)))
     if lost or lost_routers:
         parts = []
         if lost:
@@ -377,7 +384,15 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                             and isinstance(kw.value.value, str) and len(kw.value.value) >= 8:
                         found.add(kw.value.value)
         return found
-    lost_details = {s for s in detail_strings(old_tree) if s not in new_content}
+    lost_details = set() if relocating else {
+        s for s in detail_strings(old_tree) if s not in new_content}
+    # …unless THIS card's contract says the message is retired. A replacement card exists to
+    # remove behaviour: PLRS-81 retires `overnight`, so "Overnight booking requires an end time
+    # at or before the start time" MUST disappear — yet the guard, correctly protecting delivered
+    # strings, refused the write eight times and ended the round. The escape hatch is explicit and
+    # machine-checked, never a judgement call: the contract lists the exact strings it retires, so
+    # removing one is a declared decision and removing anything else is still refused.
+    lost_details -= set(_retired_messages())
     if lost_details:
         shown = "; ".join(repr(s)[:90] for s in sorted(lost_details)[:4])
         return (f"❌ REJECTED — this write CHANGES/REMOVES delivered error message(s) in {name}: "
@@ -385,8 +400,41 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                 f"card's merged tests (contract + CSV + robot) — rewording them for consistency "
                 f"breaks the delivered regression suite. Keep every existing `detail=\"...\"` string "
                 f"byte-identical; your NEW endpoint uses its OWN contract's message, even when the "
-                f"two describe the same situation differently.")
+                f"two describe the same situation differently.\n"
+                f"If your card is REPLACING one of these on purpose, it must say so: add the exact "
+                f"string to `retired_messages` in the design contract — a removal has to be a "
+                f"declared decision, not a side effect of a rewrite.")
     return None
+
+
+def _retired_messages() -> list:
+    """Strings the CURRENT ticket's contract declares it retires (empty when none/unknown)."""
+    import json
+    import os
+    import re as _re
+    try:
+        from core.agent_context import get_issue_key
+        issue_key = get_issue_key()
+    except Exception:
+        issue_key = None
+    if not issue_key:
+        # fall back to the branch name the runner created, e.g. feature/PLRS-81-hephaestus-...
+        try:
+            head = os.path.join(settings.AGENT_WORKSPACE, ".git", "HEAD")
+            with open(head, encoding="utf-8") as f:
+                match = _re.search(r"[A-Z]+-\d+", f.read())
+            issue_key = match.group(0) if match else None
+        except Exception:
+            issue_key = None
+    if not issue_key:
+        return []
+    path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            declared = json.load(f).get("retired_messages") or []
+    except Exception:
+        return []
+    return [s for s in declared if isinstance(s, str) and s]
 
 
 def _find_test_design_csv(robot_full_path: str, ticket: str):
@@ -626,10 +674,16 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(new_content)
+        # PYTHONIOENCODING must be a PLAIN encoding name here: the Claude Code shell exports
+        # "utf-8:surrogateescape", and robot's console_encode feeds the whole string to
+        # codecs.lookup → LookupError — which crashes the ERROR REPORT, so the model sees the
+        # encoding traceback instead of its actual suite error (PLRS-83 burned a round on this).
+        _env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [_sys.executable, "-m", "robot", "--dryrun", "--output", "NONE",
              "--report", "NONE", "--log", "NONE", os.path.basename(tmp)],
-            capture_output=True, text=True, timeout=120, cwd=d)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120, cwd=d, env=_env)
         if proc.returncode != 0:
             tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1800:]
             syntax_hint = ""
@@ -792,11 +846,11 @@ def _template_write_guard(full_path: str, new_content: str) -> str:
     return None
 
 
-def _write_guard(full_path: str, new_content: str, old_content) -> str:
+def _write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
     """All pre-write gates: infra files (J), .py (guards A-I), pytest collect (test files),
     .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
     return (_infra_write_guard(full_path)
-            or _python_write_guard(full_path, new_content, old_content)
+            or _python_write_guard(full_path, new_content, old_content, relocating)
             or _pytest_collect_guard(full_path, new_content)
             or _robot_write_guard(full_path, new_content)
             or _template_write_guard(full_path, new_content))
@@ -878,10 +932,16 @@ def append_file(file_path: str, content: str) -> str:
         return f"❌ Error appending: {e}"
 
 
-def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
-    """
-    Replace specific text in a file with new text.
-    Safe: Will fail if target_text is not found or is ambiguous.
+def edit_file(file_path: str, target_text: str, replacement_text: str,
+              occurrence: int = None) -> str:
+    """Replace text in a file. Fails if target_text is missing, or ambiguous with no occurrence.
+
+    `occurrence` is what keeps LARGE files editable. A file bigger than one reply's output
+    budget cannot be rewritten (that is what killed PLRS-86), so the only way to change it is a
+    small anchored edit — but the old ambiguity check answered a repeated one-line anchor with
+    "include more context lines", which puts newlines and escaped quotes back into the JSON and
+    truncates the action. Naming WHICH occurrence (1-based) keeps the anchor one short line
+    while staying unambiguous, so file size stops being a limit on editability.
     """
     try:
         full_path = _get_safe_path(file_path)  # ใช้ฟังก์ชันเดิมที่คุณมีเพื่อ validate path
@@ -896,11 +956,34 @@ def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
         if target_text not in content:
             return "❌ Error: 'target_text' not found in file. Please Read file first and ensure EXACT match."
 
-        if content.count(target_text) > 1:
-            return "❌ Error: 'target_text' is ambiguous (found multiple times). Include more context lines."
+        hits = content.count(target_text)
+        if hits > 1 and occurrence is None:
+            numbered = []
+            index = -1
+            for n in range(1, hits + 1):
+                index = content.find(target_text, index + 1)
+                numbered.append(f"  {n}: line {content.count(chr(10), 0, index) + 1}")
+            return (f"❌ Error: 'target_text' appears {hits} times. Do NOT lengthen the anchor — "
+                    f"a multi-line anchor breaks the action JSON. Pass occurrence=<n> instead:\n"
+                    + "\n".join(numbered))
+        if occurrence is not None:
+            try:
+                occurrence = int(occurrence)
+            except (TypeError, ValueError):
+                return f"❌ Error: occurrence must be a number, got {occurrence!r}."
+            if not 1 <= occurrence <= hits:
+                return f"❌ Error: occurrence={occurrence} but 'target_text' appears {hits} time(s)."
 
         # ✅ EXECUTE REPLACEMENT
-        new_content = content.replace(target_text, replacement_text)
+        if occurrence is None or hits == 1:
+            new_content = content.replace(target_text, replacement_text)
+        else:
+            # replace ONLY the nth hit — split on the anchor and rejoin around the chosen one
+            head, sep, tail = "", "", content
+            for _ in range(occurrence):
+                part, sep, tail = tail.partition(target_text)
+                head += part + (sep if _ < occurrence - 1 else "")
+            new_content = head + replacement_text + tail
 
         guard_error = _write_guard(full_path, new_content, content)
         if guard_error:
@@ -914,6 +997,190 @@ def edit_file(file_path: str, target_text: str, replacement_text: str) -> str:
 
     except Exception as e:
         return f"❌ Error editing file: {e}"
+
+
+def replace_function(file_path: str, function_name: str, replacement_text: str) -> str:
+    """Replace a whole top-level function (its decorators included) with new code.
+
+    The missing verb. A file past the rewrite budget can only be changed by anchoring, and an
+    anchor is ONE short line — but the change an agent most often needs on such a file is
+    "this function should now read like this", which no single line can express. PLRS-86 lost a
+    round to exactly that: it anchored on the docstring of a function it had just written,
+    pasted guard + docstring + body over it, and left the original body dangling underneath, so
+    the function ran its query twice and the next attempt tripped the duplicate-definition
+    guard. Eight rejections, none of them about the code it was actually trying to write.
+
+    Boundaries come from the AST, so nested defs, decorators and trailing comments inside the
+    body are handled without the agent describing any of it.
+    """
+    import ast
+    try:
+        full_path = _get_safe_path(file_path)
+        if not os.path.exists(full_path):
+            return f"❌ Error: File not found: {file_path}"
+
+        with open(full_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        try:
+            tree = ast.parse(content)
+        except SyntaxError as e:
+            return (f"❌ Error: {os.path.basename(full_path)} does not parse ({e.msg}, line "
+                    f"{e.lineno}), so its functions cannot be located. Fix the syntax first.")
+
+        targets = [n for n in tree.body
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and n.name == function_name]
+        if not targets:
+            names = [n.name for n in tree.body
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            return (f"❌ Error: no top-level function named '{function_name}' in {file_path}. "
+                    f"Defined here: {', '.join(names[-25:]) or '(none)'}")
+        if len(targets) > 1:
+            return (f"❌ Error: '{function_name}' is defined {len(targets)} times in {file_path} "
+                    f"— fix the duplicate before replacing it.")
+
+        node = targets[0]
+        start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+        end = node.end_lineno                     # inclusive, 1-based -> exclusive 0-based
+
+        lines = content.splitlines(keepends=True)
+        body = replacement_text.rstrip("\n") + "\n"
+        new_content = "".join(lines[:start]) + body + "".join(lines[end:])
+
+        guard_error = _write_guard(full_path, new_content, content)
+        if guard_error:
+            return guard_error
+
+        with open(full_path, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        return (f"✅ Replaced '{function_name}' in {file_path} "
+                f"(was lines {start + 1}-{end}, now {len(body.splitlines())} lines)")
+    except Exception as e:
+        return f"❌ Error replacing function: {e}"
+
+
+def move_functions(source_file: str, target_file: str, function_names: str) -> str:
+    """Move whole top-level functions from one module to another, decorators included.
+
+    Splitting an oversized module was IMPOSSIBLE, not merely hard. The additive rule refuses any
+    write that drops a top-level def, and the delivered-strings rule refuses any write that loses
+    an error message — both correct for feature work, and a refactor is definitionally both. So
+    every route the agent could take ended at the same rejection: PLRS-94 spent 52 of 75 steps
+    dumping the AST a line at a time looking for a way through that did not exist.
+
+    The way through is to do both halves at once and PROVE conservation: whatever the source
+    loses, the target gains. Then "did this file lose something?" is being asked at the wrong
+    scope, and only for this operation is it skipped — nothing here can delete code, because a
+    move that would drop anything is refused before either file is touched.
+    """
+    import ast
+    try:
+        names = [n.strip() for n in re.split(r"[,\s]+", str(function_names)) if n.strip()]
+        if not names:
+            return "❌ Error: name at least one function to move (comma-separated)."
+
+        src_path = _get_safe_path(source_file)
+        dst_path = _get_safe_path(target_file)
+        if not os.path.exists(src_path):
+            return f"❌ Error: source file not found: {source_file}"
+        if os.path.abspath(src_path) == os.path.abspath(dst_path):
+            return "❌ Error: source and target are the same file."
+
+        with open(src_path, "r", encoding="utf-8") as f:
+            src_content = f.read()
+        try:
+            tree = ast.parse(src_content)
+        except SyntaxError as e:
+            return (f"❌ Error: {os.path.basename(src_path)} does not parse ({e.msg}, line "
+                    f"{e.lineno}); fix the syntax before moving anything out of it.")
+
+        defined = {n.name: n for n in tree.body
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        missing = [n for n in names if n not in defined]
+        if missing:
+            return (f"❌ Error: {source_file} has no top-level function(s) {missing}. "
+                    f"Defined here: {', '.join(sorted(defined)) or '(none)'}")
+
+        src_lines = src_content.splitlines(keepends=True)
+        spans = []
+        for n in names:
+            node = defined[n]
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+            spans.append((start, node.end_lineno, n))
+        spans.sort()
+
+        moved_text = "".join(
+            "".join(src_lines[s:e]).rstrip("\n") + "\n\n\n" for s, e, _ in spans)
+        keep, cursor = [], 0
+        for s, e, _ in spans:
+            keep.append("".join(src_lines[cursor:s]))
+            cursor = e
+        keep.append("".join(src_lines[cursor:]))
+        new_src = "".join(keep)
+
+        old_dst = ""
+        if os.path.exists(dst_path):
+            with open(dst_path, "r", encoding="utf-8") as f:
+                old_dst = f.read()
+        new_dst = (old_dst.rstrip("\n") + "\n\n\n" if old_dst.strip() else "") + \
+            moved_text.rstrip("\n") + "\n"
+
+        # CONSERVATION — the whole basis for skipping the additive rule below. Every function
+        # named must be gone from the source and present in the target, and every `detail=`
+        # string the source gives up must be somewhere in the target. Checked BEFORE either
+        # file is written, so a move that would drop something changes nothing.
+        try:
+            new_src_tree, new_dst_tree = ast.parse(new_src), ast.parse(new_dst)
+        except SyntaxError as e:
+            return (f"❌ REJECTED — the move would leave invalid Python ({e.msg}, line {e.lineno}). "
+                    f"Neither file was changed.")
+        dst_defs = {n.name for n in new_dst_tree.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        not_arrived = [n for n in names if n not in dst_defs]
+        if not_arrived:
+            return (f"❌ REJECTED — {not_arrived} would not arrive in {target_file}. "
+                    f"Neither file was changed.")
+
+        def _details(text):
+            found = set()
+            try:
+                for node in ast.walk(ast.parse(text)):
+                    if isinstance(node, ast.Call):
+                        for kw in node.keywords:
+                            if kw.arg == "detail" and isinstance(kw.value, ast.Constant) \
+                                    and isinstance(kw.value.value, str) \
+                                    and len(kw.value.value) >= 8:
+                                found.add(kw.value.value)
+            except SyntaxError:
+                pass
+            return found
+
+        dropped = (_details(src_content) - _details(new_src)) - _details(new_dst)
+        if dropped:
+            return (f"❌ REJECTED — the move would lose delivered error message(s): "
+                    f"{sorted(dropped)[:4]}. Those strings are asserted by merged suites. "
+                    f"Neither file was changed.")
+
+        for path, new_text, old_text in ((src_path, new_src, src_content),
+                                         (dst_path, new_dst, old_dst)):
+            err = _write_guard(path, new_text, old_text, relocating=True)
+            if err:
+                return f"{err}\n(neither file was changed — the move was refused as a whole)"
+
+        for path, new_text in ((src_path, new_src), (dst_path, new_dst)):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(new_text)
+
+        return (f"✅ Moved {len(names)} function(s) {names} → {target_file}. "
+                f"{source_file} is now {len(new_src.splitlines())} lines; "
+                f"{target_file} is {len(new_dst.splitlines())} lines. "
+                f"Imports were NOT moved — add what the target needs and drop what the source "
+                f"no longer uses.")
+    except Exception as e:
+        return f"❌ Error moving functions: {e}"
+
 
 def list_files(directory: str = ".") -> str:
     try:

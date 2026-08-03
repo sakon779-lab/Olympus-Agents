@@ -198,6 +198,55 @@ check("non-JSON response is skipped",
       not _missing_success_fields(_happy, None, _Resp(None)))
 
 # ---------------------------------------------------------------------------------------------
+# Athena: env-gated errors. PLRS-83's coverage gate DEMANDED a row for an error that only
+# renders under SANDBOX_MODE=true, which the QA robot can never set — the gate itself trapped
+# Athena into a row guaranteed to fail. Env-gated entries are exempt from coverage, and a row
+# that still positively asserts one is rejected.
+# ---------------------------------------------------------------------------------------------
+# Tool-call wrappers. The model answers in whatever shape it was trained to emit; the tool and
+# argument names are always OURS, so translating is faithful, not lenient. Each shape that went
+# unrecognised cost a whole round (DSML: PLRS-55 · <tool_name>: PLRS-23 · <action>: PLRS-81).
+print("\n=== TOOL-CALL WRAPPER PARSING ===")
+from core.parser import extract_all_jsons  # noqa: E402
+
+_wrappers = {
+    "<action> wrapper": "<tool_operation>\n<action>get_jira_issue</action>\n"
+                        "<args>\n<issue_key>PLRS-81</issue_key>\n</args>\n</tool_operation>",
+    "<tool_name> wrapper": '<tool_name>save_test_design</tool_name>'
+                           '<args>{"filename": "PLRS-81.csv"}</args>',
+    "plain json": '{"action": "get_jira_issue", "args": {"issue_key": "PLRS-81"}}',
+}
+for _label, _text in _wrappers.items():
+    _got = extract_all_jsons(_text)
+    check(f"{_label} parses to an action", bool(_got) and bool(_got[0].get("action")))
+check("<action> wrapper keeps its args",
+      extract_all_jsons(_wrappers["<action> wrapper"])[0]["args"] == {"issue_key": "PLRS-81"})
+check("prose without a tool call yields nothing",
+      not extract_all_jsons("I will now read the ticket and think about the design."))
+
+print("\n=== ATHENA ENV-GATED ERROR GATE ===")
+from agents.athena.agent import _validate_env_gated, _validate_error_coverage  # noqa: E402
+
+_gated = {"condition": "SANDBOX_MODE=true and the drivers table is empty", "status": 200,
+          "body": {"detail": "ยังไม่มีข้อมูลตัวละคร — กดปุ่มรีเซ็ตข้อมูลที่หน้า sandbox ก่อน"}}
+_plain = {"condition": "plate missing", "status": 400, "body": {"detail": "Plate is required"}}
+check("positive assert of env-gated string is caught",
+      len(_validate_env_gated(
+          [{"CaseID": "TC-004", "ExpectedResult":
+            "HTTP 200 OK. HTML contains ['ยังไม่มีข้อมูลตัวละคร — กดปุ่มรีเซ็ตข้อมูลที่หน้า sandbox ก่อน']"}],
+          [_gated])) == 1)
+check("absence assert of env-gated string is allowed",
+      _validate_env_gated(
+          [{"CaseID": "TC-001", "ExpectedResult":
+            "HTTP 200 OK. HTML contains ['<input'] and does NOT contain "
+            "['ยังไม่มีข้อมูลตัวละคร — กดปุ่มรีเซ็ตข้อมูลที่หน้า sandbox ก่อน']"}],
+          [_gated]) == [])
+check("env-gated entry exempt from coverage",
+      _validate_error_coverage([], [_gated]) == [])
+check("plain error still requires coverage",
+      len(_validate_error_coverage([], [_plain])) == 1)
+
+# ---------------------------------------------------------------------------------------------
 # Prometheus: prose that prescribes a status the contract never declares. The PLRS-50 split
 # narrowed endpoints/files/out_of_scope and left business_rules promising an idempotent 200
 # beside an error_contract declaring 409 — Athena then wrote both, and Artemis "resolved" it.
@@ -276,6 +325,17 @@ check("quoted PHRASE (has whitespace) is treated as narrative, not a requirement
       not any("Claude" in p for p in _problems), str(_problems))
 check("no card description -> nothing to check",
       not _check_card_literals(_dropped, ""))
+# PLRS-85: the card wrote EVERY requirement in backticks (`/web/signup`, `users`,
+# `plrs_session`) — the quote-only pattern saw zero literals and a contract with a different
+# path set, a forbidden ALTER, and no users table sailed through.
+_bt_desc = "สร้าง `GET /web/signup` และตาราง `users` cookie ชื่อ `plrs_session` และ `เข้าสู่ระบบ`"
+_bt_missing = _check_card_literals({"endpoints": [{"path": "/web/auth/register"}]}, _bt_desc)
+check("backtick literal dropped is caught",
+      any("/web/signup" in p and "plrs_session" in p for p in _bt_missing))
+check("backtick literal present is silent",
+      not _check_card_literals(
+          {"endpoints": [{"path": "GET /web/signup"}],
+           "business_rules": ["table users; cookie plrs_session; navbar เข้าสู่ระบบ"]}, _bt_desc))
 
 print()
 if FAILURES:

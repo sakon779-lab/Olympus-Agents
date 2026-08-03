@@ -24,5 +24,42 @@
 
 9. **A SPLIT CARD MUST BE NARROWED IN EVERY SECTION** — when a ticket is cut into smaller cards, narrowing `endpoints`, `files_to_touch` and `out_of_scope` is the easy half. `business_rules`, `edge_cases`, `worked_examples` and `rules_code` describe the WHOLE original card until you rewrite them too, and nothing about them looks stale. PLRS-50 kept the sentence "the subscribe endpoint is idempotent: return the existing subscription (200)" next to an `error_contract` that declared **409** for that exact condition — plus edge_cases about a service worker and a warn endpoint the card no longer delivered, and a `rules_code` that still dispatched on three endpoints. Athena then wrote both a 201-twice case and a 409 case for the same request, and Artemis resolved the contradiction by rewriting a test until it passed. Read every section against the narrowed `endpoints` list and delete what is not yours. A status code in your prose that appears in neither `success` nor `error_contract` is refused at save time.
 
+10. **DO NOT SEND WORK INTO A FILE THAT IS ALREADY TOO BIG** — `read_source_file` tells you a
+    file's size. The ceiling is not a style preference: the implementer changes a file by
+    putting its text in a REPLY, and a reply has a fixed output budget (`num_predict`). A file
+    bigger than roughly HALF that budget cannot be rewritten at all, because the action JSON
+    must still fit after the code block. PLRS-86 lost three rounds to a `src/web/pages.py` of
+    24,369 characters against a budget of ~24,000 — the file was larger than everything the
+    model was allowed to say — while understanding the task correctly every time.
+    So: if a file you are about to name in `files_to_touch` is anywhere near that size, put the
+    new routes/handlers in a NEW module beside it (e.g. `src/web/profile.py`) and say so. An
+    additive card should almost never need to rewrite a large existing file. This is a
+    STRUCTURAL decision, and design time is the only place it can be made cheaply.
+    (The exact number is computed per agent in `core/edit_budget.py`, never hardcoded — it moves
+    with the model and with `num_predict`.)
+
+11. **A REPLACEMENT CARD DELETES THE RULES IT REPLACES — AND SAYS SO** — when your card retires
+    a field or a behaviour, every error that could only fire through the retired path must LEAVE
+    `error_contract`, and every delivered `detail` string the implementation must now remove
+    goes in `retired_messages`. That list is the ONLY way past the write guard, which otherwise
+    refuses to delete any committed error string (they are asserted by earlier cards' merged
+    suites). PLRS-81 lost a round to exactly this: it retires `overnight`, so the old overnight
+    message had to go, and eight writes in a row were refused because nothing declared it. PLRS-81 retires `overnight` (any request carrying it now gets the
+    migration 400) yet carried the old "Overnight booking requires an end time at or before the
+    start time" forward. That error is unreachable by construction, the coverage gate then
+    demands a test case for it, and the test designer cannot write a passing one honestly —
+    the round dies between two rules that are each correct. Copying an error forward is not
+    caution; it is publishing a case that cannot exist.
+
+12. **RETIRING A REQUEST FIELD IS A REPO-WIDE EVENT — NAME THE FIELDS** — if your card changes
+    the name or shape of a request field, list the OLD names in `retired_request_fields`.
+    Every merged robot suite that still sends them will go red the moment this card deploys, and
+    nothing else in the pipeline can see that: each gate only ever looks at the ticket in hand.
+    PLRS-81 renamed `start_time`/`end_time`/`overnight` to `start_at`/`end_at`, passed its own
+    suite 19/19, and the very next regression run came back UNSTABLE with 61 failures across
+    five older suites. With the list declared, the test-automation gate refuses delivery and
+    names those suites BEFORE the red run instead of after it. `retired_messages` covers the
+    strings the implementation must delete; this covers the callers that must be migrated.
+
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).

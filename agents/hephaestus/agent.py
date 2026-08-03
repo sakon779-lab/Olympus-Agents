@@ -5,6 +5,7 @@ import re
 import os
 import subprocess
 import ast
+import inspect
 import time
 from datetime import datetime
 import uuid
@@ -19,11 +20,13 @@ from core.config import settings
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger, agent_log_path
-from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_input,
+                         is_degenerate_repetition as _is_degenerate_repetition)
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
-from core.tools.file_ops import read_file, write_file, append_file, list_files, edit_file, revert_file
+from core.tools.file_ops import (read_file, write_file, append_file, list_files, edit_file,
+                                revert_file, replace_function, move_functions)
 from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
 
@@ -169,7 +172,9 @@ def main():
      - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
      - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
    - ✅ **append_file is the PREFERRED way to ADD a new endpoint/function/class to an existing .py** (send ONLY the new code — the write tool validates syntax and blocks deletions, so appending is always safe). Use `edit_file` for small in-place changes; full `write_file` rewrites are a last resort. NEVER append a second copy of imports or a `router = APIRouter(...)` line — appended code continues the SAME module.
-   - 🎯 **PRECISION edit_file**: If a line exists multiple times, your `target_text` MUST include the unique context around it.
+   - ✂️ **SPLITTING AN OVERSIZED MODULE → `move_functions`**: name the functions, not their line numbers — `{{ "action": "move_functions", "args": {{ "file_path": "src/web/pages.py", "target_file": "src/web/lots.py", "function_names": "lots_page, lot_availability_fragment" }} }}`. Nothing is retyped, so nothing can be lost in transcription, and it is the ONLY write that may remove code: an ordinary write dropping those functions is refused by the additive rule. Do NOT hunt for line numbers with `run_command` — a whole round has been spent dumping the AST one line at a time to plan a move that needs no line numbers at all. Move a group, add the imports the new file needs, run the tests, repeat.
+   - 🔁 **CHANGING AN EXISTING FUNCTION → `replace_function`, never `edit_file`**: `edit_file` anchors on ONE short line, so it cannot express "this function now reads like this". Anchoring on a docstring or a decorator and pasting a whole function over it leaves the ORIGINAL body dangling underneath — the function then runs its query twice and the next attempt trips the duplicate-definition guard. Send the COMPLETE new function (decorators included) in the ```python block, then `{{ "action": "replace_function", "args": {{ "file_path": "<path>", "function_name": "<name>" }} }}`. Boundaries are found from the syntax tree, so you never describe where the function ends.
+   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based; the error lists the line numbers) — do NOT lengthen the anchor into multiple lines, which puts newlines in the JSON and truncates the action.
    - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
      - 🚫 NEVER use `write_file` to rewrite `requirements.txt`.
      - ✅ ALWAYS use `run_command` to append missing packages. (e.g., `run_command("echo psycopg2-binary >> requirements.txt")`)
@@ -327,7 +332,9 @@ from core.tools.apollo_client import ask_apollo
 
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
-    "edit_file": edit_file, "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
+    "edit_file": edit_file, "replace_function": replace_function,
+    "move_functions": move_functions,
+    "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
     "git_push": git_push, "git_pull": git_pull, "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr, "write_file": write_file,
     "append_file": append_file, "revert_file": revert_file,
@@ -385,7 +392,29 @@ TOOL_SCHEMAS = {
     "edit_file": {
         "required": ["target_text"], # ลบ "replacement_text" ออก
         "file_path": True,
-        "description": "Replaces text. Put the NEW code in a Markdown block BEFORE this JSON. NO 'replacement_text' argument needed."
+        "description": "Replaces text. Put the NEW code in a Markdown block BEFORE this JSON. NO "
+                       "'replacement_text' argument needed. `target_text` must be ONE SHORT LINE "
+                       "— if that line appears several times, add \"occurrence\": <n> (1-based; "
+                       "the error lists the line numbers) instead of lengthening the anchor. A "
+                       "multi-line anchor puts newlines in the JSON and truncates the action. "
+                       "This is how a file too large to rewrite is still edited."
+    },
+    "replace_function": {
+        "required": ["function_name"],
+        "file_path": True,
+        "description": "Replaces a WHOLE top-level function (decorators included) with the code "
+                       "in the Markdown block BEFORE this JSON. NO 'replacement_text' argument. "
+                       "Use this whenever the change is bigger than one line — edit_file anchors "
+                       "on a single line and cannot express 'this function now reads like this'."
+    },
+    "move_functions": {
+        "required": ["target_file", "function_names"],
+        "file_path": True,
+        "description": "Moves whole top-level functions (decorators included) from file_path to "
+                       "target_file. `function_names` is a comma-separated list. NO code block "
+                       "needed — nothing is retyped, so nothing can be lost in transcription. "
+                       "This is the ONLY way to split an oversized module: an ordinary write that "
+                       "removed those functions would be refused by the additive rule."
     },
     "revert_file": {
         "required": [],
@@ -445,6 +474,7 @@ TOOL_SCHEMAS = {
     }
 }
 
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
@@ -462,6 +492,15 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
         # ✅ FIX 3: เติม file_path (ถ้ามี)
         if schema.get("file_path"):
             valid_keys.add("file_path")
+
+        # ✅ FIX 4: เติมพารามิเตอร์จริงของฟังก์ชัน — schema ห้ามโกหกว่ารับอะไรได้
+        # PLRS-82 รอบ 1: edit_file รับ occurrence= ได้จริง และ error message ก็บอกให้ใช้
+        # แต่ schema ไม่ได้ประกาศ → validator ตอบว่า "Invalid arguments: ['occurrence']"
+        # agent ทำถูกแล้วโดนปฏิเสธ เลยวนซ้ำจนหมด output budget
+        try:
+            valid_keys.update(inspect.signature(TOOLS[tool_name]).parameters)
+        except (KeyError, TypeError, ValueError):
+            pass
 
         # 🕵️‍♂️ Check: มีตัวแปรแปลกปลอมไหม?
         raw_unknown = set(args.keys()) - valid_keys
@@ -544,6 +583,26 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         wrote_anything = False
         budget_warned = False
         read_only_streak = 0
+        # Duplicate-read cache (ported from Prometheus after PLRS-83 round 2: 63 reads, ~30 of
+        # them repeats — pages.py ×7, the card ×6 — and zero writes). Compaction drops old file
+        # contents, so "it's in your history" is a lie; a repeat read is answered from this cache
+        # instead of re-executing, and a round that keeps replaying reads it already has is ended.
+        # A write to a file invalidates its entry — re-reading AFTER an edit is legitimate.
+        # How much file text fits in ONE reply for THIS agent's configured output budget —
+        # computed, because a hardcoded number is wrong the moment num_predict or the model
+        # changes (see core/edit_budget.py for the derivation).
+        from core.edit_budget import max_editable_chars
+        _edit_budget_chars = max_editable_chars("Hephaestus")
+
+        seen_reads = {}          # key -> {"step": n, "snippet": str}
+        # What counts as a LOOP, learned the hard way across PLRS-83/85:
+        #   - duplicates "since the last write" killed a round mid-progress (too broad)
+        #   - consecutive duplicates of DIFFERENT files killed a round that was rehydrating its
+        #     context after compaction dropped every tool result (also too broad — serving those
+        #     from cache is cheap and correct, and the model needs them all before it can write)
+        # A loop is the SAME read repeating. Rehydration is bounded separately, generously.
+        same_read_repeats = {}   # read key -> times served from cache
+        cache_serves_since_write = 0
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -639,6 +698,13 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
                     new_code_block = big_block
 
+            # An EMPTY fenced block is how a deletion is expressed: "replace this anchor with
+            # nothing". It is not a missing block. PLRS-82 round 2 died on this — the agent sent
+            # ```python``` with nothing in it, memory strip()ed to "", and the delivery guard then
+            # reported "no Markdown block found" for a block that was right there. Deleting dead
+            # code is ordinary work; it must not require rewriting the whole file.
+            wants_empty_replacement = new_code_block is not None and not new_code_block.strip()
+
             # Update Memory (Update เฉพาะถ้าไม่ใช่การจบงาน หรือถ้ามี Block ใหม่)
             if new_code_block:
                 persistent_code_block = new_code_block.strip()
@@ -678,11 +744,62 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
                           f"round rather than re-asking until max_steps.")
                     return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                history.append({"role": "user",
-                                "content": "No action JSON found. Do NOT describe the call in prose "
-                                           "or markdown (`**Action:** ...`). Respond with exactly one "
-                                           'JSON object, e.g. { "action": "read_file", '
-                                           '"args": { "file_path": "src/main.py" } }'})
+                # A quote-heavy `python -c "..."` one-liner inside the JSON is the classic way to
+                # get here (PLRS-83: nested quotes + {braces} in the command string broke three
+                # turns in a row and killed the round) — name the escape hatch explicitly.
+                if '"run_command"' in content and ("python -c" in content or '\\"' in content):
+                    hint = ("Your run_command string embeds quotes/braces that break the JSON. "
+                            "Do NOT retry it inline. Write the probe as a file instead: a "
+                            "```python code block, then "
+                            '{ "action": "write_file", "args": { "file_path": "tests/_probe.py", '
+                            '"content": "LAST_CODE_BLOCK" } }, then run_command '
+                            '"python tests/_probe.py".')
+                # A multi-line `target_text` is the same failure in a different tool: PLRS-81 put
+                # a whole class definition (newlines + escaped quotes) inside the JSON and the
+                # object was cut off mid-string. LAST_CODE_BLOCK detaches the REPLACEMENT, never
+                # the anchor — so the anchor itself has to be small.
+                elif '"edit_file"' in content and ('\\n' in content or '\\"' in content):
+                    hint = ("Your edit_file `target_text` spans multiple lines, so the JSON was "
+                            "cut off before it closed. `target_text` must be ONE short unique "
+                            "line to anchor on (e.g. `    driver_id: int | None = None`). If the "
+                            "change is bigger than that, do NOT anchor on a block: rewrite the "
+                            "whole file with a ```python block followed by "
+                            '{ "action": "write_file", "args": { "file_path": "<path>", '
+                            '"content": "LAST_CODE_BLOCK" } }.')
+                # A very long reply with no action is the third face of the same problem: the
+                # model tried to REWRITE a big file, spent its whole output budget inside the
+                # code block, and never reached the JSON (PLRS-86: 656 lines of pages.py). For
+                # an ADDITIVE change that rewrite was never necessary.
+                elif "```" in content and len(content) > _edit_budget_chars:
+                    hint = (f"Your reply spent its whole output budget (~{_edit_budget_chars} "
+                            f"characters of file text per reply) inside a code block and never "
+                            f"reached the action JSON. Do NOT rewrite a large file to add to it: "
+                            f"send ONLY THE NEW CODE in the ```python block and use "
+                            '{ "action": "append_file", "args": { "file_path": "<path>", '
+                            '"content": "LAST_CODE_BLOCK" } } — appended code continues the SAME '
+                            "module, so do not repeat imports or the router line. Put the JSON "
+                            "on the FIRST line if you are unsure it will fit.")
+                # The fourth face: the reply never reached an action because it repeated the SAME
+                # paragraph until the output budget ran out (PLRS-82: 12 copies of "Let me try a
+                # different approach"). Degenerate repetition always means the model is stuck on a
+                # constraint it thinks is unsolvable — so answer the constraint, not the format.
+                elif _is_degenerate_repetition(content):
+                    hint = ("You repeated the same paragraph until your output budget ran out. "
+                            "That means you believe you are stuck. You are not — pick the escape "
+                            "that matches your case and emit the JSON on the FIRST line:\n"
+                            "  • anchor appears more than once → add \"occurrence\": <n> "
+                            "(1-based, the error lists the line numbers). Do NOT lengthen the "
+                            "anchor into multiple lines.\n"
+                            "  • you need to DELETE a block → anchor on its first line and "
+                            "replace it with the code that should remain.\n"
+                            "  • nothing else works → rewrite the whole file with write_file.\n"
+                            "Do not explain the plan again. Emit the action.")
+                else:
+                    hint = ("No action JSON found. Do NOT describe the call in prose "
+                            "or markdown (`**Action:** ...`). Respond with exactly one "
+                            'JSON object, e.g. { "action": "read_file", '
+                            '"args": { "file_path": "src/main.py" } }')
+                history.append({"role": "user", "content": hint})
                 continue
             no_action_turns = 0
 
@@ -886,13 +1003,20 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # =========================================================
                 # 💉 5. STRICT MIDDLEWARE INJECTION (LAST_CODE_BLOCK ONLY)
                 # =========================================================
-                if action in ["write_file", "append_file", "edit_file"]:
-                    target_key = "replacement_text" if action == "edit_file" else "content"
+                if action in ["write_file", "append_file", "edit_file",
+                              "replace_function"]:
+                    target_key = ("replacement_text"
+                                  if action in ("edit_file", "replace_function")
+                                  else "content")
                     current_payload = str(args.get(target_key, ""))
 
                     # กรณีที่ 1: AI เชื่อฟัง ใช้ LAST_CODE_BLOCK
                     if current_payload == "LAST_CODE_BLOCK" or current_payload == "":
-                        if not persistent_code_block:
+                        # A deliberate empty block on edit_file means "delete this anchor".
+                        if action == "edit_file" and wants_empty_replacement:
+                            args[target_key] = ""
+                            print(f"🗑️  Empty block → deleting the anchor in {target_file}.")
+                        elif not persistent_code_block:
                             msg = "🛑 ERROR: You used 'LAST_CODE_BLOCK' but didn't write a Markdown block before this. Please write the Markdown block first."
                             step_outputs.append(msg)
                             history.append({"role": "assistant", "content": content})
@@ -973,7 +1097,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # error is a TEST-FILE bug (the fixture wasn't injected), NOT a conftest bug — so do
                 # NOT let the agent rewrite the working conftest and break it (the PLRS-4 fixture loop
                 # where it patched a correct conftest 5× and never touched the real bug in test_lots.py).
-                if action in ["write_file", "append_file", "edit_file"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"]:
                     conftest_path = os.path.join(settings.AGENT_WORKSPACE, "tests", "conftest.py")
                     if target_file.replace("\\", "/").endswith("tests/conftest.py") and os.path.exists(conftest_path):
                         msg = (
@@ -1037,6 +1161,38 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
 
                     print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
 
+                # --- 🚧 DUPLICATE-READ CACHE ---
+                if action in ("read_file", "list_files", "get_jira_issue"):
+                    _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                    _prev = seen_reads.get(_rk)
+                    # A TRUNCATED cache entry is not a substitute for the read: PLRS-85 round 1
+                    # died because pages.py is 24k chars and the cache stored 4k — the model got
+                    # a prefix that lacked what it needed, asked again, got the same prefix, and
+                    # the replay counter killed a round that was starving, not looping. Only a
+                    # complete cached copy may answer a repeat; anything truncated re-reads.
+                    if _prev and _prev.get("snippet") and _prev.get("complete"):
+                        same_read_repeats[_rk] = same_read_repeats.get(_rk, 0) + 1
+                        cache_serves_since_write += 1
+                        if same_read_repeats[_rk] >= 3:
+                            print(f"❌ FAILED: the same read was requested "
+                                  f"{same_read_repeats[_rk] + 1} times — genuine loop.")
+                            return (f"❌ Stalled: {action} {str(args)[:80]} requested "
+                                    f"{same_read_repeats[_rk] + 1} times with the full content "
+                                    f"served back each time.")
+                        if cache_serves_since_write >= 12:
+                            print(f"❌ FAILED: {cache_serves_since_write} cached reads without a "
+                                  f"single write — exploration is consuming the round.")
+                            return (f"❌ Stalled: {cache_serves_since_write} cached reads with no "
+                                    f"file written.")
+                        print(f"♻️ duplicate read served from cache: {action} {str(args)[:60]}")
+                        step_outputs.append(
+                            f"♻️ You already read this at step {_prev['step']} — full cached "
+                            f"result below (it has NOT changed since; asking again returns this "
+                            f"same text):\n{_prev['snippet']}\n"
+                            f"⚠️ You have everything you asked for. Write the failing test or the "
+                            f"implementation now.")
+                        continue
+
                 # --- Record & Execute ---
                 agent_action_history.append({"action": action, "args": args})
                 print(f"🔧 Executing: {action}")
@@ -1044,8 +1200,23 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 res_data = execute_tool_dynamic(action, args)
                 result_for_ai = res_data["output"]
 
+                # cache read results; a successful write invalidates the touched file's entry
+                if action in ("read_file", "list_files", "get_jira_issue"):
+                    _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                    _full = str(result_for_ai)
+                    # Cap only to stop a pathological megafile from living in memory forever;
+                    # 60k covers every source file in these repos, so the cached copy is the
+                    # WHOLE read and re-serving it is exactly what the tool would have returned.
+                    seen_reads[_rk] = {"step": step + 1, "snippet": _full[:60000],
+                                       "complete": len(_full) <= 60000}
+                elif action in ("write_file", "append_file", "edit_file") and res_data["success"]:
+                    cache_serves_since_write = 0
+                    same_read_repeats.clear()
+                    _touched = args.get("file_path", "")
+                    seen_reads = {k: v for k, v in seen_reads.items() if _touched not in k}
+
                 # Memory Flush
-                if action in ["write_file", "append_file", "edit_file"] and res_data["success"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"] and res_data["success"]:
                     persistent_code_block = None
                     print("DEBUG: Memory flushed.", file=sys.stderr)
 
@@ -1070,7 +1241,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                 # (inventing src/schemas.py, an src/integrations/ package shadowing
                 # src/integrations.py, phantom services). Count consecutive rejected writes and end
                 # the round at the same budget.
-                if action in ["write_file", "append_file", "edit_file"]:
+                if action in ["write_file", "append_file", "edit_file", "replace_function"]:
                     if "REJECTED" in str(result_for_ai):
                         consecutive_write_rejects += 1
                         if consecutive_write_rejects >= max_interventions:

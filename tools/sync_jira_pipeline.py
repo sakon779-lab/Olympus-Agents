@@ -313,7 +313,13 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
             epic_name=real_epic_name,
             ticket_data=ticket_data  # ส่งข้อมูลดิบไปให้รอดำเนินการทำ Graph ได้แม้ AI จะพัง
         )
-        return f" Synced {issue_key} (Meta PostgREST OK, but an error occurred). Saved raw content."
+        # A degraded sync must NAME what broke and must not read like a success. PLRS-55 and
+        # PLRS-73 both came back "Synced ... but an error occurred", the MCP job wrapped that in
+        # ✅ COMPLETED, and the KB quietly kept serving a raw dump instead of the parsed record —
+        # the failure was flaky (one retry fixed both), so without the reason in the message
+        # nobody would ever know which tickets had degraded or why.
+        return (f"⚠️ DEGRADED: {issue_key} saved as RAW CONTENT only — the parsed record was NOT "
+                f"written. Reason: {type(e).__name__}: {e}. Re-run the sync for this ticket.")
 
 
 if __name__ == "__main__":

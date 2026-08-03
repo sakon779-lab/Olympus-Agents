@@ -382,7 +382,11 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                         for v in (request_shape or {}).values())
                     kwargs["data" if is_form else "json"] = body
             try:
-                r = session.request(method, url, timeout=8, **kwargs)
+                # allow_redirects=False or a declared 3xx can never be observed: requests would
+                # follow the Location and hand back the LANDING page's 200, which is how
+                # PLRS-85's signup (303 + Set-Cookie, by contract) read as "got 200, a full HTML
+                # page". A redirect IS the answer for form posts that log a user in.
+                r = session.request(method, url, timeout=8, allow_redirects=False, **kwargs)
 
                 # A contract may declare that on THIS (deploy-gate) stack the correct
                 # answer is not the happy path at all. PLRS-75's /sandbox/reset deletes
@@ -394,7 +398,11 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                 if isinstance(smoke_exp, dict) and smoke_exp.get("status"):
                     want_status = int(smoke_exp["status"])
                     want_detail = smoke_exp.get("detail")
-                    if r.status_code == want_status and (not want_detail or want_detail in r.text):
+                    # For a redirect the body is empty by design — the evidence is the Location
+                    # header, so `detail` (when given) is matched against it instead of r.text.
+                    haystack = (r.headers.get("Location", "") if 300 <= r.status_code < 400
+                                else r.text)
+                    if r.status_code == want_status and (not want_detail or want_detail in haystack):
                         passed = 1
                         lines.append(f"  ℹ️ smoke_expectation met: {want_status} — "
                                      f"{smoke_exp.get('reason', 'declared by the contract')[:110]}")

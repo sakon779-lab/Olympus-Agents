@@ -53,6 +53,32 @@ every example's `input` as EXPLICIT keys:
 The save gate detects this: it flags a `rules_code` that both (1) branches on a literal that is one
 of the examples' own input values and (2) spells out every non-echoed answer verbatim in the source.
 
+**(E) SCOPE: the oracle covers ONLY the behaviour THIS card adds — inherited behaviour is
+referenced, never re-derived.**
+When the card wires UI onto (or passes data through to) an endpoint whose behaviour another
+contract already owns — the card says things like "posts the same field names", "backend must not
+change", "shows the API's answer" — then prices, allocations, statuses and error strings of that
+endpoint are the OWNING contract's job. Your `rules_code` computes only the delta this card
+creates (e.g. which options a select renders from given rows, which badge appears under a flag,
+the empty-state message), and the contract lists the owning ticket under the inherited parts.
+Re-deriving the owned logic is wrong twice: it duplicates an authority (the two contracts WILL
+drift), and it turns a one-screen card into an unbounded modelling task — PLRS-83 round 1 burned
+its entire output budget trying to re-model booking pricing/spot allocation that PLRS-47/73
+already own, and died without ever emitting an action. If you catch yourself modelling state
+another endpoint manages (existing reservations, spot pools), STOP — that is the signal you have
+crossed into an owning contract's territory.
+Corollary: interface literals the card fixes (field names, endpoint paths, element ids) are
+CONSTRAINTS, not suggestions — a contract that renames `driver_id` to `character` when the card
+says "the form still posts the same field names" is invalid no matter how clean the design seems.
+Corollary 2 (env-gated behaviour): if the delivered behaviour only renders under an environment
+the QA deployment does not run with (e.g. SANDBOX_MODE=true), the contract MUST declare
+`smoke_expectation` {status, detail, reason} describing what QA DOES answer — otherwise Hermes
+smokes the happy body against QA and fails on markup QA is correct not to render (PLRS-83).
+`detail` is a SHORT LITERAL Hermes searches for inside the QA response body — a caption, a
+field name, an error string ("Reservation ID"). It is NOT prose: PLRS-89 put the explanation
+there and the smoke failed looking for a whole paragraph inside the page. The explanation
+belongs in `reason`, which is only ever printed.
+
 HOW IT IS ENFORCED:
 - On `save_design_contract`, the system EXECUTES your `rules_code` and calls `expected(input)` for EVERY worked_example, comparing to that example's stated `expected`.
 - Any mismatch rejects the save and shows the computed value — fix the example (or the rule) until they agree.

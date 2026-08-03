@@ -106,22 +106,53 @@ def publish_design_contract(issue_key: str) -> str:
 
 
 def get_design_contract(issue_key: str) -> dict:
-    """Fetch the parsed Design Contract dict for a ticket from the KB, or None.
-    Used by Hermes to smoke-test a deploy against the contract's worked examples."""
+    """Fetch the parsed Design Contract dict for a ticket, or None.
+
+    A contract lives in TWO places: `design_contracts/<TICKET>.json`, which is what
+    save_design_contract writes and what a person edits, and the KB row `<TICKET>-DESIGN`,
+    which publish_design_contract copies it into. Every reader — Themis, Athena, Hermes —
+    reads the KB row, so an edited file that was never published changes nothing for anyone
+    and says nothing about it.
+
+    That cost a deploy today. PLRS-86's redirect entries were corrected in the file and a
+    `smoke_expectation` added; Hermes went on failing its smoke against the old copy, and the
+    corrected error_contract would have reached Athena and Artemis as if it had never been
+    written. The file is the source and the KB row is a cache, so when they disagree the file
+    wins and the staleness is reported rather than absorbed.
+    """
     issue_key = issue_key.strip().upper().replace("-DESIGN", "")
     from knowledge_base.database import SessionLocal
     from knowledge_base.models import JiraKnowledge
+
+    on_disk = None
+    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{issue_key}.json")
+    if os.path.exists(json_path):
+        try:
+            with open(json_path, encoding="utf-8") as f:
+                on_disk = json.load(f)
+        except (OSError, ValueError):
+            on_disk = None                      # unreadable file → the KB copy is all there is
+
     session = SessionLocal()
     try:
         rec = session.query(JiraKnowledge).filter(
             JiraKnowledge.issue_key == f"{issue_key}-DESIGN").first()
-        if rec and rec.technical_spec:
-            return json.loads(rec.technical_spec)
+        published = json.loads(rec.technical_spec) if rec and rec.technical_spec else None
     except (ValueError, Exception):
-        logger.warning(f"get_design_contract({issue_key}) failed to parse")
+        logger.warning(f"get_design_contract({issue_key}) failed to parse the published copy")
+        published = None
     finally:
         session.close()
-    return None
+
+    if on_disk is not None and published is not None and on_disk != published:
+        changed = sorted(set(on_disk) ^ set(published)) or \
+            sorted(k for k in on_disk if on_disk.get(k) != published.get(k))
+        logger.warning(
+            f"⚠️ {issue_key}: design_contracts/{issue_key}.json differs from the published "
+            f"{issue_key}-DESIGN record (sections: {changed[:6]}). Serving the FILE — run "
+            f"publish_design_contract('{issue_key}') so the KB stops answering with the old one.")
+        return on_disk
+    return published if published is not None else on_disk
 
 
 def record_deploy_signal(issue_key: str, env_url: str, status: str = "deployed") -> str:
