@@ -4,6 +4,7 @@ import os
 import logging
 import shutil
 import re
+import time
 from core.config import settings
 from core.tools.cmd_ops import run_command
 
@@ -179,16 +180,24 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         if current_branch == feature_branch:
             logger.info(f"✅ Already on {feature_branch}, skipping branch reset")
         else:
-            # Self-heal: discard any leftover state from a PRIOR run before switching, so the checkout
-            # can't abort with "untracked working tree files would be overwritten". This bit us when an
-            # earlier run wrote test_designs/<TICKET>.csv (or code) but never committed it, then a newer
-            # file for the same path arrived on origin/main — git refused to checkout and the agent
-            # misread it as an auth error. The workspace ALWAYS resets to origin/<base>, so nothing here
-            # is precious. `clean -fd` (no -x) respects .gitignore → keeps .venv and other ignored build
-            # artifacts. Only runs on a fresh branch switch, never on a mid-work re-call (that branch is
-            # skipped above), so an agent's in-progress edits are safe.
-            logger.info(f"🧹 Cleaning working tree (discard uncommitted/untracked from prior run)")
-            run_git_cmd("git reset --hard", cwd=agent_workspace, check=False)
+            # Clear leftover state from a PRIOR run before switching, so the checkout can't abort
+            # with "untracked working tree files would be overwritten" (an earlier run wrote a file
+            # that later arrived on origin/main; git refused, and the agent misread it as auth).
+            #
+            # STASH, NEVER DISCARD. This used to `reset --hard` + `clean -fd` on the reasoning that
+            # "the workspace always resets to origin/<base>, so nothing here is precious". That
+            # stopped being true the moment a round could END with uncommitted work: PLRS-86 hit
+            # max_steps with its models/routes/templates/tests written but not committed, the next
+            # round started, and the clean destroyed all of it with no way back. A run that ends
+            # badly still leaves work worth reading, and whoever starts the next run — an agent or
+            # a person — should not have to remember that.
+            stash_name = f"auto/{feature_branch}/{int(time.time())}"
+            logger.info(f"📦 Stashing any uncommitted work as '{stash_name}' before switching "
+                        f"(recover with: git stash list / git stash apply <ref>)")
+            # -u includes untracked files; ignored files (.venv) stay put.
+            run_git_cmd(f'git stash push -u -m "{stash_name}"', cwd=agent_workspace, check=False)
+            # Anything the stash could not take (e.g. a path git considers unmergeable) is cleared
+            # so the checkout below still succeeds — but the stash above already holds the content.
             run_git_cmd("git clean -fd -e .venv", cwd=agent_workspace, check=False)
             logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
             run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)

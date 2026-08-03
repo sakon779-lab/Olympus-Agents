@@ -38,9 +38,13 @@
     (The exact number is computed per agent in `core/edit_budget.py`, never hardcoded — it moves
     with the model and with `num_predict`.)
 
-11. **A REPLACEMENT CARD DELETES THE RULES IT REPLACES** — when your card retires a field or a
-    behaviour, every error that could only fire through the retired path must LEAVE
-    `error_contract`. PLRS-81 retires `overnight` (any request carrying it now gets the
+11. **A REPLACEMENT CARD DELETES THE RULES IT REPLACES — AND SAYS SO** — when your card retires
+    a field or a behaviour, every error that could only fire through the retired path must LEAVE
+    `error_contract`, and every delivered `detail` string the implementation must now remove
+    goes in `retired_messages`. That list is the ONLY way past the write guard, which otherwise
+    refuses to delete any committed error string (they are asserted by earlier cards' merged
+    suites). PLRS-81 lost a round to exactly this: it retires `overnight`, so the old overnight
+    message had to go, and eight writes in a row were refused because nothing declared it. PLRS-81 retires `overnight` (any request carrying it now gets the
     migration 400) yet carried the old "Overnight booking requires an end time at or before the
     start time" forward. That error is unreachable by construction, the coverage gate then
     demands a test case for it, and the test designer cannot write a passing one honestly —

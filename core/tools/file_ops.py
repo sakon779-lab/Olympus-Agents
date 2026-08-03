@@ -378,6 +378,13 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                         found.add(kw.value.value)
         return found
     lost_details = {s for s in detail_strings(old_tree) if s not in new_content}
+    # …unless THIS card's contract says the message is retired. A replacement card exists to
+    # remove behaviour: PLRS-81 retires `overnight`, so "Overnight booking requires an end time
+    # at or before the start time" MUST disappear — yet the guard, correctly protecting delivered
+    # strings, refused the write eight times and ended the round. The escape hatch is explicit and
+    # machine-checked, never a judgement call: the contract lists the exact strings it retires, so
+    # removing one is a declared decision and removing anything else is still refused.
+    lost_details -= set(_retired_messages())
     if lost_details:
         shown = "; ".join(repr(s)[:90] for s in sorted(lost_details)[:4])
         return (f"❌ REJECTED — this write CHANGES/REMOVES delivered error message(s) in {name}: "
@@ -385,8 +392,41 @@ def _python_write_guard(full_path: str, new_content: str, old_content) -> str:
                 f"card's merged tests (contract + CSV + robot) — rewording them for consistency "
                 f"breaks the delivered regression suite. Keep every existing `detail=\"...\"` string "
                 f"byte-identical; your NEW endpoint uses its OWN contract's message, even when the "
-                f"two describe the same situation differently.")
+                f"two describe the same situation differently.\n"
+                f"If your card is REPLACING one of these on purpose, it must say so: add the exact "
+                f"string to `retired_messages` in the design contract — a removal has to be a "
+                f"declared decision, not a side effect of a rewrite.")
     return None
+
+
+def _retired_messages() -> list:
+    """Strings the CURRENT ticket's contract declares it retires (empty when none/unknown)."""
+    import json
+    import os
+    import re as _re
+    try:
+        from core.agent_context import get_issue_key
+        issue_key = get_issue_key()
+    except Exception:
+        issue_key = None
+    if not issue_key:
+        # fall back to the branch name the runner created, e.g. feature/PLRS-81-hephaestus-...
+        try:
+            head = os.path.join(settings.AGENT_WORKSPACE, ".git", "HEAD")
+            with open(head, encoding="utf-8") as f:
+                match = _re.search(r"[A-Z]+-\d+", f.read())
+            issue_key = match.group(0) if match else None
+        except Exception:
+            issue_key = None
+    if not issue_key:
+        return []
+    path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            declared = json.load(f).get("retired_messages") or []
+    except Exception:
+        return []
+    return [s for s in declared if isinstance(s, str) and s]
 
 
 def _find_test_design_csv(robot_full_path: str, ticket: str):
