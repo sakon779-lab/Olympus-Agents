@@ -30,7 +30,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(SUM(input_tokens+output_tokens),0) AS total FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+          "rawSql": "SELECT COALESCE(SUM(input_tokens+output_tokens),0) AS total FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project')",
           "refId": "A"
         }
       ],
@@ -65,7 +65,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS calls FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+          "rawSql": "SELECT COUNT(*) AS calls FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project')",
           "refId": "A"
         }
       ],
@@ -100,7 +100,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+          "rawSql": "SELECT ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project')",
           "refId": "A"
         }
       ],
@@ -135,7 +135,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND(COALESCE(SUM(total_duration_s),0)::numeric,1) AS seconds FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project')",
+          "rawSql": "SELECT ROUND(COALESCE(SUM(total_duration_s),0)::numeric,1) AS seconds FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project')",
           "refId": "A"
         }
       ],
@@ -201,7 +201,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT agent, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY output_tokens DESC",
+          "rawSql": "SELECT agent, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') GROUP BY agent ORDER BY output_tokens DESC",
           "refId": "A"
         }
       ],
@@ -236,7 +236,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, ROUND(AVG(output_tokens)) AS avg_out, ROUND(AVG(total_duration_s)::numeric,1) AS avg_dur_s, ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') GROUP BY agent ORDER BY out_tok DESC",
+          "rawSql": "SELECT agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, ROUND(AVG(output_tokens)) AS avg_out, ROUND(AVG(total_duration_s)::numeric,1) AS avg_dur_s, ROUND((SUM(output_tokens)/NULLIF(SUM(eval_duration_s),0))::numeric,1) AS tok_per_s FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') GROUP BY agent ORDER BY out_tok DESC",
           "refId": "A"
         }
       ],
@@ -271,7 +271,7 @@
           },
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens_per_call, agent FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY ts",
+          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens_per_call, agent FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') ORDER BY ts",
           "refId": "A"
         }
       ],
@@ -351,7 +351,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1 ORDER BY SUM(input_tokens+output_tokens) DESC",
+          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND issue_key IS NOT NULL GROUP BY 1 ORDER BY SUM(input_tokens+output_tokens) DESC",
           "refId": "A"
         }
       ],
@@ -387,7 +387,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, SUM(input_tokens+output_tokens) AS total_tok FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL GROUP BY 1,2 ORDER BY total_tok DESC",
+          "rawSql": "SELECT split_part(issue_key,'-',1) AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(output_tokens) AS out_tok, SUM(input_tokens+output_tokens) AS total_tok FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND issue_key IS NOT NULL GROUP BY 1,2 ORDER BY total_tok DESC",
           "refId": "A"
         }
       ],
@@ -423,7 +423,7 @@
           },
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, split_part(issue_key,'-',1) AS project FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND issue_key IS NOT NULL ORDER BY ts",
+          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, split_part(issue_key,'-',1) AS project FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND issue_key IS NOT NULL ORDER BY ts",
           "refId": "A"
         }
       ],
@@ -460,7 +460,7 @@
           "editorMode": "code",
           "format": "table",
           "refId": "A",
-          "rawSql": "SELECT COALESCE(run_id::text,'(no run id)') AS run, MIN(ts) AS started, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, STRING_AGG(DISTINCT agent, ', ') AS agents FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$card' = 'All' OR issue_key = '$card') GROUP BY run_id ORDER BY started DESC LIMIT 20"
+          "rawSql": "SELECT COALESCE(run_id::text,'(no run id)') AS run, MIN(ts) AS started, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, STRING_AGG(DISTINCT agent, ', ') AS agents FROM agent_token_usage WHERE $__timeFilter(ts) AND ('$model' = 'All' OR model = '$model') AND ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') GROUP BY run_id ORDER BY started DESC LIMIT 20"
         }
       ]
     },
@@ -537,7 +537,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT model, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY model ORDER BY SUM(input_tokens+output_tokens) DESC",
+          "rawSql": "SELECT model, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY model ORDER BY SUM(input_tokens+output_tokens) DESC",
           "refId": "A"
         }
       ],
@@ -574,7 +574,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(provider,'ollama') AS provider, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(COALESCE(cached_input_tokens,0)) AS cached_in, ROUND(100.0*SUM(COALESCE(cached_input_tokens,0))/NULLIF(SUM(input_tokens),0),1) AS cache_hit_pct, SUM(output_tokens) AS out_tok, ROUND((SUM(eval_duration_s)/3600)::numeric,2) AS gpu_hours FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY 1 ORDER BY 3 DESC",
+          "rawSql": "SELECT COALESCE(provider,'ollama') AS provider, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(COALESCE(cached_input_tokens,0)) AS cached_in, ROUND(100.0*SUM(COALESCE(cached_input_tokens,0))/NULLIF(SUM(input_tokens),0),1) AS cache_hit_pct, SUM(output_tokens) AS out_tok, ROUND((SUM(eval_duration_s)/3600)::numeric,2) AS gpu_hours FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY 1 ORDER BY 3 DESC",
           "refId": "A"
         }
       ],
@@ -611,7 +611,7 @@
           },
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, model FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND ('$model' = 'All' OR model = '$model') ORDER BY ts",
+          "rawSql": "SELECT ts AS time, (input_tokens+output_tokens) AS tokens, model FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND ('$model' = 'All' OR model = '$model') ORDER BY ts",
           "refId": "A"
         }
       ],
@@ -647,7 +647,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(provider,'ollama') AS provider, model, COALESCE(NULLIF(split_part(issue_key,'-',1),''),'—') AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(COALESCE(cached_input_tokens,0)) AS cached_in, SUM(output_tokens) AS out_tok, ROUND((SUM(eval_duration_s)/3600)::numeric,2) AS gpu_hours FROM agent_token_usage WHERE ('$card' = 'All' OR issue_key = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY 1,2,3,4 ORDER BY SUM(input_tokens+output_tokens) DESC",
+          "rawSql": "SELECT COALESCE(provider,'ollama') AS provider, model, COALESCE(NULLIF(split_part(issue_key,'-',1),''),'—') AS project, agent, COUNT(*) AS calls, SUM(input_tokens) AS in_tok, SUM(COALESCE(cached_input_tokens,0)) AS cached_in, SUM(output_tokens) AS out_tok, ROUND((SUM(eval_duration_s)/3600)::numeric,2) AS gpu_hours FROM agent_token_usage WHERE ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') AND $__timeFilter(ts) AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND ('$model' = 'All' OR model = '$model') GROUP BY 1,2,3,4 ORDER BY SUM(input_tokens+output_tokens) DESC",
           "refId": "A"
         }
       ],
@@ -685,7 +685,7 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT DISTINCT split_part(issue_key,'-',1) FROM agent_token_usage WHERE issue_key IS NOT NULL ORDER BY 1",
+          "rawSql": "SELECT DISTINCT COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') FROM agent_token_usage ORDER BY 1",
           "refId": "tempvar"
         },
         "refresh": 1,
@@ -712,7 +712,7 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT DISTINCT issue_key FROM agent_token_usage WHERE issue_key IS NOT NULL AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY 1"
+          "rawSql": "SELECT DISTINCT COALESCE(issue_key,'(unattributed)') FROM agent_token_usage AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY 1"
         },
         "current": {
           "selected": true,
