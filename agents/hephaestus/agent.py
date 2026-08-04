@@ -566,6 +566,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         # ตัดจบเองไม่รอ max_steps (PLRS-20 r1: 9 interventions / 48 steps โดย endpoint ยังไม่เกิด)
         intervention_count = 0
         consecutive_write_rejects = 0
+        # Every other stop condition here counts a STREAK, so one green run in between resets it
+        # and a round can iterate on an unpassable assertion until the budget is gone. This one
+        # counts IDENTITY: the same test failing again, whatever happened between.
+        from core.progress import ProgressTracker
+        progress = ProgressTracker()
         max_interventions = int(os.getenv("HEPHAESTUS_MAX_INTERVENTIONS", "8"))
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
@@ -1252,6 +1257,18 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             return
                     else:
                         consecutive_write_rejects = 0
+
+                # No-progress check — runs on EVERY command result, not just pytest: the
+                # robot suite and a plain `python -m pytest` both reach here, and the failure
+                # identity is what matters, not which tool produced it.
+                if action == "run_command":
+                    _p = progress.record(str(result_for_ai))
+                    if _p and _p[0] == "stop":
+                        print(_p[1])
+                        return
+                    if _p and _p[0] == "warn":
+                        print(_p[1])
+                        result_for_ai += _p[1]
 
                 # =========================================================
                 # 🔁 LOOP & ERROR DETECTOR (Pytest) - RESTORED!
