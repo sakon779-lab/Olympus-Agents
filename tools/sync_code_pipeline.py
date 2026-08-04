@@ -30,6 +30,42 @@ if getattr(settings, "CURRENT_AGENT_NAME", None) in (None, "", "Common"):
     settings.CURRENT_AGENT_NAME = "Apollo"
 
 
+# Ingestion binds every CodeNode to its epic with `MERGE (e:Ticket {id: $epic_key})`, which CREATES
+# the ticket when it is not there. A caller who typed the project prefix — "PLRS" instead of
+# "PLRS-1" — therefore got a brand-new Ticket node and a silent success. That happened: 64 CodeNodes
+# from the app repo (bookings.py, pages.py, the overnight tests) ended up under a Ticket called
+# "PLRS" that no Jira issue matches, so impact analysis from the real cards could never reach them.
+# Nothing failed, nothing logged — the graph just quietly grew a second, unreachable home for code.
+_EPIC_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+
+
+def validate_epic_key(epic_key: str) -> str:
+    """Return epic_key, or raise ValueError if it cannot be a real ticket.
+
+    Checked before any write: the shape must be PROJ-123, and the ticket must already exist in
+    the graph. Existence is what catches the typo that shape alone cannot — "PLRS-999" is
+    well-formed and still nobody's ticket.
+    """
+    key = (epic_key or "").strip()
+    if not _EPIC_KEY_RE.match(key):
+        raise ValueError(
+            f"epic_key '{epic_key}' is not an issue key. Expected PROJ-123 (e.g. PLRS-1) — a bare "
+            f"project prefix would create a Ticket node that no Jira issue matches.")
+    driver = GraphDatabase.driver(settings.NEO4J_URI,
+                                  auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+    try:
+        with driver.session() as session:
+            exists = session.run("MATCH (t:Ticket {id: $k}) RETURN count(t) AS n",
+                                 k=key).single()["n"]
+    finally:
+        driver.close()
+    if not exists:
+        raise ValueError(
+            f"epic_key '{key}' is not in the knowledge graph. Sync the ticket first "
+            f"(python -m tools.sync_jira_pipeline {key}) — otherwise this run would invent it.")
+    return key
+
+
 # ========================= CODE INGESTOR FUNCTIONS =========================
 class PythonCodeVisitor(ast.NodeVisitor):
     def __init__(self, file_path, source_code, epic_key):
@@ -501,6 +537,12 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
 # ========================= MAIN PIPELINE FUNCTIONS =========================
 
 def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
+    try:
+        epic_key = validate_epic_key(epic_key)
+    except ValueError as e:
+        logger.error(str(e))
+        return f"❌ {e}"
+
     if not os.path.exists(file_path):
         err_msg = f"❌ File not found: {file_path}"
         logger.error(err_msg)
@@ -537,6 +579,12 @@ def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
 
 
 def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM-32") -> str:
+    try:
+        epic_key = validate_epic_key(epic_key)
+    except ValueError as e:
+        logger.error(str(e))
+        return f"❌ {e}"
+
     logger.info(f"🔍 Checking for modified CODE files in {repo_path} (Last {hours} hours)...")
     
     if not os.path.exists(repo_path):
@@ -586,6 +634,7 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
 
 
 def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32"):
+    epic_key = validate_epic_key(epic_key)  # raises — a full sync is too expensive to run and discard
     logger.info(f"🚀 เริ่มต้นการรัน Sync Pipeline สำหรับ Epic: {epic_key}")
 
     logger.info("\n" + "=" * 50 + "\n🛠️ STEP 1: AST Code Extraction\n" + "=" * 50)
