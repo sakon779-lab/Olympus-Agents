@@ -285,6 +285,20 @@ def run_robot_test(file_path: str) -> str:
             delivery.append(f"⚠️ Auto-delivery failed: {ge} — deliver manually: "
                             f"git_commit → git_push → create_pr.")
 
+        # The suite goes into the graph as part of delivery, for the same reason the CSV does:
+        # sync_robot_pipeline had no trigger, so which cases are AUTOMATED was whatever someone
+        # last remembered to sync. Best-effort and loud — a failed sync must not lose a green
+        # suite that is already pushed, but it must never be mistaken for a successful one.
+        try:
+            from tools.sync_test_pipeline import sync_robot_pipeline
+            res = sync_robot_pipeline(ticket, file_path)  # already absolute by here
+            ok = res.get("success") if isinstance(res, dict) else bool(res)
+            delivery.append(f"🕸️ KB sync: {'OK' if ok else '⚠️ DEGRADED — ' + str(res)[:200]}")
+        except Exception as se:
+            delivery.append(f"🕸️ KB sync: ⚠️ DEGRADED — {str(se).splitlines()[0][:200]}. The suite "
+                            f"is green and pushed; run tools/sync_test_pipeline for {ticket} "
+                            f"before trusting the dashboard's automation coverage.")
+
         return (f"✅ Tests Passed:\n...{clean_output[-1000:]}\n"
                 + "\n".join(delivery)
                 + "\n👉 Delivery (commit+push+PR) was AUTOMATIC. If a PR URL appears above, the "

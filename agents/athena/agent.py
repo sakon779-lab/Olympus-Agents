@@ -909,6 +909,22 @@ def save_test_design(filename: str, content) -> str:
             delivery.append(f"⚠️ Auto-delivery failed: {ge} — deliver manually: "
                             f"git_commit → git_push → create_pr.")
 
+        # KB SYNC IS PART OF DELIVERY, NOT A SEPARATE ERRAND. sync_test_pipeline had no trigger at
+        # all — someone had to remember — and on 2026-08-04 six cards' CSVs had never reached the
+        # graph. The dashboard then reported "352/352 pass" for three consecutive Jenkins builds
+        # that actually ran 364, 412 and 432, because the ingest silently skips a result whose
+        # TestCase node does not exist. Best-effort and loud: a failed sync must not lose a CSV
+        # that is already saved and pushed, but it must never look like it worked.
+        try:
+            from tools.sync_test_pipeline import sync_test_pipeline
+            res = sync_test_pipeline(ticket, full_path)
+            ok = res.get("success") if isinstance(res, dict) else bool(res)
+            delivery.append(f"🕸️ KB sync: {'OK' if ok else '⚠️ DEGRADED — ' + str(res)[:200]}")
+        except Exception as se:
+            delivery.append(f"🕸️ KB sync: ⚠️ DEGRADED — {str(se).splitlines()[0][:200]}. The CSV is "
+                            f"saved and pushed; run tools/sync_test_pipeline for {ticket} before "
+                            f"trusting the dashboard's test counts.")
+
         return (f"✅ Test Design Saved: {full_path} ({case_count} test cases)\n"
                 + (_diff_line + "\n" if _diff_line else "")
                 + "\n".join(delivery)
