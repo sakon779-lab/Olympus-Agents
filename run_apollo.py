@@ -30,4 +30,6 @@ if __name__ == "__main__":
         warmup_ollama(agent_name="Apollo")
 
         task = sys.argv[1]
+        from core.agent_context import tag_run_from_task
+        tag_run_from_task(task)
         run_apollo_task(task)

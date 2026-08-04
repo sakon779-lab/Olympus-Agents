@@ -13,4 +13,6 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python run_hermes.py \"Deploy SCRUM-29 to QA\"")
     else:
+        from core.agent_context import tag_run_from_task
+        tag_run_from_task(sys.argv[1])
         run_hermes_task(sys.argv[1])

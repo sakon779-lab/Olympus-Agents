@@ -20,4 +20,6 @@ if __name__ == "__main__":
         from core.llm_client import warmup_ollama
         warmup_ollama(agent_name="Themis")
 
+        from core.agent_context import tag_run_from_task
+        tag_run_from_task(sys.argv[1])
         print(run_themis_task(sys.argv[1]))

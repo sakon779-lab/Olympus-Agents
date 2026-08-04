@@ -37,3 +37,24 @@ def set_issue_key(issue_key) -> None:
     global _issue_key
     with _run_lock:
         _issue_key = issue_key
+
+
+def tag_run_from_task(task: str) -> None:
+    """Tag this process's token rows with the ticket in `task` and a fresh run id.
+
+    Every standalone runner needs this and it was copy-pasted into three of them: Prometheus,
+    Hephaestus, Athena and Artemis tagged their rows, while Hermes, Apollo and Themis did not.
+    An untagged row has issue_key NULL, and the dashboard's project filter reads
+    `split_part(issue_key,'-',1) = 'PLRS'` — NULL is not false, it is NULL, so those rows are
+    dropped entirely. Apollo and Hermes were missing from the per-project view for that reason
+    alone, and the comment predicting it had been sitting in run_prometheus.py the whole time.
+
+    One function, called by every runner, so the next runner cannot be the one that forgets.
+    """
+    import re
+    import uuid
+
+    m = re.search(r"[A-Z]+-\d+", (task or "").upper())
+    if m:
+        set_issue_key(m.group(0))
+    set_run_id(uuid.uuid4().hex[:12])
