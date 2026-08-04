@@ -247,6 +247,29 @@ def consult_database_stats(question: str) -> str:
         return f"❌ Analyst Error: {str(e)}"
 
 @mcp.tool()
+def consult_agent_effort(question: str = "") -> str:
+    """
+    How much did the AGENTS cost — tokens, calls and model time, per card or per project.
+    USE THIS TOOL FOR: "how many tokens did PLRS-99 use", "what has the whole PLRS project
+    cost", "which card was the most expensive", "which agent burns the most tokens".
+
+    Reads agent_token_usage (the same table behind the Grafana token dashboard) with fixed
+    aggregations — no SQL is generated, so the same question always returns the same number.
+    Every answer states how much of the spend carries a ticket key, because untagged tool and
+    sync calls are real cost that no card is charged for.
+
+    Args:
+        question: free text. A card key ("PLRS-99") gives the per-agent breakdown for that
+                  card; a project name ("PLRS") gives the project total, the per-agent split
+                  and the heaviest cards; empty gives every project.
+    """
+    try:
+        from core.tools.effort_ops import report_agent_effort
+        return report_agent_effort(question)
+    except Exception as e:
+        return f"❌ Effort Error: {str(e)}"
+
+@mcp.tool()
 def create_dashboard(request: str) -> str:
     """
     Create or update a Grafana dashboard from a plain-language request.

@@ -35,6 +35,41 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [J
 logger = logging.getLogger("JiraSyncPipeline")
 
 
+# The fields the extraction prompt asks for. Used both to recognise the right JSON object among
+# whatever else the model wrote, and to judge afterwards whether the extraction actually happened.
+_EXTRACTION_FIELDS = ("business_logic", "technical_spec", "test_scenarios")
+
+# How many times to ask before giving up and reporting DEGRADED. Two is enough: the failure is a
+# formatting slip, and a model that writes prose around the JSON twice will not stop on the third.
+EXTRACTION_ATTEMPTS = int(os.getenv("JIRA_EXTRACTION_ATTEMPTS", "2"))
+
+
+def _scan_json_objects(text: str) -> List[Dict[str, Any]]:
+    """Every balanced {...} in `text` that parses as a JSON object, in order.
+
+    _extract_all_jsons only keeps dicts carrying an "action" key — it was written for the agent
+    loop's tool calls, and an extraction result has no "action", so it never matched here. The
+    whole parser therefore fell through to json.loads() on the entire reply, which fails the moment
+    the model writes one sentence around the JSON. That is exactly how PLRS-98 was saved with a
+    one-character business_logic: the model added a note about the instructions, json.loads raised,
+    the parser returned {}, and every field became the "-" placeholder.
+    """
+    found = []
+    decoder = json.JSONDecoder()
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                found.append(obj)
+                idx = text.find("{", end)
+                continue
+        except ValueError:
+            pass
+        idx = text.find("{", idx + 1)
+    return found
+
+
 def robust_json_parser(text: str) -> Dict[str, Any]:
     """ พยายามแกะ JSON หรือ Python Dict จาก Text ให้ได้ """
     # 1. ลองใช้ Parser ตัวเก่งของคุณ _extract_all_jsons
@@ -50,7 +85,54 @@ def robust_json_parser(text: str) -> Dict[str, Any]:
         if clean.endswith("```"): clean = clean[:-3]
         return json.loads(clean.strip())
     except:
-        return {}
+        pass
+
+    # 3. The reply was not pure JSON. Find the object that carries the fields we asked for, so
+    #    prose around it (or before it) costs nothing.
+    candidates = _scan_json_objects(text)
+    for obj in candidates:
+        if any(k in obj for k in _EXTRACTION_FIELDS):
+            return obj
+    return candidates[0] if candidates else {}
+
+
+def extraction_problems(data: Dict[str, Any], raw_content: str) -> List[str]:
+    """What is wrong with an extraction result — empty list means it is worth saving.
+
+    A sync that writes placeholders is worse than one that fails: `save_knowledge` succeeds, the
+    caller reports ✅, and the ticket now holds "-" where its requirements used to be. Nobody looks
+    again, because nothing said anything was wrong. This is the same class as the DEGRADED KB
+    writes found on 2026-08-03 — a silent success that quietly deletes knowledge.
+
+    The bar scales with the source. A one-line card has nothing to extract and must not be failed
+    for it; a card with a real description that yields nothing has certainly gone wrong.
+    """
+    problems = []
+    source_len = len((raw_content or "").strip())
+
+    if not isinstance(data, dict) or not data:
+        return ["the model's reply did not parse into a JSON object at all"]
+
+    def _text_of(field):
+        value = data.get(field)
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, ensure_ascii=False)
+        return "" if value is None else str(value).strip()
+
+    # A card with a substantial description that produced no business_logic did not get read.
+    if source_len >= 200:
+        body = _text_of("business_logic")
+        if len(body) < 40 or body in ("-", "N/A", "None", "null", "{}", "[]"):
+            problems.append(f"business_logic is empty/placeholder ({len(body)} chars) "
+                            f"while the ticket has {source_len} chars of content")
+
+    # technical_spec and test_scenarios are legitimately absent on some cards, so they are only
+    # damning together: all three empty means the parse failed, not that the card was terse.
+    if source_len >= 400 and all(len(_text_of(f)) < 20 for f in _EXTRACTION_FIELDS):
+        problems.append("business_logic, technical_spec and test_scenarios are ALL empty — "
+                        "this is a failed parse, not a terse ticket")
+
+    return problems
 
 
 def _extract_all_jsons(text: str) -> List[Dict[str, Any]]:
@@ -221,16 +303,56 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
                 return json.dumps(obj, ensure_ascii=False, indent=2)
             return str(obj) if obj else "-"
 
-        content_text = query_qwen_with_retry(extraction_prompt)
+        # 🛡️ Save-time content gate: extract, check what came back, and ask again if it is empty.
+        # Retrying is worth it because this failure is flaky, not deterministic — PLRS-98 produced
+        # a placeholder on the first call and a full extraction on the second, same prompt.
+        data, problems, content_text = {}, [], ""
+        for attempt in range(1, EXTRACTION_ATTEMPTS + 1):
+            prompt = list(extraction_prompt)
+            if attempt > 1:
+                prompt.append({"role": "user", "content":
+                               "Your previous reply could not be used: " + "; ".join(problems) +
+                               ". Reply with the JSON object ONLY — no preamble, no commentary, "
+                               "no markdown fence — and fill business_logic from the ticket text."})
 
-        # 🛡️ Safety Clean
-        content_text = content_text.strip()
-        if content_text.startswith("```json"): content_text = content_text[7:]
-        if content_text.endswith("```"): content_text = content_text[:-3]
-        content_text = content_text.strip()
+            content_text = (query_qwen_with_retry(prompt) or "").strip()
 
-        # แปลงเป็น Dict (เรียกใช้ Global Helper robust_json_parser)
-        data = robust_json_parser(content_text)
+            # 🛡️ Safety Clean
+            if content_text.startswith("```json"): content_text = content_text[7:]
+            if content_text.endswith("```"): content_text = content_text[:-3]
+            content_text = content_text.strip()
+
+            # แปลงเป็น Dict (เรียกใช้ Global Helper robust_json_parser)
+            data = robust_json_parser(content_text)
+            problems = extraction_problems(data, raw_content)
+            if not problems:
+                break
+            logger.warning(f"⚠️ {issue_key} extraction attempt {attempt}/{EXTRACTION_ATTEMPTS} "
+                           f"rejected: {'; '.join(problems)}")
+
+        if problems:
+            # Every attempt came back empty. Keep the raw ticket text — losing it is the actual
+            # harm — but do NOT report success: the caller has to be able to tell this apart.
+            save_knowledge(
+                issue_key=issue_key,
+                summary=real_summary,
+                status=real_status,
+                business_logic=f"[EXTRACTION FAILED] raw ticket content:\n{raw_content[:4000]}",
+                technical_spec="-",
+                test_scenarios="-",
+                issue_type=real_type,
+                parent_key=real_parent_key,
+                issue_links=real_issue_links,
+                assignee=real_assignee,
+                story_point=real_story_point,
+                epic_key=real_epic_key,
+                epic_name=real_epic_name,
+                ticket_data=ticket_data,
+            )
+            return (f"⚠️ DEGRADED — {issue_key} saved WITHOUT extracted knowledge after "
+                    f"{EXTRACTION_ATTEMPTS} attempts: {'; '.join(problems)}. "
+                    f"Raw ticket text was kept; re-run the sync for this ticket.")
+
         vector_ready_text = f"""
                 TICKET: {issue_key}
                 SUMMARY: {real_summary}

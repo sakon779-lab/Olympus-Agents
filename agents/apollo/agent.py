@@ -64,8 +64,14 @@ def get_db_connection():
                     sample_rows_in_table_info=0,
                     # test_runs/test_case_results มาจาก tools/sync_test_results.py (Jenkins push)
                     # jira_status_history/ticket_cycle_times มาจาก tools/sync_status_history.py
+                    # agent_token_usage เขียนโดย core/llm_client ทุก call — เป็นตารางเดียวกับที่
+                    # Grafana token dashboard ใช้ ที่ขาดไปจาก list นี้ทำให้ Apollo ตอบคำถาม
+                    # "การ์ดใบนี้ใช้ token เท่าไหร่" ไม่ได้ทั้งที่ข้อมูลอยู่ตรงหน้า (เจอ 2026-08-04)
+                    # ตัวเลขที่ถามบ่อยมี consult_agent_effort ตอบแบบ fixed query อยู่แล้ว —
+                    # ตารางนี้เปิดไว้สำหรับคำถามที่ยังไม่มีรายงานสำเร็จรูป
                     include_tables=['jira_knowledge', 'test_runs', 'test_case_results',
-                                    'jira_status_history', 'ticket_cycle_times'],
+                                    'jira_status_history', 'ticket_cycle_times',
+                                    'agent_token_usage'],
                     view_support=True  # ticket_cycle_times เป็น VIEW
                 )
     return _CACHED_DB
