@@ -63,3 +63,13 @@
 
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).
+
+13. **AN AUTH-GATED OR ENV-GATED CARD MUST DECLARE `smoke_expectation`** — the deploy smoke
+    calls your happy-path endpoint with NO session cookie and NO special environment. If every
+    endpoint on the card sits behind login (PLRS-85 cookie) or an env switch (SANDBOX_MODE),
+    the smoke's correct answer is NOT 2xx — it is the 303 to the login page or the 403 from
+    the closed gate, and that answer PROVES the deploy is safe. Declare it:
+    `"smoke_expectation": {"status": 303, "detail": "/web/login?next=/web/profile", "reason": "..."}`
+    (for a redirect, `detail` is matched against the Location header). Without it the deploy
+    fails its smoke on a correct answer — PLRS-86 and PLRS-87 both lost a deploy round to this,
+    on consecutive days, before the human filled the field in by hand.
