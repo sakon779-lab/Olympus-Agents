@@ -62,6 +62,68 @@ def _deploy_config(issue_key: str) -> dict:
     }
 
 
+# The demo stack, keyed the same way as the QA target. Only PLRS has one today; a project without
+# an entry simply skips this step.
+_SANDBOX_TARGETS = {
+    "PLRS": {"project": "plrs_sandbox", "compose": "docker-compose.sandbox.yml",
+             "url": "http://localhost:8004", "db_port": "5439"},
+}
+
+
+def _deploy_sandbox(issue_key: str, workspace: str) -> str:
+    """Rebuild the demo stack from the same main, apply the same migration, and prove it answers.
+
+    Never fails the deploy: QA is what the pipeline gates on, and a broken demo box must not block
+    a correct release. But it must SAY so — the sandbox drifting silently is exactly how it ended
+    up serving 500s on signup for days with every QA check green.
+    """
+    prefix = (issue_key or "").split("-")[0].upper()
+    t = _SANDBOX_TARGETS.get(prefix)
+    if not t:
+        return "ℹ️ sandbox: no demo stack configured for this project — skipped"
+
+    lines = []
+    try:
+        rc = subprocess.run(
+            f'docker compose -p {t["project"]} -f {t["compose"]} up -d --build',
+            shell=True, cwd=workspace, capture_output=True, text=True, timeout=900)
+        if rc.returncode != 0:
+            return f"⚠️ sandbox: rebuild failed — {(rc.stderr or '')[-200:]}"
+        lines.append("rebuilt")
+
+        # the SAME schema_changes QA just got — the sandbox has its own database
+        from core.tools.apollo_client import get_design_contract
+        from core.schema_gate import validate_schema_changes
+        contract = get_design_contract(issue_key) or {}
+        stmts = [s for s in (contract.get("schema_changes") or []) if isinstance(s, str) and s.strip()]
+        if stmts and not validate_schema_changes(stmts, contract.get("breaking_changes")):
+            import re as _re
+            import psycopg2
+            from core.config import env_value
+            uri = _re.sub(r":(\d+)/", f':{t["db_port"]}/', env_value(f"SCHEMA_DB_{prefix}") or "")
+            conn = psycopg2.connect(uri, connect_timeout=5)
+            conn.autocommit = True
+            try:
+                with conn.cursor() as cur:
+                    for s in stmts:
+                        cur.execute(s)
+            finally:
+                conn.close()
+            lines.append(f"applied {len(stmts)} migration(s)")
+        elif stmts:
+            lines.append("migrations SKIPPED (failed validation — see the QA step)")
+
+        # a smoke of its own: the sandbox has no automated coverage at all, so one honest check
+        # that the app boots and answers beats none. /web/sandbox is the page the demo starts on.
+        r = make_session().get(f'{t["url"]}/web/sandbox', timeout=15)
+        if r.status_code != 200:
+            return f"⚠️ sandbox: {' · '.join(lines)} — but /web/sandbox answered {r.status_code}"
+        lines.append("/web/sandbox 200")
+    except Exception as e:
+        return f"⚠️ sandbox: {' · '.join(lines) or 'rebuild'} — {str(e).splitlines()[0][:150]}"
+    return f"🧪 sandbox: {' · '.join(lines)}"
+
+
 def _sync_to_main(issue_key: str) -> tuple:
     """Clone/refresh Hermes's deploy workspace to merged origin/main.
     A deploy workspace is disposable (unlike a dev workspace) → hard reset is correct."""
@@ -697,6 +759,14 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             #     tables, so this idempotent seed runs AFTER the smoke to leave the QA env with sample
             #     owners/lots/spots a person can poke. Automated tests self-seed and ignore this.
             print(f"🌱 {_seed_demo_data(cfg, ws)}")
+
+            # 4c. THE DEMO STACK GETS THE SAME DEPLOY. The sandbox was brought up by hand with
+            #     `docker compose up`, so it never received a migration — its schema silently fell
+            #     behind every card that added a column. On 2026-08-04 it turned out to be missing
+            #     users.driver_id from PLRS-97, which meant member signup had been answering 500
+            #     there for days: the demo's whole member persona was dead and no test noticed,
+            #     because nothing automated ever points at the sandbox.
+            print(_deploy_sandbox(issue_key, ws))
 
             # 5. signal Artemis (via Apollo KB)
             from core.tools.apollo_client import record_deploy_signal
