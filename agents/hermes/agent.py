@@ -666,6 +666,27 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             # 4. contract-driven smoke test (angle 2)
             smoke_ok, smoke_report = _smoke_test(issue_key, cfg, ws)
             print(f"{'✅' if smoke_ok else '❌'} {smoke_report}")
+
+            # 4a. RUN IT AGAIN. The smoke seeds, calls, and tears down — so if the teardown really
+            # undoes the happy path, a second identical run must also pass. When it does not, the
+            # teardown is missing a table the REQUEST wrote to, and the card is now armed to fail
+            # on its next deploy for a reason that has nothing to do with that deploy. PLRS-106
+            # found this: signup writes users AND drivers, the teardown cleared only drivers, and
+            # the second run got "This email is already registered" instead of the 303.
+            if smoke_ok:
+                again_ok, again_report = _smoke_test(issue_key, cfg, ws)
+                if not again_ok:
+                    print("❌ smoke is not repeatable")
+                    return (f"❌ Deployed, but the smoke only passes ONCE. The first run was green "
+                            f"and an identical second run failed:\n{again_report}\n\n"
+                            f"The contract's `teardown` does not undo what the happy path WRITES — "
+                            f"it is missing a table the request itself creates rows in (a signup "
+                            f"writes users as well as drivers; a booking writes reservations as "
+                            f"well as its seed). Every later deploy of this card would fail here "
+                            f"for a reason that has nothing to do with that deploy. Add the missing "
+                            f"table(s) to `teardown` and deploy again.")
+                print("✅ smoke is repeatable — the teardown undoes the happy path")
+
             if not smoke_ok:
                 # a smoke failure = the deployed code disagrees with the design contract → NOT transient
                 diag = _diagnose_failure("smoke-test", smoke_report, ws, cfg)
