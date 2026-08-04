@@ -67,7 +67,11 @@
     the smoke's correct answer is NOT 2xx — it is the 303 to the login page or the 403 from
     the closed gate, and that answer PROVES the deploy is safe. Declare it:
     `"smoke_expectation": {"status": 303, "detail": "/web/login?next=/web/profile", "reason": "..."}`
-    (for a redirect, `detail` is matched against the Location header). Without it the deploy
+    (for a redirect, `detail` is matched against the Location header). EVERY endpoint must be
+    gated for this to apply — if even one is public, the smoke's happy path is a real 2xx and
+    declaring an expectation FAILS the deploy on a correct answer. PLRS-97 kept /web/bookings/new
+    open on purpose (booking without an account) and a copied 303 expectation broke its deploy.
+    Without it the deploy
     fails its smoke on a correct answer — PLRS-86 and PLRS-87 both lost a deploy round to this,
     on consecutive days, before the human filled the field in by hand.
 
