@@ -33,6 +33,45 @@ _WHERE_COL_RE = re.compile(
     re.IGNORECASE)
 
 
+def _split_subqueries(stmt: str):
+    """Peel parenthesised sub-SELECTs off `stmt`. Returns (outer_statement, [subqueries]).
+
+    A scoped cleanup has to reach its own rows through a subquery — the parallel-safe teardown
+    rule leaves no other way to say "the reservations belonging to MY user":
+
+        DELETE FROM reservations WHERE driver_id IN (SELECT driver_id FROM users WHERE email = …)
+
+    Scanning that whole string for WHERE-columns and judging them against `reservations` blames
+    the outer table for `email`, which lives on `users`. So the sub-SELECT is lifted out and
+    checked against ITS OWN table, and the outer statement is checked with the subquery replaced
+    by a placeholder. Nesting is handled by depth counting; the simple no-subquery case comes back
+    unchanged, so the PLRS-47/PLRS-20 strictness is untouched.
+    """
+    subs, out = [], []
+    i, n = 0, len(stmt)
+    while i < n:
+        ch = stmt[i]
+        if ch == "(":
+            depth, j = 1, i + 1
+            while j < n and depth:
+                if stmt[j] == "(":
+                    depth += 1
+                elif stmt[j] == ")":
+                    depth -= 1
+                j += 1
+            inner = stmt[i + 1:j - 1] if depth == 0 else stmt[i + 1:]
+            if re.search(r"^\s*SELECT\b", inner, re.IGNORECASE):
+                subs.append(inner)
+                out.append(" ? ")          # the outer clause keeps its shape, loses the columns
+            else:
+                out.append(stmt[i:j])      # a value list like (1, 2) is not a subquery
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), subs
+
+
 def load_live_schema(issue_key: str):
     """{table: {columns}} for the project owning `issue_key`, or None when not checkable."""
     prefix = (issue_key or "").split("-")[0].upper()
@@ -422,20 +461,25 @@ def check_sql(statements, label: str, schema) -> list:
                             f"row dies with a NotNullViolation at run time. Include them in the "
                             f"INSERT (client-side defaults do not exist at the SQL level).")
                 continue
-            m = _TABLE_RE.search(stmt)
-            if m:
+            # Each sub-SELECT answers to its own FROM table, so it is checked as a statement in
+            # its own right and the outer clause is checked without it.
+            outer, subqueries = _split_subqueries(stmt)
+            for part in [outer] + subqueries:
+                m = _TABLE_RE.search(part)
+                if not m:
+                    continue
                 table = m.group(1).lower()
                 if table not in schema:
                     errors.append(
                         f"{label}: table '{table}' does NOT exist in the project database. Real "
                         f"tables: {real_tables}.")
-                else:
-                    # WHERE-column check (PLRS-20: SELECT/DELETE ... WHERE session_id = ... on a
-                    # table whose column is reservation_id — เคยรอดเพราะเช็คแค่ชื่อตาราง)
-                    for wm in _WHERE_COL_RE.finditer(stmt):
-                        wcol = wm.group(1).lower()
-                        if wcol not in schema[table]:
-                            errors.append(
-                                f"{label}: '{table}' has no column '{wcol}' (used in WHERE). Its "
-                                f"real columns: {sorted(schema[table])}.")
+                    continue
+                # WHERE-column check (PLRS-20: SELECT/DELETE ... WHERE session_id = ... on a
+                # table whose column is reservation_id — เคยรอดเพราะเช็คแค่ชื่อตาราง)
+                for wm in _WHERE_COL_RE.finditer(part):
+                    wcol = wm.group(1).lower()
+                    if wcol not in schema[table]:
+                        errors.append(
+                            f"{label}: '{table}' has no column '{wcol}' (used in WHERE). Its "
+                            f"real columns: {sorted(schema[table])}.")
     return errors
