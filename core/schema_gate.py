@@ -108,6 +108,117 @@ def load_live_schema(issue_key: str):
         return None
 
 
+def load_column_types(issue_key: str):
+    """{(table, column): data_type} for the project's QA DB, or None when not checkable.
+
+    load_live_schema deliberately keeps only column NAMES — every check built on it asks "does this
+    column exist". Types answer a different question that cost a real bug: PLRS-104's contract
+    declared vehicle_id an integer while vehicles.id is a uuid, and an int parser passes every
+    SQLite unit test and 500s the moment Postgres refuses the cast. The pipeline had already paid
+    for that lesson on PLRS-86 and had no way to carry it forward except a human remembering.
+    """
+    prefix = (issue_key or "").split("-")[0].upper()
+    if not prefix:
+        return None
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT table_name, column_name, data_type "
+                            "FROM information_schema.columns WHERE table_schema = 'public'")
+                return {(t.lower(), c.lower()): d.lower() for t, c, d in cur.fetchall()} or None
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"column types skipped — cannot read {prefix} types: {e}")
+        return None
+
+
+# What the contract SAYS a field is, reduced to the family the database cares about. Only these
+# two families are worth judging: everything else (strings, datetimes, booleans) either coerces
+# cleanly or fails identically on both engines, so a mismatch there is not a Postgres-only bug.
+_DECLARED_INT_RE = re.compile(r"\b(?:int|integer|bigint|number|numeric id)\b", re.IGNORECASE)
+_DECLARED_UUID_RE = re.compile(r"\buuid\b", re.IGNORECASE)
+
+
+def _resolve_column(field: str, schema, fk_map):
+    """Which (table, column) a request field name refers to, or None when it is not resolvable.
+
+    Two conventions carry almost every case and neither guesses: a field that IS a real FK column
+    on some table resolves through the FK map to that table's id, and `<thing>_id` resolves to
+    `<thing>s.id` when such a table exists. Anything else is left alone — a gate that guesses is
+    worse than no gate.
+    """
+    field = (field or "").strip().lower()
+    if not field.endswith("_id"):
+        return None
+    if fk_map:
+        for (table, column), referenced in fk_map.items():
+            if column == field and (referenced, "id") in _columns_of(schema, referenced):
+                return referenced, "id"
+    stem = field[:-3]
+    for candidate in (f"{stem}s", stem, f"{stem}es"):
+        if schema and candidate in schema and "id" in schema[candidate]:
+            return candidate, "id"
+    return None
+
+
+def _columns_of(schema, table):
+    return {(table, c) for c in (schema or {}).get(table, set())}
+
+
+def check_declared_types(fields: dict, issue_key: str, label: str) -> list:
+    """Reject a declared field type that contradicts the live column it names.
+
+    `fields` is {field_name: description}, exactly the shape a contract's `request` block has.
+    Silent unless the description states a family AND the column states a different one — a
+    description that says nothing about the type is not a defect, it is just terse.
+    """
+    if not isinstance(fields, dict) or not fields:
+        return []
+    schema = load_live_schema(issue_key)
+    if not schema:
+        return []
+    types = load_column_types(issue_key)
+    if not types:
+        return []
+    fk_map = load_fk_map(issue_key)
+
+    errors = []
+    for field, described in fields.items():
+        target = _resolve_column(str(field), schema, fk_map)
+        if not target:
+            continue
+        actual = types.get(target)
+        if not actual:
+            continue
+        text = str(described)
+        says_int = bool(_DECLARED_INT_RE.search(text))
+        says_uuid = bool(_DECLARED_UUID_RE.search(text))
+        if says_int == says_uuid:
+            continue  # says both, or says neither — nothing to contradict
+        if says_int and actual == "uuid":
+            errors.append(
+                f"{label}: '{field}' is declared as an integer, but {target[0]}.{target[1]} is a "
+                f"uuid column. An integer parser passes every SQLite test (CHAR(36) compares "
+                f"happily) and returns 500 on Postgres, which refuses the cast — PLRS-86 shipped "
+                f"exactly that bug. Declare it a UUID string, and say that a value which is not a "
+                f"well-formed UUID must get the SAME not-found answer as an unknown one, checked "
+                f"BEFORE the value reaches any query.")
+        elif says_uuid and actual in ("integer", "bigint", "smallint"):
+            errors.append(
+                f"{label}: '{field}' is declared as a UUID, but {target[0]}.{target[1]} is "
+                f"{actual}. Declare it an integer — a UUID sent to an integer column is a 500 on "
+                f"both engines, and the tests written against this contract would all seed the "
+                f"wrong kind of id.")
+    return errors
+
+
 def load_fk_map(issue_key: str):
     """{(table, column): referenced_table} for the project's QA DB, or None when not checkable."""
     prefix = (issue_key or "").split("-")[0].upper()

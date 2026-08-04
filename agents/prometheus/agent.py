@@ -248,6 +248,30 @@ def _check_delegated_errors(contract: dict) -> list:
 # (hx-swap="outerHTML" + hx-trigger="every 30s") has no separate target by design — PLRS-46's
 # availability span and PLRS-48's overstay div both work that way — so demanding an anchor there
 # would force a fake one into the template.
+def _check_declared_field_types(contract: dict) -> list:
+    """A field naming a real column must declare the type that column actually has.
+
+    PLRS-104 round 1 typed vehicle_id 'integer' while vehicles.id is a uuid. Nothing downstream
+    could catch it: Hephaestus's unit tests run on SQLite, where CHAR(36) compares happily, so 445
+    tests passed and Postgres returned 500 on the first malformed id. The pipeline had ALREADY paid
+    for this on PLRS-86 — Artemis found it against real QA — and the only thing carrying the lesson
+    forward was a person remembering to write it into the next contract. Now the schema says it.
+    """
+    ticket = str(contract.get("ticket") or "")
+    if not ticket:
+        return []
+    from core.schema_gate import check_declared_types
+
+    errors = []
+    errors.extend(check_declared_types(contract.get("request"), ticket, "request"))
+    for i, endpoint in enumerate(contract.get("endpoints") or []):
+        if isinstance(endpoint, dict):
+            errors.extend(check_declared_types(
+                endpoint.get("request"), ticket,
+                f"endpoints[{i}] {endpoint.get('method', '')} {endpoint.get('path', '')}".strip()))
+    return errors
+
+
 def _check_files_to_touch(contract: dict) -> list:
     """A Python module in files_to_touch has to DEFINE something.
 
@@ -657,6 +681,7 @@ def _validate_contract(contract) -> list:
 
     errors.extend(_check_html_literals(contract))
     errors.extend(_guarded(_check_files_to_touch, contract))
+    errors.extend(_guarded(_check_declared_field_types, contract))
     errors.extend(_guarded(_check_delegated_errors, contract))
     errors.extend(_guarded(_check_htmx_wiring, contract))
     errors.extend(_guarded(_check_smoke_pairing, contract))
