@@ -341,6 +341,21 @@ def git_pull(branch_name: str = None) -> str:
         if not branch_name:
             branch_name = run_git_cmd("git branch --show-current", cwd=workspace)
 
+        # A branch git_setup_workspace just created has no counterpart on origin yet, so pulling
+        # it can only fail — and the raw "couldn't find remote ref" reads like something to retry.
+        # PLRS-99's Athena retried it fifteen times and hit max_steps with the CSV never written.
+        # Nothing is out of date when there is nothing to be out of date with: say so and move on.
+        remote_ref = ""
+        try:
+            remote_ref = run_git_cmd(f"git ls-remote --heads origin {branch_name}",
+                                     cwd=workspace).strip()
+        except Exception:
+            pass  # ls-remote itself failing is not a reason to skip the pull — try it for real
+        if not remote_ref:
+            return (f"✅ Nothing to pull: branch '{branch_name}' does not exist on origin yet — it "
+                    f"is local-only until your first push. This is NORMAL and is not an error to "
+                    f"retry. Carry on with the actual work.")
+
         run_git_cmd(f"git pull origin {branch_name} --no-rebase", cwd=workspace)
         return f"✅ Pull Success"
     except Exception as e:
