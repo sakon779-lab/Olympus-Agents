@@ -213,7 +213,10 @@ def summarize_code_node(node: dict) -> str:
 
     try:
         logger.info(f"🧠 กำลังให้ AI สรุป {node_type}: {name}...")
-        summary = query_qwen_with_retry(messages, temperature=0.1)
+        # think=False: v4-flash has thinking on by default and its reasoning lands in `content`,
+        # sharing the same output budget as the answer. Here that means a summary prefixed with
+        # paragraphs of deliberation — which is what gets embedded and searched.
+        summary = query_qwen_with_retry(messages, temperature=0.1, think=False)
         return summary.strip()
 
     except Exception as e:
@@ -450,7 +453,11 @@ def ask_llm_to_match(code_name, code_summary, candidates) -> list:
     ]
 
     try:
-        raw_text = query_qwen_with_retry(messages, temperature=0.1)
+        # think=False for the same reason as summarize_code_node — and it matters more here,
+        # because the greedy \{.*\} below would happily span from a brace inside the model's
+        # reasoning to a brace inside the answer and parse neither. A failure is silent (returns
+        # []), so a mis-parse does not look like an error: the code simply never gets linked.
+        raw_text = query_qwen_with_retry(messages, temperature=0.1, think=False)
 
         if '<!DOCTYPE html>' in raw_text or 'Cloudflare' in raw_text or 'Bad gateway' in raw_text:
             logger.error(f"❌ LLM returned HTML error page instead of JSON for {code_name}")
@@ -460,6 +467,8 @@ def ask_llm_to_match(code_name, code_summary, candidates) -> list:
         if match:
             parsed = json.loads(match.group(0))
             return parsed.get("matched_tickets", [])
+        logger.warning(f"⚠️ no JSON object in the matcher's reply for {code_name} "
+                       f"({len(raw_text)} chars) — nothing linked")
         return []
     except Exception as e:
         logger.error(f"❌ LLM Parsing Error for {code_name}: {e}")

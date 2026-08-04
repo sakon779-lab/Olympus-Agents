@@ -61,6 +61,19 @@
     names those suites BEFORE the red run instead of after it. `retired_messages` covers the
     strings the implementation must delete; this covers the callers that must be migrated.
 
+12b. **CHANGING PAGE COPY IS THE SAME EVENT — NAME THE OLD WORDING IN `retired_ui_text`** — if
+    your card renames a heading, a button, a link or a label, or deletes one, list the EXACT old
+    strings. A `[WEB]` card that changes wording is not a cosmetic card: `html_contains` is how
+    every web suite proves a page rendered, so the old wording is load-bearing in suites you have
+    never read. PLRS-103 renamed 'สมัคร Owner' to 'สมัครเจ้าของลาน' and removed the
+    'คัดพิกัดจาก Google Maps' link. The developer updated the app's own unit tests, the PR was
+    reviewed and merged, and Jenkins came back UNSTABLE at 446/448 — PLRS-49 and PLRS-98 still
+    asserted the old copy from a different repo, where no reviewer could see them. Declare it and
+    the test-automation gate names those suites (and their CSVs) before the red run:
+    `"retired_ui_text": ["สมัคร Owner", "คัดพิกัดจาก Google Maps"]`
+    Only list strings that are GONE or CHANGED. A string that still appears on the page after
+    your card ships is not retired, and listing it would block delivery of a suite that is right.
+
 13. **AN AUTH-GATED OR ENV-GATED CARD MUST DECLARE `smoke_expectation`** — the deploy smoke
     calls your happy-path endpoint with NO session cookie and NO special environment. If every
     endpoint on the card sits behind login (PLRS-85 cookie) or an env switch (SANDBOX_MODE),

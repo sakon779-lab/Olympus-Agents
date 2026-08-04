@@ -96,7 +96,21 @@ def robust_json_parser(text: str) -> Dict[str, Any]:
     return candidates[0] if candidates else {}
 
 
-def extraction_problems(data: Dict[str, Any], raw_content: str) -> List[str]:
+def _no_json_reason(reply: str) -> str:
+    """Why a reply held no JSON — so the log names the cause instead of the symptom."""
+    reply = reply or ""
+    if not reply.strip():
+        return "the model returned nothing"
+    if "{" not in reply:
+        return (f"the model's reply ({len(reply)} chars) contains no JSON object at all — it "
+                f"answered in prose")
+    if reply.count("{") > reply.count("}"):
+        return (f"the model's reply ({len(reply)} chars) ends mid-object — it hit the output "
+                f"budget (num_predict) before finishing the JSON")
+    return f"the model's reply ({len(reply)} chars) did not parse into a JSON object"
+
+
+def extraction_problems(data: Dict[str, Any], raw_content: str, reply: str = None) -> List[str]:
     """What is wrong with an extraction result — empty list means it is worth saving.
 
     A sync that writes placeholders is worse than one that fails: `save_knowledge` succeeds, the
@@ -111,7 +125,8 @@ def extraction_problems(data: Dict[str, Any], raw_content: str) -> List[str]:
     source_len = len((raw_content or "").strip())
 
     if not isinstance(data, dict) or not data:
-        return ["the model's reply did not parse into a JSON object at all"]
+        return [_no_json_reason(reply) if reply is not None
+                else "the model's reply did not parse into a JSON object at all"]
 
     def _text_of(field):
         value = data.get(field)
@@ -315,7 +330,14 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
                                ". Reply with the JSON object ONLY — no preamble, no commentary, "
                                "no markdown fence — and fill business_logic from the ticket text."})
 
-            content_text = (query_qwen_with_retry(prompt) or "").strip()
+            # think=False is not a tuning preference here, it is the difference between getting
+            # JSON and getting nothing. deepseek-v4-flash has thinking ON by default and its
+            # reasoning arrives inside `content`: on a design-contract subtask (11.5k chars of
+            # ticket, most of it already JSON) the model reasoned for the entire 8000-token output
+            # budget and was cut off BEFORE writing a single character of the answer. The reply
+            # then contains no JSON at all — no parser can rescue that. Structured output must
+            # not share its output budget with the model's thinking.
+            content_text = (query_qwen_with_retry(prompt, think=False) or "").strip()
 
             # 🛡️ Safety Clean
             if content_text.startswith("```json"): content_text = content_text[7:]
@@ -324,7 +346,7 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
 
             # แปลงเป็น Dict (เรียกใช้ Global Helper robust_json_parser)
             data = robust_json_parser(content_text)
-            problems = extraction_problems(data, raw_content)
+            problems = extraction_problems(data, raw_content, reply=content_text)
             if not problems:
                 break
             logger.warning(f"⚠️ {issue_key} extraction attempt {attempt}/{EXTRACTION_ATTEMPTS} "

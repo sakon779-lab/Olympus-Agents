@@ -165,17 +165,44 @@ def _check_csv_fidelity(robot_path: str, workspace: str) -> list:
     return problems
 
 
+def _iter_repo_artifacts(workspace: str, ticket: str, include_csv: bool):
+    """(relative_path, text) for every OTHER ticket's suite — and CSV when asked."""
+    roots = [(os.path.join(workspace, "tests"), ".robot")]
+    if include_csv:
+        roots.append((os.path.join(workspace, "test_designs"), ".csv"))
+    for root_dir, suffix in roots:
+        for root, _, files in os.walk(root_dir):
+            for name in files:
+                if not name.endswith(suffix) or os.path.splitext(name)[0] == ticket:
+                    continue
+                path = os.path.join(root, name)
+                try:
+                    with open(path, encoding="utf-8-sig" if suffix == ".csv" else "utf-8") as f:
+                        yield os.path.relpath(path, workspace).replace("\\", "/"), f.read()
+                except Exception:
+                    continue
+
+
 def _check_retired_fields(robot_path: str, workspace: str) -> list:
-    """A card that RETIRES a request field leaves every older suite that still sends it red.
+    """A card that RETIRES something leaves every older artifact still using it red.
 
-    PLRS-81 replaced start_time/end_time/overnight with start_at/end_at. Its own suite went
-    19/19 green and was delivered — and the next Jenkins run came back UNSTABLE with 61 cases
-    failing across PLRS-5/12/47/55/73, all of them still posting the retired names. The breakage
-    was invisible to every gate because each one only ever looks at the ticket in hand.
+    Two shapes, one lesson learned twice:
 
-    So the check runs repo-wide: if this ticket's contract declares `retired_request_fields`,
-    no OTHER suite may still send them. Delivering the new suite while the old ones are
-    guaranteed-red is delivering a red regression run.
+    `retired_request_fields` — PLRS-81 replaced start_time/end_time/overnight with
+    start_at/end_at. Its own suite went 19/19 green and was delivered, and the next Jenkins run
+    came back UNSTABLE with 61 cases failing across PLRS-5/12/47/55/73, all still posting the
+    retired names.
+
+    `retired_ui_text` — PLRS-103 renamed the heading 'สมัคร Owner' and deleted the
+    'คัดพิกัดจาก Google Maps' link. Hephaestus dutifully updated the app's own unit tests, the PR
+    was reviewed and merged, and Jenkins #66 came back UNSTABLE at 446/448: PLRS-49 and PLRS-98
+    still asserted the old copy. Nobody asked which OTHER suite reads that text, because the
+    suites live in a different repo and nothing in the PR showed them.
+
+    Both are invisible to every other gate for the same reason — each one only ever looks at the
+    ticket in hand. So this check runs repo-wide. UI text is matched in the CSVs too: the CSV is
+    the specification the suite is checked against, so migrating only the .robot would leave the
+    suite contradicting its own design and the fidelity gate would refuse the next delivery.
     """
     ticket = os.path.splitext(os.path.basename(robot_path))[0]
     contract_dir = os.path.join(os.path.dirname(workspace), "design_contracts")
@@ -184,29 +211,31 @@ def _check_retired_fields(robot_path: str, workspace: str) -> list:
         return []
     try:
         with open(contract_path, encoding="utf-8") as f:
-            retired = json.load(f).get("retired_request_fields") or []
+            contract = json.load(f)
+        retired_fields = contract.get("retired_request_fields") or []
+        retired_text = contract.get("retired_ui_text") or []
     except Exception as e:
-        logger.warning(f"retired-field check skipped: {e}")
+        logger.warning(f"retired-declaration check skipped: {e}")
         return []
-    if not retired:
+    if not retired_fields and not retired_text:
         return []
 
     problems = []
-    tests_root = os.path.join(workspace, "tests")
-    for root, _, files in os.walk(tests_root):
-        for name in files:
-            if not name.endswith(".robot") or os.path.splitext(name)[0] == ticket:
-                continue
-            path = os.path.join(root, name)
-            try:
-                with open(path, encoding="utf-8") as f:
-                    text = f.read()
-            except Exception:
-                continue
-            hits = sorted({f for f in retired if re.search(rf"\b{re.escape(f)}\s*=", text)})
+
+    if retired_fields:
+        for rel, text in _iter_repo_artifacts(workspace, ticket, include_csv=False):
+            hits = sorted({f for f in retired_fields if re.search(rf"\b{re.escape(f)}\s*=", text)})
             if hits:
-                rel = os.path.relpath(path, workspace).replace("\\", "/")
                 problems.append(f"{rel} still sends {', '.join(hits)}")
+
+    if retired_text:
+        # Substring, not word-boundary: this is page copy, often Thai, and often a phrase.
+        for rel, text in _iter_repo_artifacts(workspace, ticket, include_csv=True):
+            hits = sorted({s for s in retired_text if s and s in text})
+            if hits:
+                quoted = ", ".join(f"'{h}'" for h in hits)
+                problems.append(f"{rel} still asserts {quoted}")
+
     return problems
 
 
@@ -254,18 +283,22 @@ def run_robot_test(file_path: str) -> str:
                       "If you believe the CSV itself is wrong, say so in task_complete and stop — "
                       "do not edit the expectation to make the run pass.")
 
-        # Green for THIS ticket is still not enough: a retired request field takes older suites
-        # down with it, and only a repo-wide look can see that.
+        # Green for THIS ticket is still not enough: whatever the card retires — a request field
+        # or a piece of page copy — takes older artifacts down with it, and only a repo-wide look
+        # can see that.
         stranded = _check_retired_fields(file_path, workspace)
         if stranded:
-            return ("🛑 This suite is green, but the card retires request fields that other "
-                    "suites still send. Delivering now hands Jenkins a red regression run. "
+            return ("🛑 This suite is green, but the card retires things that other suites (or "
+                    "their CSVs) still use. Delivering now hands Jenkins a red regression run. "
                     "NOT delivered.\n\n"
                     + "\n".join(f"  ❌ {p}" for p in stranded)
-                    + "\n\nEvery suite listed must be migrated to the new field names, or "
-                      "retired if the card retires the rule it tests. Report this in "
-                      "task_complete with the list — do not delete a suite whose behaviour is "
-                      "still in the contract just to make the count green.")
+                    + "\n\nEvery artifact listed must be migrated to the new field name or new "
+                      "wording, or retired if the card retires the rule it tests. Migrate the "
+                      "CSV and the .robot TOGETHER — fixing only the suite leaves it "
+                      "contradicting its own design, and the fidelity gate will refuse the next "
+                      "delivery. Report this in task_complete with the list — do not delete a "
+                      "suite whose behaviour is still in the contract just to make the count "
+                      "green.")
 
         delivery = []
         try:
