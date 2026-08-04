@@ -28,6 +28,24 @@
      gets `Teardown: None`.
    - ✅ GOOD: `Execute SQL: DELETE FROM sessions WHERE id = <dynamic_id>; DELETE FROM reservations WHERE id = <dynamic_id>; DELETE FROM spots WHERE id = <dynamic_id>; DELETE FROM lots WHERE id = <dynamic_id>; DELETE FROM drivers WHERE id = <dynamic_id>; DELETE FROM owners WHERE id = <dynamic_id>;`
    - ❌ BAD: `TRUNCATE reservations RESTART IDENTITY CASCADE;` (nukes every parallel test's data)
+   - **A USER THAT MUST LOG IN IS SEEDED THROUGH THE SIGN-UP ENDPOINT, NEVER BY SQL** — a session
+     cookie is SIGNED with the app's secret. No INSERT can forge one, and a `password_hash` you
+     invent cannot be logged in as, so a case that seeds a user by SQL and then calls a
+     session-gated endpoint receives the LOGIN PAGE for every step and can never pass, however
+     correct the app is. PreRequisites for such a case must say: sign up via the sign-up endpoint
+     with form data, do not follow the redirect, and keep the session cookie for every following
+     request. (PLRS-87 designed ten such rows; PLRS-97 repeated it the same afternoon while a
+     correct example sat in the merged PLRS-86 suite. Seeding rows the user OWNS — vehicles,
+     cards, reservations — by SQL is still right; it is the ACTOR that must be real.)
+
+   - **COLUMN NAMES COME FROM THE MODEL FILE, NOT FROM THE WIRE FORMAT** — the request field a
+     card renames is not the database column. Read the model/schema file before writing any
+     INSERT, and copy the column names from it. PLRS-97's design wrote
+     `INSERT INTO reservations (start_at, end_at)` because the card renamed the REQUEST fields to
+     `start_at`/`end_at` — the columns are still `start_time`/`end_time`, and it also invented a
+     `status` column on a table whose flag is `is_active`. Every such row fails at the seed step,
+     before the behaviour under test is ever reached.
+
    - **SCENARIO-SEED ARITHMETIC RULE**: when the expected number depends on TIME STATE (billable
      minutes, grace windows, durations), derive the seed offsets by working BACKWARD from the
      expected value and SHOW the arithmetic in the Description — e.g. expected billable 30 with a
