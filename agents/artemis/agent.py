@@ -585,7 +585,28 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                 # a reply that got TRUNCATED at the output cap — the JSON never closes, nothing
                 # parses, and telling the model "respond with one JSON object" makes it re-send the
                 # same too-long reply. PLRS-12's Artemis burned all 3 strikes exactly that way.
-                if re.search(r'"action"\s*:\s*"(?:write_file|append_file)"', content) \
+                # PLRS-98: the detachment protocol was followed correctly and the reply STILL died —
+                # the ```robot block itself outran the output budget, so the fence never closed and
+                # the JSON that was supposed to follow it was never reached. Three identical
+                # attempts at a 24-test suite, three truncations, round over. The verb to fix this
+                # (append_file) has always existed; nothing ever told Artemis when to reach for it.
+                if content.count("```") % 2 == 1:
+                    reask = ("Your reply was CUT OFF mid-file: the ``` block you opened never "
+                             "closed, so the action JSON after it was never written and nothing "
+                             "ran. The file is too long for ONE reply — sending it again will "
+                             "truncate at the same place. Split the write:\n"
+                             "1) FIRST reply: the *** Settings ***, *** Variables *** and "
+                             "*** Keywords *** sections plus the first 6-8 test cases in a "
+                             "```robot block, then "
+                             '{ "action": "write_file", "args": { "file_path": "<path>" } }\n'
+                             "2) EACH following reply: the NEXT 6-8 test cases only — no Settings, "
+                             "no Keywords, no repetition of tests already written — in a ```robot "
+                             'block, then { "action": "append_file", "args": { "file_path": '
+                             '"<same path>" } }\n'
+                             "3) Repeat until every CSV row has a test, then run the suite.\n"
+                             "Keep each reply well under the limit: 8 tests is the ceiling, not "
+                             "the target.")
+                elif re.search(r'"action"\s*:\s*"(?:write_file|append_file)"', content) \
                         and '"content"' in content:
                     reask = ("Your reply was CUT OFF: you inlined the whole file into the JSON "
                              '"content" field, which exceeds the output limit, so the JSON never '

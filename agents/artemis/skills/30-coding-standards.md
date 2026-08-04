@@ -28,6 +28,20 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
        RETURN    ${driver}    ${lot}    ${spot}    ${id}
    ```
    Then each case is three lines of setup: `${driver}  ${lot}  ${spot}  ${id}=    Seed Booking Fixture`.
+
+0c. **A CSV OVER ~10 ROWS IS WRITTEN IN BATCHES — `write_file` once, then `append_file`.** Even a
+   well-factored suite runs out of reply budget eventually, and the failure is silent and total: the
+   ```robot fence never closes, the action JSON after it is never written, nothing executes, and
+   sending the same file again truncates at the same line. PLRS-98 burned a whole round on a
+   24-row CSV that way — three identical attempts, three truncations, zero bytes written.
+   - reply 1 → `*** Settings ***` + `*** Variables ***` + `*** Keywords ***` + the first **6–8**
+     cases, then `{ "action": "write_file", "args": { "file_path": "tests/<suite>/<TICKET>.robot" } }`
+   - reply N → the **next 6–8 cases ONLY** (no Settings, no Keywords, nothing already written),
+     then `{ "action": "append_file", "args": { "file_path": "<the same path>" } }`
+   - repeat until every CSV row has a case, then run the suite once.
+   8 cases is the ceiling, not the target — a batch that feels comfortably short is the right size.
+   Batching is not a fallback for when a write fails; count the CSV rows FIRST and plan the batches
+   before writing a line.
    ⚠️ Keep the dynamic-id range WIDE (`1000000, 2000000000`). A narrow range like `1000, 9999`
    collides across cases and across suites once Jenkins runs everything together.
 1. **Required Libraries**: Always include `Library    RequestsLibrary`, `Library    Collections`, and `Library    DatabaseLibrary`.
