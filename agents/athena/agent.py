@@ -534,7 +534,16 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
             continue
         st, body = e.get("status"), e.get("body") if isinstance(e.get("body"), dict) else {}
         det = body.get("detail")
-        if isinstance(st, int) and isinstance(det, str):
+        # A redirect names no detail — its identity is the Location target. Requiring
+        # (303, "") here is a demand no row can satisfy: PLRS-87's Athena was rejected eight
+        # times for missing a case that cannot be written. A redirect entry is required as
+        # (status, location) instead, and covered by a row that asserts that header.
+        if isinstance(st, int) and 300 <= st < 400:
+            loc = e.get("location")
+            if isinstance(loc, str) and loc.strip():
+                required.setdefault((st, loc.strip()), e.get("condition") or "")
+            continue
+        if isinstance(st, int) and isinstance(det, str) and det.strip():
             required.setdefault((st, det.strip()), e.get("condition") or "")
     if not required:
         return []
@@ -543,9 +552,16 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        status, details = _extract_status_details(_normalize_cell(row.get("ExpectedResult")))
+        expected_raw = _normalize_cell(row.get("ExpectedResult"))
+        status, details = _extract_status_details(expected_raw)
         if status is not None:
             covered |= {(status, d) for d in details}
+            # The redirect form: "HTTP 303 ... Location = '/web/login?next=...'". The target is
+            # not a `detail`, so _extract_status_details never sees it — cover any required
+            # (status, location) pair whose location appears verbatim in the row's expectation.
+            for (r_st, r_val), _cond in required.items():
+                if r_st == status and r_val in expected_raw:
+                    covered.add((r_st, r_val))
 
     missing = [(k, cond) for k, cond in required.items() if k not in covered]
     if not missing:

@@ -320,12 +320,16 @@ def review_design(issue_key: str) -> dict:
             continue
         status = e.get("status")
         body = e.get("body") if isinstance(e.get("body"), dict) else {}
-        if isinstance(status, int) and 300 <= status < 400 and body.get("detail"):
+        if isinstance(status, int) and 300 <= status < 400 and "body" in e:
+            # ANY body on a redirect, the empty one included. PLRS-87 declared
+            # body={"detail": ""} — the empty string slipped a truthiness check here, then the
+            # test-design coverage gate read it as a required (303, "") case, which no row can
+            # ever satisfy, and Athena burned her round against an unwritable demand.
             gaps.append(
                 f"error_contract entry '{str(e.get('condition'))[:70]}' answers {status} with "
-                f"body.detail={body['detail']!r}. A redirect carries no body: declare "
-                f"\"location\": \"<path>\" instead and drop `body`, or the test designer will "
-                f"assert that sentence as a literal the response can never contain.")
+                f"a `body` ({body!r}). A redirect carries no body at all: declare "
+                f"\"location\": \"<path>\" and drop the `body` key entirely — even an empty "
+                f"detail becomes an unwritable coverage demand downstream.")
 
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
