@@ -685,7 +685,7 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT DISTINCT COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') FROM agent_token_usage ORDER BY 1",
+          "rawSql": "SELECT DISTINCT COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') AS project FROM agent_token_usage ORDER BY 1",
           "refId": "tempvar"
         },
         "refresh": 1,
@@ -712,7 +712,7 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT DISTINCT COALESCE(issue_key,'(unattributed)') FROM agent_token_usage AND ('$project' = 'All' OR split_part(issue_key,'-',1) = '$project') ORDER BY 1"
+          "rawSql": "SELECT DISTINCT COALESCE(issue_key,'(unattributed)') AS card FROM agent_token_usage WHERE ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') ORDER BY 1"
         },
         "current": {
           "selected": true,
