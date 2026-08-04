@@ -248,6 +248,48 @@ def _check_delegated_errors(contract: dict) -> list:
 # (hx-swap="outerHTML" + hx-trigger="every 30s") has no separate target by design — PLRS-46's
 # availability span and PLRS-48's overstay div both work that way — so demanding an anchor there
 # would force a fake one into the template.
+def _check_files_to_touch(contract: dict) -> list:
+    """A Python module in files_to_touch has to DEFINE something.
+
+    PLRS-99 and PLRS-104 both named `src/web/pages.py`. That file was 848 lines until PLRS-94
+    split it, and what is left is eleven lines of re-exports — it defines nothing at all. The path
+    exists, so an existence check waves it through, and the agent handed the work either edits a
+    file that cannot hold it or spends a round discovering the split. Naming an aggregator is the
+    tell; the fix is to name the module that actually holds the behaviour.
+
+    Best-effort in both directions: a file that cannot be read is not reported (the contract may
+    legitimately name a file this card CREATES), and only .py files are judged — a template or a
+    JSON fixture defines nothing by nature.
+    """
+    files = contract.get("files_to_touch")
+    if not isinstance(files, list):
+        return []
+
+    errors = []
+    for entry in files:
+        if not isinstance(entry, str):
+            continue
+        # entries are sometimes annotated ("src/main.py check_password handler") — take the path
+        path = entry.strip().split()[0] if entry.strip() else ""
+        if not path.endswith(".py"):
+            continue
+        try:
+            source = read_source_file(path)
+        except Exception:
+            continue
+        if not source or source.lstrip().startswith("❌"):
+            continue  # not in origin/main — this card may be creating it
+        if re.search(r"^\s*(?:async\s+def|def|class)\s+\w", source, re.MULTILINE):
+            continue
+        errors.append(
+            f"files_to_touch names '{path}', which defines nothing — it is {len(source.splitlines())} "
+            f"lines of imports and re-exports. Behaviour cannot live there. Read the directory and "
+            f"name the module that actually defines the endpoint or handler this card changes "
+            f"(src/web/pages.py in particular was split into per-domain modules by PLRS-94: auth, "
+            f"bookings, lots, sessions, checkin_gps, owner, staff, sandbox, profile).")
+    return errors
+
+
 def _check_smoke_pairing(contract: dict) -> list:
     """Hermes's deploy smoke calls endpoints[0] with worked_examples[0]. They must be the same
     endpoint.
@@ -614,6 +656,7 @@ def _validate_contract(contract) -> list:
             errors.append(f"'{list_key}' must be a list.")
 
     errors.extend(_check_html_literals(contract))
+    errors.extend(_guarded(_check_files_to_touch, contract))
     errors.extend(_guarded(_check_delegated_errors, contract))
     errors.extend(_guarded(_check_htmx_wiring, contract))
     errors.extend(_guarded(_check_smoke_pairing, contract))
