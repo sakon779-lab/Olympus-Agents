@@ -826,7 +826,7 @@ def _check_schema(contract: dict) -> list:
     # migration ritual: declared schema_changes must be additive+idempotent; once valid, the
     # static checks below treat the new columns as existing (Hermes applies them at deploy)
     schema_changes = contract.get("schema_changes") or []
-    errors += validate_schema_changes(schema_changes)
+    errors += validate_schema_changes(schema_changes, contract.get("breaking_changes"))
     if not errors and schema_changes:
         schema = augment_schema(schema, schema_changes)
     for section in ("setup", "teardown"):

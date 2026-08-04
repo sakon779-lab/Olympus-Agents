@@ -646,7 +646,8 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             from core.schema_gate import apply_schema_changes
             _contract = get_design_contract(issue_key) or {}
             mig_ok, mig_report = apply_schema_changes(issue_key,
-                                                      _contract.get("schema_changes"))
+                                                      _contract.get("schema_changes"),
+                                                      _contract.get("breaking_changes"))
             print(f"{'✅' if mig_ok else '❌'} Schema ritual: {mig_report}")
             if not mig_ok:
                 return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"

@@ -422,8 +422,17 @@ def dryrun_sql(issue_key: str, teardown, setup, pre=None) -> list:
 _ADDITIVE_RE = re.compile(
     r"^\s*(?:ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+COLUMN\b"
     r"|CREATE\s+TABLE\b"
-    r"|CREATE\s+(?:UNIQUE\s+)?INDEX\b)",
+    r"|CREATE\s+(?:UNIQUE\s+)?INDEX\b"
+    # DROP CONSTRAINT is the one non-additive statement that cannot invalidate anything: removing
+    # a constraint only WIDENS what the table accepts, so no existing row stops being legal and no
+    # delivered card's INSERT starts failing. (DROP COLUMN and RENAME really do break readers and
+    # stay forbidden.) It is still a real decision — PLRS-106 dropped UNIQUE on drivers.email
+    # because a card that relied on it would break — so the contract must justify it in
+    # breaking_changes, which validate_schema_changes enforces separately.
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b)",
     re.IGNORECASE)
+_DROP_CONSTRAINT_RE = re.compile(
+    r"^\s*ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b", re.IGNORECASE)
 _ADD_COLUMN_RE = re.compile(
     r"ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)",
     re.IGNORECASE)
@@ -432,19 +441,43 @@ _CREATE_TABLE_RE = re.compile(
     re.IGNORECASE | re.DOTALL)
 
 
-def validate_schema_changes(stmts) -> list:
+def validate_schema_changes(stmts, breaking_changes=None) -> list:
     """Gate: every schema_changes statement must be ADDITIVE (ALTER..ADD COLUMN / CREATE TABLE /
-    CREATE INDEX). DROP/RENAME/ALTER TYPE would break delivered cards sharing the table — those
-    need a human decision, never an agent contract. Returns error strings."""
+    CREATE INDEX) or a constraint DROP. DROP COLUMN/RENAME/ALTER TYPE would break delivered cards
+    sharing the table — those need a human decision, never an agent contract. Returns error strings.
+
+    Dropping a CONSTRAINT is the one exception, and it is not a loophole: removing a constraint
+    only widens what the table accepts, so no row that was legal becomes illegal and no delivered
+    INSERT starts failing. It can still break a card that RELIED on the constraint, so it has to be
+    justified in `breaking_changes` — which is what turns it from a silent widening into a stated
+    decision. PLRS-106 is the case that found this: the pipeline had no path at all for
+    'this constraint contradicts the design', and Prometheus invented a breaking_changes entry that
+    nothing executed, so the deploy would have gone green with the 500 still live.
+    """
     errors = []
+    has_reason = bool(breaking_changes)
     for s in stmts or []:
         if not isinstance(s, str) or not s.strip():
             continue
         if not _ADDITIVE_RE.match(s):
             errors.append(
                 f"schema_changes: NOT additive — only 'ALTER TABLE x ADD COLUMN ...', "
-                f"'CREATE TABLE ...' or 'CREATE INDEX ...' are allowed (DROP/RENAME/retype "
-                f"break already-delivered cards). Offending: {s.strip()[:160]}")
+                f"'CREATE TABLE ...', 'CREATE INDEX ...' or 'ALTER TABLE x DROP CONSTRAINT ...' "
+                f"are allowed (DROP COLUMN/RENAME/retype break already-delivered cards). "
+                f"Offending: {s.strip()[:160]}")
+        if _DROP_CONSTRAINT_RE.match(s):
+            if "IF EXISTS" not in s.upper():
+                errors.append(
+                    f"schema_changes: DROP CONSTRAINT must use 'DROP CONSTRAINT IF EXISTS' so the "
+                    f"deploy step is idempotent — the second deploy would otherwise crash on a "
+                    f"constraint that is already gone. Offending: {s.strip()[:160]}")
+            if not has_reason:
+                errors.append(
+                    f"schema_changes: dropping a constraint needs a matching 'breaking_changes' "
+                    f"entry saying WHICH constraint goes and WHY. Removing one widens what the "
+                    f"table accepts, so nothing fails loudly — a card that relied on it just "
+                    f"starts passing data it used to reject, and no test anywhere notices. "
+                    f"Offending: {s.strip()[:160]}")
         if "ADD COLUMN" in s.upper() and "IF NOT EXISTS" not in s.upper():
             errors.append(
                 f"schema_changes: ADD COLUMN must use 'ADD COLUMN IF NOT EXISTS' so the deploy "
@@ -493,14 +526,14 @@ def schema_changes_for(issue_key: str) -> list:
         return []
 
 
-def apply_schema_changes(issue_key: str, stmts) -> tuple:
+def apply_schema_changes(issue_key: str, stmts, breaking_changes=None) -> tuple:
     """Hermes deploy step: EXECUTE the contract's additive migrations against the live QA DB and
     COMMIT. Statements are idempotent by gate rule (IF NOT EXISTS), so re-deploys are safe.
     Returns (ok, report)."""
     stmts = [s for s in (stmts or []) if isinstance(s, str) and s.strip()]
     if not stmts:
         return True, "no schema_changes declared"
-    errors = validate_schema_changes(stmts)
+    errors = validate_schema_changes(stmts, breaking_changes)
     if errors:
         return False, "; ".join(errors)
     prefix = (issue_key or "").split("-")[0].upper()
