@@ -22,3 +22,12 @@
    - **A file too large to rewrite is still fully editable this way**: the anchor stays one
      line, the new code rides in the markdown block, and neither grows with the file. Size
      limits where you can put NEW code, never whether you can change existing code.
+
+5. **AN "IS NOT ON THE PAGE" ASSERTION MUST BE SCOPED TO ITS REGION** — a list page renders
+   EVERY row, so `assert "X" not in resp.text` is really an assertion about which other tests
+   seeded data first. It passes alone and fails in the suite, and the failure looks like a bug in
+   the feature. Slice out the region that belongs to the thing under test — the card, the list
+   fragment, the table row — and ask the question of that string. Three cards in a row shipped
+   this: PLRS-82 (map data), PLRS-86 (vehicle list, cost a whole round chasing httpx cookies),
+   PLRS-98 (navigate button). The positive form (`assert "X" in resp.text`) is safe; only the
+   negative needs scoping.
