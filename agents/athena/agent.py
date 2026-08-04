@@ -78,11 +78,51 @@ _SQL_IN_URL_RE = re.compile(r"[?&][\w\[\]]+=[^&\s]*(?:NOW\s*\(\s*\)|INTERVAL\s*'
                             re.IGNORECASE)
 
 
+# A run of these is UTF-8 bytes that were decoded as latin-1/cp1252 somewhere upstream: 'แผนที่'
+# arrives as 'à¹\x81à¸œà¸™à¸—à¸µà¹ˆ'. Every Thai character mangles into this range, so two in a row
+# is conclusive — while a lone 'à' or 'Â' can appear in legitimate French or a © sign.
+_MOJIBAKE_RE = re.compile(
+    "[ÃÂà¸¹][-¿–¿]"
+    "[ÃÂà¸¹][-¿–¿]"
+    # 'Â' + a Latin-1 symbol is the two-character form: '©' mangles to 'Â©', '°' to 'Â°'.
+    # It is short enough to miss the run above, and it is how PLRS-82's OpenStreetMap
+    # attribution shipped -- asserting 'Â© OpenStreetMap' against a page that renders '©'.
+    "|Â[ -¿]")
+
+
+def _check_mojibake(rows: list) -> list:
+    """Reject double-encoded text before it is written.
+
+    PLRS-82's CSV shipped with every Thai string mangled — 'HTML contains ['à¹\x81à¸œà¸™à¸—à¸µà¹ˆ']'
+    where the page says 'แผนที่'. It went unnoticed for days because the .robot was written
+    correctly, the suite is green, and nothing reads the CSV again after Artemis. The CSV is the
+    specification every later gate is checked against, so a corrupted one quietly weakens every
+    check that cites it, without ever turning anything red.
+    """
+    problems = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        case_id = _normalize_cell(row.get("CaseID")) or "?"
+        for col, value in row.items():
+            text = _normalize_cell(value)
+            if text and _MOJIBAKE_RE.search(text):
+                sample = _MOJIBAKE_RE.search(text).group(0)
+                problems.append(
+                    f"[{case_id}] {col} contains double-encoded text (found {sample!r}). "
+                    f"The source text was read as latin-1 instead of UTF-8 somewhere — write the "
+                    f"Thai characters directly (แผนที่), never their mangled form.")
+                break  # one report per row is enough to make the point
+    return problems
+
+
 def _validate_rows(rows: list) -> list:
     """Validate structured test-case rows. Returns list of error strings (empty = OK)."""
     errors = []
     if not rows:
         return ["Test case list is empty — provide a JSON array of test case objects."]
+
+    errors += _check_mojibake(rows)
 
     seen_ids = set()
     for i, row in enumerate(rows, start=1):
