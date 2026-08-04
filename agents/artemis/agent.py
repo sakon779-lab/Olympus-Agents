@@ -542,6 +542,11 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        # Same shape as Hephaestus: the robot suite is run again and again, and a case that
+        # cannot pass keeps coming back while the neighbours around it get fixed. Counted by
+        # identity rather than by streak, so a green run in between does not hide it.
+        from core.progress import ProgressTracker
+        progress = ProgressTracker()
 
         for step in range(max_steps):
             print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -743,6 +748,16 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                 print(
                     f"📄 Result: {display_result[:300]}..." if len(display_result) > 300 else f"📄 Result: {display_result}")
                 step_outputs.append(f"Tool Output ({action}): {result}")
+
+                if action in ("run_robot_test", "run_command"):
+                    _p = progress.record(str(result))
+                    if _p and _p[0] == "stop":
+                        logger.warning(_p[1])
+                        print(_p[1])
+                        return _p[1]
+                    if _p and _p[0] == "warn":
+                        print(_p[1])
+                        step_outputs.append(_p[1])
 
                 # Artemis โฟกัสทีละงาน (ป้องการยิงหลายคำสั่งพร้อมกันแล้วพัง)
                 break
