@@ -71,6 +71,14 @@
     fails its smoke on a correct answer — PLRS-86 and PLRS-87 both lost a deploy round to this,
     on consecutive days, before the human filled the field in by hand.
 
+14. **AN ERROR REACHABLE ONLY UNDER AN ENV SAYS SO, MECHANICALLY** — if an error_contract entry
+    can only fire when an environment switch is ON (SANDBOX_MODE etc.), its `condition` must
+    carry the phrase `reachable only with <ENV>=true`. The closed-gate entry (what QA actually
+    answers) states the env plainly without that phrase. This wording is not style: the test
+    designer's save gate reads it to decide which cases a QA robot can honestly assert —
+    PLRS-87's contract omitted it and eight impossible test cases were designed before anyone
+    could object.
+
 *** ⚡ CONTENT DELIVERY (CRITICAL) ***
 The action JSON must contain ONLY `filename`. Put the FULL design contract as a JSON object in ONE {JSON_BLOCK_START} block BELOW the action — never inside the action's args (large inline content breaks the parser).
 

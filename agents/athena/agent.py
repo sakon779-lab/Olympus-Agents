@@ -507,6 +507,62 @@ def _validate_error_contract(rows: list, error_contract: list) -> list:
     return errors
 
 
+def _validate_env_gated_endpoints(rows: list, error_contract: list) -> list:
+    """A row may not expect the OPEN-gate answer from an endpoint QA keeps closed.
+
+    PLRS-87: eight rows called POST /internal/charges expecting 200 SUCCEEDED. The QA stack
+    deliberately runs without SANDBOX_MODE, so that endpoint answers its closed-gate 403 for
+    every payload — the rows could not pass however correct the app was, exactly the PLRS-75
+    class the skill rule already describes in prose. This is that rule as a machine check.
+
+    The contract carries everything needed: entries reachable only when the env is ON say
+    "reachable only with <ENV>=true" in their condition, and the closed-gate entry (matching
+    _ENV_GATED_RE without that phrase) states the answer QA actually gives. Any row whose Steps
+    call a gated path must assert that answer; the open-gate paths belong to unit tests.
+    """
+    only_on = re.compile(r"reachable only with|requires\s+\w+=true", re.IGNORECASE)
+    path_re = re.compile(r"(?:GET|POST|PUT|DELETE|PATCH)\s+(/[^\s:]+)")
+    closed = {}    # path -> (status, detail) QA really answers
+    gated_paths = set()
+    for e in error_contract:
+        if not isinstance(e, dict):
+            continue
+        cond = str(e.get("condition") or "")
+        if not _ENV_GATED_RE.search(cond):
+            continue
+        m = path_re.search(cond)
+        if not m:
+            continue
+        gated_paths.add(m.group(1))
+        body = e.get("body") if isinstance(e.get("body"), dict) else {}
+        det = body.get("detail")
+        if not only_on.search(cond) and isinstance(det, str) and det.strip():
+            closed[m.group(1)] = (e.get("status"), det.strip())
+    if not gated_paths:
+        return []
+
+    errors = []
+    for i, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        steps = _normalize_cell(row.get("Steps"))
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        for path in gated_paths:
+            if path not in steps:
+                continue
+            answer = closed.get(path)
+            if answer and answer[1] in expected:
+                continue                        # asserts the closed gate — the QA truth
+            want = (f"HTTP {answer[0]} with '{answer[1]}'" if answer
+                    else "the closed-gate answer the contract declares")
+            errors.append(
+                f"row {i} ({row.get('CaseID', '?')}): Steps call {path}, which QA keeps CLOSED "
+                f"(env-gated). On this stack every payload gets {want} — the expectation "
+                f"'{expected[:80]}' can never be observed by a robot. Assert the closed gate "
+                f"instead; the open-gate behaviour is proven by the app's unit tests, not here.")
+    return errors
+
+
 def _validate_error_coverage(rows: list, error_contract: list) -> list:
     """Deterministic gate: EVERY error_contract entry needs at least one row that covers it.
 
@@ -759,6 +815,7 @@ def save_test_design(filename: str, content) -> str:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right
                 validation_errors = validation_errors + _validate_error_coverage(rows, error_contract)
+                validation_errors = validation_errors + _validate_env_gated_endpoints(rows, error_contract)
                 # …but an env-gated error must NOT be asserted positively (robot can't set env)
                 validation_errors = validation_errors + _validate_env_gated(rows, error_contract)
             # deterministic gate: seed/cleanup SQL must match the project's real schema
