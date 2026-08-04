@@ -1396,6 +1396,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         refused_reads_in_a_row = 0
+        last_save_rejection, repeated_rejections = None, 0
         seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
         card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
         for step in range(max_steps):
@@ -1507,6 +1508,32 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
             print(f"🔧 Executing: {action}")
             res = execute_tool_dynamic(action, args)
             result_for_ai = res["output"]
+
+            # SAME REJECTION, AGAIN. save_design_contract rewrites the WHOLE contract every time,
+            # so a model fixing one section can reintroduce the defect it fixed last turn and get
+            # back a rejection it has already read. PLRS-104 came back with the identical four
+            # problems five times and then hit max_steps with nothing saved. The full text was in
+            # its history each time — repeating it a sixth time is not what is missing.
+            if action == "save_design_contract" and not res.get("success"):
+                sig = re.sub(r"\s+", " ", str(result_for_ai))[:400]
+                if sig == last_save_rejection:
+                    repeated_rejections += 1
+                else:
+                    last_save_rejection, repeated_rejections = sig, 1
+                if repeated_rejections >= 3:
+                    result_for_ai = (
+                        f"{result_for_ai}\n\n"
+                        f"⚠️ THIS IS REJECTION #{repeated_rejections} WITH THE IDENTICAL PROBLEMS. "
+                        f"You are rewriting the whole contract each turn and putting the same "
+                        f"defect back. Do NOT retype it from memory again. Instead:\n"
+                        f"  1. Take the contract you just sent, exactly as it was.\n"
+                        f"  2. Change ONLY the fields the errors above name — nothing else, not "
+                        f"the summary, not the rules, not the examples that were never mentioned.\n"
+                        f"  3. Before sending, re-read those specific fields and confirm the "
+                        f"error no longer applies to them.\n"
+                        f"If an error names a value you cannot find, say so in task_complete and "
+                        f"stop — a sixth identical attempt costs the round and delivers nothing.")
+                    print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
 
             # Cache read results so a repeat request can be answered with the content itself —
             # after compact_history squashes the original, "it's in your history" stops being true.
