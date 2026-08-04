@@ -1266,11 +1266,27 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                 # reason to stop weighing and start acting. Prometheus has said this for a while;
                 # Athena now says it too.
                 history.append({"role": "assistant", "content": content})
-                history.append({"role": "user", "content":
-                    "You produced no action. If you are weighing a trade-off, DECIDE it now and "
-                    "write it down in the row's Description instead of continuing to weigh it — "
-                    "an imperfect design that ships beats a perfect one that is never emitted. "
-                    "Respond with exactly ONE action JSON and nothing else."})
+                # The other shape: the reply was CUT OFF inside the rows block, so the action JSON
+                # at the end never arrived. PLRS-97 died this way — 25 turns, 4 tool calls, the
+                # last reply truncated mid-row at TC-018. Telling that model to "respond with one
+                # action JSON" makes it resend the same too-long reply forever.
+                if "```" in content and '"CaseID"' in content and not content.rstrip().endswith("}"):
+                    hint = ("Your reply was CUT OFF inside the rows block — it ended mid-row, so "
+                            "the action JSON never arrived. The block does not fit in one reply.\n"
+                            "Shorten the ROWS, not the coverage:\n"
+                            "  • PreRequisites is the biggest cost. A user who must log in is "
+                            "created by signing up through the endpoint (one sentence), never a "
+                            "chain of INSERTs.\n"
+                            "  • Reuse one seed sentence across rows by referring to it "
+                            "('same seed as TC-001, plus …') instead of repeating the SQL.\n"
+                            "  • Put the action JSON on the FIRST line of your reply, before the "
+                            "block, so it survives even if the block is truncated.")
+                else:
+                    hint = ("You produced no action. If you are weighing a trade-off, DECIDE it now "
+                            "and write it down in the row's Description instead of continuing to "
+                            "weigh it — an imperfect design that ships beats a perfect one that is "
+                            "never emitted. Respond with exactly ONE action JSON and nothing else.")
+                history.append({"role": "user", "content": hint})
                 continue
             no_action_turns = 0
 
