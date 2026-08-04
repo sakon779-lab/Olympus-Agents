@@ -587,12 +587,26 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                                 f"`{sample}_…`. Nothing is missing from your file — rename the test "
                                 f"cases (TC_001 -> TC-001) and write it again unchanged otherwise. "
                                 f"Do NOT split the file into chunks; the content is fine.")
-                    return (f"❌ REJECTED — this write DROPS {len(missing)} of {len(approved)} "
-                            f"approved test case(s) from {os.path.basename(_csv_path)}: "
-                            f"{', '.join(missing)}. The file was NOT written.\n"
-                            f"Every CaseID in the approved CSV must stay a Test Case here — if one "
-                            f"case is hard to get passing, keep it in the file and keep debugging "
-                            f"it, or ask for help; do not delete it to isolate a different failure.")
+                    # A suite too big for one reply is written in batches (write_file for the
+                    # header + first cases, append_file for the rest), so an intermediate state
+                    # is SUPPOSED to be short. What must never happen is a case going backwards:
+                    # present before this write, absent after it. Judging "incomplete" as
+                    # "narrowed" is what made batching impossible and cost PLRS-55 and PLRS-99 a
+                    # round each. Completeness is still enforced — by the CSV-fidelity check at
+                    # delivery, which no partial suite gets past.
+                    prev_present = set(re.findall(r"^\s*(TC-\d+)(?:_|\s|$)",
+                                                  old_content or "", re.MULTILINE))
+                    lost = sorted((approved & prev_present) - present)
+                    if lost:
+                        return (f"❌ REJECTED — this write REMOVES {len(lost)} approved test "
+                                f"case(s) that the file already had: {', '.join(lost)}. The file "
+                                f"was NOT written.\n"
+                                f"Every CaseID in the approved CSV must stay a Test Case here — if "
+                                f"one case is hard to get passing, keep it in the file and keep "
+                                f"debugging it, or ask for help; do not delete it to isolate a "
+                                f"different failure.\n"
+                                f"(Writing the suite in batches is fine — but an append must ADD "
+                                f"cases, never replace the ones already written.)")
             except Exception:
                 pass  # best-effort — a CSV parse hiccup must never block an otherwise-good write
 
@@ -883,6 +897,34 @@ def revert_file(file_path: str) -> str:
         return f"❌ Revert error: {e}"
 
 
+def _pending_cases_note(full_path: str, content: str) -> str:
+    """"…still missing TC-009…" — the other half of allowing a batched write.
+
+    The guard no longer rejects a partial suite, so something has to say it is partial; otherwise
+    a model that batches its write has no signal that batch 2 is owed and stops at a suite the
+    delivery check will reject anyway.
+    """
+    m = re.search(r"([A-Z]+-\d+)\.robot$", full_path, re.IGNORECASE)
+    if not m:
+        return ""
+    try:
+        csv_path = _find_test_design_csv(full_path, m.group(1))
+        if not csv_path:
+            return ""
+        approved = _csv_case_ids(csv_path)
+        present = set(re.findall(r"^\s*(TC-\d+)(?:_|\s|$)", content, re.MULTILINE))
+        missing = sorted(approved - present)
+        if approved and missing:
+            return (f"\n⏳ INCOMPLETE — {len(missing)} of {len(approved)} approved case(s) are not "
+                    f"in the file yet: {', '.join(missing)}.\n"
+                    f"   Append the next batch (6-8 cases, no Settings/Keywords, nothing already "
+                    f"written) with append_file on this same path. Delivery is blocked until every "
+                    f"approved case is present.")
+    except Exception:
+        pass  # best-effort — a CSV hiccup must never turn a good write into a failure
+    return ""
+
+
 def write_file(file_path: str, content: str) -> str:
     try:
         full_path = _get_safe_path(file_path)
@@ -902,7 +944,7 @@ def write_file(file_path: str, content: str) -> str:
             f.write(content)
 
         logger.info(f"💾 File Written to: {full_path}")
-        return f"✅ File Written: {full_path}"
+        return f"✅ File Written: {full_path}" + _pending_cases_note(full_path, content)
     except Exception as e:
         return f"❌ Error writing file: {e}"
 
@@ -927,7 +969,7 @@ def append_file(file_path: str, content: str) -> str:
         with open(full_path, "a", encoding="utf-8") as f:
             f.write(prefix + content)
 
-        return f"✅ Appended to {file_path}"
+        return f"✅ Appended to {file_path}" + _pending_cases_note(full_path, combined)
     except Exception as e:
         return f"❌ Error appending: {e}"
 
