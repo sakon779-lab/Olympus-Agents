@@ -814,6 +814,13 @@ def save_test_design(filename: str, content) -> str:
         if not filename.endswith('.csv'): filename += ".csv"
 
         target_dir = settings.TEST_DESIGN_DIR
+        # `filename` is a BASENAME — it is joined onto TEST_DESIGN_DIR, which already ends in
+        # test_designs/. A model that has just READ 'test_designs/PLRS-104.csv' naturally passes
+        # the path it read, and the join then writes test_designs/test_designs/PLRS-104.csv: a
+        # file nobody looks at, reported as saved, with the diff line claiming "new — no previous
+        # version" because the real one is untouched. Take the basename and the mistake is
+        # impossible rather than merely discouraged.
+        filename = os.path.basename(filename.replace("\\", "/"))
         full_path = os.path.join(target_dir, filename)
 
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
