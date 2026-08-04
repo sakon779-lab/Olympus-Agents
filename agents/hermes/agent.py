@@ -115,10 +115,22 @@ def _deploy_sandbox(issue_key: str, workspace: str) -> str:
 
         # a smoke of its own: the sandbox has no automated coverage at all, so one honest check
         # that the app boots and answers beats none. /web/sandbox is the page the demo starts on.
-        r = make_session().get(f'{t["url"]}/web/sandbox', timeout=15)
-        if r.status_code != 200:
-            return f"⚠️ sandbox: {' · '.join(lines)} — but /web/sandbox answered {r.status_code}"
-        lines.append("/web/sandbox 200")
+        # `up -d` returns as soon as the container is STARTED, not once uvicorn is serving, so the
+        # first fetch reliably lands on a closed socket — poll instead of crying wolf every deploy.
+        last = ""
+        for attempt in range(10):
+            try:
+                r = make_session().get(f'{t["url"]}/web/sandbox', timeout=10)
+                if r.status_code == 200:
+                    lines.append(f"/web/sandbox 200" + (f" (after {attempt + 1} tries)"
+                                                        if attempt else ""))
+                    break
+                last = f"answered {r.status_code}"
+            except Exception as pe:
+                last = str(pe).splitlines()[0][:80]
+            time.sleep(3)
+        else:
+            return f"⚠️ sandbox: {' · '.join(lines)} — /web/sandbox never came up ({last})"
     except Exception as e:
         return f"⚠️ sandbox: {' · '.join(lines) or 'rebuild'} — {str(e).splitlines()[0][:150]}"
     return f"🧪 sandbox: {' · '.join(lines)}"
