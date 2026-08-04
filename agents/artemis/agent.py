@@ -556,6 +556,8 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        lookups_without_write = 0
+        MAX_LOOKUPS = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
         # Same shape as Hephaestus: the robot suite is run again and again, and a case that
         # cannot pass keeps coming back while the neighbours around it get fixed. Counted by
         # identity rather than by streak, so a green run in between does not hide it.
@@ -654,6 +656,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                              '{ "action": "git_setup_workspace", "args": { "issue_key": "PLRS-55" } }')
                 history.append({"role": "user", "content": reask})
                 continue
+
             no_action_turns = 0
 
             step_outputs = []
@@ -662,6 +665,32 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
             for tool_call in tool_calls:
                 action = tool_call.get("action")
                 args = tool_call.get("args", {})
+
+                # LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
+                # search_robot_syntax and never wrote one line — the Browser library was new to it
+                # and it tried to look up every keyword first. No existing guard sees this: a tool
+                # IS being called, and each call has different arguments, so neither the no-action
+                # cap nor a repeated-call check fires. Reading is only ever a means to writing.
+                if action == "search_robot_syntax":
+                    lookups_without_write += 1
+                else:
+                    lookups_without_write = 0
+                if lookups_without_write > MAX_LOOKUPS:
+                    nudge = (
+                        f"⛔ {lookups_without_write} syntax lookups in a row and not one line "
+                        f"written. Stop looking things up — the examples in your instructions "
+                        f"already contain the syntax for everything this suite needs, including "
+                        f"the Browser library (New Browser / New Context / New Page, Fill Text, "
+                        f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
+                        f"teardown). Write the suite NOW with what you have: a first batch of "
+                        f"6-8 cases via write_file, then append_file for the rest, then run it. "
+                        f"A run that fails tells you more than another lookup, and you have "
+                        f"{max_steps - step} step(s) left.")
+                    print(f"⛔ {lookups_without_write} lookups, no write — pushing to write")
+                    history.append({"role": "assistant", "content": content})
+                    history.append({"role": "user", "content": nudge})
+                    lookups_without_write = 0
+                    break
 
                 # ✅ ดักจับ task_complete ไม่ให้ Result เป็น None
                 if action == "task_complete":
