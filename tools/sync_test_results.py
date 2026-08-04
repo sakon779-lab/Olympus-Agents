@@ -180,6 +180,15 @@ def sync_test_results(xml_path: str, source: str = "local",
                 total=stats.total, passed=stats.passed, failed=stats.failed)
             # ลบ edge เดิมของ run นี้ก่อน (idempotent)
             session.run("MATCH (:TestRun {run_id: $rid})-[e:EXECUTED]->() DELETE e", rid=run_id)
+            # ORPHANS: `matched` แปลว่าแกะ tc_uid จากชื่อไฟล์/ชื่อเทสได้ ไม่ได้แปลว่า TestCase node
+            # มีอยู่จริง — `MATCH (tc:TestCase {tc_uid: …})` ที่ไม่เจอ node จะไม่ทำอะไรเลยแบบเงียบ
+            # แล้ว log ก็รายงาน linked = len(matched) ซึ่งนับเกินจริง กราฟเลยค้างที่ 352 edge สาม
+            # บิลด์ติดกัน (Jenkins รันจริง 364 → 412 → 432) โดยไม่มี error สักบรรทัด
+            existing = {rec["u"] for rec in session.run(
+                "MATCH (tc:TestCase) WHERE tc.tc_uid IN $uids RETURN tc.tc_uid AS u",
+                uids=[r["tc_uid"] for r in matched])}
+            orphans = sorted({r["tc_uid"] for r in matched if r["tc_uid"] not in existing})
+            matched = [r for r in matched if r["tc_uid"] in existing]
             for r in matched:
                 session.run("""
                     MATCH (run:TestRun {run_id: $rid})
@@ -197,9 +206,31 @@ def sync_test_results(xml_path: str, source: str = "local",
     if unmatched:
         logger.warning(f"⚠️ {len(unmatched)} test(s) not linked to graph (no SCRUM-XX/TC-XXX): {unmatched}")
 
+    # THE COUNT HAS TO RECONCILE. Every earlier failure here was silent: the graph kept answering
+    # "352/352 pass" for build 63, 64 and 65 while Jenkins ran 364, 412 and 432, because the run
+    # node stores its own totals and the missing edges cost nothing to anyone reading the summary.
+    # A dashboard that under-reports without saying so is worse than one that is down.
+    degraded = []
+    if orphans:
+        by_card = {}
+        for u in orphans:
+            by_card.setdefault(u.split("::")[0], []).append(u)
+        degraded.append(
+            f"{len(orphans)} executed test(s) have NO TestCase node, so they are missing from the "
+            f"graph: " + ", ".join(f"{k} ({len(v)})" for k, v in sorted(by_card.items())) +
+            ". Their design CSV was never synced to the KB — run the test-design sync for those "
+            f"tickets, then re-run this ingest.")
+    if len(matched) != stats.total:
+        degraded.append(f"linked {len(matched)} of {stats.total} executed test(s)")
+
+    status_line = ("⚠️ DEGRADED — " + " | ".join(degraded)) if degraded else \
+        f"✅ linked all {stats.total} executed test(s)"
+    (logger.warning if degraded else logger.info)(status_line)
+
     return {"success": True, "run_id": run_id, "total": stats.total,
             "passed": stats.passed, "failed": stats.failed,
-            "linked": len(matched), "unmatched": unmatched}
+            "linked": len(matched), "unmatched": unmatched,
+            "orphans": orphans, "degraded": bool(degraded), "status": status_line}
 
 
 if __name__ == "__main__":
