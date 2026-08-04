@@ -56,6 +56,17 @@
   do not get to edit the expectation to make the run pass.
   Delivery is gated on this mechanically: a green suite whose assertions contradict its CSV is
   refused at `run_robot_test`, no PR is opened, and you will be told exactly which case diverged.
+
+  **The one case where the CSV is what moves: a row that contradicts its own contract's
+  `out_of_scope`.** Before recommending that the app change, check whether the endpoint the row
+  targets is listed there as FROZEN or owned by an earlier card. If it is, the app is right by
+  definition — that behaviour was delivered and proven by another suite, and changing it would
+  turn that suite red. PLRS-103's TC-010 demanded `13.750000, 100.500000` from a success message
+  whose contract said "response bytes are FROZEN (PLRS-98)", and PLRS-98's merged suite asserts
+  `13.7, 100.5`. Making the app match would have broken a card that was already Done.
+  So the finding changes shape: still report it, still do not edit the expectation yourself —
+  but say **"this CSV row contradicts out_of_scope, the CSV is wrong"** rather than "the app needs
+  fixing". Naming the wrong culprit sends the next round at the wrong file.
 - ❌ Skipping the `PreRequisites`, `Post-Assertions`, or `Teardown` columns from the CSV. You MUST read and implement them ALL.
 - ❌ Writing literal spaces for a whitespace-only value: `password=   ` -> **Robot Framework TRIMS leading/trailing spaces**, so the API receives an EMPTY string and the test silently tests the wrong input.
 - ✅ Use the `${SPACE}` variable to build whitespace payloads: `password=${SPACE}${SPACE}${SPACE}` (or `${SPACE * 3}`). Rule of thumb: if the CSV's payload value looks blank (spaces/tabs), it MUST be written with `${SPACE}` — the request log must show the actual whitespace string, not `''`.
