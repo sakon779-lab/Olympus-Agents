@@ -122,3 +122,53 @@ Rules:
 - `data=` for a form post (`json=` sends JSON and a /web/ form endpoint answers 422).
 - `${resp.headers}[Location]` / `${resp.cookies}[name]` are the accessors — no `Get From
   Dictionary`, no deprecated `Get Request`.
+
+*** 🌐 BROWSER CASES (the CSV asks for something only a real browser can do) ***
+Almost every suite here is HTTP-only: `GET On Session` fetches server-rendered markup and that is
+enough, because the behaviour lives on the server. A card whose behaviour lives in JAVASCRIPT —
+a map you tap, an input that updates another input, a dropdown that repaints the page without a
+request — cannot be proven that way at all. A GET returns the page as the SERVER built it; nothing
+the user did in the browser is in it.
+
+Use the `Browser` library for those, and ONLY those. It is heavier and slower, so a row that a
+plain `GET On Session` can prove must stay on `GET On Session`.
+
+```robot
+*** Settings ***
+Library    Browser
+Library    RequestsLibrary          # keep both: seed over HTTP/SQL, assert in the browser
+
+*** Test Cases ***
+TC-00X_Typing_A_Coordinate_Moves_The_Marker
+    New Browser    chromium    headless=${True}
+    New Context    viewport={'width': 1280, 'height': 900}
+    New Page       ${BASE_API_URL}/web/owner
+    # a Leaflet map needs its tiles and its own init to finish before anything is clickable
+    Wait For Elements State    id=create-lot-map    visible    timeout=10s
+    Fill Text      id=create-lat    13.750000
+    Fill Text      id=create-lng    100.500000
+    Keyboard Key   press    Tab                       # fire the change event the page listens for
+    ${lat}=    Get Property    id=create-lat    value
+    Should Be Equal    ${lat}    13.750000
+    [Teardown]    Close Browser
+```
+
+Rules that cost a round each if you learn them the hard way:
+- **`New Browser` / `New Context` / `New Page`, in that order.** `Open Browser` is the old API and
+  mixes the three; the report is much harder to read when it fails.
+- **ALWAYS `[Teardown]    Close Browser`** — a leaked chromium survives the run and the next
+  suite starts against a browser holding the previous page.
+- **Wait, never sleep.** `Wait For Elements State    <sel>    visible` before touching anything.
+  A `Sleep` that passes on this machine fails on Jenkins, which is slower and has no GPU.
+- **`Fill Text` does not fire `change`.** A page listening for `change` (not `input`) sees nothing
+  until focus leaves — press Tab, or the assertion fails while the app is correct.
+- **Read state with `Get Property … value`, not `Get Text`.** An `<input>`'s current value is a
+  DOM property; its text content is empty no matter what the user typed.
+- **Do not assert a coordinate produced by CLICKING a map.** The lat/lng a tap produces depends on
+  viewport size, zoom and tile offsets, so the number is different on another screen and the row is
+  flaky by construction. Assert what IS deterministic: typing a value round-trips, dragging the
+  marker rewrites the inputs to 6 decimals, changing the lot dropdown loads that lot's stored
+  coordinates. If a CSV row demands an exact value from a tap, that row is wrong — report it,
+  do not chase it.
+- Seed and verify data the usual way (SQL / `POST On Session`). The browser is for the INTERACTION
+  only; it is not a reason to stop asserting the database.
