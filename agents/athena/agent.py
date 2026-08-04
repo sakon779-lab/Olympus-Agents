@@ -68,6 +68,10 @@ _ABS_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 # วันเปล่าๆ ในฟิลด์ text (PLRS-25 date='2023-10-01' ตายตัวใน Steps) — ควรใช้ <today>
 _ABS_DATE_RE = re.compile(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b")
 _REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
+# An opening tag that carries at least one attribute — `<select name="x">`, `<option value="1">`.
+# A bare `<div>` or a closing `</div>` is harmless as a token; it is the ATTRIBUTES that make an
+# exact match a hostage to whatever classes the template author adds later.
+_OPEN_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9]*\s+[^<>]*?=[^<>]*?>")
 _SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
 # SQL ที่หลุดไปอยู่ใน query string ของ Steps (?from=NOW()&to=NOW()+INTERVAL '1 hour') — PLRS-24
 _SQL_IN_URL_RE = re.compile(r"[?&][\w\[\]]+=[^&\s]*(?:NOW\s*\(\s*\)|INTERVAL\s*'|CURRENT_(?:DATE|TIMESTAMP))",
@@ -108,6 +112,22 @@ def _validate_rows(rows: list) -> list:
         if "JSON contains" not in expected and not is_html:
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card). Got: '{expected[:80]}'")
+
+        # A FULL OPENING TAG IS NOT AN ANCHOR. PLRS-104 asserted '<select name="vehicle_id">' and
+        # the page renders '<select name="vehicle_id" class="select select-bordered" disabled>' —
+        # the row can never pass, and nothing about class or attribute order was ever the card's
+        # business. Whole elements with their inner text ('<option value="…">กข1234</option>') fail
+        # the same way the moment Jinja puts a newline inside the tag. Anchor on the smallest token
+        # that identifies the element and let the template author own the rest.
+        if is_html:
+            for tag in _OPEN_TAG_RE.findall(expected):
+                errors.append(
+                    f"[{case_id}] ExpectedResult anchors on a full HTML tag: {tag[:70]}. "
+                    f"Attribute order, classes and extra attributes belong to whoever writes the "
+                    f"template, so an exact-tag match is a test of formatting, not behaviour, and "
+                    f"breaks on the first class added. Assert the smallest distinguishing token "
+                    f"instead — 'name=\"vehicle_id\"' rather than '<select name=\"vehicle_id\">', "
+                    f"and the option's TEXT rather than the whole <option> element.")
 
         # TESTTYPE ↔ EXPECTED consistency (เคยหลุด: คาด 200 แต่ติดป้าย Negative)
         has_2xx = bool(re.search(r"HTTP 2\d\d", expected))
