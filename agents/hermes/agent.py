@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import json
+from urllib.parse import urljoin
 import time
 import subprocess
 import logging
@@ -387,6 +388,16 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                 # PLRS-85's signup (303 + Set-Cookie, by contract) read as "got 200, a full HTML
                 # page". A redirect IS the answer for form posts that log a user in.
                 r = session.request(method, url, timeout=8, allow_redirects=False, **kwargs)
+
+                # ...but 307/308 are a different animal from 301/302/303. They preserve the
+                # METHOD and mean "same resource, canonical URL" — FastAPI answers POST /lots
+                # with 307 → /lots/ because the route is declared with a trailing slash, and
+                # that is the framework being tidy, not the app answering. Following ONLY those
+                # keeps the meaningful redirects (303 to a login page IS the answer for a gated
+                # card) unfollowed. PLRS-98's deploy failed on a correct app for this reason.
+                if r.status_code in (307, 308) and r.headers.get("Location"):
+                    r = session.request(method, urljoin(url, r.headers["Location"]),
+                                        timeout=8, allow_redirects=False, **kwargs)
 
                 # A contract may declare that on THIS (deploy-gate) stack the correct
                 # answer is not the happy path at all. PLRS-75's /sandbox/reset deletes
