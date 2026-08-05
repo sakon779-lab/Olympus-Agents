@@ -183,3 +183,16 @@ While you must search for syntax using `search_robot_syntax`, you MUST strictly 
    seeded row used the same <dynamic_id>, `Cleanup Parking Test Data    ${dynamic_id}` is the
    equivalent one-liner. For MockServer use `Clear Mock Expectations For This Test` — it removes
    only what THIS test armed. There is deliberately no global-reset keyword any more.
+
+15b. **A SUITE THAT CANNOT BE ISOLATED TAGS ITSELF `serial`.** The regression job runs two lanes:
+   suites tagged `serial` run first and alone, everything else runs under pabot. Rule 15 makes a
+   suite safe to parallelise; this rule is for the cases where no amount of care can, because the
+   hazard belongs to the ENDPOINT rather than the test:
+   - it calls something that scans or mutates the whole table regardless of who seeded the rows
+     (`POST /bookings/sweep-noshows` — PLRS-21)
+   - it must arm a mock with a wildcard matcher, so it would answer another suite's traffic
+     (`request_id=ANY` on /charge — PLRS-59 TC-005)
+   Add `Force Tags    serial` in `*** Settings ***` and say in the suite Documentation WHICH call
+   is the reason. Do not reach for it to make a flaky suite pass: flakiness from a shared counter
+   is fixed with a lower-bound assertion plus a check on your own rows (rule 15), and tagging it
+   serial to avoid that just hides the assertion bug and makes the whole run slower.
