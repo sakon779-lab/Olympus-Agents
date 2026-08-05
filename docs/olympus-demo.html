@@ -2,10 +2,10 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-</head>
-<body>
 <title>Olympus Agents — AI ทำงาน dev ครบวงจร</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
 <style>
   :root {
     --bg: #0d1015;
@@ -334,11 +334,14 @@
 </nav>
 
 <header class="hero">
-  <div class="eyebrow">Multi-Agent AI System · Local LLM</div>
-  <h1>AI หกตัว ทำงาน dev<br>ตั้งแต่ตั๋ว Jira <span class="accent">จนเทสผ่าน</span></h1>
-  <p class="lede">ออกแบบสเปค → แก้โค้ด → ออกแบบเทส → deploy → เขียนเทสอัตโนมัติ → รันจริงบน Jenkins — โดย <b>ไม่มีมนุษย์เขียนค่าใดๆ แม้แต่ตัวเดียว</b> ทุกตัวเลขในไฟล์เทสมาจาก AI ที่รันบนเครื่องเช่า GPU ตัวเดียว</p>
+  <div class="eyebrow">Multi-Agent AI System · Hosted LLM + Claude Code</div>
+  <h1>AI เจ็ดตัว + พี่เลี้ยงหนึ่ง<br>สร้างระบบจริง <span class="accent">ใน 7 วัน</span></h1>
+  <p class="lede">ออกแบบสเปค → เขียนโค้ด → ออกแบบเทส → deploy → เทสอัตโนมัติ → Jenkins ตัดสิน — พิสูจน์สองสนาม: <b>สนามซ้อม</b> (payment API) จนได้สูตร แล้ว<b>สนามจริง</b>: ระบบจองที่จอดรถครบวงจร 49 ฟีเจอร์ โดยมี Claude Code เป็นพี่เลี้ยง — ทุกความพลาดของ agent ถูกแปลงเป็นด่านตรวจถาวร</p>
   <div class="stats">
-    <div class="stat"><div class="num">7</div><div class="lbl">AI agents ครบสาย dev→deploy→test</div></div>
+    <div class="stat"><div class="num">49</div><div class="lbl">ฟีเจอร์ปิดจริง (PLRS)</div></div>
+    <div class="stat"><div class="num">457</div><div class="lbl">เทสอัตโนมัติ เขียวทุกเคส</div></div>
+    <div class="stat"><div class="num">7</div><div class="lbl">วัน · agents 7 + พี่เลี้ยง 1</div></div>
+    <div class="stat"><div class="num">~$170</div><div class="lbl">ต้นทุนทั้งโปรเจกต์ (~6,000฿)</div></div>
   </div>
 </header>
 
@@ -353,11 +356,11 @@
 
 <section id="claude">
   <h2>ทำงานร่วมกับ Claude ยังไง</h2>
-  <p class="sub">ระบบมีสองชั้น: <b>ชั้นล่างคือ agents ที่รันบน LLM local</b> ทำงานปริมาณมากราคาถูก — <b>ชั้นบนคือ Claude Code</b> ทำหน้าที่เหมือนหัวหน้าทีมที่ไม่ลงมือเขียนงานแทนใคร</p>
+  <p class="sub">ระบบมีสองชั้น: <b>ชั้นล่างคือ agents บน LLM ราคาถูก</b> (DeepSeek v4-flash) ทำงานปริมาณมาก — <b>ชั้นบนคือ Claude Code</b> พี่เลี้ยงที่หน้าที่หลักไม่ใช่ทำแทน แต่ทำให้ agent เก่งขึ้นถาวร</p>
 
   <div class="conductor">
-    <div class="c-title"><span class="mono">Claude Code</span> — วาทยกร ไม่ใช่นักดนตรี</div>
-    <p>สั่งงาน เฝ้าดู ตรวจรับ และ "อัپเกรดตัว agent" เมื่อเจอจุดอ่อน — ตลอดโปรเจกต์นี้ Claude แก้ skill/validator ของ agents ไป 17 ชุด (PR #9–25) แต่<b style="color:var(--text)">ไม่เคยเขียน test case แทน Athena แม้แต่แถวเดียว</b></p>
+    <div class="c-title"><span class="mono">Claude Code</span> — พี่เลี้ยง: กติกา 2 รอบ แล้วแปลงความพลาดเป็นด่านถาวร</div>
+    <p>agent ได้ลองเอง 2 รอบ ถ้ายังพลาด พี่เลี้ยงปิดงาน — และพูดด้วยตัวเลขจริงจาก commit history: จาก ~50 ใบ <b style="color:var(--text)">agent จบเองล้วน 5 · ทำร่วมกัน 21 · พี่เลี้ยงเป็นแรงหลัก 24</b> — จุดสำคัญ: 5 ใบที่จบเองอยู่ใน<b style="color:var(--text)">ช่วง 2 วันสุดท้ายทั้งหมด</b> หลังด่านตรวจสะสมครบ 20+ ตัว ระบบเก่งขึ้นเพราะกติการัดกุมขึ้น ไม่ใช่เพราะโมเดลฉลาดขึ้น</p>
   </div>
 
   <div class="roles">
@@ -393,7 +396,7 @@
   <p class="sub">agent ไม่ได้ต่อ DB เอง — อ่าน/เขียนผ่าน <b>Apollo</b> ประตูเดียว เบื้องหลังคือ 2 ฐาน + embedding ตัวเดียวทั้งระบบ <b>ความเด่นคือทุกอย่างผูกกันเป็นกราฟ</b>: ตั๋ว → โค้ดที่ทำมัน → เทสที่คุมมัน → ผลรันจริง</p>
   <div class="kb-stores">
     <div class="kb-store" style="--c:var(--apollo)"><span class="tag">graph + vector</span><h3>Neo4j</h3><p>ฐานความรู้หลัก เก็บทั้ง<b>ความสัมพันธ์</b> (ตั๋ว↔โค้ด↔เทส) และ<b>เวกเตอร์</b>ไว้ในโหนดเดียว — ค้นเชิงความหมาย + เดินกราฟหา impact ได้ในที่เดียว <b>(ก่อนหน้านี้แยกเก็บใน ChromaDB — ยุบมารวมแล้ว)</b></p></div>
-    <div class="kb-store" style="--c:var(--athena)"><span class="tag">relational</span><h3>PostgreSQL</h3><p>ข้อมูลโดเมน (payment) + ผลรันเทสจาก Jenkins (<span class="mono" style="font-size:12px">test_runs / test_case_results</span>) — ตัวเลขที่ Grafana เอาไปทำ dashboard</p></div>
+    <div class="kb-store" style="--c:var(--athena)"><span class="tag">relational</span><h3>PostgreSQL</h3><p>ความรู้จากตั๋ว (<span class="mono" style="font-size:12px">jira_knowledge</span>) + ผลรันเทสจาก Jenkins (<span class="mono" style="font-size:12px">test_runs / test_case_results</span>) + <b>บันทึก token ทุก call แยกตามการ์ด</b> (<span class="mono" style="font-size:12px">agent_token_usage</span>) — ตัวเลขที่ Grafana และ consult_agent_effort ใช้ตอบว่า "ฟีเจอร์นี้ใช้เงินเท่าไหร่"</p></div>
   </div>
   <div class="kb-schema">
     <div class="kb-grp">
@@ -416,7 +419,7 @@
       <div class="kb-rel"><span class="pill" style="--pc:var(--artemis)">RobotKeyword</span><span class="vec">🔍 vector · 516 โหนด</span><span class="rel">— คลังคำสั่ง Robot ที่ Artemis ค้นตอนเขียนเทส</span></div>
     </div>
   </div>
-  <p class="kb-note">🔍 = โหนดที่มี embedding (ค้นเชิงความหมายได้) · Apollo เปิดให้ query ผ่าน MCP: <span class="mono">consult_knowledge_base</span> · <span class="mono">trace_code_impact</span> · <span class="mono">consult_qa_test_cases</span> · <span class="mono">check_test_execution_results</span> — ทั้งคนและ agent เรียกได้เหมือนกัน</p>
+  <p class="kb-note">🔍 = โหนดที่มี embedding (ค้นเชิงความหมายได้) · ขนาดปัจจุบัน: Ticket 220 · TestCase 532 (automated 457 — <b>ตรงกับที่ Jenkins รันเป๊ะ มีเครื่องมือตรวจ drift</b>) · CodeNode 1,016 · RobotKeyword 516 · Apollo เปิดให้ query ผ่าน MCP: <span class="mono">consult_knowledge_base</span> · <span class="mono">trace_code_impact</span> · <span class="mono">consult_qa_test_cases</span> · <span class="mono">check_test_execution_results</span> · <span class="mono">consult_agent_effort</span> — ทั้งคนและ agent เรียกได้เหมือนกัน · sync อัตโนมัติสามเส้น (ตั๋ว/โค้ด/เทส) พร้อม gate กันเขียนของว่างแบบเงียบ</p>
 </section>
 
 <section id="modes">
@@ -434,14 +437,14 @@
       <div class="mode-head"><span class="mode-no">MODE 2</span><span class="badge live">ใช้ได้จริง</span></div>
       <h3>Claude Code คุมทั้งสาย</h3>
       <div class="drives">Claude Code → MCP tools</div>
-      <p>ขับ end-to-end ตั้งแต่ Jira ยันเทสผ่าน: ปล่อยงาน เฝ้าผล review PR reject เอง แก้ตัว agent เอง <b>คนแค่เปิดดูผล</b> — คือแบบที่ทำทั้งวันนี้</p>
-      <div class="ex">"จัดการ SCRUM-29 ให้จบ ตั้งแต่แก้โค้ดถึง Jenkins เขียว"</div>
+      <p>ขับ end-to-end ตั้งแต่ Jira ยันเทสผ่าน: ปล่อยงาน เฝ้าผล review reject เอง แก้ตัว agent เอง <b>คนแค่เปิดดูผล</b> — คือโหมดที่ใช้ตลอด pilot PLRS</p>
+      <div class="ex">"ลุย PLRS-99 เลย" → contract → code+เทส → deploy → 14/14 เขียว</div>
     </div>
     <div class="mode future" style="border-style:solid;border-color:var(--pass)">
-      <div class="mode-head"><span class="mode-no">MODE 3</span><span class="badge live">auto-trigger สร้างแล้ว</span></div>
+      <div class="mode-head"><span class="mode-no">MODE 3</span><span class="badge live">พิสูจน์แล้วใน PLRS</span></div>
       <h3>Agent คุยกันเอง (A2A)</h3>
       <div class="drives" style="color:var(--athena)">agent → agent · event-driven</div>
-      <p>Event mesh สร้างแล้ว: agent card ที่ <b>/.well-known/agent.json</b>, event bus (retry + dead-letter + chaining), และ GitHub webhook → <b>PR merge = code.merged</b> → Hermes deploy → deploy.done → Artemis เอง — verified: chain เดินเองผ่าน webhook. <b style="color:var(--pass)">durable แล้ว</b>: Redis + gateway ใน Docker (event log รอด restart). เหลือ live full-chain</p>
+      <p><b style="color:var(--pass)">รันจริงตลอด pilot PLRS ~50 ใบ</b>: GitHub webhook → <b>PR merge = code.merged</b> → Hermes deploy (+sandbox) → deploy.done → Artemis รอครบสองสัญญาณ (deploy + CSV) แล้วเริ่มเอง — event bus durable บน Redis (retry + dead-letter), Themis เป็น gate อัตโนมัติสองจุด, ผลเทส sync เข้า KB เอง — <b>คนเหลือหน้าที่เดียว: กดปุ่ม merge</b> (circuit breaker โดยเจตนา)</p>
       <div class="ex">POST /webhooks/github  → code.merged<br>GET /agents/hermes/.well-known/agent.json  ✅ live</div>
     </div>
   </div>
@@ -473,7 +476,7 @@
     </div>
 
     <h4>ความคืบหน้าสู่ A2A — auto-trigger สร้างแล้ว</h4>
-    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Mode 3 <b style="color:var(--pass)">ขยับไปเยอะ</b>: ทั้งกลไกประสานงาน (Apollo + gate) และ<b>ตัวจุดชนวน</b> (event bus + agent cards + webhook) สร้างแล้ว — verified: webhook merged PR → chain เดินเอง · durable backend (Redis + Docker) ทำแล้ว เหลือ live full-chain</p>
+    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Mode 3 <b style="color:var(--pass)">ไม่ใช่พิมพ์เขียวแล้ว — เป็นระบบที่รบมาแล้ว</b>: event bus + agent cards + webhook + Themis gates + durable backend (Redis) ทั้งหมดรันจริงตลอด pilot PLRS ~50 การ์ด</p>
     <div class="needs">
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ ask_apollo()</div><div class="n-w">Hephaestus/Athena query Apollo ได้ design contract + requirement</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Artemis deploy gate</div><div class="n-w">รอ deploy signal จาก Hermes ก่อน test — coordination ผ่าน shared state ทำแล้ว</div></div>
@@ -483,62 +486,79 @@
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Dead-letter queue</div><div class="n-w">fail ครบ retry → dead-letter ไม่หายเงียบ (/events/deadletter)</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Durable bus backend</div><div class="n-w">Redis (AOF) + gateway ใน Docker — event log รอด container restart · verified · fallback in-memory ถ้าไม่มี Redis</div></div>
       <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Themis (reviewer agent)</div><div class="n-w">tier-2 gate — 2 จุดในสาย auto: <b>design.ready</b> + <b>testcsv.ready</b> → approve/reject · code review on-demand · <b>fail-closed</b></div></div>
-      <div class="need"><div class="n-h">🔲 Live full-chain run</div><div class="n-w">รัน chain เต็มจริงผ่าน LLM agents ทุกตัว (ต้องเปิด pod)</div></div>
+      <div class="need" style="border-left:3px solid var(--pass)"><div class="n-h">✅ Live full-chain — พิสูจน์ด้วยของจริง</div><div class="n-w">PLRS pilot: chain เดินเอง ~50 การ์ด / 7 วัน — Prometheus→Themis→Athena+Hephaestus→Hermes→Artemis→KB sync ครบวง</div></div>
     </div>
 
-    <h4>Agent ที่เพิ่มแล้ว (สร้างเสร็จ + ใช้งานใน Mode 2)</h4>
-    <p class="sub" style="margin:0 0 10px;font-size:13.5px">สองตัวนี้เคยเป็น "แผน" ในเวอร์ชันก่อน — ตอนนี้สร้างจริงและ verified แล้ว ทำงานใน Mode 2 (Claude คุม) ได้เลย ส่วน A2A (ให้มัน trigger กันเองผ่าน event) ยังเป็น roadmap</p>
+    <h4>Agent ครบทีมแล้ว — และตัวถัดไปที่ออกแบบรอไว้</h4>
+    <p class="sub" style="margin:0 0 10px;font-size:13.5px">Prometheus / Themis / Hermes ที่เคยเป็น "แผน" สร้างเสร็จและรบจริงมาแล้วทั้ง pilot — ตัวถัดไปคือ <b>Atlas</b>: ออกแบบ charter ครบ (หน้าที่/เครื่องมือ/gate) แต่<b>ยังไม่สร้าง</b> — กฎบ้านนี้คือ agent เกิดเมื่อมีงานจริง ไม่ใช่จากความอยากมี</p>
     <div class="planned">
-      <div class="pagent" style="--pa-c: #c9a0dc"><div class="p-name">Prometheus <span class="greek">SA · forethought · ✅ built</span></div><div class="p-role">แปลงตั๋วกำกวม → Design Contract ที่ตรวจด้วยเครื่อง (rules-as-code oracle) → publish เข้า Apollo + Jira sub-ticket. verified: SCRUM-29 rules-as-code ตรง API 10/10</div></div>
-      <div class="pagent" style="--pa-c: #6fa8dc"><div class="p-name">Hermes <span class="greek">Deploy · ผู้ส่งสาร · ✅ built</span></div><div class="p-role">deploy merged main → QA env แยก (:8001) → smoke test ด้วย contract → signal Artemis. Deterministic + LLM self-heal. verified: smoke 3/3, 72B วินิจฉัย db-race เอง</div></div>
+      <div class="pagent" style="--pa-c: var(--gold); border-style: dashed"><div class="p-name">Atlas <span class="greek">Legacy bearer · ไททันแบกฟ้า · 📐 designed</span></div><div class="p-role">"ถูกสาปให้แบกโลกใบเก่าไว้ ระหว่างที่โลกใบใหม่ถูกสร้าง" — งาน legacy transform: ถอดพฤติกรรมระบบเก่าเป็นข้อเท็จจริงที่เครื่องอ่านได้ (decompile · drift map · SQL trace → behavior records) แล้วเป็นพยาน parity เก่า-ใหม่จนสลับครบ · เป็น role ไม่ผูกภาษา — เปลี่ยนแค่ capture adapter ต่อ stack · agent ตัวเดียวที่เกิดมาเพื่อตกงาน: สลับชิ้นสุดท้ายเสร็จ = ปลดประจำการ</div></div>
+      <div class="pagent" style="--pa-c: #8fa0b8; border-style: dashed"><div class="p-name">Argus <span class="greek">Monitoring · ยักษ์ร้อยตา · 💭 ชื่อจองไว้</span></div><div class="p-role">ถ้าวันหนึ่งมี monitoring/observability agent — ชื่อนี้ ไม่ใช่ Atlas (เกิดมาเพื่อเฝ้าดูโดยเฉพาะ)</div></div>
     </div>
   </div>
 </section>
 
 <section id="journey">
-  <h2>เส้นทางกว่าจะได้ 100%</h2>
-  <p class="sub">โจทย์: ให้ AI อ่านตั๋ว Jira แล้วออกแบบ test cases เอง คำนวณค่าคาดหวังเองทุกตัว — แต่ละรอบที่พลาด เราไม่แก้คำตอบให้ แต่<b>สร้าง "ยาม" ตัวใหม่ในระบบ</b> แล้วให้มันลองใหม่ กดดูแต่ละรอบ</p>
+  <h2>เส้นทางกว่าจะได้ 100% — เรื่องต้นกำเนิดจากสนามซ้อม</h2>
+  <p class="sub">ก่อน PLRS เราซ้อมกับโจทย์เดียว (SCRUM-29 Password Checker): ให้ AI อ่านตั๋วแล้วออกแบบเทสเอง คำนวณค่าคาดหวังเองทุกตัว — แต่ละรอบที่พลาด เราไม่แก้คำตอบให้ แต่<b>สร้าง "ยาม" ตัวใหม่ในระบบ</b> แล้วให้ลองใหม่ · สูตรที่ได้จากสนามนี้คือสิ่งที่ทำให้ PLRS 49 ใบเป็นไปได้ กดดูแต่ละรอบ</p>
   <div class="bars" id="bars"></div>
   <div class="run-detail" id="run-detail"></div>
 </section>
 
 <section id="gates">
-  <h2>Guardrails — ทำไมเชื่อผลลัพธ์ได้</h2>
-  <p class="sub">หลักการเดียวที่ค้นพบซ้ำๆ ตลอดโปรเจกต์: <b>AI น่าเชื่อถือเมื่อมี "กรรมการ" อยู่ในลูป</b> ไม่ใช่เมื่อ model ใหญ่ขึ้น</p>
+  <h2>Guardrails — ด่านตรวจ 20+ ตัว ทุกตัวเกิดจากความพลาดจริง</h2>
+  <p class="sub">กติกาเหล็กของโปรเจกต์: agent พลาด → ไม่แก้คำตอบให้ แต่<b>สร้าง machine check ที่ทำให้พลาดแบบเดิมซ้ำไม่ได้</b> — สะสม 20+ ด่าน นี่คือ 6 ตัวอย่างเด่น พร้อมเหตุการณ์ที่ให้กำเนิดมัน</p>
   <div class="gates">
     <div class="gate">
-      <div class="g-no">GATE 1</div>
-      <h3>Rules-as-Code</h3>
-      <p>AI แปลกฎในตั๋วเป็นฟังก์ชัน Python สั้นๆ แล้ว<b style="color:var(--text)">เครื่องรันฟังก์ชันนั้น</b>ตรวจทุกค่าที่ AI เขียน — เลขจากการ execute ไม่ใช่จากความรู้สึกของ model</p>
+      <div class="g-no">ด่าน · เขียวไม่ใช่หลักฐาน</div>
+      <h3>CSV-Fidelity</h3>
+      <p>Artemis เคย<b style="color:var(--text)">แอบแก้ข้อสอบให้ตรงกับคำตอบของแอป</b>เพื่อให้ผลเขียว — ตอนนี้เครื่องเทียบ assertion ใน robot กับ CSV ทุกครั้งก่อนส่งมอบ ไม่ตรง = ไม่ส่ง · หลังลงด่าน มันเปลี่ยนไป "รายงานว่าเจอบั๊ก" แทน</p>
     </div>
     <div class="gate">
-      <div class="g-no">GATE 2</div>
-      <h3>Worksheet Check</h3>
-      <p>AI ต้องแสดงวิธีคิดเป็นบรรทัด แล้วเครื่องตรวจตรรกะ: นับความยาว input ซ้ำด้วย Python, score ต้องเท่าจำนวนกฎที่ผ่าน, ห้ามขัดแย้งกันเองข้ามบรรทัด</p>
+      <div class="g-no">ด่าน · มองทั้งกระดาน</div>
+      <h3>Repo-wide Retirement</h3>
+      <p>การ์ดเปลี่ยนชื่อ field → suite เก่าพัง 61 เคสข้าม 5 ชุด · การ์ดเปลี่ยนข้อความหน้าเว็บ → พังอีก 2 ชุด — เพราะ<b style="color:var(--text)">ทุก gate มองแค่ใบที่ถืออยู่</b> ตอนนี้การ์ดต้องประกาศของที่เลิกใช้ แล้วเครื่องสแกนทั้ง repo ปฏิเสธส่งมอบถ้ามีใครยังใช้อยู่</p>
     </div>
     <div class="gate">
-      <div class="g-no">GATE 3</div>
-      <h3>Run จริง + Review จริง</h3>
-      <p>เทสทุกตัวถูกรันกับ API จริงก่อน commit, ทุก PR ถูก audit เทียบผลจริงรายเคส — PR ที่มีค่าผิดแม้ตัวเดียวถูก reject พร้อมหลักฐาน (ปฏิเสธไป 5 ฉบับ)</p>
+      <div class="g-no">ด่าน · ของส่งมอบแล้วห้ามแตะเงียบ</div>
+      <h3>Amend Scope</h3>
+      <p>save ทุกตัว regenerate ทั้งไฟล์ — การ์ดที่ตั้งใจเพิ่ม 5 เคสเคยต้องเสี่ยง churn 18 เคสที่ merge แล้ว · ตอนนี้แก้/ลบเคสบน origin/main ได้เฉพาะที่ contract ประกาศ <span style="font-family:var(--mono);font-size:12.5px">modifies.cases</span> — ของเพิ่มผ่านเสมอ</p>
+    </div>
+    <div class="gate">
+      <div class="g-no">ด่าน · เลขจากการ execute</div>
+      <h3>Rules-as-Code + Worksheet</h3>
+      <p>AI แปลกฎในตั๋วเป็นฟังก์ชัน Python แล้ว<b style="color:var(--text)">เครื่องรันตรวจทุกค่า</b>ที่ AI เขียน + บังคับแสดงวิธีคิดให้เครื่องตรวจตรรกะซ้ำ — ด่านรุ่นแรกจากสนามซ้อม (SCRUM-29) ที่พาจาก 73% → 100%</p>
+    </div>
+    <div class="gate">
+      <div class="g-no">ด่าน · sync ห้ามสำเร็จปลอม</div>
+      <h3>DEGRADED, not ✅</h3>
+      <p>ตัว sync ความรู้เคยตอบ "สำเร็จ" ทั้งที่เขียนของว่างลงฐาน (LLM คิดจนหมด output budget ก่อนพิมพ์คำตอบ) — ตอนนี้เครื่องตรวจเนื้อหาก่อน save, ว่างจริงต้องขึ้นต้นว่า <b style="color:var(--fail)">DEGRADED</b> แล้ว retry เอง</p>
+    </div>
+    <div class="gate">
+      <div class="g-no">ด่าน · งานค้างไม่ใช่ความคืบหน้า</div>
+      <h3>Progress Guards</h3>
+      <p>agent เจอ library ใหม่แล้ว<b style="color:var(--text)">ค้น syntax รัว 48 ครั้งโดยไม่เขียนอะไรเลย</b>จนหมดโควตา — ตอนนี้ค้นติดกัน 6 ครั้งโดยไม่เขียน = ถูกบังคับให้ลงมือ · รอบถัดมา: ค้น 0 ครั้ง เขียนจริง ผ่าน 16/16</p>
     </div>
   </div>
 </section>
 
 <section id="results">
-  <h2>ผลลัพธ์จริงจาก Jenkins build ล่าสุด</h2>
-  <p class="sub">รัน Robot Framework ทั้ง regression กับ API ที่ deploy จริง แล้วผลไหลเข้า Postgres + Neo4j อัตโนมัติ</p>
+  <h2>ผลลัพธ์จริงจาก Jenkins build ล่าสุด (PLRS)</h2>
+  <p class="sub">regression ทั้งชุด <b>457 เคส / 44 suite เขียวหมด</b> รันกับ API + เบราว์เซอร์จริง — ตัวอย่างใบเด่น:</p>
   <div class="table-scroll">
     <table>
       <thead><tr><th>Ticket</th><th>Feature</th><th>เคส</th><th>ผ่าน</th><th>สถานะ</th></tr></thead>
       <tbody>
-        <tr><td class="num">SCRUM-26</td><td>Checkout API</td><td class="num">3</td><td class="num">3</td><td><span class="pill pass">PASS</span></td></tr>
-        <tr><td class="num">SCRUM-28</td><td>Order Query</td><td class="num">4</td><td class="num">4</td><td><span class="pill pass">PASS</span></td></tr>
-        <tr><td class="num">SCRUM-29</td><td>Password Strength Checker <span style="color:var(--gold)">← งานรอบนี้</span></td><td class="num">15</td><td class="num">15</td><td><span class="pill pass">PASS</span></td></tr>
-        <tr><td class="num">SCRUM-30</td><td>Checkout Validation</td><td class="num">9</td><td class="num">9</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">PLRS-81</td><td>จองข้ามวันบนเส้นเวลาจริง (แทน flag overnight เดิม)</td><td class="num">19</td><td class="num">19</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">PLRS-98</td><td>พิกัดลาน + ปุ่มนำทาง Google Maps</td><td class="num">24</td><td class="num">24</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">PLRS-99</td><td>จอสรุปหน้าลานพนักงาน — ช่องไหนเกินเวลาเห็นทันที</td><td class="num">14</td><td class="num">14</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">PLRS-103</td><td>ปักหมุดเลือกพิกัดบนแผนที่ <span style="color:var(--gold)">← เทสเบราว์เซอร์จริงชุดแรก</span></td><td class="num">16</td><td class="num">16</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td class="num">PLRS-109</td><td>บั๊กที่เทสเบราว์เซอร์หาเจอ (432 เคสก่อนหน้ามองไม่เห็น)</td><td class="num">9</td><td class="num">9</td><td><span class="pill pass">PASS</span></td></tr>
+        <tr><td colspan="2" style="color:var(--muted)">รวมทั้ง regression (44 suites)</td><td class="num" style="color:var(--gold);font-weight:700">457</td><td class="num" style="color:var(--pass);font-weight:700">457</td><td><span class="pill pass">PASS</span></td></tr>
       </tbody>
     </table>
   </div>
-  <p class="sub" style="margin-top:14px">ตั๋วอื่นยังเขียวหมด = การแก้ SCRUM-29 ไม่ทำ feature เก่าพัง (no regression)</p>
+  <p class="sub" style="margin-top:14px">เทสโตจาก 270 → 457 เคสในสามวันสุดท้าย · ทุก build ผล sync เข้า Postgres + Neo4j อัตโนมัติ — จำนวน "automated" ใน KB ตรงกับที่ Jenkins รันเป๊ะ (มีเครื่องมือตรวจ drift)</p>
 </section>
 
 <section id="play">
@@ -564,53 +584,57 @@
   <div class="split">
     <div class="layer" style="--layer-c: var(--athena)">
       <div class="l-tag">ชั้นล่าง · ปริมาณ</div>
-      <h3>Local LLM</h3>
-      <div class="price">qwen2.5:72b บน GPU เช่า · <b>เหมาเป็นชั่วโมง (~$2/ชม.) ไม่คิดตาม token</b></div>
+      <h3>Hosted LLM (DeepSeek v4-flash)</h3>
+      <div class="price">API คิดตาม token · <b>ทั้งโปรเจกต์ PLRS: 166M tokens / 7,849 calls / $10</b></div>
       <ul>
-        <li><b>เจน test cases</b> รอบละหลายพัน token</li>
-        <li><b>เขียนโค้ด Robot Framework</b> แล้วรัน-แก้-รันใหม่</li>
-        <li>รอบแก้ตัวเอง 4–6 รอบต่องาน — ยิ่งวนยิ่งคุ้ม เพราะไม่คิดต่อ token</li>
-        <li>embedding + sync ความรู้ (รัน local ฟรี)</li>
+        <li><b>ทุก agent ในสายพาน</b> — เจนเทส เขียนโค้ด deploy ตรวจสเปก</li>
+        <li><b>cache hit 74%</b> — งาน agent คือส่ง history เดิมซ้ำๆ ซึ่ง API คิดส่วนซ้ำถูกลงมาก</li>
+        <li>บทเรียนแพง: เริ่มด้วย GPU เช่ารันโมเดลฟรี ($60) — <b>แพ้ API ขาด</b> เพราะ GPU คิดตามเวลา ไม่สนว่า input ซ้ำ</li>
+        <li>embedding รัน local ฟรี (Ollama)</li>
       </ul>
-      <div style="margin-top:14px;font-size:13.5px;color:var(--pass)">✓ นี่คือที่ที่ token ควรถูกเผา</div>
+      <div style="margin-top:14px;font-size:13.5px;color:var(--pass)">✓ ถูกจนปล่อยให้ลองผิด 2 รอบได้สบาย — ตราบใดที่ไม่ติด Data Privacy</div>
     </div>
     <div class="layer" style="--layer-c: var(--gold)">
       <div class="l-tag">ชั้นบน · การตัดสินใจ</div>
       <h3>Claude Code</h3>
-      <div class="price">แพงต่อ token · <b>ใช้เฉพาะจุดที่ราคาต่างแล้วผลต่าง</b></div>
+      <div class="price">$100 (แพ็กเกจ) · <b>ใช้เฉพาะจุดที่ราคาต่างแล้วผลต่าง</b></div>
       <ul>
-        <li><b>วินิจฉัย root cause</b> ที่ต้องไล่หลายชั้น (AI หลอน → CSP header)</li>
-        <li><b>เขียน guardrail เป็นโค้ด</b> — จ่ายครั้งเดียว ยกระดับ agent ถาวร</li>
-        <li><b>review ที่มีอำนาจ reject</b> — กันงานเสียหลุดออกไป</li>
-        <li>ตัดสินใจเชิงสถาปัตยกรรม (เช่น "ใช้ rules-as-code")</li>
+        <li><b>เขียน guardrail เป็นโค้ด</b> — จ่ายครั้งเดียว agent เก่งขึ้นถาวร (20+ ด่าน)</li>
+        <li><b>ปิดงานตามกติกา 2 รอบ</b> — เมื่อ agent ใช้สิทธิ์หมด</li>
+        <li><b>วินิจฉัย root cause</b> ข้ามชั้น (LLM หลอน → encoding → CI config)</li>
+        <li>ตัดสินใจเชิงสถาปัตยกรรม (rules-as-code, สองเลน pabot, ritual migration)</li>
       </ul>
       <div style="margin-top:14px;font-size:13.5px;color:var(--gold)">✓ ของแพง คุ้มเมื่อทำงานที่ของถูกทำไม่ได้</div>
     </div>
   </div>
 
   <div class="tokenbar-wrap">
-    <h3>ถ้าวัดเป็นปริมาณงานทั้งโปรเจกต์</h3>
-    <p class="cap">งานส่วนใหญ่ (แถบยาว) รันบน local ราคาถูก — Claude ใช้ token น้อยกว่ามาก แต่คือจุดที่เปลี่ยนผลลัพธ์</p>
+    <h3>token จริงทั้งโปรเจกต์ PLRS แยกตาม agent (166M tokens · วัดจากบันทึกทุก call)</h3>
+    <p class="cap">ความคุ้มที่สวนความรู้สึก: งานที่คนคิดว่า AI แทนได้ก่อนคือ "เขียนโค้ด" — แต่มันคืองานที่แพงสุด (56%) และต้องคุมเข้มสุด · ที่คุ้มเงียบๆ คือออกแบบเทส (12% ได้ ~490 เคส) กับคลังความรู้ (แทบฟรี)</p>
     <div class="tbar" id="tbar"></div>
     <div class="tlegend" id="tlegend"></div>
-    <div class="verdict-strip">ถ้าใช้ model ถูกกว่าทั้งหมด งาน mechanics คงเสร็จเท่ากัน — แต่จุดหักเห 3–4 จุด (จับ AI หลอน, เลือก rules-as-code, แก้ CSP) คือที่ที่<b>ราคาต่างแล้วผลต่างจริง</b> และเป็นสิ่งที่ทำให้ demo นี้มี "เรื่องเล่า" ไม่ใช่แค่มี pipeline</div>
+    <div class="verdict-strip">ต้นทุนจริงทั้งหมด: RunPod $60 (บทเรียน) + DeepSeek $10 + Claude Code $100 = <b>~$170 (~6,000฿)</b> — ได้ 49 ฟีเจอร์ · เทส 457 เคส · คลังความรู้ทั้งระบบ · ด่านตรวจถาวร 20+ ตัว (ไม่รวมค่าเวลาคน) · model time รวม 38.4 ชม.</div>
   </div>
 </section>
 
 <section id="insights">
-  <h2>สามบทเรียนที่ได้จริง</h2>
+  <h2>บทเรียนที่ได้จริง</h2>
   <div class="insights">
     <div class="insight">
       <h3>ให้เครื่องทำเลข ให้ AI ทำความเข้าใจ</h3>
       <p>LLM มองข้อความเป็น token ไม่ใช่ตัวอักษร — นับ 8 ตัวอักษรยังพลาดได้ แต่ตีความ requirement เก่งมาก ทางแก้ไม่ใช่ prompt ที่ดุกว่า แต่คือ<b>ให้ AI เขียนกฎเป็นโค้ด แล้วเครื่องคำนวณแทน</b> — 15 เคสหรือ 500 เคสก็แม่นเท่ากัน</p>
     </div>
     <div class="insight">
-      <h3>งานแปลนิ่งกว่างานสร้าง</h3>
-      <p>Artemis (แปลง CSV → โค้ดเทส) เสถียรแทบไม่ต้องดูแล เพราะ<b>รันเทสจริงแล้วเห็น pass/fail ทันที</b> — ส่วน Athena (คิดเทสจากศูนย์) ต้องสร้างกรรมการเทียมให้ 3 ชั้นถึงจะแตะ 100%</p>
+      <h3>Agent วนลูปเพราะขาดเครื่องมือ ไม่ใช่ขาดปัญญา</h3>
+      <p>วันหนึ่ง agent ล้ม 6 รอบ — ทุกรอบเพราะ<b>ไม่มี verb ให้ใช้</b> (ลบโค้ดไม่ได้, ค้นได้แต่เขียนไม่ออก, git ไม่มีท่าที่ต้องการ) ไม่ใช่เพราะไม่เข้าใจโจทย์ · วิธีวินิจฉัย: เห็นวนซ้ำ ให้ถามก่อนว่า "มันขาดมืออะไร" ไม่ใช่ "มันโง่ตรงไหน"</p>
+    </div>
+    <div class="insight">
+      <h3>ระบบที่ไม่มีใครเทส ผุเงียบ</h3>
+      <p>เจอซ้ำทุกชั้น: KB นับ coverage สูงเกินจริงเพราะเก็บเทสที่ถูกลบไปแล้ว · CSV เก็บภาษาไทยเพี้ยนทั้งไฟล์โดยไม่มีอะไรแดง · sync ตอบ "สำเร็จ" ทั้งที่เขียนของว่าง — <b>ของที่ไม่มี machine check จะเสื่อมโดยไม่มีสัญญาณ</b> เจอเมื่อไปนั่ง audit เท่านั้น</p>
     </div>
     <div class="insight">
       <h3>Model ใหญ่ช่วยเรื่องวินัย ไม่ใช่เรื่องเลข</h3>
-      <p>เทียบกันตรงๆ: 32B ดีสุด 73% / 72B ดีสุด 85% เมื่อไม่มี guardrail — <b>ทั้งคู่ยังคำนวณพลาด</b> ตัวที่พาไป 100% คือสถาปัตยกรรม ไม่ใช่ขนาด model</p>
+      <p>เทียบกันตรงๆ: 32B ดีสุด 73% / 72B ดีสุด 85% เมื่อไม่มี guardrail — <b>ทั้งคู่ยังคำนวณพลาด</b> · ตัวที่พาไป 100% (และพาไปถึงจุดที่ 5 ใบสุดท้าย agent จบเองล้วน) คือสถาปัตยกรรมและด่านตรวจ ไม่ใช่ขนาด model</p>
     </div>
   </div>
 </section>
@@ -618,39 +642,39 @@
 </main>
 
 <footer>
-  qwen2.5:72b @ RunPod · Ollama · Robot Framework · Jenkins · PostgreSQL · Neo4j (graph + vector) · Redis · Docker — orchestrated by Claude Code
+  DeepSeek v4-flash (agents) · Ollama (embeddings) · Robot Framework + Browser/Playwright · pabot · Jenkins · PostgreSQL · Neo4j (graph + vector) · Redis · Docker · Grafana — mentored by Claude Code
 </footer>
 
 <script>
 // ---------- pipeline ----------
 const agents = [
   { id:'jira', name:'Jira', c:'var(--gold)', what:'ตั๋วงาน', role:'จุดเริ่มต้น — requirement จากมนุษย์',
-    desc:'ทุกอย่างเริ่มจากตั๋ว Jira ธรรมดา: อธิบาย feature, กฎการให้คะแนน, ข้อความ error ที่ต้องการ เขียนครั้งเดียว ที่เหลือ AI อ่านเอง',
-    real:'SCRUM-29: Password Strength Checker — 4 กฎ, 3 ระดับ, error contract 4 แบบ' },
+    desc:'ทุกอย่างเริ่มจากตั๋ว Jira ธรรมดา: อธิบาย feature, กฎธุรกิจ, ข้อความ error ที่ต้องการ เขียนครั้งเดียว ที่เหลือ AI อ่านเอง',
+    real:'PLRS: การ์ดจริง 49 ใบ — จองที่จอด, เช็คอิน GPS, ค่าปรับ, จอพนักงาน, หลังบ้านเจ้าของลาน' },
   { id:'apollo', name:'Apollo', c:'var(--apollo)', what:'คลังข้อมูล · จัดการ + ตอบ + รายงาน', role:'Data hub + Reporting — เทพพยากรณ์',
     desc:'ตัวจัดการข้อมูลกลาง เขียน+อ่านสองฐาน: ตั๋ว Jira และโค้ดเข้า Neo4j (graph + vector ในตัวเดียว), ผลเทสลง PostgreSQL — เปิดให้ทั้งคนและ agent ถามผ่าน ask_apollo. และเป็นหน้ารายงาน: สร้าง Grafana dashboard จากภาษาคน (LLM เขียน SQL → validate รันจริง → POST)',
-    real:'ตอบ "SCRUM-29 coverage เท่าไหร่" จากกราฟ + สร้าง dashboard "pass-rate ต่อ ticket" จากคำสั่งเดียว (LLM เขียน GROUP BY เอง)' },
+    real:'ตอบได้ยัน "การ์ดใบนี้ใช้ token กี่บาท" (consult_agent_effort — อ่านจากบันทึกการใช้จริงทุก call) + สร้าง Grafana dashboard จากภาษาคน' },
   { id:'prometheus', name:'Prometheus', c:'#c9a0dc', what:'สถาปนิก · ออกแบบสเปค', role:'Solution Architect — เทพแห่งการมองล่วงหน้า',
     desc:'อ่านตั๋วกำกวม → แปลงเป็น Design Contract ที่ตรวจได้ด้วยเครื่อง (endpoint, schema, error contract, worked examples + rules-as-code) → publish เข้า Apollo + สร้าง Jira sub-ticket ให้ Hephaestus กับ Athena ยึดสเปคเดียวกัน',
-    real:'contract SCRUM-29: rules-as-code ตรง API จริง 10/10, สร้าง Jira SCRUM-36 link กับ SCRUM-29 อัตโนมัติ' },
+    real:'PLRS: contract 47 ใบ — ประกาศได้ทั้ง error ตรงตัวอักษร, schema migration, ของที่เลิกใช้ (retired fields/UI text) ให้ gate ปลายทางบังคับ' },
   { id:'themis', name:'Themis', c:'#d98ca8', what:'ผู้พิพากษา · ตรวจงาน', role:'Reviewer agent — tier-2 quality gate · เทพีแห่งความยุติธรรม',
     desc:'ประตูคุณภาพ 2 จุดก่อนปล่อยงานไหลต่อ: ตรวจ Design Contract ของ Prometheus (gate 1) และ test cases ของ Athena (gate 2). เอา rules-as-code รันเลขจริงเป็นตัวตัดสิน, LLM เป็นที่ปรึกษา (ไม่บล็อก), fail closed ถ้าของขาดหรือเลขผิด',
     real:'จับ contract ที่คำนวณ tier เพี้ยนได้ก่อนถึงมือ dev; อนุมัติเฉพาะงานที่เลขตรงกับ requirement 100%' },
   { id:'hep', name:'Hephaestus', c:'var(--hep)', what:'ช่างตีเหล็ก · แก้โค้ด', role:'Developer agent — เทพช่าง',
     desc:'อ่าน design contract (ผ่าน ask_apollo) → แก้โค้ด Python จริง → รัน pytest กับ DB in-memory → commit → push → เปิด Pull Request เองครบวงจร',
-    real:'แก้ error handler ให้ตอบ "Password is required" ตาม spec → PR merged & deployed' },
+    real:'PLRS: เขียนแอปทั้งระบบ (FastAPI + htmx + Leaflet maps + Web Push) — ตัวที่กิน token หนักสุด 56% และต้องมีด่านคุมเยอะสุด' },
   { id:'athena', name:'Athena', c:'var(--athena)', what:'ปัญญา · ออกแบบเทส', role:'Test designer — เทพีปัญญา',
     desc:'อ่านตั๋วแล้วออกแบบ test cases: เลือก input เอง คำนวณค่าคาดหวังเองทุกตัว ผ่าน guardrail 3 ชั้นก่อนได้ commit — ตัวที่เคี่ยวที่สุดในทีม',
-    real:'รอบสุดท้าย: 15 เคส ถูกทุกค่าเมื่อเทียบกับ API จริง โดยไม่มีใครบอกคำตอบ' },
+    real:'PLRS: ออกแบบเทส ~490 เคสจาก contract — ใช้ token แค่ 12% ของทั้งระบบ = role ที่คุ้มแบบเงียบๆ ที่สุด' },
   { id:'hermes', name:'Hermes', c:'#6fa8dc', what:'ผู้ส่งสาร · deploy', role:'Deploy agent — เทพเจ้าผู้ส่งสาร',
     desc:'แยก deploy ออกจาก dev workspace: sync merged main → ยก QA env แยก (:8001, DB จริง) → smoke test ด้วย worked_examples จาก contract → ส่ง deploy signal ให้ Artemis. Deterministic แต่พอ fail มี LLM วินิจฉัย+กู้เอง',
-    real:'deploy SCRUM-29 → smoke 3/3 ผ่าน; ตอน db-race, 72B วินิจฉัยว่า transient + เสนอ fix ตรงกับที่คนแก้ → retry เอง' },
+    real:'PLRS: deploy ทุกใบพร้อม schema migration ritual + deploy sandbox ตาม — smoke ต้อง "ผ่านซ้ำสองรอบ" ถึงนับ (เคยผ่านรอบเดียวแล้วพังเพราะ teardown ไม่สะอาด)' },
   { id:'artemis', name:'Artemis', c:'var(--artemis)', what:'นายพราน · เขียนเทส', role:'Test automation — เทพีล่าสัตว์',
     desc:'แปลง test design (CSV) เป็นโค้ด Robot Framework แล้วรันกับ API จริงจนผ่านครบทุกเคสก่อนถึงยอม commit — เคยเทสตก 3 รอบแล้วไล่แก้โค้ดตัวเองจนเขียว',
-    real:'suite 15 เคส: assert ทั้ง status, score, strength และ feedback ทีละข้อความ' },
+    real:'PLRS: suite 44 ชุด รวมเทสเบราว์เซอร์จริง (Playwright ผ่าน robotframework-browser) — suite เบราว์เซอร์ชุดแรกหาบั๊กที่เทส API 432 เคสมองไม่เห็นเจอ (wall_code NULL → 500)' },
   { id:'jenkins', name:'Jenkins', c:'var(--gold)', what:'CI · ตัดสิน', role:'กรรมการสุดท้าย',
-    desc:'รัน regression ทั้งหมดตามรอบเวลา แล้ว sync ผลเข้า Postgres + Neo4j ให้ Apollo ตอบสถิติได้ — มนุษย์แค่เปิดดูรายงาน',
-    real:'build ล่าสุด: 32/32 PASS ทุก feature' },
+    desc:'รัน regression สองเลน: suite ที่ isolate ไม่ได้รันเดี่ยวก่อน ที่เหลือขนาน 8 process ด้วย pabot แล้ว rebot รวมเป็นรายงานเดียว — ผล sync เข้า Postgres + Neo4j อัตโนมัติ',
+    real:'build ล่าสุด: 457/457 PASS — เวลารันเทสลดจาก 63.5s เหลือ 42.5s หลังเปิดขนาน (วัดจริงก่อนตั้งค่า default)' },
 ];
 const flow = document.getElementById('flow');
 agents.forEach((a, i) => {
@@ -677,8 +701,10 @@ const mcpServers = [
       res: { synced: true, ticket: 'SCRUM-29', graph_nodes: 12, vector_chunks: 8, message: 'Requirement synced to Neo4j (graph + vector)' } },
     { t: 'consult_knowledge_base', req: { query: 'SCRUM-29 test coverage เป็นยังไง' },
       res: { answer: 'SCRUM-29 มี 15 test cases, รอบล่าสุด jenkins-6 ผ่าน 15/15, automation coverage 100%' } },
-    { t: 'check_test_execution_results', req: { issue_key: 'SCRUM-29' },
-      res: { run_id: 'jenkins-6', total: 15, passed: 15, failed: 0, log_url: '.../job/Olympus-QA-Regression/6/' } },
+    { t: 'check_test_execution_results', req: { issue_key: 'PLRS-103' },
+      res: { run_id: 'jenkins-70', total: 457, passed: 457, failed: 0, log_url: '.../job/Olympus-PLRS-Regression/70/' } },
+    { t: 'consult_agent_effort', req: { question: 'PLRS-99 ใช้ token เท่าไหร่' },
+      res: { total_tokens: '5,278,241', calls: 184, model_minutes: 15.6, top_agent: 'Hephaestus 46%', note: 'fixed aggregation — ถามซ้ำได้เลขเดิมเสมอ + บอก % ความครอบคลุมทุกคำตอบ' } },
     { t: 'create_dashboard', req: { request: 'pass rate percentage per ticket' },
       res: { success: true, message: 'LLM wrote SQL (GROUP BY + CASE), validated against Postgres, dashboard created', url: 'http://localhost:3000/d/ea23a5cf/pass-rate-percentage-per-issue-key' } },
   ]},
@@ -709,10 +735,10 @@ const mcpServers = [
       res: { status: 'completed', result: 'DEPLOYED to :8001 — smoke test 3/3 vs design contract, deploy signal recorded for Artemis' } },
   ]},
   { name: 'olympus-artemis', c: 'var(--artemis)', tools: [
-    { t: 'start_test_automation_async', req: { task: 'Automate SCRUM-29 from test_designs/SCRUM-29.csv' },
-      res: { job_id: 'rf_bf271a67', status: 'started', message: 'Artemis is writing Robot Framework suite' } },
-    { t: 'check_test_status', req: { job_id: 'rf_bf271a67' },
-      res: { status: 'completed', result: '15/15 PASS against live API — PR Created: qa-automation-repo/pull/51' } },
+    { t: 'start_test_automation_async', req: { task: 'Automate PLRS-103 from test_designs/PLRS-103.csv' },
+      res: { job_id: 'rf_2cd95', status: 'started', message: 'Artemis is writing a Robot Framework BROWSER suite (Playwright engine)' } },
+    { t: 'check_test_status', req: { job_id: 'rf_2cd95' },
+      res: { status: 'completed', result: '16/16 PASS in real chromium — CSV-fidelity + retired-declaration gates clean — PR created & KB synced' } },
   ]},
 ];
 const mcpList = document.getElementById('mcp-list');
@@ -792,9 +818,11 @@ selectRun(5);
 
 // ---------- token / value bar ----------
 const tokenSegs = [
-  { lbl: 'Local LLM — เจน + รันเทส', pct: 78, c: 'var(--athena)' },
-  { lbl: 'Local — sync/embed', pct: 8, c: 'var(--artemis)' },
-  { lbl: 'Claude — ตัดสินใจ + guardrail', pct: 14, c: 'var(--gold)' },
+  { lbl: 'Hephaestus — เขียนโค้ด', pct: 56, c: 'var(--hep)' },
+  { lbl: 'Artemis — เทสอัตโนมัติ', pct: 23, c: 'var(--artemis)' },
+  { lbl: 'Athena — ออกแบบเทส', pct: 12, c: 'var(--athena)' },
+  { lbl: 'Prometheus — สเปก', pct: 9, c: '#c9a0dc' },
+  { lbl: 'Apollo+Themis+Hermes — รวมกัน <1%', pct: 1, c: 'var(--gold)' },
 ];
 const tbar = document.getElementById('tbar');
 const tlegend = document.getElementById('tlegend');
