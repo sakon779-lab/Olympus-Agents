@@ -61,6 +61,61 @@ def read_csv_rows(path: str) -> list:
         return []
 
 
+def delivered_rows(workspace: str, rel_path: str) -> tuple:
+    """(rows, baseline_found) for the version of `rel_path` on origin/main.
+
+    "Delivered" cannot mean "the file on disk". A round-2 retry legitimately rewrites its own
+    round-1 draft, and that draft is sitting right there in the workspace — gating against it
+    would refuse every retry the pipeline is designed to allow. What is on origin/main is what
+    passed review and merged, so it is the only honest baseline for "work that already exists".
+
+    Returns baseline_found=False when git cannot answer (no remote, new file, detached repo).
+    Callers must fail OPEN on that: broken infrastructure is not evidence of a violation.
+    """
+    import csv
+    import io as _io
+
+    try:
+        from core.tools.git_ops import run_git_cmd
+        out = run_git_cmd(f"git show origin/main:{rel_path}", cwd=workspace)
+    except Exception:
+        return [], False
+    # run_git_cmd reports failures as text rather than raising, so a missing path comes back as
+    # an error message that would parse as one nonsense CSV row. Anything that is not a real CSV
+    # header means "no baseline", not "an empty baseline".
+    # These CSVs are written with a BOM (Excel reads them). `git show` hands it back as a leading
+    # ﻿, which DictReader folds into the FIRST column name — 'CaseID' becomes '﻿CaseID',
+    # every row loses its key, and the comparison falls back to positional keys. Every row then
+    # looks removed-and-re-added. Reading the file from disk hides this because that path uses
+    # utf-8-sig; the two sides have to be normalised the same way or the gate rejects honest work.
+    out = out.lstrip("﻿")
+    if not out or "fatal:" in out[:200] or "CaseID" not in out[:400]:
+        return [], False
+    try:
+        return list(csv.DictReader(_io.StringIO(out))), True
+    except (csv.Error, UnicodeDecodeError):
+        return [], False
+
+
+def check_amend_scope(d: dict, allowed) -> list:
+    """Entries this save changed or dropped that the card never declared. [] = in scope.
+
+    Additions are always fine — a card that only adds cannot break delivered work. What costs
+    green work is a regenerate that quietly rewrites or drops rows nobody asked it to touch:
+    PLRS-62 had to be done by hand precisely to avoid regenerating eighteen delivered rows in
+    order to add five.
+    """
+    allowed = {str(a).strip() for a in (allowed or []) if str(a).strip()}
+    problems = []
+    for key in d.get("modified", []):
+        if key not in allowed:
+            problems.append(f"{key} was CHANGED but is not in the card's `modifies.cases`")
+    for key in d.get("removed", []):
+        if key not in allowed:
+            problems.append(f"{key} was REMOVED but is not in the card's `modifies.cases`")
+    return problems
+
+
 def format_diff(label: str, d: dict, baseline_existed: bool = True) -> str:
     """One line naming the blast radius, or "" when there is nothing to compare against.
 

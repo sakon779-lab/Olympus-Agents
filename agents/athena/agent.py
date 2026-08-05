@@ -846,6 +846,60 @@ def _validate_row_schema(filename: str, rows: list) -> list:
         return []   # never block a save on gate infrastructure
 
 
+def _declared_amend_cases(ticket: str) -> list:
+    """`modifies.cases` from the ticket's design contract — the cases this card may rewrite."""
+    # Athena's workspace is the QA repo; the contracts sit beside it — same layout Artemis uses.
+    path = os.path.join(os.path.dirname(settings.AGENT_WORKSPACE),
+                        "design_contracts", f"{ticket}.json")
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            modifies = json.load(f).get("modifies") or {}
+        return list(modifies.get("cases") or [])
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"could not read `modifies` for {ticket}: {e}")
+        return []
+
+
+def _check_amend_scope(filename: str, rows, final_content: str) -> str:
+    """"" when the save is in scope, or the rejection message naming what it would break.
+
+    Fails OPEN whenever the delivered baseline cannot be fetched. A card that cannot reach
+    origin/main is not evidence of a violation, and refusing work because git is unreachable
+    would be the same mistake as blocking a robot run because a dry-run tool is missing.
+    """
+    ticket = filename[:-4] if filename.endswith(".csv") else filename
+    try:
+        from core.artifact_diff import (check_amend_scope, delivered_rows, diff_by_key,
+                                        rows_by_case_id)
+        rel = f"test_designs/{ticket}.csv"
+        prev, found = delivered_rows(settings.AGENT_WORKSPACE, rel)
+        if not found:
+            return ""
+        new_rows = rows if rows is not None else list(
+            csv.DictReader(io.StringIO(final_content)))
+        d = diff_by_key(rows_by_case_id(prev), rows_by_case_id(new_rows))
+        problems = check_amend_scope(d, _declared_amend_cases(ticket))
+    except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
+        logger.warning(f"amend-scope check unavailable: {e}")
+        return ""
+
+    if not problems:
+        return ""
+    listed = "\n".join(f"  - {p}" for p in problems)
+    return (
+        f"❌ This save rewrites test cases that were already DELIVERED for {ticket} "
+        f"(they are on origin/main), and the card does not declare them.\n{listed}\n\n"
+        f"Re-read the delivered CSV and reproduce those rows EXACTLY, changing only what this "
+        f"card is about. Adding new cases is always allowed.\n"
+        f"If a delivered case genuinely must change — the card retires the rule it tests, or "
+        f"corrects it — that is a decision for the design contract, not for the test designer: "
+        f"say so in task_complete, naming the cases and why. Prometheus declares them with\n"
+        f'  "modifies": {{"cases": ["TC-003", "TC-007"]}}\n'
+        f"and then this save goes through.")
+
+
 def save_test_design(filename: str, content) -> str:
     """Saves Test Scenarios to the QA Repo as CSV.
     Accepts a JSON array of test-case objects (preferred — system does the CSV escaping)
@@ -920,6 +974,13 @@ def save_test_design(filename: str, content) -> str:
                 baseline_existed=bool(_prev_rows))
         except Exception as de:  # noqa: BLE001 — reporting must never fail a valid save
             logger.warning(f"diff report unavailable: {de}")
+
+        # AMEND SCOPE (layer 3) — layer 1 above only REPORTS, against whatever is on disk. This
+        # blocks, and against what was DELIVERED: the version on origin/main. A card may add
+        # freely; to change or drop a case that already merged, its contract has to say so.
+        scope_error = _check_amend_scope(filename, rows, final_content)
+        if scope_error:
+            return scope_error
 
         with open(full_path, "w", encoding="utf-8", newline='') as f:
             f.write(final_content)

@@ -74,6 +74,17 @@
     Only list strings that are GONE or CHANGED. A string that still appears on the page after
     your card ships is not retired, and listing it would block delivery of a suite that is right.
 
+12c. **CHANGING A DELIVERED TEST CASE NEEDS `modifies.cases`** — every save tool here rewrites a
+    WHOLE artifact, so a card meant to ADD three cases regenerates all the delivered ones on its
+    way past. PLRS-62 had to be finished by hand for exactly this: five new cases would have meant
+    regenerating eighteen that were already merged and green. The test designer now cannot change
+    or drop a case that is on origin/main unless this contract names it:
+    `"modifies": {"cases": ["TC-003", "TC-007"]}`
+    Leave it out for the normal card — additions never need declaring, and an empty list is the
+    honest default. Name a case only when THIS card changes the rule that case tests, or the case
+    is wrong. Whether a delivered test may change is a design decision, which is why it is
+    yours and not the test designer's.
+
 13. **AN AUTH-GATED OR ENV-GATED CARD MUST DECLARE `smoke_expectation`** — the deploy smoke
     calls your happy-path endpoint with NO session cookie and NO special environment. If every
     endpoint on the card sits behind login (PLRS-85 cookie) or an env switch (SANDBOX_MODE),
