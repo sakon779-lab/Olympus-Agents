@@ -17,6 +17,10 @@ _MIN_IDENT_LEN = 4
 # Exact-match exists for SPECIFIC mentions; ambiguity is the semantic mapper's job.
 MAX_IMPLEMENTS_PER_NODE = 5
 
+# สัญญาข้อความ "ค้นแล้วได้ศูนย์" ของ search_code_graph — SCRUM-46 ใช้ตัวนี้ตัดสินใจยิงซ้ำ
+# ด้วยคำแปล อย่าเปลี่ยนข้อความโดยไม่ตามไปแก้ฝั่งที่เช็ค
+NO_CODE_RESULTS = "❌ No relevant code chunk found in Graph."
+
 
 def match_code_identifiers(text: str, nodes: list) -> list:
     """Return node_ids whose function/class/constant NAME appears verbatim in text.
@@ -382,7 +386,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
                            f"---")
                     results_text.append(doc)
 
-        return "\n".join(results_text) if results_text else "❌ No relevant code chunk found in Graph."
+        return "\n".join(results_text) if results_text else NO_CODE_RESULTS
 
     except Exception as e:
         import logging

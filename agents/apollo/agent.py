@@ -246,6 +246,40 @@ def ask_guru(question: str) -> str:
         return f" Search Error: {e}"
 
 
+# ── SCRUM-46: ตาข่ายรับตอนค้นได้ศูนย์ ──────────────────────────────────────
+# คอมเมนต์ในโค้ดส่วนใหญ่เป็นอังกฤษ แต่คนถามถามไทย — คำถามไทยล้วนที่ไม่มี identifier
+# (รูปแบบที่คนถามบ่อยสุดตอนเพิ่งเข้าโปรเจกต์) เคยได้ "No relevant code chunk found" ซึ่งอ่านแล้ว
+# เข้าใจผิดว่ากราฟไม่มีข้อมูล ทางแก้ที่เลือก (ตามการ์ด): จ่ายเฉพาะตอนพลาด — ผลเป็นศูนย์ + คำถาม
+# มีอักษรไทย → แปลเป็นอังกฤษแล้วยิงซ้ำหนึ่งครั้ง พร้อมบอกตรงๆ ว่าผลมาจากคำแปล
+
+_THAI_CHAR_RE = re.compile(r"[฀-๿]")
+
+
+def _should_retry_with_translation(result_text: str, question: str) -> bool:
+    from core.tools.neo4j_ops import NO_CODE_RESULTS
+    return NO_CODE_RESULTS in (result_text or "") and bool(_THAI_CHAR_RE.search(question or ""))
+
+
+def _translate_question_for_search(question: str) -> str:
+    """แปลคำถามเป็นอังกฤษเพื่อค้นซ้ำ — คืน "" เมื่อแปลไม่สำเร็จ (fail-open กลับไปใช้ผลศูนย์เดิม)"""
+    from core.llm_client import query_qwen_with_retry
+    messages = [
+        {"role": "system", "content": (
+            "Translate the user's question to English for searching an English-language "
+            "codebase. Keep any code identifiers unchanged. Output ONLY the translation.")},
+        {"role": "user", "content": question},
+    ]
+    try:
+        translated = query_qwen_with_retry(messages, temperature=0.1, think=False).strip()
+        # query_qwen รายงาน transport failure เป็น string "Error: ..." ไม่ raise — ต้องกรองเอง
+        if not translated or translated.startswith("Error") or "❌" in translated \
+                or _THAI_CHAR_RE.search(translated) or len(translated) > 500:
+            return ""
+        return translated
+    except Exception:
+        return ""
+
+
 def ask_tech_lead(question: str, epic_key: str = None) -> str:
     """
     Expert on Source Code & Technical Dependencies.
@@ -263,8 +297,19 @@ def ask_tech_lead(question: str, epic_key: str = None) -> str:
         graph_results = search_code_graph(question_vector, question_text=question, top_k=5,
                                           epic_key=epic_key)
 
-        # if "❌" in graph_results or not graph_results.strip():
-        #     return "❌ No code info found in knowledge base."
+        if _should_retry_with_translation(graph_results, question):
+            translated = _translate_question_for_search(question)
+            if translated:
+                logger.info(f"🌐 zero results for Thai question — retrying with: {translated}")
+                retry_vector = get_text_embedding(translated)
+                if retry_vector:
+                    from core.tools.neo4j_ops import NO_CODE_RESULTS
+                    retry_results = search_code_graph(retry_vector, question_text=translated,
+                                                      top_k=5, epic_key=epic_key)
+                    if NO_CODE_RESULTS not in retry_results:
+                        return ("💻 Relevant Code Context from Graph:\n"
+                                f"🌐 ค้นรอบแรกด้วยคำถามไทยไม่พบผล — ผลด้านล่างได้จากการค้นด้วย"
+                                f"คำแปลอังกฤษ: \"{translated}\"\n{retry_results}")
 
         return f"💻 Relevant Code Context from Graph:\n{graph_results}"
     except Exception as e:
