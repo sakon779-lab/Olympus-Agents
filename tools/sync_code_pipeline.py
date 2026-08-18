@@ -242,6 +242,53 @@ def _attach_constant_references(entries: list) -> list:
     return entries
 
 
+# ── module header: ความรู้ระดับ "ทำไมไฟล์นี้ถึงมีอยู่" (เกิดจาก DecoLens 18 ส.ค.) ──
+# catalog/sanitary.py อธิบายไว้ 12 บรรทัดแรกว่าทำไมตั้งใจไม่สต๊อกสุขภัณฑ์จนถึง v27 — แต่มันเป็น
+# คอมเมนต์ลอยเหนือ import ไม่เกาะ class/function/constant ตัวไหน เลยหายจากกราฟทั้งก้อน
+# (ต่างจาก rationale ของค่าคงที่ที่รอดเพราะนั่งติด assignment) — เก็บเป็น node ชนิด module ต่อไฟล์
+
+def _module_header_text(source_code: str, tree=None) -> str:
+    """docstring ของโมดูล + บล็อกคอมเมนต์หัวไฟล์ก่อนโค้ดบรรทัดแรก"""
+    parts = []
+    scan_from = 0
+    if tree is not None:
+        doc = ast.get_docstring(tree)
+        if doc:
+            parts.append(doc.strip())
+            # คอมเมนต์หัวไฟล์อาจตามหลัง docstring — เริ่มสแกนต่อจากบรรทัดที่ docstring จบ
+            scan_from = getattr(tree.body[0], "end_lineno", 0) if tree.body else 0
+    header_lines = []
+    for line in source_code.splitlines()[scan_from:]:
+        s = line.strip()
+        if s.startswith("#!") or (s.startswith("#") and "coding" in s[:24]):
+            continue  # shebang / encoding ไม่ใช่ความรู้
+        if s.startswith("#"):
+            header_lines.append(s.lstrip("#").strip())
+        elif s == "":
+            if header_lines:
+                break  # จบบล็อกหัวไฟล์ (บรรทัดว่างหลังคอมเมนต์ = ตัดจบ กันลากคอมเมนต์กลางไฟล์)
+            continue
+        else:
+            break  # เจอโค้ด — คอมเมนต์หลังจากนี้เป็นของ statement ไม่ใช่ของไฟล์
+    if header_lines:
+        parts.append("\n".join(header_lines))
+    return "\n\n".join(parts).strip()
+
+
+def _module_node(header: str, file_path: str, epic_key: str) -> dict:
+    return {
+        "type": "module",
+        # ใช้ชื่อไฟล์เต็ม (มีนามสกุล) — ชนกับชื่อฟังก์ชันใน node_id ไม่ได้ และคนถามมักพิมพ์ชื่อไฟล์
+        "name": Path(file_path).name,
+        "file_path": str(Path(file_path).resolve()),
+        "epic_key": epic_key,
+        "parent_class": "",
+        "docstring": header,
+        "code_snippet": header[:2000],
+        "calls": [],
+    }
+
+
 def parse_python_file(file_path, epic_key):
     try:
         with open(file_path, "r", encoding="utf-8") as file:
@@ -251,6 +298,9 @@ def parse_python_file(file_path, epic_key):
         visitor.visit(tree)
         entries = visitor.extracted_data
         entries.extend(extract_python_constants(source_code, tree, file_path, epic_key))
+        header = _module_header_text(source_code, tree)
+        if header:
+            entries.append(_module_node(header, file_path, epic_key))
         return _attach_constant_references(entries)
     except Exception as e:
         logger.warning(f"⚠️ ข้ามไฟล์ {file_path} เนื่องจาก Parse ไม่ผ่าน: {e}")
@@ -336,7 +386,40 @@ def parse_js_file(file_path, epic_key):
                 "calls": sorted(calls),
             })
     extracted.extend(extract_js_constants(source, file_path, epic_key))
+    header = _js_module_header(source)
+    if header:
+        extracted.append(_module_node(header, file_path, epic_key))
     return _attach_constant_references(extracted)
+
+
+def _js_module_header(source: str) -> str:
+    """คอมเมนต์หัวไฟล์ JS: /* */ ก้อนแรกสุด หรือบล็อก // นำไฟล์ ก่อนโค้ดบรรทัดแรก
+
+    ข้อยกเว้นสำคัญ: /** */ ที่นั่ง "ติด" ประกาศตัวแรก (ไม่มีบรรทัดว่างคั่น) คือ docblock ของ
+    symbol นั้น ไม่ใช่ header ของไฟล์ — ไม่งั้นทุกไฟล์ที่เปิดด้วย JSDoc ของฟังก์ชันแรกจะได้
+    module node ปลอมที่เนื้อหาซ้ำกับ docstring ของฟังก์ชัน
+    """
+    m = re.match(r"\s*/\*+(.*?)\*/[ \t]*\n?", source, re.DOTALL)
+    if m:
+        rest_lines = source[m.end():].splitlines()
+        idx = next((i for i, ln in enumerate(rest_lines) if ln.strip()), None)
+        glued_decl = (idx == 0 and re.match(
+            r"(export\s+)?(async\s+)?(function|const|let|var|class)\b", rest_lines[0].strip()))
+        if not glued_decl:
+            return re.sub(r"^\s*\*\s?", "", m.group(1).strip(), flags=re.MULTILINE).strip()
+        return ""
+    lines = []
+    for line in source.splitlines():
+        s = line.strip()
+        if s.startswith("//"):
+            lines.append(s.lstrip("/").strip())
+        elif s == "":
+            if lines:
+                break
+            continue
+        else:
+            break
+    return "\n".join(lines).strip()
 
 
 _JS_CONST = re.compile(
@@ -765,7 +848,7 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
     node_query = """
     MATCH (c:CodeNode)-[:BELONGS_TO]->(e:Ticket {id: $epic_key})
     WHERE NOT (c)-[:IMPLEMENTS]->(:Ticket)
-      AND coalesce(c.type, '') <> 'doc_section'
+      AND NOT coalesce(c.type, '') IN ['doc_section', 'module']
     """
     if specific_file:
         normalized_path = specific_file.replace("\\", "/")

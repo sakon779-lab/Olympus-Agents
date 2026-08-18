@@ -59,10 +59,10 @@ def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) ->
     try:
         with get_neo4j_driver() as driver:
             with driver.session() as session:
-                # doc_section ไม่เข้าร่วม — heading ("ไฟล์", "ภาพรวม") ไม่ใช่ identifier (SCRUM-45)
+                # doc_section/module ไม่เข้าร่วม — heading กับชื่อไฟล์ไม่ใช่ identifier (SCRUM-45)
                 rows = session.run(
                     "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id: $epic}) "
-                    "WHERE coalesce(c.type, '') <> 'doc_section' "
+                    "WHERE NOT coalesce(c.type, '') IN ['doc_section', 'module'] "
                     "OPTIONAL MATCH (c)-[r:IMPLEMENTS]->() "
                     "RETURN c.node_id AS node_id, c.name AS name, count(r) AS degree",
                     epic=parent_key)

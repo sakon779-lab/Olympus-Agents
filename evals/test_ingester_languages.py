@@ -124,6 +124,59 @@ check("heading-less file still yields one node",
 os.unlink(headingless)
 os.unlink(md_path)
 
+# ── module header: "ทำไมไฟล์นี้ถึงมีอยู่" (เคส catalog/sanitary.py) ─────────
+print("== module header ==")
+from tools.sync_code_pipeline import parse_python_file as _parse_py  # noqa: E402
+
+PY_HDR = '''# ตั้งใจไม่สต๊อกสุขภัณฑ์จนถึง v27 — เหตุผล: supplier ยังไม่ยืนยันสเปกท่อ
+# และการเดาสเปกผิดแพงกว่าการไม่มีของ
+
+import re
+
+def sanitary_class(item):
+    return "none"
+'''
+p = write_tmp(".py", PY_HDR)
+mods = [e for e in _parse_py(p, "ZZEVAL-1") if e["type"] == "module"]
+check("floating header comment above imports becomes a module node",
+      len(mods) == 1 and "ไม่สต๊อกสุขภัณฑ์" in mods[0]["docstring"]
+      and "v27" in mods[0]["docstring"])
+check("module node is named after the file (with extension)",
+      mods[0]["name"].endswith(".py"))
+os.unlink(p)
+
+PY_DOC = '"""โมดูลนี้จับคู่ห้อง"""\n\n# และมีโน้ตหัวไฟล์\n\ndef go_match():\n    pass\n'
+p = write_tmp(".py", PY_DOC)
+mods = [e for e in _parse_py(p, "ZZEVAL-1") if e["type"] == "module"]
+check("module docstring and header comment are combined",
+      len(mods) == 1 and "จับคู่ห้อง" in mods[0]["docstring"] and "โน้ตหัวไฟล์" in mods[0]["docstring"])
+os.unlink(p)
+
+p = write_tmp(".py", "import os\n\ndef f():\n    pass\n")
+check("file without a header yields no module node",
+      [e for e in _parse_py(p, "ZZEVAL-1") if e["type"] == "module"] == [])
+os.unlink(p)
+
+JS_HDR = "// guard กลาง: เพดานทุก endpoint อยู่ไฟล์นี้\n// แก้ที่นี่ที่เดียว\n\nfunction guard() { return 1; }\n"
+p = write_tmp(".js", JS_HDR)
+mods = [e for e in parse_js_file(p, "ZZEVAL-1") if e["type"] == "module"]
+check("js // header block becomes a module node",
+      len(mods) == 1 and "เพดานทุก endpoint" in mods[0]["docstring"])
+os.unlink(p)
+
+JS_GLUED = "/**\n * เปิดลิงก์\n */\nfunction goUrl(u) { return u; }\n"
+p = write_tmp(".js", JS_GLUED)
+check("JSDoc glued to the first function is NOT a module header",
+      [e for e in parse_js_file(p, "ZZEVAL-1") if e["type"] == "module"] == [])
+os.unlink(p)
+
+JS_SEP = "/*\n สคริปต์ฝั่ง search ทั้งหน้า\n*/\n\nconst run = () => 1;\n"
+p = write_tmp(".js", JS_SEP)
+mods = [e for e in parse_js_file(p, "ZZEVAL-1") if e["type"] == "module"]
+check("blank-separated /* */ IS a module header",
+      len(mods) == 1 and "ฝั่ง search" in mods[0]["docstring"])
+os.unlink(p)
+
 # ── Honest unsupported answer ───────────────────────────────────────────────
 print("== unsupported extension ==")
 ts_path = write_tmp(".ts", "export function hello(): void {}\n")
