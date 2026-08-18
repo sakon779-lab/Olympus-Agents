@@ -188,6 +188,11 @@ def background_worker(job_id: str, action_type: str, args: dict):
 def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") -> str:
     """
     Syncs the source code to the Knowledge Graph (Neo4j & Vector DB) (ASYNC).
+
+    Correct sync order: epic → tickets → code. Sync the epic and its child tickets FIRST —
+    the mapper links IMPLEMENTS to tickets already in the graph. Code synced too early is
+    backfilled when its ticket arrives later, but you get a warning instead of links.
+    Supported file types: .py .js .mjs .md — other extensions are reported as unsupported.
     Args:
         epic_key: The Jira Epic ticket ID to bind this codebase to (e.g., SCRUM-32).
         target_directory: (Optional) Absolute path to the repository. If not provided, uses default workspace.
@@ -365,6 +370,9 @@ def sync_jira_ticket(issue_key: str) -> str:
     """
     Start syncing a specific Jira ticket to the Knowledge Graph (Neo4j & Vector DB).
     (ASYNC) Returns a Job ID immediately. Use this when the user wants to update/read a ticket.
+
+    Correct sync order: epic → tickets → code. Ticket sync also backfills IMPLEMENTS edges
+    against code already in the graph when the ticket text names a function or file verbatim.
     """
     job_id = str(uuid.uuid4())[:8]
 
@@ -446,6 +454,11 @@ def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
     """
     Sync a single source code file to the Knowledge Graph (Neo4j & Vector DB) (ASYNC).
     This is useful for CI/CD pipelines or when you only need to sync one specific code file.
+
+    Correct sync order: epic → tickets → code. If the epic has no child tickets in the graph
+    yet, the result carries a warning — IMPLEMENTS links appear once tickets are synced
+    (ticket sync backfills them). Supported: .py .js .mjs .md; anything else answers
+    "ยังไม่รองรับนามสกุลนี้" instead of a misleading skip.
     Args:
         file_path: Absolute path to the source code file to sync.
         epic_key: The Jira Epic ticket ID to bind this code to (e.g., SCRUM-32).

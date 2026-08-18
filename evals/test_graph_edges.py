@@ -149,11 +149,18 @@ if driver:
         check("plain caller gets CALLS only",
               ("plain_caller", "CALLS") in edges and ("plain_caller", "VALIDATES") not in edges)
 
+        # SCRUM-41: epic ยังไม่มีตั๋วลูก ณ จุดนี้ — ต้องเตือน ไม่ใช่เงียบ
+        from tools.sync_code_pipeline import epic_children_warning
+        check("epic with no child tickets warns about sync order",
+              "ยังไม่มีตั๋วลูก" in epic_children_warning(EPIC))
+
         # exact-match: ตั๋วลูกของ epic เอ่ยชื่อ check_booking ตรงๆ
         session.run("""
             MERGE (t:Ticket {id: $t}) SET t.summary = 'แก้ check_booking ให้กันจองซ้ำ'
             WITH t MATCH (e:Ticket {id: $e}) MERGE (t)-[:HAS_PARENT]->(e)
             """, t=TICKET, e=EPIC)
+        check("epic with a child ticket warns nothing",
+              epic_children_warning(EPIC) == "")
         linked = run_exact_match_pass(session, EPIC)
         got = session.run("""
             MATCH (c:CodeNode {name: 'check_booking'})-[:IMPLEMENTS]->(t:Ticket {id: $t})

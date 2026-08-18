@@ -66,6 +66,30 @@ def validate_epic_key(epic_key: str) -> str:
     return key
 
 
+def epic_children_warning(epic_key: str) -> str:
+    """SCRUM-41: syncing code into an epic with no child tickets yet deserves a heads-up.
+
+    The correct order is epic → tickets → code: the auto-mapper can only link IMPLEMENTS to
+    tickets that are already in the graph. Since SCRUM-43(b), ticket sync backfills the misses,
+    so this is a warning, not a block — but silence here is what made the original hole
+    invisible. Returns "" when the epic has children (or when the graph cannot answer).
+    """
+    try:
+        driver = GraphDatabase.driver(settings.NEO4J_URI,
+                                      auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+        with driver:
+            with driver.session() as session:
+                n = session.run(
+                    "MATCH (t:Ticket)-[:HAS_PARENT]->(:Ticket {id: $k}) RETURN count(t) AS n",
+                    k=epic_key).single()["n"]
+        if n == 0:
+            return (f"⚠️ epic {epic_key} ยังไม่มีตั๋วลูกในกราฟ — เส้น IMPLEMENTS จะยังไม่เกิดตอนนี้ "
+                    f"(ลำดับที่ถูกคือ epic → tickets → code; ตั๋วที่ sync ทีหลังจะ backfill ให้)")
+        return ""
+    except Exception:
+        return ""  # ตอบไม่ได้ = ไม่เตือน — คำเตือนพลาดดีกว่า sync ล้มเพราะเช็คเสริม
+
+
 # ========================= CODE INGESTOR FUNCTIONS =========================
 class PythonCodeVisitor(ast.NodeVisitor):
     def __init__(self, file_path, source_code, epic_key):
@@ -939,6 +963,10 @@ def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
         run_auto_mapper(epic_key, file_path)
 
         success_msg = f"✅ SYNC COMPLETED FOR: {file_path} (Epic: {epic_key})"
+        warning = epic_children_warning(epic_key)
+        if warning:
+            logger.warning(warning)
+            success_msg += f"\n{warning}"
         logger.info(f"\n{success_msg}")
         return success_msg
 
