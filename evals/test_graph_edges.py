@@ -211,6 +211,28 @@ if driver:
             RETURN count(r) AS n""").single()["n"]
         check("ambiguous name (over the per-node cap) links nothing", amb == 0)
 
+        # SCRUM-44: callee ที่มีอยู่แค่ใน epic อื่น = ห้ามได้เส้น (เคสเทส PLRS → _seed_lot SCRUM-32)
+        session.run("""
+            MERGE (e:Ticket {id: 'ZZEVAL-10'})
+            MERGE (f:CodeNode {node_id: '/zzeval/other/mod.py::zz_foreign'})
+            SET f.name = 'zz_foreign', f.type = 'function', f.file_path = '/zzeval/other/mod.py'
+            MERGE (f)-[:BELONGS_TO]->(e)
+            """)
+        ingest_code_to_graph([{
+            "type": "function", "name": "zz_cross_caller", "file_path": FILE,
+            "epic_key": EPIC, "parent_class": "", "docstring": "", "code_snippet": "",
+            "ai_summary": "", "calls": ["zz_foreign"]}])
+        cross = session.run("""
+            MATCH (:CodeNode {name: 'zz_cross_caller'})-[r:CALLS]->(:CodeNode {name: 'zz_foreign'})
+            RETURN count(r) AS n""").single()["n"]
+        check("edge resolution never crosses epics", cross == 0)
+
+        # SCRUM-44: method กับ function ชื่อเดียวกันในไฟล์เดียวกัน = คนละ node
+        from tools.sync_code_pipeline import _node_id_for
+        check("method and top-level function with the same name get distinct node_ids",
+              _node_id_for({"file_path": FILE, "name": "check_area", "parent_class": "TestRoom"})
+              != _node_id_for({"file_path": FILE, "name": "check_area", "parent_class": ""}))
+
         cleanup(session)
     driver.close()
 

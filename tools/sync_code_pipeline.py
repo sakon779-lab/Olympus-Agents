@@ -656,6 +656,37 @@ def process_extracted_nodes(nodes: list) -> list:
 
 
 # ========================= CODE TO GRAPH FUNCTIONS =========================
+def _node_id_for(data: dict) -> str:
+    """SCRUM-44: method ต้องมีชื่อ class ใน id — ไม่งั้น method X กับ function X ไฟล์เดียวกัน
+    เขียนทับกันเงียบๆ. Top-level คง path::name เดิม (มิติ id ไม่เปลี่ยนสำหรับของส่วนใหญ่)"""
+    parent = data.get("parent_class") or ""
+    if parent:
+        return f"{data['file_path']}::{parent}::{data['name']}"
+    return f"{data['file_path']}::{data['name']}"
+
+
+def _merge_scoped_edge(session, caller_id: str, called_name: str, rel_type: str,
+                       callee_filter: str = "") -> None:
+    """SCRUM-44: resolve ปลายทาง edge แบบมีขอบเขต — ไฟล์เดียวกันก่อน, ไม่เจอค่อย epic เดียวกัน,
+    ห้ามข้าม epic เด็ดขาด (เทสของ PLRS เคยได้เส้น CALLS ไปหา _seed_lot ของ SCRUM-32 เพราะ
+    resolve ด้วยชื่อเปล่าทั้งกราฟ). rel_type มาจากค่าคงที่ในโค้ดเท่านั้น ไม่รับจากข้างนอก"""
+    extra = f" AND {callee_filter}" if callee_filter else ""
+    same_file = session.run(f"""
+        MATCH (caller:CodeNode {{node_id: $cid}})
+        MATCH (callee:CodeNode {{name: $name}})
+        WHERE callee.file_path = caller.file_path{extra}
+        MERGE (caller)-[:{rel_type}]->(callee)
+        RETURN count(callee) AS n
+        """, cid=caller_id, name=called_name).single()["n"]
+    if same_file == 0:
+        session.run(f"""
+            MATCH (caller:CodeNode {{node_id: $cid}})-[:BELONGS_TO]->(e:Ticket)
+            MATCH (callee:CodeNode {{name: $name}})-[:BELONGS_TO]->(e)
+            WHERE callee.node_id <> caller.node_id{extra}
+            MERGE (caller)-[:{rel_type}]->(callee)
+            """, cid=caller_id, name=called_name)
+
+
 def _is_test_caller(data: dict) -> bool:
     """SCRUM-43(a): a call made from a test is a validation, not a dependency.
 
@@ -729,7 +760,7 @@ def ingest_code_to_graph(nodes_data: list):
                 logger.warning(f"⚠️ Embedding failed for node {data['name']}, storing null embedding")
                 embedding = None
             
-            node_id = f"{data['file_path']}::{data['name']}"
+            node_id = _node_id_for(data)
             epic_key = data.get("epic_key", "SCRUM-32")
             code_snippet = data.get('code_snippet', '')
 
@@ -800,32 +831,19 @@ def ingest_code_to_graph(nodes_data: list):
 
         logger.info("🔗 กำลังสร้างเส้นความสัมพันธ์ (Dependencies)...")
         for data in nodes_data:
-            caller_id = f"{data['file_path']}::{data['name']}"
+            caller_id = _node_id_for(data)
             calls = data.get("calls", [])
             # SCRUM-43(a): caller ที่เป็นเทสได้เส้น VALIDATES ควบคู่ CALLS — เก็บ CALLS ไว้ด้วย
             # เพราะ query เดิม (impact trace, orphan check) เดินบน CALLS อยู่ ตัดทิ้งคือ breaking change
             is_test = _is_test_caller(data)
             for called_name in calls:
-                query_calls = """
-                MATCH (caller:CodeNode {node_id: $caller_id})
-                MATCH (callee:CodeNode {name: $called_name})
-                MERGE (caller)-[:CALLS]->(callee)
-                """
-                session.run(query_calls, caller_id=caller_id, called_name=called_name)
+                _merge_scoped_edge(session, caller_id, called_name, "CALLS")
                 if is_test:
-                    session.run("""
-                        MATCH (caller:CodeNode {node_id: $caller_id})
-                        MATCH (callee:CodeNode {name: $called_name})
-                        MERGE (caller)-[:VALIDATES]->(callee)
-                        """, caller_id=caller_id, called_name=called_name)
+                    _merge_scoped_edge(session, caller_id, called_name, "VALIDATES")
             # SCRUM-40: ฟังก์ชัน → ค่าคงที่ที่มันอ้างถึง — ถามจากพฤติกรรมเจอตัวเลข และกลับกัน
             for const_name in data.get("references", []):
-                session.run("""
-                    MATCH (fn:CodeNode {node_id: $caller_id})
-                    MATCH (k:CodeNode {name: $const_name})
-                    WHERE k.type = 'constant'
-                    MERGE (fn)-[:REFERENCES]->(k)
-                    """, caller_id=caller_id, const_name=const_name)
+                _merge_scoped_edge(session, caller_id, const_name, "REFERENCES",
+                                   callee_filter="callee.type = 'constant'")
 
     driver.close()
     logger.info("🎉 Graph Ingestion Complete!")

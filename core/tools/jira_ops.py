@@ -133,6 +133,32 @@ def _jira_api(method: str, url: str, payload: dict = None):
         return -1, str(e)
 
 
+def get_issue_comments(issue_key: str, limit: int = 15) -> str:
+    """คอมเมนต์ล่าสุดของตั๋ว เรียงเก่า→ใหม่ พร้อมชื่อคนเขียนและเวลา
+
+    เกิดจาก DecoLens (18 ส.ค.): การคุยข้ามโปรเจกต์ใช้ comment บนการ์ดเป็นช่องทางหลัก แต่ KB sync
+    เก็บเฉพาะ description — ฝั่งที่อ่านผ่าน Apollo เลยมองไม่เห็นคำตอบที่แปะไว้บนการ์ดเลย
+    อ่านสดจาก Jira ทุกครั้ง (คอมเมนต์เปลี่ยนบ่อยกว่ารอบ sync มาก)
+    """
+    key = (issue_key or "").strip().upper()
+    if not key:
+        return "❌ issue_key is required"
+    status, body = _jira_api(
+        "GET", f"{settings.JIRA_URL}/rest/api/3/issue/{key}/comment?maxResults={int(limit)}")
+    if status != 200 or not isinstance(body, dict):
+        return f"❌ Cannot read comments for {key}: HTTP {status}"
+    comments = body.get("comments", [])
+    if not comments:
+        return f"(ตั๋ว {key} ยังไม่มีคอมเมนต์)"
+    out = [f"💬 Comments on {key} ({len(comments)} รายการ, เก่า→ใหม่):"]
+    for c in comments[-limit:]:
+        author = (c.get("author") or {}).get("displayName", "?")
+        created = str(c.get("created", ""))[:16].replace("T", " ")
+        text = _adf_to_text(c.get("body"))
+        out.append(f"--- [{created}] {author} ---\n{text}")
+    return "\n".join(out)
+
+
 def create_or_update_design_subtask(parent_key: str, summary: str, body_text: str) -> dict:
     """Idempotently create (or update) a 'Design Contract' Subtask under a parent ticket.
 

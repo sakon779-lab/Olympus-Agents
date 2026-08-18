@@ -315,6 +315,22 @@ def consult_technical_architecture(question: str, epic_key: str = None) -> str:
 # ==============================================================================
 
 @mcp.tool()
+def consult_ticket_comments(issue_key: str, limit: int = 15) -> str:
+    """
+    Read the COMMENTS on a Jira ticket, live from Jira (not the KB cache).
+    USE THIS TOOL FOR: reading replies/updates posted on a card — cross-project answers
+    (e.g. Olympus's resolution notes on SCRUM cards) live in comments, which ticket sync
+    does NOT capture. Ordered oldest→newest with author and timestamp.
+    issue_key: e.g. 'SCRUM-45'. limit: max comments to return (default 15).
+    """
+    try:
+        from core.tools.jira_ops import get_issue_comments
+        return get_issue_comments(issue_key, limit=limit)
+    except Exception as e:
+        return f"❌ Comments Error: {str(e)}"
+
+
+@mcp.tool()
 def consult_qa_test_cases(query_text: str, issue_key: str = None) -> str:
     """
     Ask Apollo's QA Manager to find Test Cases or Test Scripts.
