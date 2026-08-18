@@ -97,6 +97,15 @@ def save_knowledge(issue_key: str, summary: str, status: str, business_logic: st
                                        chunks=chunks)
             graph_status += "[Graph Vector OK]"
 
+        # 2.3 SCRUM-41/43(b): ตั๋วที่เอ่ยชื่อฟังก์ชัน/ไฟล์ตรงๆ ผูก IMPLEMENTS กับโค้ดที่อยู่ใน
+        # กราฟแล้วทันที — ปิดรูรั่ว "sync โค้ดก่อนตั๋ว แล้ว edge หายเงียบ" จากฝั่งตั๋ว
+        from core.tools.neo4j_ops import backfill_implements_from_text
+        ticket_text = " ".join(str(x or "") for x in (
+            summary, business_logic, technical_spec, test_scenarios, raw_text))
+        n_linked = backfill_implements_from_text(issue_key, parent_key, ticket_text)
+        if n_linked:
+            graph_status += f"[IMPLEMENTS backfill: {n_linked}]"
+
         return f"✅ Knowledge Saved for {issue_key} (Type: {issue_type}) | {graph_status}"
 
     except Exception as e:

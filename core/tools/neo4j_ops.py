@@ -1,10 +1,81 @@
 import logging
+import os
+import re
 from neo4j import GraphDatabase
 from core.config import settings
 import json
 from core.llm_client import get_text_embedding
 
 logger = logging.getLogger("Neo4jOps")
+
+# SCRUM-43(b): names this short (go, run, id, key...) appear in prose by accident — the same
+# length guard search_code_graph already applies to its keyword basket (size > 3).
+_MIN_IDENT_LEN = 4
+
+
+def match_code_identifiers(text: str, nodes: list) -> list:
+    """Return node_ids whose function/class name or file basename appears verbatim in text.
+
+    SCRUM-43(b): a ticket that literally names `drop_riders` or `webapp/js/go.js` is authoritative —
+    the link must not depend on semantic similarity getting lucky. Word-boundary matching keeps
+    `guess_room` from firing on `guess_room_size`; a leading dot/`/` still counts as a boundary so
+    `obj.drop_riders(...)` and `js/go.js` both match. Pure function so evals can hit it without Neo4j.
+
+    nodes: dicts carrying node_id, name, file_path.
+    """
+    matched = []
+    if not text:
+        return matched
+    for n in nodes:
+        name = str(n.get("name") or "")
+        hit = False
+        if len(name) >= _MIN_IDENT_LEN and re.search(
+                r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text):
+            hit = True
+        if not hit:
+            base = os.path.basename(str(n.get("file_path") or "").replace("\\", "/"))
+            # ต้องมีนามสกุลไฟล์ถึงนับเป็น path (กันชื่อโฟลเดอร์สั้นๆ ชนคำในร้อยแก้ว) และกัน
+            # substring ชน เช่น "go.js" ใน "logo.js" หรือใน "go.json"
+            if base and "." in base and re.search(
+                    r"(?<![A-Za-z0-9_.-])" + re.escape(base) + r"(?![A-Za-z0-9])", text):
+                hit = True
+        if hit and n.get("node_id"):
+            matched.append(n["node_id"])
+    return matched
+
+
+def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) -> int:
+    """SCRUM-41 + SCRUM-43(b): after a ticket lands, link it to code that is ALREADY in the graph.
+
+    Sync order used to be load-bearing: code synced before its ticket existed never got an
+    IMPLEMENTS edge, silently. Running the exact-match against every CodeNode under the ticket's
+    epic closes that hole from the ticket side — whichever of (code, ticket) arrives second now
+    completes the pair. Returns the number of nodes linked; failures log and return 0 (enrichment
+    must never sink a successful save).
+    """
+    if not parent_key:
+        return 0
+    try:
+        with get_neo4j_driver() as driver:
+            with driver.session() as session:
+                rows = session.run(
+                    "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id: $epic}) "
+                    "RETURN c.node_id AS node_id, c.name AS name, c.file_path AS file_path",
+                    epic=parent_key)
+                nodes = [r.data() for r in rows]
+                matched = match_code_identifiers(text, nodes)
+                if matched:
+                    session.run(
+                        "MATCH (t:Ticket {id: $id}) "
+                        "UNWIND $ids AS nid "
+                        "MATCH (c:CodeNode {node_id: nid}) "
+                        "MERGE (c)-[:IMPLEMENTS]->(t)",
+                        id=issue_key, ids=matched)
+                    logger.info(f"🎯 IMPLEMENTS backfill: {issue_key} ← {len(matched)} code nodes")
+                return len(matched)
+    except Exception as e:
+        logger.warning(f"⚠️ IMPLEMENTS backfill skipped for {issue_key}: {e}")
+        return 0
 
 def get_neo4j_driver():
     """Helper function สำหรับสร้าง Connection ไปยัง Neo4j"""

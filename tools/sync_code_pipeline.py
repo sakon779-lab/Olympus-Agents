@@ -74,6 +74,9 @@ class PythonCodeVisitor(ast.NodeVisitor):
         self.source_code = source_code
         self.epic_key = epic_key
         self.extracted_data = []
+        # SCRUM-43: เทสใน class (unittest-style, method ไม่ได้ขึ้นต้น test_) ระบุความเป็นเทสได้จาก
+        # ชื่อ class เท่านั้น — ไม่เก็บ parent ไว้ เส้น VALIDATES จะเกิดได้แค่ครึ่งเดียว
+        self._class_stack = []
 
     def visit_FunctionDef(self, node):
         func_name = node.name
@@ -104,6 +107,7 @@ class PythonCodeVisitor(ast.NodeVisitor):
             "name": func_name,
             "file_path": self.file_path,
             "epic_key": self.epic_key,
+            "parent_class": self._class_stack[-1] if self._class_stack else "",
             "docstring": docstring.strip() if docstring else "",
             "code_snippet": raw_code,
             "calls": list(set(calls))
@@ -124,11 +128,14 @@ class PythonCodeVisitor(ast.NodeVisitor):
             "name": node.name,
             "file_path": self.file_path,
             "epic_key": self.epic_key,
+            "parent_class": "",
             "docstring": docstring.strip() if docstring else "",
             "code_snippet": f"class {node.name}: ...",
             "calls": method_names
         })
+        self._class_stack.append(node.name)
         self.generic_visit(node)
+        self._class_stack.pop()
 
 
 def parse_python_file(file_path, epic_key):
@@ -243,6 +250,20 @@ def process_extracted_nodes(nodes: list) -> list:
 
 
 # ========================= CODE TO GRAPH FUNCTIONS =========================
+def _is_test_caller(data: dict) -> bool:
+    """SCRUM-43(a): a call made from a test is a validation, not a dependency.
+
+    pytest collects test_* functions and Test* classes — the same convention the card names.
+    A Test* class node itself also counts, so its CALLS→method edges gain VALIDATES too
+    (unittest-style methods that don't start with test_ are still reached via the class).
+    """
+    name = data.get("name", "")
+    if data.get("type") == "class":
+        return name.startswith("Test")
+    return name.startswith("test_") or (data.get("parent_class") or "").startswith("Test")
+
+
+
 def chunk_code_with_sliding_window(name: str, docstring: str, code_snippet: str, chunk_size=1000, overlap=200):
     if not code_snippet:
         return []
@@ -311,6 +332,7 @@ def ingest_code_to_graph(nodes_data: list):
             SET c.name = $name,
                 c.type = $type,
                 c.file_path = $file_path,
+                c.parent_class = $parent_class,
                 c.docstring = $docstring,
                 c.code_snippet = $code_snippet,
                 c.ai_summary = $ai_summary,
@@ -321,6 +343,7 @@ def ingest_code_to_graph(nodes_data: list):
                         name=data['name'],
                         type=data.get('type', 'function'),
                         file_path=data['file_path'],
+                        parent_class=data.get('parent_class', ''),
                         docstring=data.get('docstring', ''),
                         code_snippet=code_snippet,
                         ai_summary=summary,
@@ -371,6 +394,9 @@ def ingest_code_to_graph(nodes_data: list):
         for data in nodes_data:
             caller_id = f"{data['file_path']}::{data['name']}"
             calls = data.get("calls", [])
+            # SCRUM-43(a): caller ที่เป็นเทสได้เส้น VALIDATES ควบคู่ CALLS — เก็บ CALLS ไว้ด้วย
+            # เพราะ query เดิม (impact trace, orphan check) เดินบน CALLS อยู่ ตัดทิ้งคือ breaking change
+            is_test = _is_test_caller(data)
             for called_name in calls:
                 query_calls = """
                 MATCH (caller:CodeNode {node_id: $caller_id})
@@ -378,12 +404,63 @@ def ingest_code_to_graph(nodes_data: list):
                 MERGE (caller)-[:CALLS]->(callee)
                 """
                 session.run(query_calls, caller_id=caller_id, called_name=called_name)
+                if is_test:
+                    session.run("""
+                        MATCH (caller:CodeNode {node_id: $caller_id})
+                        MATCH (callee:CodeNode {name: $called_name})
+                        MERGE (caller)-[:VALIDATES]->(callee)
+                        """, caller_id=caller_id, called_name=called_name)
 
     driver.close()
     logger.info("🎉 Graph Ingestion Complete!")
 
 
 # ========================= AI AUTO MAPPER FUNCTIONS =========================
+def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> int:
+    """SCRUM-43(b): link code to tickets that literally name it, before any LLM is consulted.
+
+    The semantic mapper needs an embedding and an LLM verdict — both can fail or guess wrong.
+    A ticket whose text contains the function name (or the file's basename) is ground truth, so
+    those IMPLEMENTS edges are created directly. Runs FIRST so the semantic pass only sees what
+    exact matching could not claim. No embedding filter here: a node whose embedding failed can
+    still be exact-matched.
+    """
+    from core.tools.neo4j_ops import match_code_identifiers
+
+    node_query = """
+    MATCH (c:CodeNode)-[:BELONGS_TO]->(e:Ticket {id: $epic_key})
+    WHERE NOT (c)-[:IMPLEMENTS]->(:Ticket)
+    """
+    if specific_file:
+        normalized_path = specific_file.replace("\\", "/")
+        node_query += f"  AND c.file_path ENDS WITH '{os.path.basename(normalized_path)}'\n"
+    node_query += " RETURN c.node_id AS node_id, c.name AS name, c.file_path AS file_path"
+    nodes = [r.data() for r in session.run(node_query, epic_key=epic_key)]
+    if not nodes:
+        return 0
+
+    tickets = session.run("""
+        MATCH (t:Ticket)-[:HAS_PARENT]->(:Ticket {id: $epic_key})
+        OPTIONAL MATCH (t)-[:HAS_CHUNK]->(ch)
+        RETURN t.id AS ticket_id, t.summary AS summary, collect(ch.text) AS chunks
+        """, epic_key=epic_key)
+
+    linked = 0
+    for t in tickets:
+        text = " ".join(filter(None, [t["summary"] or ""] + [c for c in (t["chunks"] or []) if c]))
+        matched_ids = match_code_identifiers(text, nodes)
+        if matched_ids:
+            session.run("""
+                MATCH (t:Ticket {id: $ticket_id})
+                UNWIND $ids AS nid
+                MATCH (c:CodeNode {node_id: nid})
+                MERGE (c)-[:IMPLEMENTS]->(t)
+                """, ticket_id=t["ticket_id"], ids=matched_ids)
+            linked += len(matched_ids)
+            logger.info(f"🎯 exact-match: {t['ticket_id']} ← {len(matched_ids)} โหนด")
+    return linked
+
+
 def get_unmapped_code_nodes(session, epic_key: str, specific_file: str = None) -> list:
     """ดึง CodeNode ที่ยังไม่ได้ผูกกับตั๋วใบย่อยๆ"""
     
@@ -499,8 +576,13 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
 
     try:
         with driver.session() as session:
+            # SCRUM-43(b): exact-match ก่อน — ที่เหลือจากรอบนี้ค่อยให้ semantic + LLM เดา
+            exact_count = run_exact_match_pass(session, epic_key, specific_file=target_file)
+            if exact_count:
+                logger.info(f"🎯 exact-match ผูกไปแล้ว {exact_count} โหนด")
+
             unmapped_nodes = get_unmapped_code_nodes(session, epic_key, specific_file=target_file)
-            
+
             if not unmapped_nodes:
                 logger.info("🎉 ไม่มี CodeNode ที่ต้องการจับคู่ (หรือจับคู่ครบหมดแล้ว)")
                 return
