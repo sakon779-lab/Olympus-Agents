@@ -218,7 +218,9 @@ def extract_python_constants(source_code: str, tree, file_path: str, epic_key: s
             "parent_class": "",
             "docstring": rationale,
             "value": value_src[:500],
-            "code_snippet": assign_line.strip(),
+            # cap snippet ด้วย — ค่าคงที่บรรทัดยักษ์ (base64/JSON dump) เคยลาก 6.2MB เข้า
+            # chunk+embedding ทั้งก้อน; 500 ตัวอักษรพอสำหรับอ่าน ตัวเต็มอยู่ในไฟล์เสมอ
+            "code_snippet": assign_line.strip()[:500],
             "calls": [],
         })
     return constants
@@ -363,7 +365,7 @@ def extract_js_constants(source: str, file_path: str, epic_key: str) -> list:
             "parent_class": "",
             "docstring": rationale,
             "value": value.rstrip(";")[:500],
-            "code_snippet": lines[lineno_0].strip(),
+            "code_snippet": lines[lineno_0].strip()[:500],  # กันบรรทัดยักษ์ — เหตุผลเดียวกับฝั่ง py
             "calls": [],
         })
     return constants
@@ -413,8 +415,46 @@ def parse_markdown_file(file_path, epic_key):
 
 SUPPORTED_EXTENSIONS = {".py", ".js", ".mjs", ".md"}
 
+# ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
+# model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
+# กราฟผ่านตัวเก็บค่าคงที่ แล้วกลบผลค้นจริง — ไฟล์ที่สคริปต์เขียนคือ "ข้อมูล" ไม่ใช่ "ความรู้เรื่องโค้ด"
+# กันด้วยลักษณะของไฟล์ ไม่ใช่รายชื่อ (รายชื่อเน่าทันทีที่มี dump ตัวใหม่)
+
+_GENERATED_MARKER = "@generated"
+MAX_SOURCE_BYTES = 512 * 1024   # source ที่คนเขียนจริงไม่ถึงครึ่ง MB ต่อไฟล์
+MAX_AVG_LINE_LEN = 400          # minified/dump — บรรทัดเฉลี่ยยาวผิดวิสัยคนพิมพ์
+
+
+def data_file_reason(file_path) -> str:
+    """ตอบเหตุผลที่ไฟล์นี้เป็นไฟล์ข้อมูล/generated (ไม่ควรเข้ากราฟ) หรือ "" ถ้าเป็น source ปกติ
+
+    เช็คจากลักษณะ ไม่ใช่ชื่อ: ประกาศ @generated, ขนาดเกินวิสัย source, บรรทัดยาวผิดมนุษย์
+    (.md ไม่เข้าด่านความยาวบรรทัด — ร้อยแก้วบรรทัดยาวเป็นเรื่องปกติ แต่ marker/ขนาดยังเช็ค)
+    """
+    try:
+        size = os.path.getsize(file_path)
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(4096)
+        first_lines = head.splitlines()[:5]
+        if any(_GENERATED_MARKER in ln for ln in first_lines):
+            return f"ไฟล์ประกาศตัวว่า {_GENERATED_MARKER} (สคริปต์เขียน ไม่ใช่คน)"
+        if size > MAX_SOURCE_BYTES:
+            return f"ขนาด {size:,} bytes เกินเพดาน source ({MAX_SOURCE_BYTES:,}) — น่าจะเป็นไฟล์ข้อมูล"
+        if Path(file_path).suffix.lower() != ".md" and head:
+            lines = [ln for ln in head.splitlines() if ln.strip()]
+            if lines and (len(head) / max(len(lines), 1)) > MAX_AVG_LINE_LEN:
+                return (f"บรรทัดเฉลี่ยยาว ~{len(head) // max(len(lines), 1)} ตัวอักษร "
+                        f"(เพดาน {MAX_AVG_LINE_LEN}) — minified หรือ data dump")
+        return ""
+    except Exception:
+        return ""  # อ่านไม่ได้ = ปล่อยให้ parser ตัวจริงรายงานเอง
+
 
 def parse_file(file_path, epic_key):
+    reason = data_file_reason(file_path)
+    if reason:
+        logger.warning(f"🚧 ข้ามไฟล์ข้อมูล {file_path}: {reason}")
+        return []
     suffix = Path(file_path).suffix.lower()
     if suffix == ".py":
         return parse_python_file(file_path, epic_key)
@@ -930,6 +970,14 @@ def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
                f"(รองรับ: {', '.join(sorted(SUPPORTED_EXTENSIONS))})")
         logger.warning(f"{msg}: {file_path}")
         return msg
+
+    # ไฟล์ข้อมูล/generated ตอบตรงๆ เช่นเดียวกับนามสกุลที่ไม่รองรับ — ไม่ใช่ "Skipped" กำกวม
+    if os.path.isfile(file_path):
+        reason = data_file_reason(file_path)
+        if reason:
+            msg = f"🚧 ไม่เข้ากราฟ: {reason}"
+            logger.warning(f"{msg}: {file_path}")
+            return msg
 
     try:
         epic_key = validate_epic_key(epic_key)
