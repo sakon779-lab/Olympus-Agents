@@ -138,6 +138,84 @@ class PythonCodeVisitor(ast.NodeVisitor):
         self._class_stack.pop()
 
 
+# ── SCRUM-40: ค่าคงที่ระดับโมดูล + คอมเมนต์เหตุผลเหนือมัน ───────────────────
+# เลข MATCH_FLOOR = 0.42 ไร้ความหมายถ้ากราฟไม่รู้ว่า "วัดมาจาก sample 300 คู่" — คอมเมนต์
+# ที่นั่งติดกับ assignment คือ rationale เพียงแหล่งเดียวของตัวเลขพวกนี้ เก็บเป็น node ชนิด
+# constant พร้อมค่า แล้วผูกกับฟังก์ชันที่อ้างถึง เพื่อให้ถามจากพฤติกรรมเจอตัวเลข และกลับกัน
+
+_CONST_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def _comment_block_above(lines: list, lineno_0: int, marker: str) -> str:
+    """คอมเมนต์บรรทัดติดกันที่จบชิดเหนือ assignment (ขึ้นบรรทัดใหม่ด้วย marker เดิมนับต่อเนื่อง)"""
+    out = []
+    i = lineno_0 - 1
+    while i >= 0 and lines[i].strip().startswith(marker):
+        out.append(lines[i].strip().lstrip(marker).strip())
+        i -= 1
+    return " ".join(reversed(out))
+
+
+def _trailing_comment(line: str, marker: str) -> str:
+    # ตัดหยาบๆ ที่ marker แรกนอกเหตุผลว่าอยู่ใน string — พอสำหรับ rationale (ผิดได้แค่กรณี
+    # ค่าคงที่เป็น string ที่มี marker ข้างใน ซึ่งอ่านออกจาก code_snippet ได้อยู่ดี)
+    if marker in line:
+        return line.split(marker, 1)[1].strip()
+    return ""
+
+
+def extract_python_constants(source_code: str, tree, file_path: str, epic_key: str) -> list:
+    lines = source_code.splitlines()
+    resolved = str(Path(file_path).resolve())
+    constants = []
+    for node in tree.body:  # เฉพาะระดับโมดูล — ค่าคงที่ในคลาส/ฟังก์ชันไม่ใช่ contract ของระบบ
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) \
+                and node.value is not None:
+            name = node.target.id
+        else:
+            continue
+        if not _CONST_NAME_RE.match(name):
+            continue
+        try:
+            value_src = ast.get_source_segment(source_code, node.value) or ""
+        except Exception:
+            value_src = ""
+        assign_line = lines[node.lineno - 1] if node.lineno - 1 < len(lines) else ""
+        rationale = (_comment_block_above(lines, node.lineno - 1, "#")
+                     or _trailing_comment(assign_line, "#"))
+        constants.append({
+            "type": "constant",
+            "name": name,
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": rationale,
+            "value": value_src[:500],
+            "code_snippet": assign_line.strip(),
+            "calls": [],
+        })
+    return constants
+
+
+def _attach_constant_references(entries: list) -> list:
+    """ฟังก์ชันที่เอ่ยชื่อค่าคงที่ (ในไฟล์เดียวกัน) ได้ references ไว้ให้ ingest สร้างเส้น"""
+    const_names = [e["name"] for e in entries if e["type"] == "constant"]
+    if not const_names:
+        return entries
+    for e in entries:
+        if e["type"] not in ("function", "class"):
+            continue
+        snippet = e.get("code_snippet") or ""
+        refs = [c for c in const_names
+                if re.search(r"(?<![A-Za-z0-9_])" + re.escape(c) + r"(?![A-Za-z0-9_])", snippet)]
+        if refs:
+            e["references"] = refs
+    return entries
+
+
 def parse_python_file(file_path, epic_key):
     try:
         with open(file_path, "r", encoding="utf-8") as file:
@@ -145,7 +223,9 @@ def parse_python_file(file_path, epic_key):
         tree = ast.parse(source_code)
         visitor = PythonCodeVisitor(file_path, source_code, epic_key)
         visitor.visit(tree)
-        return visitor.extracted_data
+        entries = visitor.extracted_data
+        entries.extend(extract_python_constants(source_code, tree, file_path, epic_key))
+        return _attach_constant_references(entries)
     except Exception as e:
         logger.warning(f"⚠️ ข้ามไฟล์ {file_path} เนื่องจาก Parse ไม่ผ่าน: {e}")
         return []
@@ -229,7 +309,40 @@ def parse_js_file(file_path, epic_key):
                 "code_snippet": snippet,
                 "calls": sorted(calls),
             })
-    return extracted
+    extracted.extend(extract_js_constants(source, file_path, epic_key))
+    return _attach_constant_references(extracted)
+
+
+_JS_CONST = re.compile(
+    r"^[ \t]*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*([^\n;]+)", re.MULTILINE)
+
+
+def extract_js_constants(source: str, file_path: str, epic_key: str) -> list:
+    """SCRUM-40 ฝั่ง JS: const UPPER_CASE ระดับโมดูล + คอมเมนต์ // หรือ /* */ เหนือมัน"""
+    lines = source.splitlines()
+    resolved = str(Path(file_path).resolve())
+    constants = []
+    for m in _JS_CONST.finditer(source):
+        name, value = m.group(1), m.group(2).strip()
+        # const UPPER ที่เป็นฟังก์ชันถูกเก็บเป็น function node ไปแล้ว — ไม่นับซ้ำเป็นค่าคงที่
+        if "=>" in value or value.startswith("function"):
+            continue
+        lineno_0 = source[:m.start()].count("\n")
+        rationale = (_comment_block_above(lines, lineno_0, "//")
+                     or _js_docblock(source, m.start())
+                     or _trailing_comment(lines[lineno_0], "//"))
+        constants.append({
+            "type": "constant",
+            "name": name,
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": rationale,
+            "value": value.rstrip(";")[:500],
+            "code_snippet": lines[lineno_0].strip(),
+            "calls": [],
+        })
+    return constants
 
 
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
@@ -379,6 +492,14 @@ def process_extracted_nodes(nodes: list) -> list:
             processed_nodes.append(node)
             continue
 
+        # SCRUM-40: ค่าคงที่สรุปได้จากของที่มีอยู่แล้ว (ค่า + rationale) — ไม่ต้องจ่าย LLM
+        # และไม่เปิดโอกาสให้ LLM แต่งเหตุผลใหม่ทับคอมเมนต์จริง
+        if node.get("type") == "constant":
+            rationale = node.get("docstring") or "no rationale comment"
+            node["ai_summary"] = f"Constant {node['name']} = {node.get('value', '')}. {rationale}"
+            processed_nodes.append(node)
+            continue
+
         summary = summarize_code_node(node)
         node["ai_summary"] = summary
         processed_nodes.append(node)
@@ -472,6 +593,7 @@ def ingest_code_to_graph(nodes_data: list):
                 c.file_path = $file_path,
                 c.parent_class = $parent_class,
                 c.docstring = $docstring,
+                c.value = $value,
                 c.code_snippet = $code_snippet,
                 c.ai_summary = $ai_summary,
                 c.embedding = $embedding
@@ -483,6 +605,7 @@ def ingest_code_to_graph(nodes_data: list):
                         file_path=data['file_path'],
                         parent_class=data.get('parent_class', ''),
                         docstring=data.get('docstring', ''),
+                        value=data.get('value'),
                         code_snippet=code_snippet,
                         ai_summary=summary,
                         embedding=embedding)
@@ -548,6 +671,14 @@ def ingest_code_to_graph(nodes_data: list):
                         MATCH (callee:CodeNode {name: $called_name})
                         MERGE (caller)-[:VALIDATES]->(callee)
                         """, caller_id=caller_id, called_name=called_name)
+            # SCRUM-40: ฟังก์ชัน → ค่าคงที่ที่มันอ้างถึง — ถามจากพฤติกรรมเจอตัวเลข และกลับกัน
+            for const_name in data.get("references", []):
+                session.run("""
+                    MATCH (fn:CodeNode {node_id: $caller_id})
+                    MATCH (k:CodeNode {name: $const_name})
+                    WHERE k.type = 'constant'
+                    MERGE (fn)-[:REFERENCES]->(k)
+                    """, caller_id=caller_id, const_name=const_name)
 
     driver.close()
     logger.info("🎉 Graph Ingestion Complete!")
