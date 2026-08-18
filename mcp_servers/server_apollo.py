@@ -295,15 +295,18 @@ def create_dashboard(request: str) -> str:
         return f"❌ Dashboard Error: {str(e)}"
 
 @mcp.tool()
-def consult_technical_architecture(question: str) -> str:
+def consult_technical_architecture(question: str, epic_key: str = None) -> str:
     """
     Ask Apollo's Tech Lead.
     USE THIS TOOL FOR: Source code queries, functions, files, and code dependencies.
     Queries the Neo4j Graph Database to find how code components interact.
     Keywords: function, file, code, script, calls, dependency
+    epic_key (optional): pass an epic (e.g. 'DECO-1', 'PLRS-1') to scope results to that
+    project's code only — always use it when the graph holds more than one project.
+    Every row is labeled with its epic either way.
     """
     try:
-        return ask_tech_lead(question)
+        return ask_tech_lead(question, epic_key=epic_key)
     except Exception as e:
         return f"❌ Tech Lead Error: {str(e)}"
 
@@ -326,16 +329,18 @@ def consult_qa_test_cases(query_text: str, issue_key: str = None) -> str:
         return f"❌ QA Search Error: {str(e)}"
 
 @mcp.tool()
-def trace_code_impact_analysis(target: str, top_k: int = 5) -> str:
+def trace_code_impact_analysis(target: str, top_k: int = 5, epic_key: str = None) -> str:
     """
     Ask Apollo to trace the real dependency graph for impact analysis.
     USE THIS TOOL FOR: "What breaks if I change X?", "Who calls X?", "Which tests guard X?",
     "Which code implements SCRUM-30?" — walks actual CALLS/IMPLEMENTS/VALIDATES edges
     (exact graph traversal, not semantic search).
     target: a function/class name, a keyword (e.g. 'checkout'), or a Jira ticket key (e.g. 'SCRUM-30').
+    epic_key (optional): scope the trace to one project's code (e.g. 'DECO-1') — generic
+    names appear in every project otherwise. Every row is labeled with its epic either way.
     """
     try:
-        return trace_code_impact(target, top_k=top_k)
+        return trace_code_impact(target, top_k=top_k, epic_key=epic_key)
     except Exception as e:
         return f"❌ Impact Trace Error: {str(e)}"
 

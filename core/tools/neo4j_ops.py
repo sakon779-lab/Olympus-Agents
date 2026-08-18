@@ -293,8 +293,13 @@ def sync_ticket_to_graph(ticket_data: dict) -> bool:
         logger.error(f"❌ Neo4j Ingestion Error: {e}")
         return False
 
-def search_code_graph(question_embedding: list, question_text: str = "", top_k: int = 5) -> str:
-    """ค้นหาข้อมูลโครงสร้างโค้ดแบบ Hybrid (List Concatenation)"""
+def search_code_graph(question_embedding: list, question_text: str = "", top_k: int = 5,
+                      epic_key: str = None) -> str:
+    """ค้นหาข้อมูลโครงสร้างโค้ดแบบ Hybrid (List Concatenation)
+
+    epic_key (optional, SCRUM-42): จำกัดผลให้อยู่ใต้ epic เดียว — พอกราฟถือหลายโปรเจกต์
+    (PLRS + DECO) การค้นแบบไม่ scope จะลากโค้ดข้ามโปรเจกต์มาปนกัน
+    """
     if not question_embedding:
         return "❌ Code Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
@@ -319,6 +324,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
     UNWIND (vec_results + kw_results + tkt_results) AS res
     WITH res.c AS c, res.chunk AS chunk, res.score AS score
     WHERE c IS NOT NULL
+      AND ($epic_key IS NULL OR (c)-[:BELONGS_TO]->(:Ticket {id: $epic_key}))
     WITH c, chunk, max(score) AS final_score
     ORDER BY final_score DESC
     LIMIT $top_k
@@ -348,7 +354,8 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
                 result = session.run(search_query, top_k=top_k, embedding=question_embedding,
-                                     question_text=question_text)
+                                     question_text=question_text,
+                                     epic_key=(epic_key or "").strip().upper() or None)
 
                 for record in result:
                     deps_to = ", ".join(record["calls_to"]) if record["calls_to"] else "None"
@@ -429,28 +436,34 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5, issue_key: str 
     except Exception as e:
         return json.dumps({"status": "Error", "message": str(e)})
 
-def trace_code_impact(target: str, top_k: int = 5) -> str:
+def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     """
     Impact Analysis แบบ deterministic: ไล่เส้นความสัมพันธ์ใน Graph ตรงๆ
     (CALLS ขาเข้า/ขาออก, IMPLEMENTS ticket, VALIDATES test case)
     ไม่พึ่ง vector similarity — แม่นกว่าสำหรับคำถาม "แก้ X แล้วกระทบอะไร"
 
     target: ชื่อ function/class/keyword หรือ Jira ticket key (เช่น SCRUM-30)
+    epic_key (optional, SCRUM-42): จำกัด seed ให้อยู่ใต้ epic เดียว — ชื่อ generic อย่าง
+    "check" เจอได้ทุกโปรเจกต์ในกราฟ ถ้าไม่ scope
     """
     import re as _re
 
     ticket_match = _re.fullmatch(r"[A-Z]+-\d+", target.strip().upper())
+    epic_filter = "($epic_key IS NULL OR (seed)-[:BELONGS_TO]->(:Ticket {id: $epic_key}))"
+    epic_param = (epic_key or "").strip().upper() or None
 
     if ticket_match:
-        seed_clause = "MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target})"
-        params = {"target": target.strip().upper(), "top_k": top_k}
+        seed_clause = ("MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target}) "
+                       f"WHERE {epic_filter}")
+        params = {"target": target.strip().upper(), "top_k": top_k, "epic_key": epic_param}
     else:
-        seed_clause = """
+        seed_clause = f"""
         MATCH (seed:CodeNode)
-        WHERE toLower(seed.name) CONTAINS toLower($target)
-           OR toLower(coalesce(seed.ai_summary, '')) CONTAINS toLower($target)
+        WHERE (toLower(seed.name) CONTAINS toLower($target)
+           OR toLower(coalesce(seed.ai_summary, '')) CONTAINS toLower($target))
+          AND {epic_filter}
         """
-        params = {"target": target.strip(), "top_k": top_k}
+        params = {"target": target.strip(), "top_k": top_k, "epic_key": epic_param}
 
     search_query = seed_clause + """
     WITH DISTINCT seed LIMIT $top_k
@@ -459,9 +472,11 @@ def trace_code_impact(target: str, top_k: int = 5) -> str:
     OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
     OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
     OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(t)
+    OPTIONAL MATCH (seed)-[:BELONGS_TO]->(ep:Ticket)
     RETURN seed.name AS name,
            seed.type AS type,
            seed.file_path AS file_path,
+           ep.id AS epic,
            left(coalesce(seed.ai_summary, ''), 150) AS summary,
            collect(DISTINCT caller.name + '  [' + caller.file_path + ']') AS called_by,
            collect(DISTINCT up2.name) AS upstream_2hop,
@@ -475,7 +490,9 @@ def trace_code_impact(target: str, top_k: int = 5) -> str:
         driver = get_neo4j_driver()
         with driver.session() as session:
             for rec in session.run(search_query, **params):
-                doc = (f"🎯 Impact Node: {rec['name']} ({rec['type']}) — {rec['file_path']}\n"
+                # ติดป้าย epic ทุกแถว (SCRUM-42) — ตอนไม่ scope จะได้เห็นทันทีว่าแถวไหนมาจากไหน
+                doc = (f"🎯 Impact Node: {rec['name']} ({rec['type']}) — {rec['file_path']}"
+                       f"  [Epic: {rec['epic'] or 'ไม่ผูก epic'}]\n"
                        f"📖 {rec['summary']}\n"
                        f"👆 Called by (จุดที่พังถ้าแก้): {', '.join(rec['called_by']) or 'None'}\n"
                        f"👆👆 Upstream 2-hop: {', '.join(rec['upstream_2hop']) or 'None'}\n"
@@ -487,7 +504,8 @@ def trace_code_impact(target: str, top_k: int = 5) -> str:
         driver.close()
 
         if not results_text:
-            return (f"❌ No CodeNode found for '{target}'. "
+            scope_note = f" (scoped to epic {epic_param})" if epic_param else ""
+            return (f"❌ No CodeNode found for '{target}'{scope_note}. "
                     f"Try a different keyword, or sync the codebase first if this code is new.")
         return f"🕸️ Dependency Trace for '{target}':\n" + "\n".join(results_text)
 

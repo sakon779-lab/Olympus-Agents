@@ -246,20 +246,22 @@ def ask_guru(question: str) -> str:
         return f" Search Error: {e}"
 
 
-def ask_tech_lead(question: str) -> str:
+def ask_tech_lead(question: str, epic_key: str = None) -> str:
     """
     Expert on Source Code & Technical Dependencies.
     Uses Neo4j Graph Vector Search to find code functions and their relationships.
+    epic_key (optional, SCRUM-42): scope results to one epic's code.
     """
     from core.llm_client import get_text_embedding
-    logger.info(f"🔎 Tech Lead received: {question}")
+    logger.info(f"🔎 Tech Lead received: {question}" + (f" [epic: {epic_key}]" if epic_key else ""))
 
     try:
         question_vector = get_text_embedding(question)
         if not question_vector:
             return "❌ Failed to generate embedding for the question."
 
-        graph_results = search_code_graph(question_vector, question_text=question, top_k=5)
+        graph_results = search_code_graph(question_vector, question_text=question, top_k=5,
+                                          epic_key=epic_key)
 
         # if "❌" in graph_results or not graph_results.strip():
         #     return "❌ No code info found in knowledge base."
