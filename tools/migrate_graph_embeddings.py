@@ -59,15 +59,20 @@ SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__f
                              "logs", "migration_snapshot.json")
 
 # epic → (source dirs to re-sync, extra stray path prefixes to wipe without re-sync)
+# บทเรียนสดจากคืนพิธี: ชี้ root ของ repo แล้ว rglob กวาด .claude/skills, build/, gen3d/ ฯลฯ
+# เข้ามา 4,991 nodes (ของจริง ~850) แล้วเริ่มจ่าย DeepSeek สรุปโค้ด vendor — ต้องชี้เฉพาะ
+# โฟลเดอร์ที่เป็นโค้ดของโปรเจกต์จริงเท่านั้น (รายชื่อนี้ derive จากกราฟเดิมก่อน wipe)
+_ROOMATCH = r"D:\Project\Claude_Project\Roomatch"
+_PLRS_APP = r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus"
 CODE_SOURCES = {
     "DECO-1": {
-        "dirs": [r"D:\Project\Claude_Project\Roomatch"],
-        "wipe_prefixes": [r"D:\Project\Claude_Project\Roomatch"],
+        "dirs": [rf"{_ROOMATCH}\catalog", rf"{_ROOMATCH}\tests", rf"{_ROOMATCH}\webapp",
+                 rf"{_ROOMATCH}\serverless", rf"{_ROOMATCH}\README.md"],
+        "wipe_prefixes": [_ROOMATCH],
     },
     "PLRS-1": {
-        "dirs": [r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus"],
-        "wipe_prefixes": [r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus",
-                          r"D:\WorkSpace\PLRS-scaffold"],
+        "dirs": [rf"{_PLRS_APP}\src", rf"{_PLRS_APP}\tests"],
+        "wipe_prefixes": [_PLRS_APP, r"D:\WorkSpace\PLRS-scaffold"],
     },
 }
 
@@ -209,9 +214,20 @@ def wipe_epic_code(session, epic: str, prefixes: list):
 
 
 def resync_epic(epic: str, cfg: dict):
+    # กันเหตุ process ตายกลางพิธี: summary ที่ harvest ได้เขียนลงไฟล์ก่อน wipe เสมอ —
+    # รันซ้ำหลัง wipe ไปแล้ว (กราฟว่าง) ยังโหลดของเดิมจากไฟล์ได้ ไม่ต้องจ่าย DeepSeek ใหม่
+    cache_path = os.path.join(os.path.dirname(SNAPSHOT_FILE), f"migration_summaries_{epic}.json")
     with driver() as d, d.session() as s:
         summaries = harvest_summaries(s, epic)
-        logger.info(f"♻️ {epic}: harvested {len(summaries)} summaries for reuse")
+        if summaries:
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump({"|".join(k): v for k, v in summaries.items()}, f, ensure_ascii=False)
+            logger.info(f"♻️ {epic}: harvested {len(summaries)} summaries → {cache_path}")
+        elif os.path.exists(cache_path):
+            with open(cache_path, encoding="utf-8") as f:
+                summaries = {tuple(k.split("|")): v for k, v in json.load(f).items()}
+            logger.info(f"♻️ {epic}: graph empty (rerun after wipe) — loaded "
+                        f"{len(summaries)} summaries from cache")
         wipe_epic_code(s, epic, cfg["wipe_prefixes"])
 
     all_nodes = []
@@ -241,6 +257,7 @@ def resync_all_code():
         t0 = time.time()
         resync_epic(epic, cfg)
         logger.info(f"⏱️ {epic} done in {time.time() - t0:.0f}s")
+    logger.info("CODE_PHASE_DONE")  # marker บรรทัดนี้คือสัญญาณจบ phase สำหรับตัวเฝ้า log
 
 
 # ── phase: verify ───────────────────────────────────────────────────────────

@@ -550,7 +550,12 @@ def parse_file(file_path, epic_key):
 
 def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
     if exclude_dirs is None:
-        exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules", ".idea", "chroma_db", "logs", "pg_data", "Lib", "site-packages"}
+        # .claude/.impeccable/build/dist ฯลฯ เพิ่มคืนพิธี SCRUM-44: rglob ที่ root ของ Roomatch
+        # กวาดสคริปต์ของ skill กับ build output เข้ามา 4,991 nodes — tooling ในรีโปไม่ใช่โค้ดของระบบ
+        exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules", ".idea",
+                        "chroma_db", "logs", "pg_data", "Lib", "site-packages",
+                        ".claude", ".impeccable", ".pytest_cache", ".github",
+                        "build", "dist", "htmlcov", "coverage"}
 
     files_to_parse = []
 
