@@ -151,6 +151,143 @@ def parse_python_file(file_path, epic_key):
         return []
 
 
+# ── SCRUM-39: JavaScript / Markdown ─────────────────────────────────────────
+# DecoLens keeps its business rules in webapp/js (~2,000 บรรทัด) — an ingester that reads only
+# Python answered "ไม่มีอะไรในไฟล์นี้" for all of it. Regex-level extraction is the deliberate
+# floor the card asks for (declaration/arrow/export) — ไม่ใช่ parser เต็มรูป แต่พอให้กราฟเห็น.
+
+_JS_FUNC_DECL = re.compile(
+    r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
+    re.MULTILINE)
+_JS_ARROW = re.compile(
+    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*"
+    r"(?:async\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*=>",
+    re.MULTILINE)
+_JS_FUNC_EXPR = re.compile(
+    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b",
+    re.MULTILINE)
+
+# คำที่ตามด้วย ( แต่ไม่ใช่การเรียกฟังก์ชัน
+_JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof",
+                "new", "await", "async", "else", "do", "in", "of", "delete", "void", "throw"}
+
+
+def _js_snippet(source: str, start: int) -> str:
+    """ตัด snippet จากจุดประกาศ: brace-match ถ้ามี body, จบ statement ถ้าเป็น arrow บรรทัดเดียว"""
+    brace = source.find("{", start)
+    newline = source.find("\n", start)
+    # arrow แบบ expression เดียวไม่มี { — จบที่บรรทัด (พอสำหรับ snippet)
+    if brace == -1 or (newline != -1 and brace > newline and "=>" in source[start:newline]):
+        end = source.find("\n", start)
+        return source[start:end if end != -1 else len(source)]
+    depth = 0
+    for i in range(brace, min(len(source), brace + 20000)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:i + 1]
+    return source[start:brace + 2000]  # brace ไม่ปิด (ไฟล์พัง) — เอาเท่าที่มี
+
+
+def _js_docblock(source: str, start: int) -> str:
+    """JSDoc /** ... */ ที่จบไม่เกิน 2 บรรทัดเหนือจุดประกาศ"""
+    head = source[:start]
+    m = re.search(r"/\*\*(.*?)\*/\s*$", head, re.DOTALL)
+    if m and head[m.end():].count("\n") <= 2:
+        return re.sub(r"^\s*\*\s?", "", m.group(1).strip(), flags=re.MULTILINE).strip()
+    return ""
+
+
+def parse_js_file(file_path, epic_key):
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            source = file.read()
+    except Exception as e:
+        logger.warning(f"⚠️ ข้ามไฟล์ {file_path} อ่านไม่ได้: {e}")
+        return []
+
+    resolved = str(Path(file_path).resolve())
+    extracted, seen = [], set()
+    for pattern in (_JS_FUNC_DECL, _JS_FUNC_EXPR, _JS_ARROW):
+        for m in pattern.finditer(source):
+            name = m.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            snippet = _js_snippet(source, m.start())
+            calls = {c for c in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", snippet)
+                     if c not in _JS_KEYWORDS and c != name}
+            extracted.append({
+                "type": "function",
+                "name": name,
+                "file_path": resolved,
+                "epic_key": epic_key,
+                "parent_class": "",
+                "docstring": _js_docblock(source, m.start()),
+                "code_snippet": snippet,
+                "calls": sorted(calls),
+            })
+    return extracted
+
+
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+
+
+def parse_markdown_file(file_path, epic_key):
+    """หัวข้อ + ย่อหน้าใต้มัน = หนึ่ง node — พอให้ README และเอกสารตัดสินใจเข้ากราฟได้ (SCRUM-39)"""
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            source = file.read()
+    except Exception as e:
+        logger.warning(f"⚠️ ข้ามไฟล์ {file_path} อ่านไม่ได้: {e}")
+        return []
+
+    resolved = str(Path(file_path).resolve())
+    headings = list(_MD_HEADING.finditer(source))
+    sections = []
+    if headings and headings[0].start() > 0 and source[:headings[0].start()].strip():
+        sections.append((f"{Path(file_path).stem} (intro)", source[:headings[0].start()].strip()))
+    for i, h in enumerate(headings):
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(source)
+        sections.append((h.group(2).strip(), source[h.start():end].strip()))
+    if not headings and source.strip():
+        sections.append((Path(file_path).stem, source.strip()))
+
+    extracted, used_names = [], {}
+    for name, body in sections:
+        # หัวข้อซ้ำในไฟล์เดียว (เช่น "ตัวอย่าง" หลายรอบ) — เติมลำดับกัน node_id ชนแล้วทับกัน
+        n = used_names.get(name, 0)
+        used_names[name] = n + 1
+        display = name if n == 0 else f"{name} ({n + 1})"
+        extracted.append({
+            "type": "doc_section",
+            "name": display[:120],
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": "",
+            "code_snippet": body,
+            "calls": [],
+        })
+    return extracted
+
+
+SUPPORTED_EXTENSIONS = {".py", ".js", ".mjs", ".md"}
+
+
+def parse_file(file_path, epic_key):
+    suffix = Path(file_path).suffix.lower()
+    if suffix == ".py":
+        return parse_python_file(file_path, epic_key)
+    if suffix in (".js", ".mjs"):
+        return parse_js_file(file_path, epic_key)
+    if suffix == ".md":
+        return parse_markdown_file(file_path, epic_key)
+    return []
+
+
 def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
     if exclude_dirs is None:
         exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules", ".idea", "chroma_db", "logs", "pg_data", "Lib", "site-packages"}
@@ -164,10 +301,11 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
         files_to_parse.append(Path(target_path))
     elif os.path.isdir(target_path):
         root_path = Path(target_path)
-        for file_path in root_path.rglob("*.py"):
-            if any(excluded in file_path.parts for excluded in exclude_dirs):
-                continue
-            files_to_parse.append(file_path)
+        for ext in sorted(SUPPORTED_EXTENSIONS):
+            for file_path in root_path.rglob(f"*{ext}"):
+                if any(excluded in file_path.parts for excluded in exclude_dirs):
+                    continue
+                files_to_parse.append(file_path)
     else:
         logger.error(f"❌ Path not found: {target_path}")
         return []
@@ -177,7 +315,7 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
 
     for file_path in files_to_parse:
         logger.info(f"📄 กำลังอ่านไฟล์: {file_path}")
-        extracted_nodes = parse_python_file(file_path, epic_key)
+        extracted_nodes = parse_file(file_path, epic_key)
         all_extracted_nodes.extend(extracted_nodes)
 
     logger.info(f"✅ สแกนเสร็จสิ้น! พบ Class และ Function ทั้งหมด {len(all_extracted_nodes)} โหนด")
@@ -195,7 +333,7 @@ def summarize_code_node(node: dict) -> str:
         code_snippet = code_snippet[:1500] + "\n...[TRUNCATED]..."
 
     system_prompt = """
-    You are an expert Software Architect. Your task is to briefly summarize the purpose of a Python code snippet.
+    You are an expert Software Architect. Your task is to briefly summarize the purpose of a source code snippet (Python or JavaScript) or a documentation section.
     - Keep it SHORT and CONCISE (1-3 sentences maximum).
     - Explain WHAT it does and WHY it exists in the system.
     - Focus on the business logic or core utility.
@@ -207,8 +345,8 @@ def summarize_code_node(node: dict) -> str:
     Name: {name}
     Docstring: {docstring}
 
-    Code:
-    ```python
+    Content:
+    ```
     {code_snippet}
     ```
     """
@@ -628,6 +766,16 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
 # ========================= MAIN PIPELINE FUNCTIONS =========================
 
 def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
+    # SCRUM-39: "ยังไม่รองรับ" กับ "ไม่มีอะไร" เป็นคนละคำตอบ — ไฟล์ .ts ที่ตอบ "skipped" ทำให้คน
+    # ตรวจความครบของกราฟเข้าใจว่าไฟล์นั้นว่าง ทั้งที่จริงคืออ่านไม่ออก. เช็คก่อน validate epic
+    # เพราะคำตอบนี้ไม่ต้องพึ่งกราฟ
+    suffix = Path(file_path).suffix.lower()
+    if os.path.isfile(file_path) and suffix not in SUPPORTED_EXTENSIONS:
+        msg = (f"⛔ ยังไม่รองรับนามสกุล {suffix or '(ไม่มีนามสกุล)'} — ไฟล์นี้ไม่ได้ถูกอ่าน "
+               f"(รองรับ: {', '.join(sorted(SUPPORTED_EXTENSIONS))})")
+        logger.warning(f"{msg}: {file_path}")
+        return msg
+
     try:
         epic_key = validate_epic_key(epic_key)
     except ValueError as e:
@@ -644,7 +792,7 @@ def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
     try:
         logger.info("\n" + "=" * 40 + "\n🛠️ STEP 1: AST Extraction\n" + "=" * 40)
         raw_nodes = scan_codebase(file_path, epic_key)
-        
+
         if not raw_nodes:
             msg = f"⏭️ No interesting functions/classes found in {file_path}. Skipped."
             logger.info(msg)
@@ -687,7 +835,9 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
         cmd = ["git", "-C", repo_path, "log", f"--since={hours} hours ago", "--name-only", "--pretty=format:"]
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
-        valid_extensions = ('.py', '.js', '.ts', '.jsx', '.tsx', '.java', '.cpp', '.cs', '.go')
+        # .md อยู่ในลิสต์เพราะ SCRUM-39 ให้เอกสารเข้ากราฟด้วย; นามสกุลที่ยังอ่านไม่ออก (.ts ฯลฯ)
+        # คงไว้เพื่อให้ per-file sync ตอบ "ยังไม่รองรับ" ตรงๆ แทนที่จะเงียบหาย
+        valid_extensions = ('.py', '.js', '.mjs', '.md', '.ts', '.jsx', '.tsx', '.java', '.cpp', '.cs', '.go')
         exclude_patterns = ['venv/', '.venv/', '__pycache__/', 'node_modules/', '.git/']
         
         changed_files = list(set([
