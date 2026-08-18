@@ -86,12 +86,8 @@ check("attribute reference still matches (dot is a boundary)",
       "f::guess_room" in match_code_identifiers("เรียก matcher.guess_room() ตรงนี้", NODES))
 check("short name (go) never matches as an identifier",
       "f::go" not in match_code_identifiers("let's go with this plan", NODES))
-check("short name still reachable via its file basename",
-      "f::go" in match_code_identifiers("แก้ที่ webapp/js/go.js บรรทัดเดียว", NODES))
-check("basename does not match inside another filename",
-      "f::go" not in match_code_identifiers("ปรับ logo.js ใหม่", NODES))
-check("basename does not match a longer extension",
-      "f::go" not in match_code_identifiers("อ่านค่าจาก go.json", NODES))
+check("file path mention links NOTHING (SCRUM-45: a path names a file, not a function)",
+      match_code_identifiers("โค้ดที่รับผิดชอบ: webapp/js/go.js และ /x/match.py:366", NODES) == [])
 check("camelCase name matches",
       "f::renderShare" in match_code_identifiers("ปุ่มแชร์มาจาก renderShare", NODES))
 check("empty text matches nothing", match_code_identifiers("", NODES) == [])
@@ -171,16 +167,49 @@ if driver:
                   MATCH (c:CodeNode {name: 'plain_caller'})-[:IMPLEMENTS]->(:Ticket {id: $t})
                   RETURN count(*) AS n""", t=TICKET).single()["n"] == 0)
 
-        # backfill จากฝั่งตั๋ว: ตั๋วใหม่เอ่ยชื่อไฟล์ → ทุกโหนดของไฟล์ถูกผูก
+        # backfill จากฝั่งตั๋ว: ตั๋วใหม่เอ่ยชื่อฟังก์ชัน → เฉพาะโหนดที่ถูกเอ่ยถูกผูก
         # (ในท่อจริง _create_graph_nodes เขียนตั๋วก่อน backfill เสมอ — จำลองลำดับเดียวกัน)
         from core.tools.neo4j_ops import backfill_implements_from_text
         session.run("MERGE (t:Ticket {id: $t})", t=TICKET2)
-        n = backfill_implements_from_text(TICKET2, EPIC, "รีวิวไฟล์ fake_eval_module.py ทั้งไฟล์")
-        check("ticket-side backfill reports every node of a named file", n == 4)
+        n = backfill_implements_from_text(
+            TICKET2, EPIC, "ปรับ helper_assert กับ plain_caller ให้รองรับเคสใหม่")
+        check("ticket-side backfill links exactly the named functions", n == 2)
         check("ticket-side backfill actually created the edges",
               session.run("""
                   MATCH (:CodeNode)-[r:IMPLEMENTS]->(:Ticket {id: $t}) RETURN count(r) AS n
-                  """, t=TICKET2).single()["n"] == 4)
+                  """, t=TICKET2).single()["n"] == 2)
+        check("file-name-only ticket links nothing (SCRUM-45 over-fire fix)",
+              backfill_implements_from_text(
+                  "ZZEVAL-4", EPIC, "โค้ดที่รับผิดชอบ: fake_eval_module.py") == 0)
+
+        # SCRUM-45 อาการ 2: ช่อง 🧪 ของ trace ต้องเห็นเทสระดับโค้ด (CodeNode VALIDATES)
+        from core.tools.neo4j_ops import trace_code_impact
+        trace_out = trace_code_impact("check_booking", epic_key=EPIC)
+        check("trace shows code-level validating tests in the guard line",
+              "test_check_booking()" in trace_out)
+        check("exact name wins: seed is check_booking itself, not its test",
+              "🎯 Impact Node: test_check_booking" not in trace_out)
+
+        # SCRUM-45: ชื่อกำกวม (โผล่ในการ์ดเกินเพดาน) ต้องถูกข้ามทั้งตัว
+        from core.tools.neo4j_ops import MAX_IMPLEMENTS_PER_NODE
+        session.run("MATCH (:CodeNode)-[r:IMPLEMENTS]->() "
+                    "WHERE startNode(r).node_id STARTS WITH '/zzeval/' DELETE r")
+        for i in range(MAX_IMPLEMENTS_PER_NODE + 1):
+            session.run("""
+                MERGE (t:Ticket {id: $t}) SET t.summary = 'พูดถึง plain_caller ในการ์ดนี้ด้วย'
+                WITH t MATCH (e:Ticket {id: $e}) MERGE (t)-[:HAS_PARENT]->(e)
+                """, t=f"ZZEVAL-{20 + i}", e=EPIC)
+        # doc_section ชื่อโดนเอ่ยในตั๋ว — ต้องไม่ถูกลาก
+        session.run("""
+            MERGE (d:CodeNode {node_id: '/zzeval/README.md::plain_caller_doc'})
+            SET d.name = 'plain_caller', d.type = 'doc_section', d.file_path = '/zzeval/README.md'
+            WITH d MATCH (e:Ticket {id: $e}) MERGE (d)-[:BELONGS_TO]->(e)
+            """, e=EPIC)
+        run_exact_match_pass(session, EPIC)
+        amb = session.run("""
+            MATCH (c:CodeNode {name: 'plain_caller'})-[r:IMPLEMENTS]->(:Ticket)
+            RETURN count(r) AS n""").single()["n"]
+        check("ambiguous name (over the per-node cap) links nothing", amb == 0)
 
         cleanup(session)
     driver.close()

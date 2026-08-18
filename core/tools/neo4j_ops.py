@@ -12,34 +12,35 @@ logger = logging.getLogger("Neo4jOps")
 # length guard search_code_graph already applies to its keyword basket (size > 3).
 _MIN_IDENT_LEN = 4
 
+# SCRUM-45: a name the exact-match finds in MORE tickets than this is prose, not a citation —
+# 'pipeline' hit 13 DECO cards because the word appears in ordinary Thai/English sentences.
+# Exact-match exists for SPECIFIC mentions; ambiguity is the semantic mapper's job.
+MAX_IMPLEMENTS_PER_NODE = 5
+
 
 def match_code_identifiers(text: str, nodes: list) -> list:
-    """Return node_ids whose function/class name or file basename appears verbatim in text.
+    """Return node_ids whose function/class/constant NAME appears verbatim in text.
 
-    SCRUM-43(b): a ticket that literally names `drop_riders` or `webapp/js/go.js` is authoritative —
-    the link must not depend on semantic similarity getting lucky. Word-boundary matching keeps
-    `guess_room` from firing on `guess_room_size`; a leading dot/`/` still counts as a boundary so
-    `obj.drop_riders(...)` and `js/go.js` both match. Pure function so evals can hit it without Neo4j.
+    SCRUM-43(b): a ticket that literally names `drop_riders` is authoritative — the link must
+    not depend on semantic similarity getting lucky. Word-boundary matching keeps `guess_room`
+    from firing on `guess_room_size`; a leading dot still counts as a boundary so
+    `obj.drop_riders(...)` matches. Pure function so evals can hit it without Neo4j.
 
-    nodes: dicts carrying node_id, name, file_path.
+    Identifier-only, deliberately (SCRUM-45): the first version also matched file basenames,
+    and DecoLens cards carry a "โค้ดที่รับผิดชอบ" section citing paths — every symbol in
+    pipeline.py got IMPLEMENTS to every ticket naming that file (13 ใบต่อ node). A path names
+    a FILE, not a function; linking a whole file's symbols through it turns the one question
+    this graph exists to answer — "การ์ดนี้ทำที่โค้ดไหน" — into "ทุกที่" ซึ่งเท่ากับตอบไม่ได้.
+
+    nodes: dicts carrying node_id, name.
     """
     matched = []
     if not text:
         return matched
     for n in nodes:
         name = str(n.get("name") or "")
-        hit = False
-        if len(name) >= _MIN_IDENT_LEN and re.search(
+        if len(name) >= _MIN_IDENT_LEN and n.get("node_id") and re.search(
                 r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text):
-            hit = True
-        if not hit:
-            base = os.path.basename(str(n.get("file_path") or "").replace("\\", "/"))
-            # ต้องมีนามสกุลไฟล์ถึงนับเป็น path (กันชื่อโฟลเดอร์สั้นๆ ชนคำในร้อยแก้ว) และกัน
-            # substring ชน เช่น "go.js" ใน "logo.js" หรือใน "go.json"
-            if base and "." in base and re.search(
-                    r"(?<![A-Za-z0-9_.-])" + re.escape(base) + r"(?![A-Za-z0-9])", text):
-                hit = True
-        if hit and n.get("node_id"):
             matched.append(n["node_id"])
     return matched
 
@@ -58,21 +59,31 @@ def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) ->
     try:
         with get_neo4j_driver() as driver:
             with driver.session() as session:
+                # doc_section ไม่เข้าร่วม — heading ("ไฟล์", "ภาพรวม") ไม่ใช่ identifier (SCRUM-45)
                 rows = session.run(
                     "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id: $epic}) "
-                    "RETURN c.node_id AS node_id, c.name AS name, c.file_path AS file_path",
+                    "WHERE coalesce(c.type, '') <> 'doc_section' "
+                    "OPTIONAL MATCH (c)-[r:IMPLEMENTS]->() "
+                    "RETURN c.node_id AS node_id, c.name AS name, count(r) AS degree",
                     epic=parent_key)
                 nodes = [r.data() for r in rows]
                 matched = match_code_identifiers(text, nodes)
-                if matched:
+                # เพดานต่อ node: ชื่อที่สะสมลิงก์ถึงเพดานแล้วคือคำกำกวม — หยุดโต ให้ semantic ตัดสิน
+                degree = {n["node_id"]: n["degree"] for n in nodes}
+                capped = [m for m in matched if degree.get(m, 0) < MAX_IMPLEMENTS_PER_NODE]
+                skipped = len(matched) - len(capped)
+                if skipped:
+                    logger.info(f"⚖️ backfill {issue_key}: ข้าม {skipped} node ที่ชนเพดาน "
+                                f"{MAX_IMPLEMENTS_PER_NODE} ใบ (ชื่อกำกวม)")
+                if capped:
                     session.run(
                         "MATCH (t:Ticket {id: $id}) "
                         "UNWIND $ids AS nid "
                         "MATCH (c:CodeNode {node_id: nid}) "
                         "MERGE (c)-[:IMPLEMENTS]->(t)",
-                        id=issue_key, ids=matched)
-                    logger.info(f"🎯 IMPLEMENTS backfill: {issue_key} ← {len(matched)} code nodes")
-                return len(matched)
+                        id=issue_key, ids=capped)
+                    logger.info(f"🎯 IMPLEMENTS backfill: {issue_key} ← {len(capped)} code nodes")
+                return len(capped)
     except Exception as e:
         logger.warning(f"⚠️ IMPLEMENTS backfill skipped for {issue_key}: {e}")
         return 0
@@ -453,25 +464,36 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     epic_param = (epic_key or "").strip().upper() or None
 
     if ticket_match:
-        seed_clause = ("MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target}) "
-                       f"WHERE {epic_filter}")
+        seed_clauses = [("MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target}) "
+                         f"WHERE {epic_filter}")]
         params = {"target": target.strip().upper(), "top_k": top_k, "epic_key": epic_param}
     else:
-        seed_clause = f"""
+        # SCRUM-45: exact ก่อน — 'match' เคยเด้งไป material_of, 'setUp' เด้งไป
+        # git_setup_workspace ของโปรเจกต์อื่น ทั้งที่มี node ชื่อตรงเป๊ะอยู่; CONTAINS
+        # เป็น fallback เมื่อ exact ไม่เจออะไรเลย
+        seed_clauses = [
+            f"""
+        MATCH (seed:CodeNode)
+        WHERE toLower(seed.name) = toLower($target)
+          AND {epic_filter}
+        """,
+            f"""
         MATCH (seed:CodeNode)
         WHERE (toLower(seed.name) CONTAINS toLower($target)
            OR toLower(coalesce(seed.ai_summary, '')) CONTAINS toLower($target))
           AND {epic_filter}
-        """
+        """,
+        ]
         params = {"target": target.strip(), "top_k": top_k, "epic_key": epic_param}
 
-    search_query = seed_clause + """
+    trace_body = """
     WITH DISTINCT seed LIMIT $top_k
     OPTIONAL MATCH (caller:CodeNode)-[:CALLS]->(seed)
     OPTIONAL MATCH (up2:CodeNode)-[:CALLS]->(caller)
     OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
     OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
     OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(t)
+    OPTIONAL MATCH (tv:CodeNode)-[:VALIDATES]->(seed)
     OPTIONAL MATCH (seed)-[:BELONGS_TO]->(ep:Ticket)
     RETURN seed.name AS name,
            seed.type AS type,
@@ -482,14 +504,25 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
            collect(DISTINCT up2.name) AS upstream_2hop,
            collect(DISTINCT callee.name) AS calls_to,
            collect(DISTINCT t.id) AS tickets,
-           collect(DISTINCT tc.tc_id + ': ' + coalesce(tc.title, '')) AS test_cases
+           collect(DISTINCT tc.tc_id + ': ' + coalesce(tc.title, '')) AS test_cases,
+           collect(DISTINCT tv.name) AS validated_by_code
     """
 
     try:
         results_text = []
         driver = get_neo4j_driver()
         with driver.session() as session:
-            for rec in session.run(search_query, **params):
+            records = []
+            for clause in seed_clauses:
+                records = list(session.run(clause + trace_body, **params))
+                if records:
+                    break  # exact เจอแล้ว ไม่ต้องถอยไป CONTAINS
+            for rec in records:
+                # 🧪 รวมเทสสองชนิด: TestCase ของ Athena (ผ่าน ticket) + test function ในโค้ด
+                # ที่ VALIDATES ตรงเข้า node (SCRUM-43a — DecoLens ไม่มี Athena TestCase
+                # แต่มีเทสจริงในรีโป การโชว์แค่ชนิดแรกทำให้ช่องนี้ดูว่างทั้งที่เทสมี)
+                guards = [g for g in rec['test_cases'] if g]
+                guards += [f"{name}()" for name in rec['validated_by_code'] if name]
                 # ติดป้าย epic ทุกแถว (SCRUM-42) — ตอนไม่ scope จะได้เห็นทันทีว่าแถวไหนมาจากไหน
                 doc = (f"🎯 Impact Node: {rec['name']} ({rec['type']}) — {rec['file_path']}"
                        f"  [Epic: {rec['epic'] or 'ไม่ผูก epic'}]\n"
@@ -498,7 +531,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
                        f"👆👆 Upstream 2-hop: {', '.join(rec['upstream_2hop']) or 'None'}\n"
                        f"👇 It calls: {', '.join(rec['calls_to']) or 'None'}\n"
                        f"💼 Implements Tickets: {', '.join(rec['tickets']) or 'None'}\n"
-                       f"🧪 Test Cases guarding: {', '.join(rec['test_cases']) or 'None'}\n"
+                       f"🧪 Tests guarding: {', '.join(guards) or 'None'}\n"
                        f"---")
                 results_text.append(doc)
         driver.close()

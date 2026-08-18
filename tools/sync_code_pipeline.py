@@ -760,9 +760,12 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
     """
     from core.tools.neo4j_ops import match_code_identifiers
 
+    from core.tools.neo4j_ops import MAX_IMPLEMENTS_PER_NODE
+
     node_query = """
     MATCH (c:CodeNode)-[:BELONGS_TO]->(e:Ticket {id: $epic_key})
     WHERE NOT (c)-[:IMPLEMENTS]->(:Ticket)
+      AND coalesce(c.type, '') <> 'doc_section'
     """
     if specific_file:
         normalized_path = specific_file.replace("\\", "/")
@@ -778,19 +781,37 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
         RETURN t.id AS ticket_id, t.summary AS summary, collect(ch.text) AS chunks
         """, epic_key=epic_key)
 
-    linked = 0
+    # รอบแรก: แค่จับคู่ (ยังไม่สร้างเส้น) เพื่อเห็นภาพรวมว่าชื่อไหนกำกวม —
+    # ชื่อที่โผล่ในการ์ดเกิน MAX_IMPLEMENTS_PER_NODE ใบคือคำ prose ('pipeline' เคยชน 13 ใบ)
+    # ไม่ใช่การเจาะจงโค้ด — ข้ามทั้ง node แล้วปล่อยให้ semantic mapper ตัดสิน (SCRUM-45)
+    matches_per_ticket = {}
+    tickets_per_node = {}
     for t in tickets:
         text = " ".join(filter(None, [t["summary"] or ""] + [c for c in (t["chunks"] or []) if c]))
         matched_ids = match_code_identifiers(text, nodes)
-        if matched_ids:
+        matches_per_ticket[t["ticket_id"]] = matched_ids
+        for nid in matched_ids:
+            tickets_per_node.setdefault(nid, []).append(t["ticket_id"])
+
+    ambiguous = {nid for nid, tks in tickets_per_node.items()
+                 if len(tks) > MAX_IMPLEMENTS_PER_NODE}
+    if ambiguous:
+        names = {n["node_id"]: n["name"] for n in nodes}
+        logger.info(f"⚖️ ข้ามชื่อกำกวม {len(ambiguous)} ตัว (ชนเกิน {MAX_IMPLEMENTS_PER_NODE} ใบ): "
+                    f"{sorted(names.get(a, a) for a in ambiguous)}")
+
+    linked = 0
+    for ticket_id, matched_ids in matches_per_ticket.items():
+        keep = [m for m in matched_ids if m not in ambiguous]
+        if keep:
             session.run("""
                 MATCH (t:Ticket {id: $ticket_id})
                 UNWIND $ids AS nid
                 MATCH (c:CodeNode {node_id: nid})
                 MERGE (c)-[:IMPLEMENTS]->(t)
-                """, ticket_id=t["ticket_id"], ids=matched_ids)
-            linked += len(matched_ids)
-            logger.info(f"🎯 exact-match: {t['ticket_id']} ← {len(matched_ids)} โหนด")
+                """, ticket_id=ticket_id, ids=keep)
+            linked += len(keep)
+            logger.info(f"🎯 exact-match: {ticket_id} ← {len(keep)} โหนด")
     return linked
 
 
