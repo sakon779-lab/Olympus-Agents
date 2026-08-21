@@ -41,31 +41,45 @@ sys.path.append(project_root)
 # 2. Load Environment Variables
 load_dotenv(os.path.join(project_root, ".env"))
 
-# 3. Import Functions
-try:
-    from agents.apollo.agent import (
-        ask_guru,
-        ask_database_analyst,
-        ask_tech_lead,
-        sync_codebase_to_graph
-    )
-    # ✅ Import Jira sync functions from tools
-    from tools.sync_jira_pipeline import (
-        sync_ticket_to_knowledge_base,
-        sync_recent_tickets,
-        sync_recent_jira_to_graph
-    )
-    # ✅ เพิ่ม Import ฟังก์ชันสาย QA เข้ามา
-    from core.tools.neo4j_ops import (
-        search_test_cases_by_vector,
-        get_ticket_automation_coverage,
-        trace_code_impact,
-        get_test_results
-    )
-    # ✅ เพิ่ม Import ฟังก์ชันสำหรับ single file sync
-    from tools.sync_code_pipeline import run_code_file_sync, run_recent_code_sync
-except ImportError as e:
-    print(f"❌ [DEBUG] Error importing Apollo components: {e}")
+# 3. Import Functions — โหลดตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์
+# เดิม import ทั้งก้อนตรงนี้ (agent + pipelines + neo4j_ops) กิน ~8 วินาทีตอน cache อุ่น และเกิน
+# 40 วินาทีตอนเครื่องเพิ่งบูต ซึ่งชน timeout ~30 วินาทีของ MCP host — host จึงตัดทิ้งว่า "โหลดไม่ได้"
+# ทั้งที่ process ยังวิ่งอยู่ (เหลือเป็นลูกกำพร้ากินแรม) FastMCP ต้องการแค่ signature ตอนลงทะเบียน
+# tool ตัวโมดูลจริงจึงเลื่อนไปโหลดตอน tool ตัวแรกถูกเรียก
+import importlib
+import importlib.util
+
+
+def _lazy(module_path: str, name: str):
+    """proxy ที่ import โมดูลจริงตอนถูกเรียกครั้งแรก — call site ไม่ต้องแก้"""
+    def _proxy(*args, **kwargs):
+        return getattr(importlib.import_module(module_path), name)(*args, **kwargs)
+    _proxy.__name__ = name
+    return _proxy
+
+
+# เช็คแค่ว่าโมดูลมีอยู่จริง (find_spec ไม่รันโค้ดในโมดูล จึงเร็ว) — ของเดิมจับ ImportError ตอนเปิด
+for _mod in ("agents.apollo.agent", "tools.sync_jira_pipeline",
+             "tools.sync_code_pipeline", "core.tools.neo4j_ops"):
+    if importlib.util.find_spec(_mod) is None:
+        print(f"❌ [DEBUG] Error importing Apollo components: module {_mod} not found")
+
+ask_guru = _lazy("agents.apollo.agent", "ask_guru")
+ask_database_analyst = _lazy("agents.apollo.agent", "ask_database_analyst")
+ask_tech_lead = _lazy("agents.apollo.agent", "ask_tech_lead")
+sync_codebase_to_graph = _lazy("agents.apollo.agent", "sync_codebase_to_graph")
+
+sync_ticket_to_knowledge_base = _lazy("tools.sync_jira_pipeline", "sync_ticket_to_knowledge_base")
+sync_recent_tickets = _lazy("tools.sync_jira_pipeline", "sync_recent_tickets")
+sync_recent_jira_to_graph = _lazy("tools.sync_jira_pipeline", "sync_recent_jira_to_graph")
+
+search_test_cases_by_vector = _lazy("core.tools.neo4j_ops", "search_test_cases_by_vector")
+get_ticket_automation_coverage = _lazy("core.tools.neo4j_ops", "get_ticket_automation_coverage")
+trace_code_impact = _lazy("core.tools.neo4j_ops", "trace_code_impact")
+get_test_results = _lazy("core.tools.neo4j_ops", "get_test_results")
+
+run_code_file_sync = _lazy("tools.sync_code_pipeline", "run_code_file_sync")
+run_recent_code_sync = _lazy("tools.sync_code_pipeline", "run_recent_code_sync")
 
 # 4. Create Server
 mcp = FastMCP("Olympus - Apollo")
@@ -591,14 +605,16 @@ def sync_recent_updates(hours: int = 24) -> str:
 if __name__ == "__main__":
     # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
     # (daemon thread เพื่อไม่ block MCP stdio initialization)
-    try:
-        from core.config import settings as _settings
-        from core.llm_client import warmup_ollama
-        threading.Thread(
-            target=lambda: warmup_ollama(agent_name="Apollo"),
-            daemon=True
-        ).start()
-    except Exception as _warmup_err:
-        print(f"⚠️ Warmup thread failed to start: {_warmup_err}", file=sys.stderr)
+    # import ของ warm-up (core.config → network_fix, llm_client) ย้ายเข้าไปในเธรดด้วย:
+    # เดิม main thread ต้องรอ import ~4 วินาทีก่อนถึง mcp.run() ซึ่งนับรวมอยู่ในเวลาที่ host
+    # รอ initialize — เธรดคือที่ของงานช้าอยู่แล้ว ตัว warm-up ทำงานเหมือนเดิมทุกอย่าง
+    def _warmup():
+        try:
+            from core.llm_client import warmup_ollama
+            warmup_ollama(agent_name="Apollo")
+        except Exception as _warmup_err:
+            print(f"⚠️ Warmup thread failed to start: {_warmup_err}", file=sys.stderr)
+
+    threading.Thread(target=_warmup, daemon=True).start()
 
     mcp.run()

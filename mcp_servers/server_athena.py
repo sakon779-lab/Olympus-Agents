@@ -24,13 +24,23 @@ sys.path.append(project_root)
 load_dotenv(os.path.join(project_root, ".env"))
 
 # ✅ IMPORT AGENT (ต้องมีไฟล์ agents/athena/agent.py)
-try:
-    from agents.athena.agent import run_athena_task
+# โหลด agent ตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์ — import ตรงนี้กินเวลาหลายวินาที (เกิน 40
+# วินาทีตอนเครื่องเพิ่งบูต) จนชน timeout ~30 วินาทีของ MCP host แล้วโดนตัดทิ้งว่า "โหลดไม่ได้"
+# ทั้งที่ process ยังวิ่งอยู่ ตอนเปิดจึงเช็คแค่ว่าโมดูลมีอยู่ (find_spec ไม่รันโค้ดในโมดูล)
+import importlib.util
 
-    sys.stderr.write("✅ [DEBUG] Athena Agent imported successfully.\n")
-except ImportError as e:
-    sys.stderr.write(f"❌ [DEBUG] Error importing Athena: {e}\n")
+if importlib.util.find_spec("agents.athena.agent") is None:
+    sys.stderr.write("❌ [DEBUG] Error importing Athena: module agents.athena.agent not found\n")
     sys.exit(1)
+
+
+def run_athena_task(*args, **kwargs):
+    """เรียก agent ตัวจริง — import ตอนถูกเรียกครั้งแรก"""
+    from agents.athena.agent import run_athena_task as _real
+    return _real(*args, **kwargs)
+
+
+sys.stderr.write("✅ [DEBUG] Athena Agent registered (lazy import).\n")
 
 # ตั้งชื่อ Server
 mcp = FastMCP("Olympus - Athena")
@@ -191,14 +201,16 @@ def cancel_qa_job(job_id: str) -> str:
 
 if __name__ == "__main__":
     # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
-    try:
-        from core.config import settings as _settings
-        from core.llm_client import warmup_ollama
-        threading.Thread(
-            target=lambda: warmup_ollama(agent_name="Athena"),
-            daemon=True
-        ).start()
-    except Exception as _warmup_err:
-        sys.stderr.write(f"⚠️ Warmup thread failed to start: {_warmup_err}\n")
+    # import ของ warm-up (core.config → network_fix, llm_client) ย้ายเข้าไปในเธรดด้วย:
+    # เดิม main thread ต้องรอ import ~4 วินาทีก่อนถึง mcp.run() ซึ่งนับรวมอยู่ในเวลาที่ host
+    # รอ initialize — เธรดคือที่ของงานช้าอยู่แล้ว ตัว warm-up ทำงานเหมือนเดิมทุกอย่าง
+    def _warmup():
+        try:
+            from core.llm_client import warmup_ollama
+            warmup_ollama(agent_name="Athena")
+        except Exception as _warmup_err:
+            sys.stderr.write(f"⚠️ Warmup thread failed to start: {_warmup_err}\n")
+
+    threading.Thread(target=_warmup, daemon=True).start()
 
     mcp.run()
