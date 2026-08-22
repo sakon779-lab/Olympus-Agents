@@ -56,10 +56,15 @@ CREATE TABLE IF NOT EXISTS test_case_results (
     test_name     VARCHAR NOT NULL,
     status        VARCHAR NOT NULL,
     duration_s    NUMERIC(10,2),
-    error_message TEXT
+    error_message TEXT,
+    robot_file    VARCHAR,
+    robot_lineno  INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_tcr_run_id ON test_case_results(run_id);
 CREATE INDEX IF NOT EXISTS ix_tcr_issue_key ON test_case_results(issue_key);
+-- ตารางเดิมที่สร้างก่อน SCRUM-51 ไม่มีสองคอลัมน์นี้ — CREATE TABLE IF NOT EXISTS ไม่ ALTER ให้
+ALTER TABLE test_case_results ADD COLUMN IF NOT EXISTS robot_file VARCHAR;
+ALTER TABLE test_case_results ADD COLUMN IF NOT EXISTS robot_lineno INTEGER;
 """
 
 
@@ -86,6 +91,10 @@ def _collect_tests(suite, rows):
             "status": test.status,          # PASS / FAIL / SKIP
             "duration_s": round(test.elapsedtime / 1000.0, 2),
             "error_message": (test.message or "")[:ERROR_MSG_LIMIT] or None,
+            # SCRUM-51: reference ของสคริปต์เทส — ก่อนหน้านี้ path .robot อยู่ในมือ (suite.source)
+            # แต่ใช้แค่แกะ issue key แล้วทิ้ง ทั้งที่มันคือหลักฐานว่า "ผลนี้มาจากสคริปต์ไหน"
+            "robot_file": str(suite.source) if suite.source else None,
+            "robot_lineno": getattr(test, "lineno", None),
         })
     for child in suite.suites:
         _collect_tests(child, rows)
@@ -137,11 +146,14 @@ def sync_test_results(xml_path: str, source: str = "local",
         for r in rows:
             conn.execute(text("""
                 INSERT INTO test_case_results (run_id, tc_uid, tc_id, issue_key, test_name,
-                                               status, duration_s, error_message)
-                VALUES (:rid, :tc_uid, :tc_id, :issue_key, :test_name, :status, :dur, :err)
+                                               status, duration_s, error_message,
+                                               robot_file, robot_lineno)
+                VALUES (:rid, :tc_uid, :tc_id, :issue_key, :test_name, :status, :dur, :err,
+                        :robot_file, :robot_lineno)
             """), {"rid": run_id, "tc_uid": r["tc_uid"], "tc_id": r["tc_id"],
                    "issue_key": r["issue_key"], "test_name": r["test_name"],
-                   "status": r["status"], "dur": r["duration_s"], "err": r["error_message"]})
+                   "status": r["status"], "dur": r["duration_s"], "err": r["error_message"],
+                   "robot_file": r.get("robot_file"), "robot_lineno": r.get("robot_lineno")})
 
         # ── INFRA-FAIL FLAG (user decision 2026-07-29): รอบที่ตกยกกระดาน (0 passed ทั้งที่มีเทส)
         # คือ environment พัง ไม่ใช่ verdict ของโค้ด — ติดธงไว้ให้ query "latest verdict" ข้ามได้
@@ -195,9 +207,14 @@ def sync_test_results(xml_path: str, source: str = "local",
                     MATCH (tc:TestCase {tc_uid: $tc_uid})
                     MERGE (run)-[e:EXECUTED]->(tc)
                     SET e.status = $status, e.duration_s = $dur, e.error_message = $err,
-                        tc.last_status = $status, tc.last_run_at = $started
+                        e.robot_file = $robot_file, e.robot_lineno = $robot_lineno,
+                        e.test_name = $test_name,
+                        tc.last_status = $status, tc.last_run_at = $started,
+                        tc.robot_file = $robot_file, tc.robot_lineno = $robot_lineno
                 """, rid=run_id, tc_uid=r["tc_uid"], status=r["status"],
                     dur=r["duration_s"], err=r["error_message"],
+                    robot_file=r.get("robot_file"), robot_lineno=r.get("robot_lineno"),
+                    test_name=r.get("test_name"),
                     started=started_at.isoformat())
     finally:
         driver.close()

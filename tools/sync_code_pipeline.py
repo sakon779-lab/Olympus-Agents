@@ -136,7 +136,11 @@ class PythonCodeVisitor(ast.NodeVisitor):
             "parent_class": self._class_stack[-1] if self._class_stack else "",
             "docstring": docstring.strip() if docstring else "",
             "code_snippet": raw_code,
-            "calls": list(set(calls))
+            "calls": list(set(calls)),
+            # SCRUM-51: reference ต้องพาไปถึงบรรทัด ไม่ใช่แค่ไฟล์ — ไฟล์ 800 บรรทัดที่รู้แค่ชื่อ
+            # ฟังก์ชันยังต้องไล่หาเอง
+            "lineno": node.lineno,
+            "end_lineno": getattr(node, "end_lineno", None) or node.lineno,
         })
         self.generic_visit(node)
 
@@ -157,7 +161,9 @@ class PythonCodeVisitor(ast.NodeVisitor):
             "parent_class": "",
             "docstring": docstring.strip() if docstring else "",
             "code_snippet": f"class {node.name}: ...",
-            "calls": method_names
+            "calls": method_names,
+            "lineno": node.lineno,
+            "end_lineno": getattr(node, "end_lineno", None) or node.lineno,
         })
         self._class_stack.append(node.name)
         self.generic_visit(node)
@@ -224,6 +230,8 @@ def extract_python_constants(source_code: str, tree, file_path: str, epic_key: s
             # chunk+embedding ทั้งก้อน; 500 ตัวอักษรพอสำหรับอ่าน ตัวเต็มอยู่ในไฟล์เสมอ
             "code_snippet": assign_line.strip()[:500],
             "calls": [],
+            "lineno": node.lineno,
+            "end_lineno": getattr(node, "end_lineno", None) or node.lineno,
         })
     return constants
 
@@ -288,6 +296,8 @@ def _module_node(header: str, file_path: str, epic_key: str) -> dict:
         "docstring": header,
         "code_snippet": header[:2000],
         "calls": [],
+        "lineno": 1,  # หัวไฟล์เริ่มบรรทัดแรกเสมอ
+        "end_lineno": header.count("\n") + 1,
     }
 
 
@@ -377,6 +387,7 @@ def parse_js_file(file_path, epic_key):
             snippet = _js_snippet(source, m.start())
             calls = {c for c in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", snippet)
                      if c not in _JS_KEYWORDS and c != name}
+            lineno = source[:m.start()].count("\n") + 1
             extracted.append({
                 "type": "function",
                 "name": name,
@@ -386,6 +397,8 @@ def parse_js_file(file_path, epic_key):
                 "docstring": _js_docblock(source, m.start()),
                 "code_snippet": snippet,
                 "calls": sorted(calls),
+                "lineno": lineno,
+                "end_lineno": lineno + snippet.count("\n"),
             })
     extracted.extend(extract_js_constants(source, file_path, epic_key))
     header = _js_module_header(source)
@@ -452,6 +465,8 @@ def extract_js_constants(source: str, file_path: str, epic_key: str) -> list:
             "value": value.rstrip(";")[:500],
             "code_snippet": lines[lineno_0].strip()[:500],  # กันบรรทัดยักษ์ — เหตุผลเดียวกับฝั่ง py
             "calls": [],
+            "lineno": lineno_0 + 1,
+            "end_lineno": lineno_0 + 1,
         })
     return constants
 
@@ -485,6 +500,9 @@ def parse_markdown_file(file_path, epic_key):
         n = used_names.get(name, 0)
         used_names[name] = n + 1
         display = name if n == 0 else f"{name} ({n + 1})"
+        # หา offset ของ section ใน source เพื่อได้เลขบรรทัด (body ถูก strip แล้ว จึงหาจากท่อนต้น)
+        pos = source.find(body[:80]) if body else -1
+        lineno = source[:pos].count("\n") + 1 if pos >= 0 else 1
         extracted.append({
             "type": "doc_section",
             "name": display[:120],
@@ -494,6 +512,8 @@ def parse_markdown_file(file_path, epic_key):
             "docstring": "",
             "code_snippet": body,
             "calls": [],
+            "lineno": lineno,
+            "end_lineno": lineno + body.count("\n"),
         })
     return extracted
 
@@ -783,7 +803,9 @@ def ingest_code_to_graph(nodes_data: list):
                 c.value = $value,
                 c.code_snippet = $code_snippet,
                 c.ai_summary = $ai_summary,
-                c.embedding = $embedding
+                c.embedding = $embedding,
+                c.lineno = $lineno,
+                c.end_lineno = $end_lineno
             """
             session.run(query_node,
                         node_id=node_id,
@@ -795,7 +817,9 @@ def ingest_code_to_graph(nodes_data: list):
                         value=data.get('value'),
                         code_snippet=code_snippet,
                         ai_summary=summary,
-                        embedding=embedding)
+                        embedding=embedding,
+                        lineno=data.get('lineno'),
+                        end_lineno=data.get('end_lineno'))
 
             query_epic = """
             MATCH (c:CodeNode {node_id: $node_id})

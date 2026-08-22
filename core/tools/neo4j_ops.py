@@ -112,6 +112,17 @@ def project_prefix(scope: str) -> str | None:
 # ของโค้ด คนถามคำถามภาพรวมโดยสัญชาตญาณจะเรียก consult_knowledge_base แล้วไม่เจอ ทั้งที่คำตอบ
 # อยู่ในกราฟแล้ว (เคส DecoLens 22 ส.ค.: PRODUCT.md ตอบข้อ "DecoLens คืออะไร" ได้เต็มใบ
 # แต่ ask_guru มองไม่เห็นเพราะค้นแค่ chunk_embedding ซึ่งมีแต่ :Chunk ที่มาจากตั๋วล้วน)
+def _code_ref(file_path: str, lineno=None, end_lineno=None) -> str:
+    """SCRUM-51: reference ของโค้ด = path:บรรทัด — เปิด editor ตามไปดูได้ทันที
+    node ที่ sync ก่อนมีเลขบรรทัด (จะได้ตอน re-sync) คืน path เฉยๆ ไม่ประกอบเลขมั่ว"""
+    path = file_path or ""
+    if lineno and end_lineno and end_lineno != lineno:
+        return f"{path}:{lineno}-{end_lineno}"
+    if lineno:
+        return f"{path}:{lineno}"
+    return path
+
+
 # เอา doc_section อย่างเดียว ไม่เอา module: หัวไฟล์โค้ดเป็นความรู้ของ "ไฟล์นี้มีไว้ทำไม" ซึ่ง
 # ตอบคำถามสายโค้ด ไม่ใช่สายธุรกิจ — วัดจริงแล้วมันไปเบียดตั๋วในคำถามกฎธุรกิจ (คำถาม
 # "ร้านไม่ระบุราคา" เสียช่อง DECO-7 ให้หัวไฟล์ tag_materials_clip.py) ซึ่งคือการเอา noise
@@ -140,6 +151,7 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
     WITH doc, chunk, score, collect(e.id) AS epics
     WHERE $prefix IS NULL OR any(x IN epics WHERE x STARTS WITH $prefix)
     RETURN doc.name AS section, doc.file_path AS file_path, doc.ai_summary AS summary,
+           doc.lineno AS lineno, doc.end_lineno AS end_lineno,
            chunk.text AS context, epics, score
     ORDER BY score DESC
     LIMIT $top_k
@@ -163,7 +175,7 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
                     block = (f"📄 Document: {file_name} — หัวข้อ \"{record['section']}\"{where}\n"
                              f"📌 Summary: {record['summary'] or 'None'}\n"
                              f"📖 Details: {record['context']}\n"
-                             f"🔗 Reference: {path or file_name}\n"
+                             f"🔗 Reference: {_code_ref(path, record['lineno'], record['end_lineno']) or file_name}\n"
                              f"---")
                     out.append((record["score"], block))
     except Exception as e:
@@ -457,9 +469,11 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
     OPTIONAL MATCH (c)-[:IMPLEMENTS]->(t:Ticket)
     OPTIONAL MATCH (c)-[:BELONGS_TO]->(e:Ticket)
 
-    RETURN c.name AS function_name, 
-           c.file_path AS file_path, 
+    RETURN c.name AS function_name,
+           c.file_path AS file_path,
            c.ai_summary AS summary,
+           c.lineno AS lineno,
+           c.end_lineno AS end_lineno,
            chunk.text AS code_content,
            e.id AS epic_ticket,
            collect(DISTINCT callee.name) AS calls_to,
@@ -490,6 +504,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
                            f"👆 [Upstream Impact] Called by: {deps_from}\n"
                            f"💼 [Business Impact] Related Tickets: {tickets} (Epic: {record['epic_ticket']})\n"
                            f"💻 Raw Code:\n{record['code_content']}\n"
+                           f"🔗 Reference: {_code_ref(record['file_path'], record['lineno'], record['end_lineno'])}\n"
                            f"---")
                     results_text.append(doc)
 
@@ -526,10 +541,17 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5, issue_key: str 
 
         OPTIONAL MATCH (ts:TestScript)-[:IMPLEMENTS]->(tc)
 
+        OPTIONAL MATCH (tc)-[:VALIDATES]->(vt:Ticket)
+
         RETURN
             tc.tc_id AS tc_id,
+            tc.tc_uid AS tc_uid,
             tc.title AS title,
             tc.is_automated AS is_automated,
+            tc.source_csv AS source_csv,
+            tc.robot_file AS robot_file,
+            tc.robot_lineno AS robot_lineno,
+            collect(DISTINCT vt.id) AS tickets,
             ts.name AS robot_script,
             score
         ORDER BY score DESC
@@ -542,12 +564,25 @@ def search_test_cases_by_vector(query_text: str, top_k: int = 5, issue_key: str 
             records = session.run(search_query, query_embedding=query_embedding, top_k=top_k,
                                   issue_key=issue_key)
             for record in records:
+                # SCRUM-51: reference สามชั้นของเทสเคส — ตั๋วที่มันคุม (Jira), CSV ที่ Athena
+                # ออกแบบ (ที่มา), และไฟล์ .robot:บรรทัด (ตัวสคริปต์ที่รันจริง)
+                refs = {}
+                tickets = [t for t in (record["tickets"] or []) if t]
+                if tickets and getattr(settings, "JIRA_URL", ""):
+                    refs["jira"] = [f"{settings.JIRA_URL.rstrip('/')}/browse/{t}" for t in tickets]
+                if record["source_csv"]:
+                    refs["design_csv"] = record["source_csv"]
+                if record["robot_file"]:
+                    refs["robot"] = (f"{record['robot_file']}:{record['robot_lineno']}"
+                                     if record["robot_lineno"] else record["robot_file"])
                 results.append({
                     "TestCase_ID": record["tc_id"],
+                    "TC_UID": record["tc_uid"],
                     "Title": record["title"],
                     "Automated": record["is_automated"],
                     "Robot_Script": record["robot_script"] if record["robot_script"] else "None",
-                    "Match_Score": round(record["score"], 3)
+                    "Match_Score": round(record["score"], 3),
+                    "References": refs or None,
                 })
 
         if not results:
@@ -609,6 +644,8 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     RETURN seed.name AS name,
            seed.type AS type,
            seed.file_path AS file_path,
+           seed.lineno AS lineno,
+           seed.end_lineno AS end_lineno,
            ep.id AS epic,
            left(coalesce(seed.ai_summary, ''), 150) AS summary,
            collect(DISTINCT caller.name + '  [' + caller.file_path + ']') AS called_by,
@@ -643,6 +680,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
                        f"👇 It calls: {', '.join(rec['calls_to']) or 'None'}\n"
                        f"💼 Implements Tickets: {', '.join(rec['tickets']) or 'None'}\n"
                        f"🧪 Tests guarding: {', '.join(guards) or 'None'}\n"
+                       f"🔗 Reference: {_code_ref(rec['file_path'], rec['lineno'], rec['end_lineno'])}\n"
                        f"---")
                 results_text.append(doc)
         driver.close()
@@ -667,7 +705,11 @@ def get_test_results(issue_key: str, limit: int = 3) -> str:
     query = """
     MATCH (run:TestRun)-[e:EXECUTED]->(tc:TestCase)-[:VALIDATES]->(:Ticket {id: $issue_key})
     WITH run, collect({tc_id: tc.tc_id, title: tc.title, status: e.status,
-                       duration_s: e.duration_s, error: e.error_message}) AS results
+                       duration_s: e.duration_s, error: e.error_message,
+                       robot_ref: CASE WHEN e.robot_file IS NULL THEN NULL
+                                       WHEN e.robot_lineno IS NULL THEN e.robot_file
+                                       ELSE e.robot_file + ':' + toString(e.robot_lineno) END
+                       }) AS results
     ORDER BY run.started_at DESC
     LIMIT $limit
     RETURN run.run_id AS run_id, run.source AS source, run.build_number AS build,

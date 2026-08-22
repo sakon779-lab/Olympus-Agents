@@ -79,7 +79,10 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
                     "title": description,
                     "test_type": test_type,
                     "raw_text": vector_ready_text,
-                    "embedding": embedding
+                    "embedding": embedding,
+                    # SCRUM-51: reference ต้องถูก "บันทึก" ไม่ใช่ "ประกอบขึ้นใหม่" — เก็บ path
+                    # CSV จริงที่ sync มา จะได้ตอบเสมอว่าเทสเคสนี้มาจากไฟล์ design ใบไหน
+                    "source_csv": str(os.path.abspath(csv_file_path)),
                 })
     except Exception as e:
         logger.error(f"❌ Failed to process CSV: {e}")
@@ -101,6 +104,7 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
         tc.raw_text = tc_data.raw_text,
         tc.embedding = tc_data.embedding,
         tc.is_automated = coalesce(tc.is_automated, false),
+        tc.source_csv = tc_data.source_csv,
         tc.updated_at = timestamp()
 
     MERGE (tc)-[:VALIDATES]->(ticket)
