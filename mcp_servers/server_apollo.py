@@ -289,15 +289,20 @@ def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") 
     )
 
 @mcp.tool()
-def consult_knowledge_base(question: str) -> str:
+def consult_knowledge_base(question: str, project_key: str = None) -> str:
     """
     Ask Apollo's Knowledge Guru.
     USE THIS TOOL FOR: Deep contextual search, business logic, system impacts,
     and finding relationships between Jira tickets or technical components.
     Powered by a Hybrid GraphRAG (Neo4j) and Vector Search.
+
+    project_key (optional, SCRUM-49): keep results inside one project — accepts
+    either a project key ("DECO") or any ticket/epic key from it ("DECO-1").
+    Without it the search spans every project in the graph, so tickets from
+    unrelated projects can outrank the ones you meant.
     """
     try:
-        return ask_guru(question)
+        return ask_guru(question, project_key=project_key)
     except Exception as e:
         return f"❌ Guru Error: {str(e)}"
 

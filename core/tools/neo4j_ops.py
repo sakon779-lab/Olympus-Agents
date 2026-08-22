@@ -99,24 +99,49 @@ def get_neo4j_driver():
         auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)
     )
 
-def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
-    """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา"""
+def project_prefix(scope: str) -> str | None:
+    """รับได้ทั้งคีย์โปรเจกต์ ("DECO") และคีย์ตั๋ว/epic ("DECO-1") แล้วคืน prefix "DECO-"
+    ผู้เรียกส่วนใหญ่ถือ epic_key อยู่แล้ว (นิสัยจาก SCRUM-42) จึงยอมรับทั้งสองแบบ"""
+    if not scope or not scope.strip():
+        return None
+    return scope.strip().upper().split("-")[0] + "-"
+
+
+def search_knowledge_graph(question_embedding: list, top_k: int = 3,
+                           project_key: str = None) -> str:
+    """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา
+
+    project_key (SCRUM-49): จำกัดผลไว้ในโปรเจกต์เดียว เช่น "DECO" หรือ "DECO-1"
+
+    ทำไมกรองระดับ**โปรเจกต์** ไม่ใช่ระดับ epic ทั้งที่เส้นโค้ด (SCRUM-42) กรองด้วย epic:
+    เส้นสายพ่อลูกของตั๋วไม่ครบ — วัดจากกราฟจริง 22 ส.ค. DECO 26 ใบเชื่อมถึง DECO-1 แค่ 25
+    (DECO-26 หลุด ทั้งที่เป็นใบที่ตอบคำถามเรื่องเตียง/โซฟา), PLRS ขาด 9, SCRUM ขาด 21
+    ⇒ กรองด้วย epic จะทิ้งเนื้อหาที่ถูกต้องแบบเงียบๆ ส่วน prefix ของ id ครบเสมอ
+    """
     if not question_embedding:
         return "❌ Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
+    prefix = project_prefix(project_key)
+
+    # ต้อง over-fetch ก่อนกรอง: ถ้าขอ index มาแค่ top_k แล้วค่อยตัดโปรเจกต์อื่นทิ้ง ผลจะเหลือน้อย
+    # กว่าที่ขอ (หรือศูนย์) ทั้งที่ของถูกอยู่ลึกลงไป — ดึงเผื่อแล้ว LIMIT ทีหลัง
+    candidates = top_k if prefix is None else min(top_k * 10, 100)
+
     # คำสั่ง Cypher ผสมผสาน: หา Vector ที่ใกล้เคียง -> วิ่งไปหา Ticket -> วิ่งไปหา Component
     search_query = """
-    CALL db.index.vector.queryNodes('chunk_embedding', $top_k, $embedding)
+    CALL db.index.vector.queryNodes('chunk_embedding', $candidates, $embedding)
     YIELD node AS chunk, score
     MATCH (t:Ticket)-[:HAS_CHUNK]->(chunk)
+    WHERE $prefix IS NULL OR t.id STARTS WITH $prefix
     OPTIONAL MATCH (t)-[:IMPACTS]->(c:Component)
-    RETURN t.id AS ticket_id, 
-           t.summary AS summary, 
-           t.status AS status, 
-           collect(c.name) AS components, 
-           chunk.text AS context, 
+    RETURN t.id AS ticket_id,
+           t.summary AS summary,
+           t.status AS status,
+           collect(c.name) AS components,
+           chunk.text AS context,
            score
     ORDER BY score DESC
+    LIMIT $top_k
     """
 
     try:
@@ -126,7 +151,8 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
         results_text = []
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
-                result = session.run(search_query, top_k=top_k, embedding=question_embedding)
+                result = session.run(search_query, top_k=top_k, candidates=candidates,
+                                     embedding=question_embedding, prefix=prefix)
 
                 for record in result:
                     ticket_id = record["ticket_id"]
@@ -139,7 +165,10 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3) -> str:
                            f"---")
                     results_text.append(doc)
 
-        return "\n".join(results_text) if results_text else "❌ No relevant context found in Graph."
+        if results_text:
+            return "\n".join(results_text)
+        scoped = f" ในโปรเจกต์ {prefix.rstrip('-')}" if prefix else ""
+        return f"❌ No relevant context found in Graph{scoped}."
 
     except Exception as e:
         import logging

@@ -44,14 +44,27 @@ def check(name, condition):
         FAILURES.append(name)
 
 
-def run_guru(question, embedding, graph_result):
-    """Call ask_guru with both lazily-imported deps stubbed."""
+SEEN = {}
+
+
+def run_guru(question, embedding, graph_result, project_key=None):
+    """Call ask_guru with both lazily-imported deps stubbed.
+
+    stub รับ **kwargs ด้วย เพราะเคยพลาดมาแล้ว: ตอนเพิ่ม project_key ให้ของจริง stub ที่รับแค่
+    (vec, top_k) ทำให้ทุกเคสแดงด้วย TypeError ที่ถูกกลืนใน except ของ ask_guru
+    """
     orig_embed = llm_client.get_text_embedding
     orig_search = neo4j_ops.search_knowledge_graph
+    SEEN.clear()
+
+    def fake_search(vec, top_k=3, **kwargs):
+        SEEN.update(kwargs)
+        return graph_result
+
     llm_client.get_text_embedding = lambda text, model=None: embedding
-    neo4j_ops.search_knowledge_graph = lambda vec, top_k=3: graph_result
+    neo4j_ops.search_knowledge_graph = fake_search
     try:
-        return apollo_agent.ask_guru(question)
+        return apollo_agent.ask_guru(question, project_key=project_key)
     finally:
         llm_client.get_text_embedding = orig_embed
         neo4j_ops.search_knowledge_graph = orig_search
@@ -102,6 +115,15 @@ check("code chunk that quotes the no-results phrase is NOT treated as zero resul
           f"💻 code:\n# guard returns {NO_CODE_RESULTS} when empty", "ทำไมถึงว่าง") is False)
 check("an actual zero-result reply still triggers the Thai retry",
       apollo_agent._should_retry_with_translation(NO_CODE_RESULTS, "ทำไมถึงว่าง") is True)
+
+print("== project scope is handed down to the search (SCRUM-49) ==")
+out = run_guru("ทำไมเก้าอี้สตูลไม่ได้หมุด", [0.1] * 1024, NORMAL, project_key="DECO-1")
+check("ask_guru forwards project_key to search_knowledge_graph",
+      SEEN.get("project_key") == "DECO-1")
+check("...and the answer still comes back", "Relevant Context" in out)
+
+out = run_guru("anything", [0.1] * 1024, NORMAL)
+check("no scope given → no filter forced on the search", SEEN.get("project_key") is None)
 
 print("== ticket-key questions never reach the semantic layer ==")
 out = run_guru("what is DECO-99 about", [0.1] * 1024, NORMAL)

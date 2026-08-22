@@ -198,10 +198,11 @@ def ask_database_analyst(question: str) -> str:
         return f" System Error: {e}"
 
 
-def ask_guru(question: str) -> str:
+def ask_guru(question: str, project_key: str = None) -> str:
     """
     Expert on Business Logic & Jira Tickets.
     Uses Neo4j Graph + Vector Database for contextual search.
+    project_key (SCRUM-49): จำกัดผลไว้ในโปรเจกต์เดียว รับได้ทั้ง "DECO" และ "DECO-1"
     """
     # [LAZY LOAD]
     from core.tools.knowledge_ops import get_knowledge_from_sql
@@ -235,7 +236,7 @@ def ask_guru(question: str) -> str:
             return "❌ Failed to generate embedding for the question."
 
         # 2. ค้นหาใน Neo4j
-        graph_results = search_knowledge_graph(question_vector, top_k=3)
+        graph_results = search_knowledge_graph(question_vector, top_k=3, project_key=project_key)
 
         # สัญญาณ "ไม่มีผล/พัง" ต้องอ่านจาก**หัวสตริง** ไม่ใช่ substring:
         #  - ผลลัพธ์จริงขึ้นต้นด้วย 🎯 เสมอ (search_knowledge_graph ประกอบเอง)
