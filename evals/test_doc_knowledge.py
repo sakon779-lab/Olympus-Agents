@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""SCRUM-50: เส้นความรู้ต้องเห็นเอกสาร (.md → doc_section) ไม่ใช่แค่ตั๋ว + ทุกคำตอบต้องมี reference
+
+ที่มา (22 ส.ค. 2026): DecoLens ถาม "DecoLens คืออะไร" ผ่าน consult_knowledge_base แล้วไม่เจอ
+ทั้งที่ PRODUCT.md ตอบได้เต็มใบ — เพราะไฟล์ .md กลายเป็น CodeNode ไปนั่งใน index ของโค้ด
+ส่วน ask_guru ค้น chunk_embedding ซึ่งมีแต่ :Chunk ที่มาจากตั๋วล้วน (วัดแล้ว: Chunk 919 ตัว
+มาจากไฟล์ 0 ตัว) ⇒ คนถามต้องรู้ล่วงหน้าว่าคำตอบอยู่ไฟล์ไหนถึงจะเลือกเครื่องมือถูก
+
+graph tier ใช้ node ZZDOC-* ที่สร้างแล้วลบทิ้งเสมอ
+"""
+import sys
+import time
+
+sys.path.insert(0, r"D:\Project\Olympus-Agents")
+
+from core.config import settings
+
+settings.CURRENT_AGENT_NAME = "Apollo"
+
+from core.tools.neo4j_ops import DOC_NODE_TYPES, search_doc_knowledge, search_knowledge_graph
+
+FAILURES = []
+
+
+def check(name, condition):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+
+
+print("== which node types count as 'documentation' ==")
+check("doc_section is in scope", "doc_section" in DOC_NODE_TYPES)
+check("module headers are NOT (they are code knowledge, and they displaced a ticket in testing)",
+      "module" not in DOC_NODE_TYPES)
+
+from neo4j import GraphDatabase
+
+DIM = 1024
+QUERY = [1.0] + [0.0] * (DIM - 1)
+TICKET_V = [1.0, 0.30] + [0.0] * (DIM - 2)   # ตั๋วอยู่ไกลกว่าเอกสารเล็กน้อย
+DOC_V = [1.0, 0.05] + [0.0] * (DIM - 2)      # เอกสารใกล้คำถามที่สุด
+MODULE_V = [1.0, 0.01] + [0.0] * (DIM - 2)   # หัวไฟล์ใกล้ที่สุด — ต้องยังไม่ถูกเลือก
+
+driver = GraphDatabase.driver(settings.NEO4J_URI,
+                              auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+
+WIPE = ("MATCH (n) WHERE n.id STARTS WITH 'ZZDOC' OR n.chunk_id STARTS WITH 'ZZDOC' "
+        "OR n.node_id STARTS WITH 'ZZDOC' OR n.file_path STARTS WITH 'ZZDOC' DETACH DELETE n")
+
+
+def seed(s):
+    s.run(WIPE)
+    s.run("MERGE (e:Ticket {id:'ZZDOCP-1'}) SET e.summary='epic', e.status='To Do', e.type='Epic'")
+    # ตั๋วปกติของโปรเจกต์
+    s.run("MERGE (t:Ticket {id:'ZZDOCP-2'}) SET t.summary='a normal ticket', t.status='To Do', t.type='Story' "
+          "MERGE (c:Chunk {chunk_id:'ZZDOCP-2::full'}) SET c.text='ticket body', c.embedding=$v "
+          "MERGE (t)-[:HAS_CHUNK]->(c)", v=TICKET_V)
+    # เอกสาร .md ของโปรเจกต์เดียวกัน
+    s.run("MERGE (d:CodeNode {node_id:'ZZDOC/PRODUCT.md::Overview'}) "
+          "SET d.name='Overview', d.type='doc_section', d.file_path='ZZDOC/PRODUCT.md', "
+          "    d.ai_summary='what the product is' "
+          "MERGE (dc:CodeChunk {chunk_id:'ZZDOC/PRODUCT.md::Overview::0'}) "
+          "SET dc.text='the product turns a room photo into buyable furniture', dc.embedding=$v "
+          "MERGE (d)-[:HAS_CHUNK]->(dc) "
+          "MERGE (e:Ticket {id:'ZZDOCP-1'}) MERGE (d)-[:BELONGS_TO]->(e)", v=DOC_V)
+    # หัวไฟล์โค้ด — ใกล้ที่สุด แต่ต้องไม่ถูกดึงเข้าเส้นความรู้
+    s.run("MERGE (m:CodeNode {node_id:'ZZDOC/pipeline.py'}) "
+          "SET m.name='pipeline.py', m.type='module', m.file_path='ZZDOC/pipeline.py', "
+          "    m.ai_summary='module header' "
+          "MERGE (mc:CodeChunk {chunk_id:'ZZDOC/pipeline.py::0'}) "
+          "SET mc.text='module header text', mc.embedding=$v "
+          "MERGE (m)-[:HAS_CHUNK]->(mc) "
+          "MERGE (e:Ticket {id:'ZZDOCP-1'}) MERGE (m)-[:BELONGS_TO]->(e)", v=MODULE_V)
+    # เอกสารของ "อีกโปรเจกต์" — ใช้ทดสอบว่า scope ยังคุมเส้นเอกสารด้วย
+    s.run("MERGE (d:CodeNode {node_id:'ZZDOC/OTHER.md::Overview'}) "
+          "SET d.name='Other overview', d.type='doc_section', d.file_path='ZZDOC/OTHER.md', "
+          "    d.ai_summary='other project doc' "
+          "MERGE (dc:CodeChunk {chunk_id:'ZZDOC/OTHER.md::Overview::0'}) "
+          "SET dc.text='other project documentation', dc.embedding=$v "
+          "MERGE (d)-[:HAS_CHUNK]->(dc) "
+          "MERGE (e:Ticket {id:'ZZDOCQ-1'}) SET e.type='Epic', e.summary='other epic', e.status='To Do' "
+          "MERGE (d)-[:BELONGS_TO]->(e)", v=DOC_V)
+
+
+try:
+    with driver.session() as s:
+        seed(s)
+    time.sleep(3)  # vector index ตามหลัง write เล็กน้อย
+
+    print("== documentation reaches the knowledge line ==")
+    with_docs = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=True)
+    check("a .md section is returned", "PRODUCT.md" in with_docs)
+    check("its section name is shown", "Overview" in with_docs)
+
+    print("== the old behaviour is still available and unchanged ==")
+    without = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=False)
+    check("include_docs=False returns tickets only", "PRODUCT.md" not in without)
+    check("...and the ticket is still there", "ZZDOCP-2" in without)
+
+    print("== module headers stay out of the knowledge line ==")
+    check("the nearest node overall is a module header, and it is NOT returned",
+          "pipeline.py" not in with_docs)
+
+    print("== scoping applies to documents too ==")
+    check("another project's document does not leak in", "OTHER.md" not in with_docs)
+    other = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCQ", include_docs=True)
+    check("...and scoping to that project returns its document instead",
+          "OTHER.md" in other and "PRODUCT.md" not in other)
+
+    print("== every answer carries a reference the user can open ==")
+    check("document rows carry their file path", "🔗 Reference: ZZDOC/PRODUCT.md" in with_docs)
+    check("ticket rows carry a browsable Jira link",
+          "🔗 Reference:" in without and "/browse/ZZDOCP-2" in without)
+
+    print("== the doc line is fail-open ==")
+    # ส่ง embedding ผิดมิติให้เส้นเอกสารพัง แล้วต้องไม่ทำให้คำตอบจากตั๋วหายไปด้วย
+    broken = search_doc_knowledge([0.1, 0.2], top_k=3, project_key="ZZDOCP")
+    check("a broken doc search returns nothing instead of raising", broken == [])
+
+finally:
+    with driver.session() as s:
+        s.run(WIPE)
+    driver.close()
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -107,8 +107,74 @@ def project_prefix(scope: str) -> str | None:
     return scope.strip().upper().split("-")[0] + "-"
 
 
+# SCRUM-50: ความรู้ "โปรเจกต์นี้คืออะไร ทำไมไฟล์นี้มีอยู่" ไม่ได้อยู่ในตั๋ว แต่อยู่ในเอกสาร
+# (.md → doc_section) และหัวไฟล์ (module) ซึ่ง ingester เก็บเป็น CodeNode ⇒ ไปนั่งอยู่ใน index
+# ของโค้ด คนถามคำถามภาพรวมโดยสัญชาตญาณจะเรียก consult_knowledge_base แล้วไม่เจอ ทั้งที่คำตอบ
+# อยู่ในกราฟแล้ว (เคส DecoLens 22 ส.ค.: PRODUCT.md ตอบข้อ "DecoLens คืออะไร" ได้เต็มใบ
+# แต่ ask_guru มองไม่เห็นเพราะค้นแค่ chunk_embedding ซึ่งมีแต่ :Chunk ที่มาจากตั๋วล้วน)
+# เอา doc_section อย่างเดียว ไม่เอา module: หัวไฟล์โค้ดเป็นความรู้ของ "ไฟล์นี้มีไว้ทำไม" ซึ่ง
+# ตอบคำถามสายโค้ด ไม่ใช่สายธุรกิจ — วัดจริงแล้วมันไปเบียดตั๋วในคำถามกฎธุรกิจ (คำถาม
+# "ร้านไม่ระบุราคา" เสียช่อง DECO-7 ให้หัวไฟล์ tag_materials_clip.py) ซึ่งคือการเอา noise
+# ของโค้ดเข้ามาในเส้นความรู้ ตรงข้ามกับที่การ์ดต้องการ · หัวไฟล์ยังค้นได้ตามปกติที่
+# consult_technical_architecture
+DOC_NODE_TYPES = ["doc_section"]
+
+
+def search_doc_knowledge(question_embedding: list, top_k: int = 3,
+                         project_key: str = None) -> list:
+    """ค้นเอกสาร/หัวไฟล์ในกราฟ คืน list ของ (score, block) เพื่อให้ผู้เรียกรวมกับผลจากตั๋วได้
+
+    ค้นระดับ CodeChunk เหมือนที่เส้นโค้ดทำ (ไม่ใช่ระดับ node) หัวข้อยาวๆ จะได้ถูกตัดเป็นท่อน
+    แล้วแข่งด้วยท่อนที่ตรงคำถามจริง
+    """
+    prefix = project_prefix(project_key)
+    candidates = top_k * 10 if prefix else top_k * 5
+    candidates = min(candidates, 100)
+
+    query = """
+    CALL db.index.vector.queryNodes('code_chunk_embeddings', $candidates, $embedding)
+    YIELD node AS chunk, score
+    MATCH (doc:CodeNode)-[:HAS_CHUNK]->(chunk)
+    WHERE doc.type IN $doc_types
+    OPTIONAL MATCH (doc)-[:BELONGS_TO]->(e:Ticket)
+    WITH doc, chunk, score, collect(e.id) AS epics
+    WHERE $prefix IS NULL OR any(x IN epics WHERE x STARTS WITH $prefix)
+    RETURN doc.name AS section, doc.file_path AS file_path, doc.ai_summary AS summary,
+           chunk.text AS context, epics, score
+    ORDER BY score DESC
+    LIMIT $top_k
+    """
+
+    out = []
+    try:
+        from core.config import settings
+        from neo4j import GraphDatabase
+
+        with GraphDatabase.driver(settings.NEO4J_URI,
+                                  auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
+            with driver.session() as session:
+                for record in session.run(query, candidates=candidates, top_k=top_k,
+                                          embedding=question_embedding, prefix=prefix,
+                                          doc_types=DOC_NODE_TYPES):
+                    path = record["file_path"] or ""
+                    file_name = path.replace("\\", "/").split("/")[-1]
+                    epics = [e for e in (record["epics"] or []) if e]
+                    where = f" [Epic: {', '.join(epics)}]" if epics else ""
+                    block = (f"📄 Document: {file_name} — หัวข้อ \"{record['section']}\"{where}\n"
+                             f"📌 Summary: {record['summary'] or 'None'}\n"
+                             f"📖 Details: {record['context']}\n"
+                             f"🔗 Reference: {path or file_name}\n"
+                             f"---")
+                    out.append((record["score"], block))
+    except Exception as e:
+        import logging
+        # fail-open: เส้นเอกสารเป็นของเสริม ห้ามทำให้คำตอบจากตั๋วหายไปด้วย
+        logging.getLogger("Neo4jOps").error(f"❌ Doc Search Error (ignored): {e}")
+    return out
+
+
 def search_knowledge_graph(question_embedding: list, top_k: int = 3,
-                           project_key: str = None) -> str:
+                           project_key: str = None, include_docs: bool = True) -> str:
     """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา
 
     project_key (SCRUM-49): จำกัดผลไว้ในโปรเจกต์เดียว เช่น "DECO" หรือ "DECO-1"
@@ -148,7 +214,7 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
         from core.config import settings
         from neo4j import GraphDatabase
 
-        results_text = []
+        scored = []
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
                 result = session.run(search_query, top_k=top_k, candidates=candidates,
@@ -158,12 +224,24 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
                     ticket_id = record["ticket_id"]
                     components = ", ".join(record["components"]) if record["components"] else "None"
                     # คัดมาเฉพาะข้อมูลเน้นๆ ให้ AI อ่าน
+                    # 🔗 ทุกคำตอบต้องพาผู้ใช้ไปดูของจริงเองได้ ไม่ใช่ให้เชื่อคำสรุปอย่างเดียว
+                    ref = f"{settings.JIRA_URL.rstrip('/')}/browse/{ticket_id}" if getattr(
+                        settings, "JIRA_URL", "") else ticket_id
                     doc = (f"🎯 Ticket: {ticket_id} (Status: {record['status']})\n"
                            f"📌 Summary: {record['summary']}\n"
                            f"⚙️ Impacts Systems: {components}\n"
                            f"📖 Details: {record['context']}\n"
+                           f"🔗 Reference: {ref}\n"
                            f"---")
-                    results_text.append(doc)
+                    scored.append((record["score"], doc))
+
+        # SCRUM-50: เอกสาร/หัวไฟล์แข่งด้วยคะแนนกับตั๋วตรงๆ ได้ เพราะมาจาก embedding รุ่นเดียวกัน
+        # (bge-m3) บนสเกลเดียวกัน — ใครตรงคำถามกว่าก็ขึ้นก่อน ไม่ต้องมีโควตาให้ฝั่งไหน
+        if include_docs:
+            scored.extend(search_doc_knowledge(question_embedding, top_k=top_k,
+                                               project_key=project_key))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        results_text = [block for _score, block in scored[:top_k]]
 
         if results_text:
             return "\n".join(results_text)

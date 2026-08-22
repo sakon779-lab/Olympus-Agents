@@ -294,6 +294,9 @@ def consult_knowledge_base(question: str, project_key: str = None) -> str:
     Ask Apollo's Knowledge Guru.
     USE THIS TOOL FOR: Deep contextual search, business logic, system impacts,
     and finding relationships between Jira tickets or technical components.
+    Also covers project documentation — README/PRODUCT-style .md sections and
+    file-header knowledge — so "what is this project / why does this file exist"
+    is answered here (SCRUM-50), not only from tickets.
     Powered by a Hybrid GraphRAG (Neo4j) and Vector Search.
 
     project_key (optional, SCRUM-49): keep results inside one project — accepts
