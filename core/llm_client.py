@@ -8,7 +8,16 @@ import core.network_fix
 from core.network_fix import make_session
 from core.config import settings
 import sys
-sys.stdout.reconfigure(encoding='utf-8')
+
+# ห้าม reconfigure ใน MCP server — ตัว stdout คือท่อ JSON-RPC ที่ transport ถืออยู่ในอีกเธรด
+# การ reconfigure ระหว่างนั้นรอ lock ของ buffer ตลอดกาล = tool call แรกค้างทั้ง server
+# (เจอ 2026-08-22: stderr หยุดตรง import llm_client พอดี) — server_*.py ประกาศตัวเองผ่าน env นี้
+# ส่วน runner/eval ธรรมดายังได้ utf-8 เหมือนเดิม (สคริปต์ครึ่ง repo พึ่ง side effect นี้อยู่)
+if not os.environ.get("OLYMPUS_MCP_SERVER"):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
 
 # RunPod/Cloudflare LLM proxy sits behind a UA bot filter → browser session.
 # Embeddings hit localhost (harmless to share the same session).
@@ -20,11 +29,10 @@ logger = logging.getLogger("LLM_Client")
 def allowed_gai_family():
     return socket.AF_INET
 
-# ✅ Import LangChain (Optional)
-try:
-    from langchain_ollama import ChatOllama
-except ImportError:
-    ChatOllama = None
+# langchain_ollama เคยถูก import ตรงนี้ให้ get_langchain_llm (ซึ่ง comment ทิ้งไปแล้วทั้งฟังก์ชัน)
+# — ซาก import ลาก langchain→transformers→torch เข้ามาทุก process ~7-30 วินาทีฟรีๆ และเป็นตัวทำ
+# tool call แรกของ MCP ค้างเมื่อ import เกิดใน worker thread ใต้ event loop (2026-08-22)
+# ถ้าฟื้น get_langchain_llm ให้ import ChatOllama ภายในฟังก์ชันนั้นเอง
 
 
 # def get_langchain_llm(temperature: float = 0):

@@ -1,5 +1,9 @@
 import sys
 import os
+
+# บอก llm_client (และใครก็ตามที่อยาก reconfigure stdout) ว่านี่คือ MCP server —
+# stdout คือท่อ JSON-RPC ห้ามใครแตะ (reconfigure ระหว่าง transport ใช้งาน = ค้างทั้ง server)
+os.environ["OLYMPUS_MCP_SERVER"] = "1"
 import logging
 import contextlib
 import threading
@@ -24,6 +28,19 @@ sys.path.append(project_root)
 
 load_dotenv(os.path.join(project_root, ".env"))
 
+# C-extension (DLL) ทั้งหมดในห่วงโซ่ต้องโหลดบน main thread ก่อน event loop เริ่ม —
+# การโหลด DLL จากเธรดใดๆ ระหว่าง loop วิ่งค้างทั้ง server (py-spy 2026-08-22:
+# create_module ของ numpy ค้างตลอดกาล ทั้งบน loop เองและใน preload thread)
+# รวม ~2 วินาที — ถูกกว่า timeout ของ host มาก ส่วน pure-python หนักๆ ไป preload thread
+import numpy  # noqa: F401
+import psycopg2  # noqa: F401
+import sqlalchemy  # noqa: F401
+import chromadb  # noqa: F401
+try:
+    import onnxruntime  # noqa: F401
+except ImportError:
+    pass
+
 # ✅ IMPORT AGENT (ต้องมีไฟล์ agents/artemis/agent.py)
 # โหลด agent ตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์ — import ตรงนี้กินเวลาหลายวินาที (เกิน 40
 # วินาทีตอนเครื่องเพิ่งบูต) จนชน timeout ~30 วินาทีของ MCP host แล้วโดนตัดทิ้งว่า "โหลดไม่ได้"
@@ -35,9 +52,33 @@ if importlib.util.find_spec("agents.artemis.agent") is None:
     sys.exit(1)
 
 
+# import หนักทุกทางต้องจับ lock เดียวกัน: เธรด warm-up กับเธรด tool-call แรก import ห่วงโซ่
+# เดียวกัน (llm_client → langchain → transformers) พร้อมกันแล้ว deadlock ด้วย per-module
+# import lock ของ Python — จับ lock เฉพาะช่วง import ตัวฟังก์ชันจริงรันนอก lock เสมอ
+_IMPORT_LOCK = threading.Lock()
+
+
+_PRELOAD_DONE = threading.Event()
+
+
+def _preload():
+    """import agent ในเธรดนี้ก่อน tool call แรก — FastMCP รัน sync tool บนเธรด event loop
+    ตรงๆ และการโหลด DLL (numpy ฯลฯ) บน loop ที่กำลังวิ่งทำ server ค้างทั้งตัว (2026-08-22)"""
+    try:
+        time.sleep(2)  # ให้ handshake โหลดเครื่องจักรของ mcp เสร็จก่อน กัน import lock ไขว้กัน
+        with _IMPORT_LOCK:
+            importlib.import_module("agents.artemis.agent")
+    except Exception as _preload_err:
+        sys.stderr.write(f"⚠️ Preload failed (agent will import on demand): {_preload_err}\n")
+    finally:
+        _PRELOAD_DONE.set()
+
+
 def run_artemis_task(*args, **kwargs):
-    """เรียก agent ตัวจริง — import ตอนถูกเรียกครั้งแรก"""
-    from agents.artemis.agent import run_artemis_task as _real
+    """เรียก agent ตัวจริง — preload thread เป็นคน import; ตรงนี้แค่รอแล้วหยิบ"""
+    _PRELOAD_DONE.wait(timeout=180)
+    with _IMPORT_LOCK:
+        from agents.artemis.agent import run_artemis_task as _real
     return _real(*args, **kwargs)
 
 
@@ -213,13 +254,16 @@ def cancel_test_job(job_id: str) -> str:
 
 
 if __name__ == "__main__":
+    threading.Thread(target=_preload, daemon=True).start()
     # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
     # import ของ warm-up (core.config → network_fix, llm_client) ย้ายเข้าไปในเธรดด้วย:
     # เดิม main thread ต้องรอ import ~4 วินาทีก่อนถึง mcp.run() ซึ่งนับรวมอยู่ในเวลาที่ host
     # รอ initialize — เธรดคือที่ของงานช้าอยู่แล้ว ตัว warm-up ทำงานเหมือนเดิมทุกอย่าง
     def _warmup():
         try:
-            from core.llm_client import warmup_ollama
+            _PRELOAD_DONE.wait(timeout=180)  # ห่วงโซ่หนักถูก preload แล้ว — import ข้างล่างสั้น
+            with _IMPORT_LOCK:
+                from core.llm_client import warmup_ollama
             warmup_ollama(agent_name="Artemis")
         except Exception as _warmup_err:
             sys.stderr.write(f"⚠️ Warmup thread failed to start: {_warmup_err}\n")

@@ -1,5 +1,9 @@
 import sys
 import os
+
+# บอก llm_client (และใครก็ตามที่อยาก reconfigure stdout) ว่านี่คือ MCP server —
+# stdout คือท่อ JSON-RPC ห้ามใครแตะ (reconfigure ระหว่าง transport ใช้งาน = ค้างทั้ง server)
+os.environ["OLYMPUS_MCP_SERVER"] = "1"
 import logging
 import contextlib
 import threading
@@ -41,6 +45,19 @@ sys.path.append(project_root)
 # 2. Load Environment Variables
 load_dotenv(os.path.join(project_root, ".env"))
 
+# C-extension (DLL) ทั้งหมดในห่วงโซ่ต้องโหลดบน main thread ก่อน event loop เริ่ม —
+# การโหลด DLL จากเธรดใดๆ ระหว่าง loop วิ่งค้างทั้ง server (py-spy 2026-08-22:
+# create_module ของ numpy ค้างตลอดกาล ทั้งบน loop เองและใน preload thread)
+# รวม ~2 วินาที — ถูกกว่า timeout ของ host มาก ส่วน pure-python หนักๆ ไป preload thread
+import numpy  # noqa: F401
+import psycopg2  # noqa: F401
+import sqlalchemy  # noqa: F401
+import chromadb  # noqa: F401
+try:
+    import onnxruntime  # noqa: F401
+except ImportError:
+    pass
+
 # 3. Import Functions — โหลดตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์
 # เดิม import ทั้งก้อนตรงนี้ (agent + pipelines + neo4j_ops) กิน ~8 วินาทีตอน cache อุ่น และเกิน
 # 40 วินาทีตอนเครื่องเพิ่งบูต ซึ่งชน timeout ~30 วินาทีของ MCP host — host จึงตัดทิ้งว่า "โหลดไม่ได้"
@@ -50,10 +67,41 @@ import importlib
 import importlib.util
 
 
+# import หนักทุกทางต้องจับ lock เดียวกัน: เธรด warm-up กับเธรด tool-call แรก import ห่วงโซ่
+# เดียวกัน (llm_client → langchain → transformers) พร้อมกันแล้ว deadlock ด้วย per-module
+# import lock ของ Python — จับ lock เฉพาะช่วง import ตัวฟังก์ชันจริงรันนอก lock เสมอ
+_IMPORT_LOCK = threading.Lock()
+
+
+_PRELOAD_MODULES = ("agents.apollo.agent", "tools.sync_jira_pipeline",
+                    "tools.sync_code_pipeline", "core.tools.neo4j_ops")
+_PRELOAD_DONE = threading.Event()
+
+
+def _preload():
+    """import ห่วงโซ่หนักในเธรดนี้ ก่อนที่ tool call แรกจะมาถึง — FastMCP รัน sync tool
+    บนเธรด event loop ตรงๆ และการโหลด DLL (numpy ฯลฯ) บน loop ที่กำลังวิ่ง = ค้างทั้ง server
+    (พิสูจน์ 2026-08-22 ด้วย py-spy: MainThread ค้างใน create_module ของ numpy)
+    เธรดธรรมดา import ห่วงโซ่เดียวกันใต้ loop ที่วิ่งอยู่ = ปกติ"""
+    try:
+        time.sleep(2)  # ให้ handshake โหลดเครื่องจักรของ mcp เสร็จก่อน กัน import lock ไขว้กัน
+        with _IMPORT_LOCK:
+            for _m in _PRELOAD_MODULES:
+                importlib.import_module(_m)
+    except Exception as _preload_err:
+        print(f"⚠️ Preload failed (tools will import on demand): {_preload_err}")
+    finally:
+        _PRELOAD_DONE.set()
+
+
 def _lazy(module_path: str, name: str):
-    """proxy ที่ import โมดูลจริงตอนถูกเรียกครั้งแรก — call site ไม่ต้องแก้"""
+    """proxy ที่รอ preload เสร็จแล้วหยิบฟังก์ชันจริง — call site ไม่ต้องแก้
+    ถ้า preload พังจะ import เองตรงนี้ (ช้า/เสี่ยงบน loop แต่ไม่เงียบหาย)"""
     def _proxy(*args, **kwargs):
-        return getattr(importlib.import_module(module_path), name)(*args, **kwargs)
+        _PRELOAD_DONE.wait(timeout=180)
+        with _IMPORT_LOCK:
+            fn = getattr(importlib.import_module(module_path), name)
+        return fn(*args, **kwargs)
     _proxy.__name__ = name
     return _proxy
 
@@ -603,6 +651,7 @@ def sync_recent_updates(hours: int = 24) -> str:
 
 # 5. Run Server
 if __name__ == "__main__":
+    threading.Thread(target=_preload, daemon=True).start()
     # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
     # (daemon thread เพื่อไม่ block MCP stdio initialization)
     # import ของ warm-up (core.config → network_fix, llm_client) ย้ายเข้าไปในเธรดด้วย:
@@ -610,7 +659,9 @@ if __name__ == "__main__":
     # รอ initialize — เธรดคือที่ของงานช้าอยู่แล้ว ตัว warm-up ทำงานเหมือนเดิมทุกอย่าง
     def _warmup():
         try:
-            from core.llm_client import warmup_ollama
+            _PRELOAD_DONE.wait(timeout=180)  # ห่วงโซ่หนักถูก preload แล้ว — import ข้างล่างสั้น
+            with _IMPORT_LOCK:
+                from core.llm_client import warmup_ollama
             warmup_ollama(agent_name="Apollo")
         except Exception as _warmup_err:
             print(f"⚠️ Warmup thread failed to start: {_warmup_err}", file=sys.stderr)

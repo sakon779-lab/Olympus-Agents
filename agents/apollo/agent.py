@@ -232,18 +232,21 @@ def ask_guru(question: str) -> str:
         # 1. แปลงคำถามให้เป็น Vector ก่อน (ใช้ Nomic จาก Local)
         question_vector = get_text_embedding(question)
         if not question_vector:
-            return " Failed to generate embedding for the question."
+            return "❌ Failed to generate embedding for the question."
 
         # 2. ค้นหาใน Neo4j
         graph_results = search_knowledge_graph(question_vector, top_k=3)
 
-        if " " in graph_results or not graph_results.strip():
+        # เดิมบรรทัดนี้เช็ค `" " in graph_results` — อีโมจิ ❌ ถูก mangle เหลือช่องว่างตั้งแต่ มี.ค.
+        # (4c62082) ทำให้ทุกผลลัพธ์เข้าเงื่อนไข error → เส้น semantic ตอบ "No info found" เสมอ
+        # โดยไม่มีใครเห็น เพราะ Layer 1 (ticket ID → SQL) รับคำถามส่วนใหญ่ไปก่อน
+        if "❌" in graph_results or not graph_results.strip():
             return " No info found in knowledge base."
 
         return f" Relevant Context from Graph:\n{graph_results}"
 
     except Exception as e:
-        return f" Search Error: {e}"
+        return f"❌ Search Error: {e}"
 
 
 # ── SCRUM-46: ตาข่ายรับตอนค้นได้ศูนย์ ──────────────────────────────────────

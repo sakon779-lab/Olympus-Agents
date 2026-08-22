@@ -8,7 +8,9 @@ import ast
 import re
 from pathlib import Path
 from neo4j import GraphDatabase
-from langchain_text_splitters import RecursiveCharacterTextSplitter, Language
+# langchain_text_splitters ย้ายไป import ในฟังก์ชันที่ใช้ (จุดเดียว) — ที่ระดับโมดูลมันลาก
+# langchain_core→transformers เข้ามา ~7 วินาทีทุก process และทำ MCP tool call แรกค้างเมื่อ
+# import เกิดใน worker thread ใต้ event loop (2026-08-22)
 
 # Import internal modules
 
@@ -733,6 +735,8 @@ def chunk_code_with_sliding_window(name: str, docstring: str, code_snippet: str,
         f"Docstring: {safe_docstring or 'None'}\n"
         f"--- Code Source ---\n"
     )
+
+    from langchain_text_splitters import RecursiveCharacterTextSplitter, Language
 
     splitter = RecursiveCharacterTextSplitter.from_language(
         language=Language.PYTHON,
