@@ -237,10 +237,14 @@ def ask_guru(question: str) -> str:
         # 2. ค้นหาใน Neo4j
         graph_results = search_knowledge_graph(question_vector, top_k=3)
 
-        # เดิมบรรทัดนี้เช็ค `" " in graph_results` — อีโมจิ ❌ ถูก mangle เหลือช่องว่างตั้งแต่ มี.ค.
-        # (4c62082) ทำให้ทุกผลลัพธ์เข้าเงื่อนไข error → เส้น semantic ตอบ "No info found" เสมอ
-        # โดยไม่มีใครเห็น เพราะ Layer 1 (ticket ID → SQL) รับคำถามส่วนใหญ่ไปก่อน
-        if "❌" in graph_results or not graph_results.strip():
+        # สัญญาณ "ไม่มีผล/พัง" ต้องอ่านจาก**หัวสตริง** ไม่ใช่ substring:
+        #  - ผลลัพธ์จริงขึ้นต้นด้วย 🎯 เสมอ (search_knowledge_graph ประกอบเอง)
+        #  - error/ผลว่างเป็นสตริงทั้งก้อนที่ขึ้นต้นด้วย ❌
+        # ประวัติสองรอบของบรรทัดนี้: (1) มี.ค. อีโมจิถูก mangle เหลือช่องว่าง → `" " in ...` จริงเสมอ
+        # → semantic ตายสนิท 5 เดือน (2) 22 ส.ค. คืนอีโมจิแล้วยังพัง เพราะ **เนื้อการ์ดจริงมี ❌
+        # อยู่ข้างใน** (การ์ด DECO เขียนตาราง ✅/❌) → substring check ตีเนื้อหาดีเป็น error
+        stripped = graph_results.strip()
+        if not stripped or stripped.startswith("❌"):
             return " No info found in knowledge base."
 
         return f" Relevant Context from Graph:\n{graph_results}"
@@ -259,8 +263,11 @@ _THAI_CHAR_RE = re.compile(r"[฀-๿]")
 
 
 def _should_retry_with_translation(result_text: str, question: str) -> bool:
+    # เทียบที่หัวสตริงด้วยเหตุผลเดียวกับ ask_guru — โค้ด/การ์ดที่ "พูดถึง" ข้อความนี้ไม่ควรถูกนับ
+    # ว่าเป็นผลศูนย์ (substring check เคยทำ semantic ของ ask_guru ตายมาแล้ว)
     from core.tools.neo4j_ops import NO_CODE_RESULTS
-    return NO_CODE_RESULTS in (result_text or "") and bool(_THAI_CHAR_RE.search(question or ""))
+    return (result_text or "").strip().startswith(NO_CODE_RESULTS) \
+        and bool(_THAI_CHAR_RE.search(question or ""))
 
 
 def _translate_question_for_search(question: str) -> str:
@@ -309,7 +316,7 @@ def ask_tech_lead(question: str, epic_key: str = None) -> str:
                     from core.tools.neo4j_ops import NO_CODE_RESULTS
                     retry_results = search_code_graph(retry_vector, question_text=translated,
                                                       top_k=5, epic_key=epic_key)
-                    if NO_CODE_RESULTS not in retry_results:
+                    if not retry_results.strip().startswith(NO_CODE_RESULTS):
                         return ("💻 Relevant Code Context from Graph:\n"
                                 f"🌐 ค้นรอบแรกด้วยคำถามไทยไม่พบผล — ผลด้านล่างได้จากการค้นด้วย"
                                 f"คำแปลอังกฤษ: \"{translated}\"\n{retry_results}")

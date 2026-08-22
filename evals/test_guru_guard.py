@@ -78,6 +78,31 @@ out = run_guru("anything", [], NORMAL)
 check("empty embedding → embedding failure message, marked ❌",
       "Failed to generate embedding" in out and "❌" in out)
 
+print("== the August regression: ❌ INSIDE real content is not an error ==")
+# นี่คือเคสจริงที่หลุดรอบแรก: การ์ด DECO เขียนตาราง ✅/❌ ในเนื้อ requirement ⇒ ผลค้นที่ถูกต้อง
+# มี ❌ ปนอยู่เป็นปกติ การเช็คแบบ substring จึงตีเนื้อหาดีเป็น error (เส้น semantic ตายทั้งเส้น)
+CONTENT_WITH_CROSS = (
+    "🎯 Ticket: DECO-9 (Status: To Do)\n"
+    "📌 Summary: R-08 · ย่านของห้องน้ำ\n"
+    "📖 Details: เก้าอี้สตูลจริง ❌ ไม่ได้หมุด · ตู้ในห้องน้ำ ✅ ได้หมุด\n"
+    "ผู้ใช้ดึงกลับเองได้ด้วย lasso")
+out = run_guru("ทำไมเก้าอี้สตูลไม่ได้หมุด", [0.1] * 1024, CONTENT_WITH_CROSS)
+check("content that merely CONTAINS ❌ is returned, not eaten",
+      "Relevant Context" in out and "DECO-9" in out)
+check("...and is not reported as 'No info found'", "No info found" not in out)
+
+out = run_guru("anything", [0.1] * 1024, "  \n❌ No relevant context found in Graph.")
+check("error string with leading whitespace still short-circuits", "No info found" in out)
+
+print("== the same trap in the translation-retry guard ==")
+from core.tools.neo4j_ops import NO_CODE_RESULTS
+
+check("code chunk that quotes the no-results phrase is NOT treated as zero results",
+      apollo_agent._should_retry_with_translation(
+          f"💻 code:\n# guard returns {NO_CODE_RESULTS} when empty", "ทำไมถึงว่าง") is False)
+check("an actual zero-result reply still triggers the Thai retry",
+      apollo_agent._should_retry_with_translation(NO_CODE_RESULTS, "ทำไมถึงว่าง") is True)
+
 print("== ticket-key questions never reach the semantic layer ==")
 out = run_guru("what is DECO-99 about", [0.1] * 1024, NORMAL)
 check("Layer 1 miss on unknown key still falls through to graph (sanity)",
