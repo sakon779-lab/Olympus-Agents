@@ -112,6 +112,33 @@ try:
     check("ticket rows carry a browsable Jira link",
           "🔗 Reference:" in without and "/browse/ZZDOCP-2" in without)
 
+    print("== one section split into chunks returns ONE row (round-8 dup bug) ==")
+    with driver.session() as s:
+        # หัวข้อเดียว 2 chunk (เนื้อเต็ม + เศษหัวข้อ) — เคสจริงรอบแปดของ DecoLens:
+        # "Capabilities and Constraints" โผล่สองแถว กินช่องผลค้นจนตั๋วเหลือช่องเดียว
+        s.run("MERGE (d:CodeNode {node_id:'ZZDOC/DUP.md::Twice'}) "
+              "SET d.name='Twice', d.type='doc_section', d.file_path='ZZDOC/DUP.md', "
+              "    d.ai_summary='dup section' "
+              "MERGE (c1:CodeChunk {chunk_id:'ZZDOC/DUP.md::Twice::0'}) "
+              "SET c1.text='full body of the section', c1.embedding=$v1 "
+              "MERGE (c2:CodeChunk {chunk_id:'ZZDOC/DUP.md::Twice::1'}) "
+              "SET c2.text='## Twice', c2.embedding=$v2 "
+              "MERGE (d)-[:HAS_CHUNK]->(c1) MERGE (d)-[:HAS_CHUNK]->(c2) "
+              "MERGE (e:Ticket {id:'ZZDOCP-1'}) MERGE (d)-[:BELONGS_TO]->(e)",
+              v1=[1.0, 0.04] + [0.0] * (DIM - 2), v2=[1.0, 0.06] + [0.0] * (DIM - 2))
+    time.sleep(3)
+    rows = search_doc_knowledge(QUERY, top_k=5, project_key="ZZDOCP")
+    twice_rows = [b for _s, b in rows if '"Twice"' in b]
+    check("the two-chunk section appears exactly once", len(twice_rows) == 1)
+    check("...and the surviving row is the best-scoring chunk (the full body, not the stub)",
+          bool(twice_rows) and "full body of the section" in twice_rows[0])
+
+    print("== docs are capped so they cannot crowd out tickets (round-8 crowd bug) ==")
+    # ตอนนี้มีเอกสารใกล้คำถาม 2 ใบ (PRODUCT + DUP) — top_k=3 ต้องเหลือเอกสารไม่เกิน 1 แถว
+    merged = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=True)
+    check("at most one document row in a top-3 answer", merged.count("📄 Document:") <= 1)
+    check("tickets keep their slot", "ZZDOCP-2" in merged)
+
     print("== the doc line is fail-open ==")
     # ส่ง embedding ผิดมิติให้เส้นเอกสารพัง แล้วต้องไม่ทำให้คำตอบจากตั๋วหายไปด้วย
     broken = search_doc_knowledge([0.1, 0.2], top_k=3, project_key="ZZDOCP")

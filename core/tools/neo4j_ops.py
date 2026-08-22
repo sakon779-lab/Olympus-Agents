@@ -142,17 +142,22 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
     candidates = top_k * 10 if prefix else top_k * 5
     candidates = min(candidates, 100)
 
+    # dedup ราย node ก่อนคืนผล: หัวข้อเดียวถูก chunker ตัดเป็นหลาย chunk (เนื้อเต็ม + เศษหัวข้อ)
+    # ถ้าคืนราย chunk เอกสารใบเดียวจะกินหลายช่องในผลค้นด้วยเนื้อซ้ำกัน — เจอจริงรอบแปดของ
+    # DecoLens: "Capabilities and Constraints" โผล่สองแถว เหลือที่ให้ตั๋วช่องเดียว
     query = """
     CALL db.index.vector.queryNodes('code_chunk_embeddings', $candidates, $embedding)
     YIELD node AS chunk, score
     MATCH (doc:CodeNode)-[:HAS_CHUNK]->(chunk)
     WHERE doc.type IN $doc_types
+    WITH doc, chunk, score ORDER BY score DESC
+    WITH doc, collect({text: chunk.text, score: score})[0] AS best
     OPTIONAL MATCH (doc)-[:BELONGS_TO]->(e:Ticket)
-    WITH doc, chunk, score, collect(e.id) AS epics
+    WITH doc, best, collect(e.id) AS epics
     WHERE $prefix IS NULL OR any(x IN epics WHERE x STARTS WITH $prefix)
     RETURN doc.name AS section, doc.file_path AS file_path, doc.ai_summary AS summary,
            doc.lineno AS lineno, doc.end_lineno AS end_lineno,
-           chunk.text AS context, epics, score
+           best.text AS context, epics, best.score AS score
     ORDER BY score DESC
     LIMIT $top_k
     """
@@ -247,11 +252,16 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
                            f"---")
                     scored.append((record["score"], doc))
 
-        # SCRUM-50: เอกสาร/หัวไฟล์แข่งด้วยคะแนนกับตั๋วตรงๆ ได้ เพราะมาจาก embedding รุ่นเดียวกัน
-        # (bge-m3) บนสเกลเดียวกัน — ใครตรงคำถามกว่าก็ขึ้นก่อน ไม่ต้องมีโควตาให้ฝั่งไหน
+        # SCRUM-50: เอกสารแข่งด้วยคะแนนกับตั๋วตรงๆ (bge-m3 สเกลเดียวกัน) — แต่มีเพดาน:
+        # รอบแปดของ DecoLens เอกสารที่ match แบบผิวๆ ("Positioning" ติดเพราะวลี "ราคาที่ตรวจ
+        # สอบทุกคืน") เบียดตั๋วที่ตอบตรงหลุดสองใบ ⇒ เส้นความรู้เป็นของตั๋วก่อน เอกสารเป็นตัวเสริม
+        # กินได้อย่างมาก ~1/3 ของช่อง (top_k=3 → 1 ช่อง) ใบที่ดีที่สุดยังขึ้นได้เสมอ
         if include_docs:
-            scored.extend(search_doc_knowledge(question_embedding, top_k=top_k,
-                                               project_key=project_key))
+            doc_cap = max(1, top_k // 3)
+            doc_rows = sorted(search_doc_knowledge(question_embedding, top_k=top_k,
+                                                   project_key=project_key),
+                              key=lambda pair: pair[0], reverse=True)[:doc_cap]
+            scored.extend(doc_rows)
         scored.sort(key=lambda pair: pair[0], reverse=True)
         results_text = [block for _score, block in scored[:top_k]]
 
