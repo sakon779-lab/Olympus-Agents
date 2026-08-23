@@ -77,6 +77,27 @@ def get_db_connection():
     return _CACHED_DB
 
 
+def _sanitized_db_target() -> str:
+    """DATABASE_URI แบบตัดรหัสผ่าน — reference ต้องบอกว่ารันกับ DB ไหน แต่ห้ามหลุด credential"""
+    try:
+        from sqlalchemy.engine.url import make_url
+        url = make_url(settings.DATABASE_URI)
+        return url.render_as_string(hide_password=True)
+    except Exception:
+        return "(database)"
+
+
+def _sql_reference_block(executed_queries: list) -> str:
+    """SCRUM-52: ท้ายคำตอบ SQL ทุกใบ — DB ปลายทาง + query ทุกตัวที่รันจริงตามลำดับ
+    ผู้ใช้ copy ไปรันซ้ำแล้วต้องได้เลขเดียวกัน นี่คือความหมายของ 'พิสูจน์ได้' สำหรับเส้นนี้
+    (query ถูกบันทึกตอนรันจริง ไม่ใช่ให้ LLM เล่าย้อนหลัง — LLM เล่าย้อนอาจแต่ง)"""
+    if not executed_queries:
+        return ""
+    lines = [f"🔗 Reference (รันซ้ำเพื่อพิสูจน์ได้) — DB: {_sanitized_db_target()}"]
+    lines += [f"   [{i}] {q}" for i, q in enumerate(executed_queries, 1)]
+    return "\n".join(lines)
+
+
 def ask_database_analyst(question: str) -> str:
     """
     Expert on Data & Statistics.
@@ -132,6 +153,10 @@ def ask_database_analyst(question: str) -> str:
 
         MAX_SQL_STEPS = 5
         last_query, last_result = "", ""
+        # SCRUM-52: reference ของคำตอบ SQL = ทุก query ที่รันจริง ไม่ใช่แค่ตัวสุดท้าย —
+        # คำตอบมักประกอบจากหลายรอบ (inspect ค่าก่อน แล้วค่อยนับ) โชว์ตัวสุดท้ายตัวเดียว
+        # ผู้ใช้รันซ้ำแล้วอาจได้ไม่ครบเรื่อง ต้องเห็นทางเดินทั้งเส้นถึงจะพิสูจน์ได้
+        executed_queries = []
 
         for sql_step in range(MAX_SQL_STEPS):
             logger.info(f" Analyst step {sql_step + 1}/{MAX_SQL_STEPS}...")
@@ -141,12 +166,11 @@ def ask_database_analyst(question: str) -> str:
             final_match = re.search(r"Final Answer:\s*(.*)", raw_response, re.DOTALL | re.IGNORECASE)
             if final_match:
                 final_answer = final_match.group(1).strip()
-                query_line = f" **Query**: `{last_query}`\n" if last_query else ""
                 return (
                     f" **Database Analysis Result**:\n"
                     f"--------------------------------\n"
-                    f"{query_line}"
-                    f" **Answer**: {final_answer}"
+                    f" **Answer**: {final_answer}\n"
+                    f"{_sql_reference_block(executed_queries)}"
                 )
 
             # แกะ SQL จาก ReAct format (ตัดที่ขึ้นบรรทัด Observation/Thought ถัดไป ถ้า LLM เผลอแถม)
@@ -180,6 +204,7 @@ def ask_database_analyst(question: str) -> str:
                 result_str = result_str[:3000] + "\n...[TRUNCATED]..."
 
             last_query, last_result = sql_query, result_str
+            executed_queries.append(sql_query)
             messages.append({"role": "assistant", "content": raw_response})
             messages.append({"role": "user", "content": f"Observation: {result_str}\n\n"
                                                         f"Continue. Reply with the next Thought/Action, "
@@ -190,7 +215,8 @@ def ask_database_analyst(question: str) -> str:
             f" **Database Analysis Result** (reached {MAX_SQL_STEPS}-step limit without a final summary):\n"
             f"--------------------------------\n"
             f" **Last Query**: `{last_query}`\n"
-            f" **Last Result**: {last_result}"
+            f" **Last Result**: {last_result}\n"
+            f"{_sql_reference_block(executed_queries)}"
         )
 
     except Exception as e:
