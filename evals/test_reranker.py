@@ -101,6 +101,47 @@ rr._MODEL = None
 
 os.environ.pop("RERANKER_ENABLED", None)
 
+# ── wiring: เส้นค้นต้อง "เรียกใช้" reranker จริง ─────────────────────────────
+# บทเรียนจากฝั่ง DecoLens (DECO-24): เทสที่คุมแค่ตัว helper แต่ไม่คุมว่าโค้ดเรียกใช้จริง
+# ปล่อย mutation หลุด — ถ้าใครถอด want_rerank ออกจาก search_* ทุกเช็คข้างบนยังเขียวหมด
+# เช็คนี้ stub rerank เป็น spy แล้วยิงผ่านฟังก์ชันค้นจริง (กราฟจริง แต่ไม่แตะโมเดล)
+print("== the search lines actually call the reranker ==")
+from core.tools import neo4j_ops
+
+CALLS = []
+orig_rerank = rr.rerank
+
+
+def spy(question, candidates, top_k=None):
+    """จดว่าถูกเรียก แล้วคืนลำดับเดิม (ไม่แตะโมเดลจริง)"""
+    CALLS.append(question)
+    out = [(p, float(len(candidates) - i)) for i, (p, _t) in enumerate(candidates)]
+    return out[:top_k] if top_k else out
+
+
+rr.rerank = spy
+os.environ["RERANKER_ENABLED"] = "true"
+try:
+    V = [1.0] + [0.0] * 1023
+    neo4j_ops.search_knowledge_graph(V, top_k=3, question_text="wiring probe knowledge")
+    check("search_knowledge_graph hands its pool to the reranker",
+          "wiring probe knowledge" in CALLS)
+
+    neo4j_ops.search_code_graph(V, question_text="wiring probe code", top_k=3)
+    check("search_code_graph hands its pool to the reranker",
+          "wiring probe code" in CALLS)
+
+    CALLS.clear()
+    neo4j_ops.search_knowledge_graph(V, top_k=3)  # ไม่มี question_text
+    check("no question text -> reranker not consulted (vector order stands)", CALLS == [])
+
+    os.environ["RERANKER_ENABLED"] = "false"
+    neo4j_ops.search_knowledge_graph(V, top_k=3, question_text="disabled probe")
+    check("disabled flag -> search lines skip the reranker entirely", CALLS == [])
+finally:
+    rr.rerank = orig_rerank
+    os.environ.pop("RERANKER_ENABLED", None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
