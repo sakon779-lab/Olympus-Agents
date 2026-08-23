@@ -168,6 +168,19 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "nomic-embed-text"
 
     # =========================================================
+    # 👁️ VLM CONFIG (SCRUM-54: อ่านรูปแนบใน Jira เป็น UI contract)
+    # =========================================================
+    # provider สลับได้ด้วย .env ไม่แตะโค้ด:
+    #   ollama            → เครื่องตัวเอง (default: qwen2.5vl ผ่าน OLLAMA_LOCAL_URL)
+    #   openai-compatible → API ข้างนอกที่พูดภาษา OpenAI (Gemini/OpenRouter/vLLM ฯลฯ)
+    #                       ต้องตั้ง VLM_BASE_URL + VLM_API_KEY เพิ่ม
+    VLM_PROVIDER: str = os.getenv("VLM_PROVIDER", "ollama")
+    VLM_MODEL: str = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
+    VLM_BASE_URL: str = os.getenv("VLM_BASE_URL", "")   # ว่าง = ตาม provider (ollama→local)
+    VLM_API_KEY: str = os.getenv("VLM_API_KEY", "")
+    VLM_TIMEOUT: int = int(os.getenv("VLM_TIMEOUT", "180"))
+
+    # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================
 

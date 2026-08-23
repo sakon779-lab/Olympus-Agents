@@ -133,6 +133,48 @@ def _jira_api(method: str, url: str, payload: dict = None):
         return -1, str(e)
 
 
+_IMAGE_MIME_PREFIX = "image/"
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # รูป mockup จริงไม่ถึง 10MB — เกินนี้คือไฟล์ผิดประเภท
+
+
+def get_issue_image_attachments(issue_key: str, max_images: int = 5) -> list:
+    """SCRUM-54: รูปแนบของตั๋ว → [{filename, content(bytes), attachment_url}]
+
+    เอาเฉพาะ mimeType image/* และไม่เกิน max_images รูปแรก (เรียงตามที่ Jira ให้มา) —
+    การ์ด [WEB] ตามกฎบ้านมี mockup 1-2 รูป เพดาน 5 กันตั๋วที่คนแปะ screenshot ประกอบดีเบต
+    ยาวเหยียดแล้วลาก VLM จ่ายฟรี · fail-open: พังตรงไหนคืนเท่าที่ได้"""
+    out = []
+    try:
+        status, body = _jira_api(
+            "GET", f"{settings.JIRA_URL}/rest/api/3/issue/{issue_key}?fields=attachment")
+        if status != 200 or not isinstance(body, dict):
+            logger.error(f"❌ Cannot list attachments for {issue_key}: HTTP {status}")
+            return out
+        attachments = (body.get("fields") or {}).get("attachment") or []
+        auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
+        for att in attachments:
+            if len(out) >= max_images:
+                break
+            if not str(att.get("mimeType", "")).startswith(_IMAGE_MIME_PREFIX):
+                continue
+            size = int(att.get("size") or 0)
+            if size > MAX_ATTACHMENT_BYTES:
+                logger.warning(f"⏭️ attachment too big, skipped: {att.get('filename')} ({size}B)")
+                continue
+            try:
+                r = requests.get(att["content"], auth=auth, timeout=60)
+                r.raise_for_status()
+                out.append({"filename": att.get("filename", "unnamed"),
+                            "content": r.content,
+                            # ลิงก์หน้า attachment ใน Jira — ใช้เป็น 🔗 Reference ของ chunk รูป
+                            "attachment_url": f"{settings.JIRA_URL.rstrip('/')}/rest/api/3/attachment/content/{att.get('id')}"})
+            except Exception as e:
+                logger.error(f"❌ download attachment {att.get('filename')} failed: {e}")
+    except Exception as e:
+        logger.error(f"❌ get_issue_image_attachments({issue_key}) failed: {e}")
+    return out
+
+
 def get_issue_comments(issue_key: str, limit: int = 15) -> str:
     """คอมเมนต์ล่าสุดของตั๋ว เรียงเก่า→ใหม่ พร้อมชื่อคนเขียนและเวลา
 

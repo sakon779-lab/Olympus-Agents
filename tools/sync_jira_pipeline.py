@@ -242,6 +242,35 @@ def sync_recent_tickets(hours: int = 24) -> str:
     return f"🚀 Sync Complete for the last {hours}h:\n" + "\n".join(sync_results)
 
 
+def _image_contract_chunks(issue_key: str) -> list:
+    """SCRUM-54: รูปแนบของตั๋ว → chunk ชนิด UI contract
+
+    รูป mockup ที่กฎ [WEB] บังคับแปะ เคยหายเงียบตอน sync (KB เห็นแต่ข้อความ) — ตอนนี้ VLM
+    (default: Qwen2.5-VL บน Ollama เครื่องเรา — ของ confidential ไม่ออกนอกเครื่อง; สลับ
+    provider ได้ทาง .env) อ่านรูปเป็น UI contract แล้วเก็บเป็น chunk ของตั๋วเดียวกัน
+    ค้นเจอเหมือนเนื้อตั๋ว พร้อม 🔗 Reference ชี้กลับไปที่ไฟล์แนบจริง
+
+    fail-open ทั้งเส้น: Jira พัง/VLM พัง/รูปอ่านไม่ออก = ข้ามรูปนั้น sync เดินต่อ"""
+    try:
+        from core.tools.jira_ops import get_issue_image_attachments
+        from core.vlm_client import describe_image
+
+        out = []
+        for att in get_issue_image_attachments(issue_key):
+            logger.info(f"🖼️ VLM reading attachment: {att['filename']}")
+            contract = describe_image(att["content"])
+            if not contract:
+                continue
+            text = (f"UI CONTRACT จากรูปแนบ \"{att['filename']}\" (สกัดด้วย VLM):\n"
+                    f"{contract}\n"
+                    f"🔗 Reference: {att['attachment_url']}")
+            out.append((f"image {att['filename']}", text))
+        return out
+    except Exception as e:
+        logger.error(f"❌ image chunks for {issue_key} failed (sync continues): {e}")
+        return []
+
+
 def sync_ticket_to_knowledge_base(issue_key: str) -> str:
     """
     Orchestrate the sync process:
@@ -414,7 +443,8 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
             # A ticket written in the house `== Section ==` style becomes one chunk PER section, so
             # a hit can point at "Acceptance criteria" rather than the whole card. The single
             # embedding above stays as the fallback for descriptions with no headers.
-            chunks=ticket_sections(raw_content),
+            # SCRUM-54: + chunk จากรูปแนบ (UI contract ที่ VLM สกัด) — ค้นได้เหมือนเนื้อตั๋ว
+            chunks=ticket_sections(raw_content) + _image_contract_chunks(issue_key),
         )
 
         return f"✅ Sync Flow Completed for {issue_key}!\nDetails: {result}"
