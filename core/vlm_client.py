@@ -33,6 +33,39 @@ Do NOT invent controls you cannot see. If part of the image is unreadable, say s
 Output as a compact bullet list, no preamble."""
 
 
+MIN_SIDE_PX = 1200   # mockup ทั่วไป ~600px — ฟอนต์ไทยเล็กจน OCR เพี้ยน ("จองคันนี้"→"จงคานี")
+MAX_SIDE_PX = 2400   # เพดานกันรูปที่ใหญ่อยู่แล้วบวมเกินจำเป็น (token/VRAM)
+
+
+def _upscale_for_ocr(image_bytes: bytes) -> bytes:
+    """ขยายรูปเล็กก่อนส่ง VLM — วัดจริง (PLRS-98): รูป ~600px อ่านไทยตัวใหญ่/ตัวเลข/อังกฤษถูก
+    แต่ไทยฟอนต์เล็กเพี้ยนเป็นระบบ ("จงคานี", "หนังสือ", "ปั้มนำทาง") ⇒ ขยายด้าน
+    สั้นสุดขึ้นถึง MIN_SIDE_PX ด้วย LANCZOS ช่วย OCR โดยไม่แตะโมเดล
+    fail-open: อ่านรูปไม่ออก/PIL ไม่มี = ส่ง bytes เดิม"""
+    try:
+        import io as _io
+
+        from PIL import Image
+
+        img = Image.open(_io.BytesIO(image_bytes))
+        w, h = img.size
+        short = min(w, h)
+        if short >= MIN_SIDE_PX:
+            return image_bytes
+        scale = min(MIN_SIDE_PX / short, MAX_SIDE_PX / max(w, h))
+        if scale <= 1.0:
+            return image_bytes
+        img = img.convert("RGB").resize((round(w * scale), round(h * scale)),
+                                        Image.LANCZOS)
+        buf = _io.BytesIO()
+        img.save(buf, format="PNG")
+        logger.info(f"🔍 upscaled {w}x{h} -> {img.size[0]}x{img.size[1]} for OCR")
+        return buf.getvalue()
+    except Exception as e:
+        logger.warning(f"⚠️ upscale skipped ({e}) — sending original image")
+        return image_bytes
+
+
 def _image_to_b64(image_bytes: bytes) -> str:
     return base64.b64encode(image_bytes).decode("ascii")
 
@@ -97,7 +130,7 @@ def describe_image(image_bytes: bytes, prompt: str = UI_CONTRACT_PROMPT) -> str:
         logger.error(f"❌ Unknown VLM_PROVIDER '{provider}' — supported: {sorted(_PROVIDERS)}")
         return ""
     try:
-        out = fn(image_bytes, prompt)
+        out = fn(_upscale_for_ocr(image_bytes), prompt)
         if not out:
             logger.warning("⚠️ VLM returned empty content")
         return out

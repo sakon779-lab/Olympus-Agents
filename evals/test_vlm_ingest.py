@@ -131,6 +131,44 @@ finally:
     jira_ops.get_issue_image_attachments = orig_get
     vlm.describe_image = orig_desc
 
+print("== small images are upscaled before the model sees them ==")
+import io as _io
+
+from PIL import Image
+
+from core.vlm_client import MIN_SIDE_PX, _upscale_for_ocr
+
+
+def _png(w, h):
+    b = _io.BytesIO()
+    Image.new("RGB", (w, h), "white").save(b, format="PNG")
+    return b.getvalue()
+
+
+small = _upscale_for_ocr(_png(600, 400))
+up = Image.open(_io.BytesIO(small))
+check("600x400 mockup is upscaled so its short side reaches the OCR floor",
+      min(up.size) >= MIN_SIDE_PX)
+big_bytes = _png(1600, 1300)
+check("an already-large image passes through untouched",
+      _upscale_for_ocr(big_bytes) == big_bytes)
+check("garbage bytes fall through to the original (fail-open)",
+      _upscale_for_ocr(b"not-an-image") == b"not-an-image")
+
+# wiring: describe_image ต้องส่งรูปผ่าน upscale ก่อนถึง provider (บทเรียน DECO-24 อีกครั้ง)
+got = {}
+vlm._PROVIDERS["ollama"] = lambda image_bytes, prompt: got.update(n=len(image_bytes)) or "x"
+settings.VLM_PROVIDER = "ollama"
+try:
+    tiny = _png(300, 200)
+    vlm.describe_image(tiny)
+    check("describe_image hands the provider the UPSCALED bytes, not the original",
+          got.get("n", 0) > len(tiny))
+finally:
+    vlm._PROVIDERS.clear()
+    vlm._PROVIDERS.update(orig)
+    settings.VLM_PROVIDER = orig_provider
+
 print("== caps are configurable and warnings name the env var (user's ask) ==")
 check("caps read from settings, not constants",
       settings.VLM_MAX_IMAGE_MB == 10 and settings.VLM_MAX_IMAGES_PER_TICKET == 10)
