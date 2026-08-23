@@ -191,7 +191,8 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
 
 
 def search_knowledge_graph(question_embedding: list, top_k: int = 3,
-                           project_key: str = None, include_docs: bool = True) -> str:
+                           project_key: str = None, include_docs: bool = True,
+                           question_text: str = "") -> str:
     """ค้นหาข้อมูลจาก Neo4j ด้วย Vector Search และดึง Graph Context กลับมา
 
     project_key (SCRUM-49): จำกัดผลไว้ในโปรเจกต์เดียว เช่น "DECO" หรือ "DECO-1"
@@ -208,7 +209,12 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
 
     # ต้อง over-fetch ก่อนกรอง: ถ้าขอ index มาแค่ top_k แล้วค่อยตัดโปรเจกต์อื่นทิ้ง ผลจะเหลือน้อย
     # กว่าที่ขอ (หรือศูนย์) ทั้งที่ของถูกอยู่ลึกลงไป — ดึงเผื่อแล้ว LIMIT ทีหลัง
-    candidates = top_k if prefix is None else min(top_k * 10, 100)
+    # SCRUM-53: เมื่อ rerank ได้ (มี question_text) ดึงตั๋วมาเป็น pool กว้างกว่า top_k —
+    # เคส margin ที่ตัวถูก "อยู่ใน candidates แต่แพ้อันดับ" จะได้มีตัวถูกให้ reranker กู้กลับ
+    from core import reranker as _reranker
+    want_rerank = bool(question_text) and _reranker.is_enabled()
+    fetch_k = max(top_k * 4, 12) if want_rerank else top_k
+    candidates = min(fetch_k * (10 if prefix else 3), 100)
 
     # คำสั่ง Cypher ผสมผสาน: หา Vector ที่ใกล้เคียง -> วิ่งไปหา Ticket -> วิ่งไปหา Component
     search_query = """
@@ -234,7 +240,7 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
         scored = []
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
-                result = session.run(search_query, top_k=top_k, candidates=candidates,
+                result = session.run(search_query, top_k=fetch_k, candidates=candidates,
                                      embedding=question_embedding, prefix=prefix)
 
                 for record in result:
@@ -256,14 +262,34 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
         # รอบแปดของ DecoLens เอกสารที่ match แบบผิวๆ ("Positioning" ติดเพราะวลี "ราคาที่ตรวจ
         # สอบทุกคืน") เบียดตั๋วที่ตอบตรงหลุดสองใบ ⇒ เส้นความรู้เป็นของตั๋วก่อน เอกสารเป็นตัวเสริม
         # กินได้อย่างมาก ~1/3 ของช่อง (top_k=3 → 1 ช่อง) ใบที่ดีที่สุดยังขึ้นได้เสมอ
+        doc_cap = max(1, top_k // 3)
+        doc_rows = []
         if include_docs:
-            doc_cap = max(1, top_k // 3)
             doc_rows = sorted(search_doc_knowledge(question_embedding, top_k=top_k,
                                                    project_key=project_key),
-                              key=lambda pair: pair[0], reverse=True)[:doc_cap]
-            scored.extend(doc_rows)
-        scored.sort(key=lambda pair: pair[0], reverse=True)
-        results_text = [block for _score, block in scored[:top_k]]
+                              key=lambda pair: pair[0], reverse=True)
+
+        if want_rerank:
+            # SCRUM-53: cross-encoder อ่านคู่ (คำถาม, เนื้อ) ตรงๆ แล้วจัดอันดับใหม่ทั้ง pool
+            # ตั๋ว+เอกสาร — เพดานเอกสารยังคุมบน "ลำดับใหม่" (rerank แก้อันดับได้ แต่สัดส่วน
+            # ช่องยังเป็นของตั๋วก่อนตามดีไซน์ SCRUM-50) · fail-open: rerank พัง = ลำดับ vector เดิม
+            pool = ([("ticket", block) for _s, block in scored]
+                    + [("doc", block) for _s, block in doc_rows])
+            ranked = _reranker.rerank(question_text,
+                                      [((kind, block), block) for kind, block in pool])
+            results_text, docs_used = [], 0
+            for (kind, block), _score in ranked:
+                if kind == "doc":
+                    if docs_used >= doc_cap:
+                        continue
+                    docs_used += 1
+                results_text.append(block)
+                if len(results_text) == top_k:
+                    break
+        else:
+            scored.extend(doc_rows[:doc_cap])
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            results_text = [block for _score, block in scored[:top_k]]
 
         if results_text:
             return "\n".join(results_text)
@@ -447,6 +473,13 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
     if not question_embedding:
         return "❌ Code Graph Search Error: query embedding is empty (embedding service unavailable?)"
 
+    # SCRUM-53: ดึง pool กว้างกว่า top_k เมื่อ rerank ได้ — เคส RIDER_CONTAIN (G3): ตัวถูก
+    # อยู่ใน candidates แต่แพ้เพื่อนบ้านชื่อคล้ายด้วย margin บาง cross-encoder กู้อันดับกลับได้
+    # เฉพาะเมื่อตัวถูกยังอยู่ใน pool ที่มันเห็น
+    from core import reranker as _reranker
+    want_rerank = bool(question_text) and _reranker.is_enabled()
+    fetch_k = max(top_k * 4, 12) if want_rerank else top_k
+
     search_query = """
     // 1. ตะกร้า Vector (หาความหมาย)
     CALL db.index.vector.queryNodes('code_chunk_embeddings', $top_k, $embedding)
@@ -499,7 +532,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
         results_text = []
         with GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
-                result = session.run(search_query, top_k=top_k, embedding=question_embedding,
+                result = session.run(search_query, top_k=fetch_k, embedding=question_embedding,
                                      question_text=question_text,
                                      epic_key=(epic_key or "").strip().upper() or None)
 
@@ -517,6 +550,12 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
                            f"🔗 Reference: {_code_ref(record['file_path'], record['lineno'], record['end_lineno'])}\n"
                            f"---")
                     results_text.append(doc)
+
+        if want_rerank and len(results_text) > top_k:
+            ranked = _reranker.rerank(question_text, [(b, b) for b in results_text], top_k=top_k)
+            results_text = [b for b, _s in ranked]
+        else:
+            results_text = results_text[:top_k]
 
         return "\n".join(results_text) if results_text else NO_CODE_RESULTS
 

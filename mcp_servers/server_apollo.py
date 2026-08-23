@@ -57,6 +57,15 @@ try:
     import onnxruntime  # noqa: F401
 except ImportError:
     pass
+# SCRUM-53: torch ของ reranker เป็น DLL-bearer ตัวใหญ่สุด — ต้องขึ้นบน main thread ก่อน loop
+# เหมือนกัน รวมถึง CUDA context (บังคับโหลด cudart/cublas DLL ตอนนี้) — ตัวโมเดลจริง
+# โหลดทีหลังใน _preload thread (ปลอดภัยเพราะ DLL ครบแล้ว) ผ่าน reranker.preload()
+try:
+    import torch  # noqa: F401
+    if torch.cuda.is_available():
+        torch.zeros(1).cuda()
+except ImportError:
+    pass
 
 # 3. Import Functions — โหลดตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์
 # เดิม import ทั้งก้อนตรงนี้ (agent + pipelines + neo4j_ops) กิน ~8 วินาทีตอน cache อุ่น และเกิน
@@ -88,6 +97,10 @@ def _preload():
         with _IMPORT_LOCK:
             for _m in _PRELOAD_MODULES:
                 importlib.import_module(_m)
+        # โหลด reranker model ล่วงหน้า (DLL ของตัว torch ถูกโหลดที่ module level แล้ว) —
+        # query แรกจะได้ไม่ต้องจ่ายค่าโหลดโมเดล ~10 วิ
+        from core import reranker as _rr
+        _rr.preload()
     except Exception as _preload_err:
         print(f"⚠️ Preload failed (tools will import on demand): {_preload_err}")
     finally:

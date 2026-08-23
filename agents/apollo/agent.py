@@ -262,7 +262,8 @@ def ask_guru(question: str, project_key: str = None) -> str:
             return "❌ Failed to generate embedding for the question."
 
         # 2. ค้นหาใน Neo4j
-        graph_results = search_knowledge_graph(question_vector, top_k=3, project_key=project_key)
+        graph_results = search_knowledge_graph(question_vector, top_k=3, project_key=project_key,
+                                               question_text=question)
 
         # สัญญาณ "ไม่มีผล/พัง" ต้องอ่านจาก**หัวสตริง** ไม่ใช่ substring:
         #  - ผลลัพธ์จริงขึ้นต้นด้วย 🎯 เสมอ (search_knowledge_graph ประกอบเอง)
