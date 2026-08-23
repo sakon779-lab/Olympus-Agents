@@ -81,9 +81,16 @@ def get_text_embedding(text: str, model: str = None) -> list:
             text = text[:8192]
 
         # ใช้ Session ที่ถูก patch ด้วย network_fix
+        # num_gpu=0: embedding รันบน CPU (user เคาะ 23 ส.ค.) — bge-m3 ตัวเล็ก ข้อความสั้น
+        # CPU เร็วพอ แต่ถ้าอยู่บน GPU มันจะสลับกับโมเดล VL (6GB) ทุกตั๋วตอน sync รูป บนการ์ด
+        # 8GB = thrash จน VLM timeout · ปรับกลับได้ทาง EMBEDDING_NUM_GPU (-1 = ollama จัดเอง)
+        embed_num_gpu = int(os.getenv("EMBEDDING_NUM_GPU", "0"))
+        embed_options = {"num_ctx": 2048}
+        if embed_num_gpu >= 0:
+            embed_options["num_gpu"] = embed_num_gpu
         response = _SESSION.post(
             f"{local_ollama_url}/api/embed",
-            json={"model": target_model, "input": text, "options": {"num_ctx": 2048}}
+            json={"model": target_model, "input": text, "options": embed_options}
         )
 
         if response.status_code == 200:

@@ -178,7 +178,9 @@ class Settings(BaseSettings):
     VLM_MODEL: str = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
     VLM_BASE_URL: str = os.getenv("VLM_BASE_URL", "")   # ว่าง = ตาม provider (ollama→local)
     VLM_API_KEY: str = os.getenv("VLM_API_KEY", "")
-    VLM_TIMEOUT: int = int(os.getenv("VLM_TIMEOUT", "180"))
+    # 300 ไม่ใช่ 180: รูปที่ upscale เพื่อ OCR (SCRUM-54) ใหญ่ขึ้น ~8 เท่า และ GPU 8GB ต้องสลับ
+    # โมเดล VL ↔ bge-m3 ระหว่าง sync — 180 ทำรูปอ่านไม่สำเร็จทั้งที่โมเดลกำลังจะตอบ (เจอจริง 23 ส.ค.)
+    VLM_TIMEOUT: int = int(os.getenv("VLM_TIMEOUT", "300"))
     # เพดานรูปแนบ (user ขอเป็น config + มีแจ้งเตือนตอนชน เผื่อต้องปรับ):
     # รูป mockup จริงไม่ถึง 10MB / การ์ด [WEB] มี mockup 1-2 รูป — เกินนี้มักเป็นไฟล์ผิดประเภท
     # หรือตั๋วที่คนแปะ screenshot ประกอบดีเบตยาวๆ ซึ่งไม่ควรลาก VLM จ่ายทั้งหมด
