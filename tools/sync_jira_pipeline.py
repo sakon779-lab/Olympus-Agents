@@ -250,25 +250,29 @@ def _image_contract_chunks(issue_key: str) -> list:
     provider ได้ทาง .env) อ่านรูปเป็น UI contract แล้วเก็บเป็น chunk ของตั๋วเดียวกัน
     ค้นเจอเหมือนเนื้อตั๋ว พร้อม 🔗 Reference ชี้กลับไปที่ไฟล์แนบจริง
 
-    fail-open ทั้งเส้น: Jira พัง/VLM พัง/รูปอ่านไม่ออก = ข้ามรูปนั้น sync เดินต่อ"""
+    fail-open ทั้งเส้น: Jira พัง/VLM พัง/รูปอ่านไม่ออก = ข้ามรูปนั้น sync เดินต่อ
+    คืน (chunks, warnings) — warnings คือเพดานที่ชน (ขนาด/จำนวนรูป) ต้องขึ้นไปถึงผลลัพธ์
+    sync ให้คนเห็น จะได้รู้ว่าต้องปรับ VLM_MAX_* ใน .env ไหม (user ขอ)"""
     try:
         from core.tools.jira_ops import get_issue_image_attachments
         from core.vlm_client import describe_image
 
+        images, warnings = get_issue_image_attachments(issue_key)
         out = []
-        for att in get_issue_image_attachments(issue_key):
+        for att in images:
             logger.info(f"🖼️ VLM reading attachment: {att['filename']}")
             contract = describe_image(att["content"])
             if not contract:
+                warnings.append(f"VLM อ่านรูป {att['filename']} ไม่สำเร็จ — รูปนี้ไม่เข้า KB")
                 continue
             text = (f"UI CONTRACT จากรูปแนบ \"{att['filename']}\" (สกัดด้วย VLM):\n"
                     f"{contract}\n"
                     f"🔗 Reference: {att['attachment_url']}")
             out.append((f"image {att['filename']}", text))
-        return out
+        return out, warnings
     except Exception as e:
         logger.error(f"❌ image chunks for {issue_key} failed (sync continues): {e}")
-        return []
+        return [], [f"เส้นรูปแนบพังทั้งเส้น ({type(e).__name__}) — ตั๋วนี้ sync เฉพาะข้อความ"]
 
 
 def sync_ticket_to_knowledge_base(issue_key: str) -> str:
@@ -420,6 +424,9 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
         print(f"📊 DEBUG Vector Size: {len(embedding_vector)} dimensions")
 
 
+        # SCRUM-54: อ่านรูปแนบก่อนเซฟ — ได้ทั้ง chunk และคำเตือนเพดาน (ถ้าชน)
+        image_chunks, image_warnings = _image_contract_chunks(issue_key)
+
         # 🗄️ โยนทุกอย่างให้ knowledge_ops จัดการเซฟ (SQL + Neo4j Graph)
         result = save_knowledge(
             issue_key=issue_key,
@@ -444,10 +451,13 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
             # a hit can point at "Acceptance criteria" rather than the whole card. The single
             # embedding above stays as the fallback for descriptions with no headers.
             # SCRUM-54: + chunk จากรูปแนบ (UI contract ที่ VLM สกัด) — ค้นได้เหมือนเนื้อตั๋ว
-            chunks=ticket_sections(raw_content) + _image_contract_chunks(issue_key),
+            chunks=ticket_sections(raw_content) + image_chunks,
         )
 
-        return f"✅ Sync Flow Completed for {issue_key}!\nDetails: {result}"
+        # คำเตือนเพดานรูปต้องอยู่ในผลลัพธ์ที่คนเห็น ไม่ใช่จมใน log (บทเรียน "อย่าเชื่อสถานะ
+        # COMPLETED ต้องอ่านผลรายบรรทัด" ใช้กับตัวเราเองด้วย)
+        warn_text = "".join(f"\n⚠️ {w}" for w in image_warnings)
+        return f"✅ Sync Flow Completed for {issue_key}!{warn_text}\nDetails: {result}"
 
     except json.JSONDecodeError as je:
         logger.error(f" JSON Error: {je} \nRaw Text: {content_text}")

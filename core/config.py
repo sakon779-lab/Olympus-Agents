@@ -179,6 +179,11 @@ class Settings(BaseSettings):
     VLM_BASE_URL: str = os.getenv("VLM_BASE_URL", "")   # ว่าง = ตาม provider (ollama→local)
     VLM_API_KEY: str = os.getenv("VLM_API_KEY", "")
     VLM_TIMEOUT: int = int(os.getenv("VLM_TIMEOUT", "180"))
+    # เพดานรูปแนบ (user ขอเป็น config + มีแจ้งเตือนตอนชน เผื่อต้องปรับ):
+    # รูป mockup จริงไม่ถึง 10MB / การ์ด [WEB] มี mockup 1-2 รูป — เกินนี้มักเป็นไฟล์ผิดประเภท
+    # หรือตั๋วที่คนแปะ screenshot ประกอบดีเบตยาวๆ ซึ่งไม่ควรลาก VLM จ่ายทั้งหมด
+    VLM_MAX_IMAGE_MB: int = int(os.getenv("VLM_MAX_IMAGE_MB", "10"))
+    VLM_MAX_IMAGES_PER_TICKET: int = int(os.getenv("VLM_MAX_IMAGES_PER_TICKET", "5"))
 
     # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)

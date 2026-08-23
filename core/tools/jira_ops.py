@@ -134,32 +134,43 @@ def _jira_api(method: str, url: str, payload: dict = None):
 
 
 _IMAGE_MIME_PREFIX = "image/"
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # รูป mockup จริงไม่ถึง 10MB — เกินนี้คือไฟล์ผิดประเภท
 
 
-def get_issue_image_attachments(issue_key: str, max_images: int = 5) -> list:
-    """SCRUM-54: รูปแนบของตั๋ว → [{filename, content(bytes), attachment_url}]
+def get_issue_image_attachments(issue_key: str) -> tuple:
+    """SCRUM-54: รูปแนบของตั๋ว → ([{filename, content(bytes), attachment_url}], [warnings])
 
-    เอาเฉพาะ mimeType image/* และไม่เกิน max_images รูปแรก (เรียงตามที่ Jira ให้มา) —
-    การ์ด [WEB] ตามกฎบ้านมี mockup 1-2 รูป เพดาน 5 กันตั๋วที่คนแปะ screenshot ประกอบดีเบต
-    ยาวเหยียดแล้วลาก VLM จ่ายฟรี · fail-open: พังตรงไหนคืนเท่าที่ได้"""
-    out = []
+    เอาเฉพาะ mimeType image/* · เพดานปรับได้ทาง .env (user ขอ):
+      VLM_MAX_IMAGE_MB (default 10)          — รูป mockup จริงไม่ถึง; เกิน = ไฟล์ผิดประเภท
+      VLM_MAX_IMAGES_PER_TICKET (default 5)  — การ์ด [WEB] มี mockup 1-2 รูป; เกิน = ตั๋ว
+                                               ที่แปะ screenshot ดีเบตยาวซึ่งไม่ควรลาก VLM จ่าย
+    ชนเพดานเมื่อไหร่ = คืน warning ที่**เอ่ยชื่อ env** ให้คนอ่านรู้ว่าปรับตรงไหน — ผู้เรียกมี
+    หน้าที่พาขึ้นไปถึงผลลัพธ์ sync ไม่ใช่จมอยู่ใน log · fail-open: พังตรงไหนคืนเท่าที่ได้"""
+    out, warnings = [], []
+    max_bytes = settings.VLM_MAX_IMAGE_MB * 1024 * 1024
+    max_images = settings.VLM_MAX_IMAGES_PER_TICKET
     try:
         status, body = _jira_api(
             "GET", f"{settings.JIRA_URL}/rest/api/3/issue/{issue_key}?fields=attachment")
         if status != 200 or not isinstance(body, dict):
             logger.error(f"❌ Cannot list attachments for {issue_key}: HTTP {status}")
-            return out
+            return out, warnings
         attachments = (body.get("fields") or {}).get("attachment") or []
+        images = [a for a in attachments
+                  if str(a.get("mimeType", "")).startswith(_IMAGE_MIME_PREFIX)]
+
+        if len(images) > max_images:
+            warnings.append(
+                f"ตั๋วมีรูปแนบ {len(images)} รูป เกินเพดาน {max_images} — ข้าม "
+                f"{len(images) - max_images} รูปหลัง (ปรับได้ที่ VLM_MAX_IMAGES_PER_TICKET ใน .env)")
+            images = images[:max_images]
+
         auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
-        for att in attachments:
-            if len(out) >= max_images:
-                break
-            if not str(att.get("mimeType", "")).startswith(_IMAGE_MIME_PREFIX):
-                continue
+        for att in images:
             size = int(att.get("size") or 0)
-            if size > MAX_ATTACHMENT_BYTES:
-                logger.warning(f"⏭️ attachment too big, skipped: {att.get('filename')} ({size}B)")
+            if size > max_bytes:
+                warnings.append(
+                    f"ข้ามรูป {att.get('filename')} ({size / 1024 / 1024:.1f}MB) เกินเพดาน "
+                    f"{settings.VLM_MAX_IMAGE_MB}MB (ปรับได้ที่ VLM_MAX_IMAGE_MB ใน .env)")
                 continue
             try:
                 r = requests.get(att["content"], auth=auth, timeout=60)
@@ -170,9 +181,11 @@ def get_issue_image_attachments(issue_key: str, max_images: int = 5) -> list:
                             "attachment_url": f"{settings.JIRA_URL.rstrip('/')}/rest/api/3/attachment/content/{att.get('id')}"})
             except Exception as e:
                 logger.error(f"❌ download attachment {att.get('filename')} failed: {e}")
+        for w in warnings:
+            logger.warning(f"⚠️ {issue_key}: {w}")
     except Exception as e:
         logger.error(f"❌ get_issue_image_attachments({issue_key}) failed: {e}")
-    return out
+    return out, warnings
 
 
 def get_issue_comments(issue_key: str, limit: int = 15) -> str:

@@ -86,9 +86,9 @@ orig_desc = vlm.describe_image
 seen = {}
 
 
-def fake_get(issue_key, max_images=5):
+def fake_get(issue_key):
     seen["issue"] = issue_key
-    return FAKE_ATT
+    return FAKE_ATT, []
 
 
 def fake_desc(image_bytes, prompt=vlm.UI_CONTRACT_PROMPT):
@@ -99,10 +99,10 @@ def fake_desc(image_bytes, prompt=vlm.UI_CONTRACT_PROMPT):
 jira_ops.get_issue_image_attachments = fake_get
 vlm.describe_image = fake_desc
 try:
-    chunks = _image_contract_chunks("ZZVLM-1")
+    chunks, warns = _image_contract_chunks("ZZVLM-1")
     check("pipeline fetches attachments for the right ticket", seen.get("issue") == "ZZVLM-1")
     check("image bytes reach the VLM", seen.get("got_bytes") == b"fakepng")
-    check("one chunk per image", len(chunks) == 1)
+    check("one chunk per image", len(chunks) == 1 and warns == [])
     label, text = chunks[0]
     check("label carries the filename", label == "image mockup-login.png")
     check("chunk text keeps the extracted contract verbatim", "'เข้าสู่ระบบ'" in text)
@@ -110,21 +110,71 @@ try:
           "🔗 Reference: https://jira.example/rest/api/3/attachment/content/9001" in text)
     check("chunk says it came from a VLM, not from the ticket text", "สกัดด้วย VLM" in text)
 
-    # VLM คืนว่าง (อ่านรูปไม่ออก) — รูปนั้นถูกข้าม ไม่ใช่ chunk ว่างเข้า KB
+    # VLM คืนว่าง (อ่านรูปไม่ออก) — รูปถูกข้าม แต่ต้องมี warning บอก ไม่ใช่หายเงียบ
     vlm.describe_image = lambda b, prompt=None: ""
-    check("unreadable image -> no chunk at all", _image_contract_chunks("ZZVLM-1") == [])
+    chunks, warns = _image_contract_chunks("ZZVLM-1")
+    check("unreadable image -> no chunk, but a visible warning",
+          chunks == [] and any("ไม่สำเร็จ" in w for w in warns))
 
-    # เส้นรูปพังทั้งเส้น — sync ต้องเดินต่อ (คืน [] ไม่ raise)
-    jira_ops.get_issue_image_attachments = lambda k, max_images=5: (_ for _ in ()).throw(RuntimeError("jira down"))
-    check("a broken image path cannot break the ticket sync", _image_contract_chunks("ZZVLM-1") == [])
+    # เส้นรูปพังทั้งเส้น — sync ต้องเดินต่อ พร้อม warning (ไม่ raise)
+    jira_ops.get_issue_image_attachments = lambda k: (_ for _ in ()).throw(RuntimeError("jira down"))
+    chunks, warns = _image_contract_chunks("ZZVLM-1")
+    check("a broken image path cannot break the ticket sync — and says so",
+          chunks == [] and len(warns) == 1)
+
+    # เพดานที่ชนต้องไหลขึ้นมาจากขาโหลด (jira_ops ส่ง warnings มา ผู้เรียกต้องไม่กลืน)
+    jira_ops.get_issue_image_attachments = lambda k: ([], ["ข้ามรูป big.png (12.0MB) เกินเพดาน 10MB (ปรับได้ที่ VLM_MAX_IMAGE_MB ใน .env)"])
+    chunks, warns = _image_contract_chunks("ZZVLM-1")
+    check("cap warnings from the loader survive to the caller",
+          any("VLM_MAX_IMAGE_MB" in w for w in warns))
 finally:
     jira_ops.get_issue_image_attachments = orig_get
     vlm.describe_image = orig_desc
 
-print("== size guard on attachments ==")
-from core.tools.jira_ops import MAX_ATTACHMENT_BYTES
+print("== caps are configurable and warnings name the env var (user's ask) ==")
+check("caps read from settings, not constants",
+      settings.VLM_MAX_IMAGE_MB == 10 and settings.VLM_MAX_IMAGES_PER_TICKET == 5)
 
-check("attachment cap is 10MB", MAX_ATTACHMENT_BYTES == 10 * 1024 * 1024)
+# ยิงของจริงระดับฟังก์ชัน jira_ops โดย stub แค่ HTTP: 7 รูป (1 รูปใหญ่เกิน) → เพดานทั้งสอง
+# ต้องทำงานและ warning ต้องเอ่ยชื่อ env ทั้งคู่
+import core.tools.jira_ops as jo
+
+FAKE_LIST = {"fields": {"attachment": (
+    [{"id": str(i), "filename": f"m{i}.png", "mimeType": "image/png", "size": 1000,
+      "content": f"https://jira.example/att/{i}"} for i in range(6)]
+    + [{"id": "9", "filename": "huge.png", "mimeType": "image/png",
+        "size": 12 * 1024 * 1024, "content": "https://jira.example/att/9"}])}}
+
+orig_api = jo._jira_api
+orig_req = jo.requests.get
+
+
+class FakeResp:
+    content = b"img"
+
+    def raise_for_status(self):
+        pass
+
+
+jo._jira_api = lambda m, u, payload=None: (200, FAKE_LIST)
+jo.requests.get = lambda url, auth=None, timeout=60: FakeResp()
+try:
+    imgs, warns = jo.get_issue_image_attachments("ZZVLM-2")
+    check("count cap enforced from settings", len(imgs) == 5)
+    check("count warning names VLM_MAX_IMAGES_PER_TICKET",
+          any("VLM_MAX_IMAGES_PER_TICKET" in w for w in warns))
+    # หมายเหตุ: huge.png อยู่ตำแหน่งท้ายจึงโดนตัดด้วยเพดานจำนวนก่อน — ทดสอบเพดานขนาดแยก
+    small = {"fields": {"attachment": [
+        {"id": "9", "filename": "huge.png", "mimeType": "image/png",
+         "size": 12 * 1024 * 1024, "content": "https://jira.example/att/9"}]}}
+    jo._jira_api = lambda m, u, payload=None: (200, small)
+    imgs, warns = jo.get_issue_image_attachments("ZZVLM-3")
+    check("size cap enforced from settings", imgs == [])
+    check("size warning names VLM_MAX_IMAGE_MB and shows the size",
+          any("VLM_MAX_IMAGE_MB" in w and "12.0MB" in w for w in warns))
+finally:
+    jo._jira_api = orig_api
+    jo.requests.get = orig_req
 
 print()
 if FAILURES:
