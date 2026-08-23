@@ -28,7 +28,10 @@ Extract a precise UI contract in the ticket's working language (Thai stays Thai,
 2. Every visible control: buttons (exact label text), inputs (label + placeholder), links, dropdowns
 3. Every visible message: headings, errors, empty-state text — VERBATIM, in quotes
 4. Layout facts that matter: what is next to what, what is disabled/hidden
-5. Numbers shown: prices, counts, limits — exactly as displayed
+5. Numbers shown: prices, counts, limits, times — exactly as displayed
+6. Tables and lists: column headers, then EVERY row verbatim as `col | col | col`
+   (row data like plate numbers, times, and statuses IS the contract — do not summarize
+   or skip rows)
 Do NOT invent controls you cannot see. If part of the image is unreadable, say so.
 Output as a compact bullet list, no preamble."""
 
