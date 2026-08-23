@@ -45,8 +45,26 @@ def _load_model():
             from sentence_transformers import CrossEncoder
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
+            # fp16 บน GPU: weights 2.2GB → ~1.1GB ทั้งเวลา copy และ VRAM (แชร์การ์ดกับงานอื่น)
+            kwargs = {"device": device, "max_length": 512}
+            if device == "cuda":
+                kwargs["automodel_args"] = {"torch_dtype": torch.float16}
             logger.info(f"🔃 Loading reranker {MODEL_NAME} on {device}...")
-            _MODEL = CrossEncoder(MODEL_NAME, device=device, max_length=512)
+            # ลอง offline ก่อน: hub จะยิง HEAD เช็คเวอร์ชันทุกครั้งที่โหลด และ retry ตอนเน็ต
+            # สะดุด (เจอจริง 23 ส.ค.: startup 15 วิ บวมเป็น 60 วิเพราะ retry จนชน timeout ของ
+            # MCP host) — โมเดล cache ในเครื่องแล้ว ไม่มีเหตุต้องถามเน็ต; เครื่องใหม่ที่ยังไม่มี
+            # cache จะ fallback ไปโหลดออนไลน์รอบเดียว
+            offline_before = os.environ.get("HF_HUB_OFFLINE")
+            try:
+                os.environ["HF_HUB_OFFLINE"] = "1"
+                _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
+            except Exception:
+                logger.info("🌐 model not in local cache — downloading once...")
+                if offline_before is None:
+                    os.environ.pop("HF_HUB_OFFLINE", None)
+                else:
+                    os.environ["HF_HUB_OFFLINE"] = offline_before
+                _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
             logger.info(f"✅ Reranker ready on {device}")
         except Exception as e:
             _MODEL_FAILED = True
@@ -54,11 +72,21 @@ def _load_model():
     return _MODEL
 
 
-def preload():
-    """โหลดโมเดลล่วงหน้า — เรียกจากจุดที่ปลอดภัยต่อ DLL (module level ของ server / เธรด preload
-    หลัง torch ถูก import บน main thread แล้ว) เพื่อไม่ให้ query แรกจ่ายค่าโหลด ~10 วิ"""
-    if is_enabled():
-        _load_model()
+def warmup():
+    """โหลดโมเดล + predict หลอกหนึ่งครั้ง — ต้องเรียกจาก MAIN THREAD ก่อน event loop เริ่มเท่านั้น
+
+    ทำไมต้อง predict ด้วย: การโหลดโมเดลดึง DLL ของ transformers/tokenizers/safetensors และ
+    predict ครั้งแรกดึง cublas/cudnn เพิ่ม — DLL พวกนี้ทุกตัวต้องขึ้นบน main thread ก่อน loop
+    (บทเรียน SCRUM-48/53: โหลดใน preload thread แล้วค้างที่ create_module ทั้งที่ torch เอง
+    ขึ้นไปแล้ว — เพราะห่วงโซ่โมเดลมี DLL "ตัวอื่น" ที่ยังไม่เคยโหลด)"""
+    if not is_enabled():
+        return
+    model = _load_model()
+    if model is not None:
+        try:
+            model.predict([("warmup", "warmup")])
+        except Exception as e:
+            logger.error(f"❌ Reranker warmup predict failed: {e}")
 
 
 def rerank(question: str, candidates: list, top_k: int = None) -> list:
@@ -74,6 +102,12 @@ def rerank(question: str, candidates: list, top_k: int = None) -> list:
     fallback = [(payload, float(len(candidates) - i))
                 for i, (payload, _text) in enumerate(candidates)]
     if not is_enabled():
+        return fallback[:top_k] if top_k else fallback
+
+    # ใน MCP server ห้าม lazy-load เด็ดขาด: tool รันบนเธรด event loop และการโหลด DLL ตรงนั้น
+    # แขวนทั้ง server (เจอจริง 23 ส.ค. — ทุก tool timeout รวมตัวที่ไม่แตะ reranker เพราะ
+    # _IMPORT_LOCK ถูกถือค้าง) — ถ้า warmup ตอนเปิด server ไม่สำเร็จ ก็อยู่กับลำดับ vector ไป
+    if os.environ.get("OLYMPUS_MCP_SERVER") and _MODEL is None:
         return fallback[:top_k] if top_k else fallback
 
     model = _load_model()

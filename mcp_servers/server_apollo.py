@@ -64,8 +64,18 @@ try:
     import torch  # noqa: F401
     if torch.cuda.is_available():
         torch.zeros(1).cuda()
+    # warmup เต็ม (โหลดโมเดล + predict หลอก) ต้องอยู่ตรงนี้ — ห่วงโซ่โมเดลดึง DLL เพิ่ม
+    # (tokenizers/safetensors ตอนโหลด, cublas/cudnn ตอน predict แรก) ซึ่งโหลดในเธรดใต้
+    # loop ไม่ได้ — เคยเอาไปไว้ใน _preload thread แล้วค้างที่ create_module ทั้ง server
+    # (23 ส.ค. ทุก tool timeout เพราะ _IMPORT_LOCK ถูกถือค้าง)
+    import sys as _sys
+    _sys.path.append(project_root)
+    from core import reranker as _reranker_boot
+    _reranker_boot.warmup()
 except ImportError:
     pass
+except Exception as _rr_err:
+    print(f"⚠️ Reranker warmup failed (search falls back to vector order): {_rr_err}")
 
 # 3. Import Functions — โหลดตอนถูกเรียก ไม่ใช่ตอนเปิดเซิร์ฟเวอร์
 # เดิม import ทั้งก้อนตรงนี้ (agent + pipelines + neo4j_ops) กิน ~8 วินาทีตอน cache อุ่น และเกิน
@@ -97,10 +107,8 @@ def _preload():
         with _IMPORT_LOCK:
             for _m in _PRELOAD_MODULES:
                 importlib.import_module(_m)
-        # โหลด reranker model ล่วงหน้า (DLL ของตัว torch ถูกโหลดที่ module level แล้ว) —
-        # query แรกจะได้ไม่ต้องจ่ายค่าโหลดโมเดล ~10 วิ
-        from core import reranker as _rr
-        _rr.preload()
+        # ห้ามโหลด reranker ที่นี่ — ห่วงโซ่โมเดลมี DLL ของตัวเอง (tokenizers/safetensors/cudnn)
+        # โหลดในเธรดใต้ loop ค้างทั้ง server (เจอจริง 23 ส.ค.) — warmup ทำที่ module level แล้ว
     except Exception as _preload_err:
         print(f"⚠️ Preload failed (tools will import on demand): {_preload_err}")
     finally:
