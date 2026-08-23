@@ -183,7 +183,7 @@ class Settings(BaseSettings):
     # รูป mockup จริงไม่ถึง 10MB / การ์ด [WEB] มี mockup 1-2 รูป — เกินนี้มักเป็นไฟล์ผิดประเภท
     # หรือตั๋วที่คนแปะ screenshot ประกอบดีเบตยาวๆ ซึ่งไม่ควรลาก VLM จ่ายทั้งหมด
     VLM_MAX_IMAGE_MB: int = int(os.getenv("VLM_MAX_IMAGE_MB", "10"))
-    VLM_MAX_IMAGES_PER_TICKET: int = int(os.getenv("VLM_MAX_IMAGES_PER_TICKET", "5"))
+    VLM_MAX_IMAGES_PER_TICKET: int = int(os.getenv("VLM_MAX_IMAGES_PER_TICKET", "10"))
 
     # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)

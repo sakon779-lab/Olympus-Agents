@@ -133,7 +133,7 @@ finally:
 
 print("== caps are configurable and warnings name the env var (user's ask) ==")
 check("caps read from settings, not constants",
-      settings.VLM_MAX_IMAGE_MB == 10 and settings.VLM_MAX_IMAGES_PER_TICKET == 5)
+      settings.VLM_MAX_IMAGE_MB == 10 and settings.VLM_MAX_IMAGES_PER_TICKET == 10)
 
 # ยิงของจริงระดับฟังก์ชัน jira_ops โดย stub แค่ HTTP: 7 รูป (1 รูปใหญ่เกิน) → เพดานทั้งสอง
 # ต้องทำงานและ warning ต้องเอ่ยชื่อ env ทั้งคู่
@@ -141,9 +141,7 @@ import core.tools.jira_ops as jo
 
 FAKE_LIST = {"fields": {"attachment": (
     [{"id": str(i), "filename": f"m{i}.png", "mimeType": "image/png", "size": 1000,
-      "content": f"https://jira.example/att/{i}"} for i in range(6)]
-    + [{"id": "9", "filename": "huge.png", "mimeType": "image/png",
-        "size": 12 * 1024 * 1024, "content": "https://jira.example/att/9"}])}}
+      "content": f"https://jira.example/att/{i}"} for i in range(12)])}}
 
 orig_api = jo._jira_api
 orig_req = jo.requests.get
@@ -160,10 +158,10 @@ jo._jira_api = lambda m, u, payload=None: (200, FAKE_LIST)
 jo.requests.get = lambda url, auth=None, timeout=60: FakeResp()
 try:
     imgs, warns = jo.get_issue_image_attachments("ZZVLM-2")
-    check("count cap enforced from settings", len(imgs) == 5)
+    check("count cap enforced from settings", len(imgs) == settings.VLM_MAX_IMAGES_PER_TICKET)
     check("count warning names VLM_MAX_IMAGES_PER_TICKET",
           any("VLM_MAX_IMAGES_PER_TICKET" in w for w in warns))
-    # หมายเหตุ: huge.png อยู่ตำแหน่งท้ายจึงโดนตัดด้วยเพดานจำนวนก่อน — ทดสอบเพดานขนาดแยก
+    # ทดสอบเพดานขนาดแยกด้วยรูปเดียวที่ใหญ่เกิน
     small = {"fields": {"attachment": [
         {"id": "9", "filename": "huge.png", "mimeType": "image/png",
          "size": 12 * 1024 * 1024, "content": "https://jira.example/att/9"}]}}
