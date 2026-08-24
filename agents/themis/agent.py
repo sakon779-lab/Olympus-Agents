@@ -525,6 +525,182 @@ def review_tests(issue_key: str) -> dict:
 
 # --- checkpoint 3: code ------------------------------------------------------
 
+# --- checkpoint 3 deterministic layer (SCRUM-56) ----------------------------
+# The contract's LITERAL strings are the one thing about code a validator can judge without
+# understanding it: every error detail and html anchor is asserted VERBATIM downstream (deploy
+# smoke, Athena's cases, the robot suite) — code that paraphrases one is red across the board
+# however good it looks. Endpoint surface is deliberately NOT checked here: router prefixes make
+# a static path check guess-y, and Hermes's _surface_check probes the LIVE app at deploy.
+
+_GATE3_EXTS = (".py", ".html", ".jinja", ".jinja2", ".js")
+_GATE3_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "site-packages"}
+# black splits long strings into implicit concatenation ("No driver " "linked…") — collapse the
+# quote juxtaposition and all whitespace runs before searching, or every wrapped string false-fails
+_QUOTE_JUXT_RE = re.compile(r"[\"']\s*[\"']")
+_WS_RUN_RE = re.compile(r"\s+")
+_PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
+
+
+def _hephaestus_workspace() -> str:
+    """The checkout under review (Hephaestus's). CURRENT_AGENT_NAME is thread-local and this
+    save/restore stays on one thread, so Themis's identity is intact afterwards."""
+    prev = settings.CURRENT_AGENT_NAME
+    try:
+        settings.CURRENT_AGENT_NAME = "Hephaestus"
+        return settings.AGENT_WORKSPACE
+    finally:
+        settings.CURRENT_AGENT_NAME = prev
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _workspace_haystack(ws: str) -> list:
+    """[(relpath, normalized_source)] for every reviewable file, vendor trees skipped.
+
+    Markup files get a SECOND, tag-stripped entry: the contract's anchors describe RENDERED text,
+    and a tag in the middle of a sentence (`ลองจองจากหน้า <a href=…>sandbox</a> ก่อน`) is invisible
+    on the page but breaks a source-verbatim search (found live on PLRS-89). The raw entry stays
+    too — `value="13.75"`-style anchors live inside the tags the stripped view removes."""
+    out = []
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = [d for d in dirs if d not in _GATE3_SKIP_DIRS]
+        for f in files:
+            if not f.endswith(_GATE3_EXTS):
+                continue
+            p = os.path.join(root, f)
+            try:
+                if os.path.getsize(p) > 2_000_000:
+                    continue
+                with open(p, encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            rel = os.path.relpath(p, ws)
+            out.append((rel, _WS_RUN_RE.sub(" ", _QUOTE_JUXT_RE.sub("", text))))
+            if f.endswith((".html", ".jinja", ".jinja2")):
+                out.append((rel, _WS_RUN_RE.sub(" ", _TAG_RE.sub(" ", text))))
+    return out
+
+
+def _searchable_fragment(literal: str):
+    """What we can honestly search for. A placeholder ({name}) renders dynamically, so use the
+    longest literal fragment around it; nothing >= 6 chars left → unverifiable → None."""
+    if not isinstance(literal, str) or not literal.strip():
+        return None
+    if _PLACEHOLDER_RE.search(literal):
+        best = max((f.strip() for f in _PLACEHOLDER_RE.split(literal)), key=len, default="")
+        return best if len(best) >= 6 else None
+    return literal.strip()
+
+
+def _contract_literals(contract: dict) -> list:
+    """(kind, string) pairs the shipped code must contain verbatim."""
+    lits = []
+    for e in contract.get("error_contract") or []:
+        if isinstance(e, dict) and isinstance(e.get("body"), dict):
+            d = e["body"].get("detail")
+            if isinstance(d, str) and d.strip():
+                lits.append(("error detail", d))
+
+    def _anchors(node):
+        if not isinstance(node, dict):
+            return []
+        got = node.get("html_contains")
+        if not got and isinstance(node.get("body"), dict):
+            got = node["body"].get("html_contains")
+        if isinstance(got, str):
+            got = [got]
+        return [a for a in got or [] if isinstance(a, str) and a.strip()]
+
+    nodes = [contract.get("success")]
+    nodes += [ep.get("success") for ep in contract.get("endpoints") or [] if isinstance(ep, dict)]
+    nodes += [w.get("expected") for w in contract.get("worked_examples") or [] if isinstance(w, dict)]
+    seen = set()
+    for node in nodes:
+        for a in _anchors(node):
+            if a not in seen:
+                seen.add(a)
+                lits.append(("html anchor", a))
+    return lits
+
+
+def _data_borne(contract: dict) -> str:
+    """The contract's own DATA (seeds + example inputs), as one searchable string. An anchor that
+    is really seeded/echoed data ('Central Plaza' — a lot name from the example's input) renders
+    from the DB or the request, so the CODE is not required to contain it (PLRS-49 false reject)."""
+    parts = [json.dumps(contract.get("setup") or "", ensure_ascii=False),
+             json.dumps(contract.get("teardown") or "", ensure_ascii=False)]
+    for w in contract.get("worked_examples") or []:
+        if isinstance(w, dict) and "input" in w:
+            parts.append(json.dumps(w["input"], ensure_ascii=False))
+    return " ".join(parts)
+
+
+def _dynamic_render_hit(norm: str, hay: list):
+    """Second chance for anchors whose middle/edge is rendered at runtime: `ลานจอด: 3` ships as
+    `ลานจอด: {{ n }}`, `start_at must be an ISO…` as f'{field} must be…'. Accept the LONGEST
+    prefix or suffix (>= 6 chars) found in any file. Deliberately biased to false-PASS: a gate
+    REJECT must be certain, and whatever slips through still faces the LLM, the deploy smoke and
+    the robot suite. Returns (path, matched_fragment) or (None, None)."""
+    for k in range(len(norm) - 1, 5, -1):
+        pre, suf = norm[:k], norm[-k:]
+        for path, text in hay:
+            if pre in text:
+                return path, pre
+            if suf in text:
+                return path, suf
+    return None, None
+
+
+def _code_rules_gate(contract: dict, workspace: str = None):
+    """Deterministic gate-3 layer. Returns (ran, gaps, verified).
+    ran=False → could not check (no workspace / nothing literal in the contract) — fall through
+    to the LLM alone, never block on our own infrastructure (same fail-open as schema_gate)."""
+    ws = workspace or _hephaestus_workspace()
+    if not ws or not os.path.isdir(ws):
+        return False, [], []
+    lits = _contract_literals(contract)
+    if not lits:
+        return False, [], []
+    hay = _workspace_haystack(ws)
+    if not hay:
+        return False, [], []
+    data = _data_borne(contract)
+    gaps, verified = [], []
+    for kind, lit in lits:
+        frag = _searchable_fragment(lit)
+        if frag is None:
+            continue  # all-placeholder — nothing literal to hold the code to
+        norm = _WS_RUN_RE.sub(" ", frag)
+        hit = next((path for path, text in hay if norm in text), None)
+        if hit is not None:
+            verified.append(f"{kind} {frag[:60]!r} found in {hit}")
+            continue
+        if norm in data:
+            verified.append(f"{kind} {frag[:60]!r} is the contract's own seeded/echoed data — "
+                            f"rendered from the DB/request, not required in code")
+            continue
+        if len(norm) < 6:
+            # '3/10'-style occupancy counters: fully rendered at runtime, nothing searchable —
+            # skipping (not gapping) keeps the REJECT trustworthy; the smoke/robot assert it live
+            verified.append(f"{kind} {frag!r} NOT verified — too short/dynamic for a static "
+                            f"search, the LLM review and the deploy smoke own this one")
+            continue
+        path, part = _dynamic_render_hit(norm, hay)
+        if path is not None:
+            verified.append(f"{kind} {frag[:60]!r} matched up to a dynamic part "
+                            f"({part[:40]!r} in {path})")
+            continue
+        gaps.append(
+            f"{kind} must ship VERBATIM but appears nowhere in the code: {lit!r}"
+            + (f" (searched for its literal fragment {frag!r})" if frag != lit else "")
+            + ". The deploy smoke, Athena's cases and the robot suite all assert this exact "
+              "string — a paraphrase goes red across the board. Emit it exactly as the "
+              "contract spells it.")
+    return True, gaps, verified
+
+
 @_logged("code")
 def review_code(issue_key: str, changes: str) -> dict:
     """Review a code change (diff / summary of edited files) against the Design Contract."""
@@ -539,8 +715,19 @@ def review_code(issue_key: str, changes: str) -> dict:
         return _result("code", {"verdict": "REJECT", "gaps": ["no code change provided to review"],
                                 "summary": "empty change"})
 
+    # rules-as-code first: literal strings are checkable without an LLM, and a missing one is a
+    # certain downstream red — REJECT deterministically, with the exact string to emit.
+    ran, gaps, verified = _code_rules_gate(contract)
+    if ran and gaps:
+        return _result("code", {"verdict": "REJECT", "gaps": gaps,
+                                "summary": "rules-as-code: contract literals missing from the code"})
+
+    machine = ""
+    if verified:
+        machine = ("MACHINE-VERIFIED ALREADY (do not spend judgement re-checking these):\n- "
+                   + "\n- ".join(verified[:20]) + "\n\n")
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
-           f"CODE CHANGE:\n{changes[:6000]}")
+           f"{machine}CODE CHANGE:\n{changes[:6000]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
 
 
