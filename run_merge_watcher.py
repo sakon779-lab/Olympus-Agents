@@ -143,28 +143,36 @@ def _run_chain(key: str):
 
 
 def main(once: bool = False):
-    slug = _repo_slug()
-    from a2a.bus import BUS
-    from a2a.choreography import register_all
-    from core.tools.apollo_client import deploy_gate_status
-    register_all(BUS)
-    print(f"👁️ merge watcher on {slug} — every {INTERVAL_S}s "
-          f"(state: {STATE_PATH})", flush=True)
-    while True:
-        state = _load_state()
-        try:
-            prs = _fetch_merged_prs(slug)
-            actions = _decide(prs, state, deploy_gate_status)
-        except Exception as e:
-            print(f"⚠️ poll failed ({e}) — retrying next round", flush=True)
-            actions = []
-        _save_state(state)
-        for num, key, detail in actions:
-            print(f"🔀 PR #{num} merged → {key} needs QA: {detail[:110]}", flush=True)
-            _run_chain(key)
-        if once:
-            return
-        time.sleep(INTERVAL_S)
+    from core.daemon_lock import acquire, holder, release
+    if not acquire("merge_watcher"):
+        print(f"⛔ merge watcher already running (pid {holder('merge_watcher')}) — "
+              f"สองตัวซ้อนอ่าน state แข่งกัน อาจ deploy ซ้ำ", flush=True)
+        return
+    try:
+        slug = _repo_slug()
+        from a2a.bus import BUS
+        from a2a.choreography import register_all
+        from core.tools.apollo_client import deploy_gate_status
+        register_all(BUS)
+        print(f"👁️ merge watcher on {slug} — every {INTERVAL_S}s "
+              f"(state: {STATE_PATH})", flush=True)
+        while True:
+            state = _load_state()
+            try:
+                prs = _fetch_merged_prs(slug)
+                actions = _decide(prs, state, deploy_gate_status)
+            except Exception as e:
+                print(f"⚠️ poll failed ({e}) — retrying next round", flush=True)
+                actions = []
+            _save_state(state)
+            for num, key, detail in actions:
+                print(f"🔀 PR #{num} merged → {key} needs QA: {detail[:110]}", flush=True)
+                _run_chain(key)
+            if once:
+                return
+            time.sleep(INTERVAL_S)
+    finally:
+        release("merge_watcher")
 
 
 if __name__ == "__main__":

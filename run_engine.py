@@ -126,6 +126,54 @@ def stop():
     return {"ok": True, "running": False, "stopped": key}
 
 
+# ── host daemons (merge watcher / kb sync) — ปุ่มบน monitor แทนการเปิด terminal เอง ──────────
+# singleton บังคับที่ตัว daemon เอง (core.daemon_lock): ใครกดซ้ำ/เปิดมือซ้อน process ใหม่พิมพ์
+# เหตุผลแล้วจบตัวเองทันที — engine แค่ spawn/kill ตาม pid ใน lock file จึงคุมได้แม้ตัวที่รันอยู่
+# ไม่ได้ถูก start จากปุ่มนี้
+DAEMONS = {"merge_watcher": "run_merge_watcher.py", "kb_sync": "run_kb_sync.py"}
+
+
+def _daemon_state() -> dict:
+    from core.daemon_lock import holder
+    return {name: {"running": (pid := holder(name)) is not None, "pid": pid}
+            for name in DAEMONS}
+
+
+@app.get("/daemons")
+def daemons():
+    return _daemon_state()
+
+
+@app.post("/daemons/{name}/start")
+def daemon_start(name: str):
+    if name not in DAEMONS:
+        return JSONResponse({"error": f"unknown daemon '{name}'"}, status_code=404)
+    from core.daemon_lock import holder
+    pid = holder(name)
+    if pid is not None:
+        return {"ok": True, "already_running": True, "pid": pid}
+    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+    log = open(os.path.join(ROOT, "logs", f"{name}.out"), "a", encoding="utf-8")
+    p = subprocess.Popen([PY, os.path.join(ROOT, DAEMONS[name])], cwd=ROOT,
+                         stdout=log, stderr=subprocess.STDOUT,
+                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    print(f"▶ started {name} (pid {p.pid})", flush=True)
+    return {"ok": True, "started": name, "pid": p.pid}
+
+
+@app.post("/daemons/{name}/stop")
+def daemon_stop(name: str):
+    if name not in DAEMONS:
+        return JSONResponse({"error": f"unknown daemon '{name}'"}, status_code=404)
+    from core.daemon_lock import holder
+    pid = holder(name)
+    if pid is None:
+        return {"ok": True, "running": False, "note": "not running"}
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+    print(f"⏹️  stopped {name} (pid {pid})", flush=True)
+    return {"ok": True, "stopped": name, "pid": pid}
+
+
 @app.post("/sync")
 async def sync(request: Request):
     body = await request.json()

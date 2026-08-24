@@ -81,20 +81,27 @@ def run_round(runner=_default_runner) -> dict:
 
 
 def main(once: bool = False):
-    print(f"🔄 KB sync daemon — every {INTERVAL_S}s, lookback {LOOKBACK_H}h "
-          f"(state: {STATE_PATH})", flush=True)
-    while True:
-        t0 = time.time()
-        try:
-            rep = run_round()
-            mark = "✅" if rep["ok"] and rep["drift_clean"] else "⚠️"
-            print(f"{mark} round done in {time.time()-t0:.0f}s — "
-                  f"steps ok={rep['ok']} drift clean={rep['drift_clean']}", flush=True)
-        except Exception as e:
-            print(f"❌ round failed: {e}", flush=True)
-        if once:
-            return
-        time.sleep(INTERVAL_S)
+    from core.daemon_lock import acquire, holder, release
+    if not acquire("kb_sync"):
+        print(f"⛔ kb sync daemon already running (pid {holder('kb_sync')})", flush=True)
+        return
+    try:
+        print(f"🔄 KB sync daemon — every {INTERVAL_S}s, lookback {LOOKBACK_H}h "
+              f"(state: {STATE_PATH})", flush=True)
+        while True:
+            t0 = time.time()
+            try:
+                rep = run_round()
+                mark = "✅" if rep["ok"] and rep["drift_clean"] else "⚠️"
+                print(f"{mark} round done in {time.time()-t0:.0f}s — "
+                      f"steps ok={rep['ok']} drift clean={rep['drift_clean']}", flush=True)
+            except Exception as e:
+                print(f"❌ round failed: {e}", flush=True)
+            if once:
+                return
+            time.sleep(INTERVAL_S)
+    finally:
+        release("kb_sync")
 
 
 if __name__ == "__main__":

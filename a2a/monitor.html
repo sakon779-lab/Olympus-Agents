@@ -293,21 +293,32 @@ tick();setInterval(tick,1500);
 
 // --- ops chips (SCRUM-61): gate3 mode · merge watcher · latest verdict · token cap · hung chain ---
 function chip(cls,txt){return '<span class="chip '+cls+'">'+txt+'</span>';}
+// ปุ่ม start/stop daemon บน chip — ยิงผ่าน run_engine (host button-box); daemon มี pid-lock กันซ้อนเอง
+async function daemonCtl(name,act){
+ try{const r=await fetch(ENGINE+'/daemons/'+name+'/'+act,{method:'POST'});
+  if(!r.ok)throw new Error(r.status);}catch(e){alert('engine ไม่ตอบ — เปิดก่อน: python run_engine.py');}
+ setTimeout(opsRefresh,800);
+}
+function dbtn(name,act,label){return ' <a href="#" onclick="daemonCtl(\''+name+'\',\''+act+'\');return false" style="color:inherit;text-decoration:underline">'+label+'</a>';}
 function ago(s){return s==null?'—':s<90?s+'s':s<5400?Math.round(s/60)+'m':Math.round(s/3600)+'h';}
 async function opsRefresh(){
  var el=document.getElementById('ops'); if(!el)return;
  var chips=[];
  try{
   var o=await (await fetch('/ops/status')).json();
+  // pid-truth จาก engine ชนะ mtime-heuristic ของ gateway (mtime ค้าง 'alive' หลายนาทีหลัง stop)
+  try{var d=await (await fetch(ENGINE+'/daemons')).json();
+   if(o.watcher)o.watcher.alive=!!(d.merge_watcher&&d.merge_watcher.running);
+   if(o.kb_sync)o.kb_sync.alive=!!(d.kb_sync&&d.kb_sync.running);
+  }catch(e){}
   var g=o.gate3_mode||'off';
   chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3: <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')));
   var w=o.watcher||{};
-  if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'));
-  else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง (python run_merge_watcher.py)'));
+  if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'+dbtn('merge_watcher','stop','■')));
+  else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง'+dbtn('merge_watcher','start','▶ start')));
   var k=o.kb_sync||{};
-  if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')));
-  else if(k.error===undefined&&k.last_round_age_s===undefined)chips.push(chip('','🔄 KB sync: <b>ยังไม่เคยรัน</b> (python run_kb_sync.py)'));
-  else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift (python run_kb_sync.py)'));
+  if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')+dbtn('kb_sync','stop','■')));
+  else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift'+dbtn('kb_sync','start','▶ start')));
   var t=o.tests||{};
   if(t.run_id){
    var good=(t.failed||0)===0;
