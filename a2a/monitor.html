@@ -304,6 +304,10 @@ async function opsRefresh(){
   var w=o.watcher||{};
   if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'));
   else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง (python run_merge_watcher.py)'));
+  var k=o.kb_sync||{};
+  if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')));
+  else if(k.error===undefined&&k.last_round_age_s===undefined)chips.push(chip('','🔄 KB sync: <b>ยังไม่เคยรัน</b> (python run_kb_sync.py)'));
+  else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift (python run_kb_sync.py)'));
   var t=o.tests||{};
   if(t.run_id){
    var good=(t.failed||0)===0;

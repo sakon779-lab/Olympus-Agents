@@ -471,6 +471,25 @@ def ops_status():
             break
     out["watcher"] = watcher
 
+    # KB sync daemon (SCRUM-62) — state file ต่อรอบ; mtime = last round
+    kb_interval = int(_env_value("KB_SYNC_INTERVAL_S", "1800") or 1800)
+    kb = {"alive": False}
+    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        path = os.path.join(base, "logs", "kb_sync_state.json")
+        if os.path.exists(path):
+            try:
+                import json as _json
+                import time as _time
+                with open(path, encoding="utf-8") as f:
+                    st = _json.load(f)
+                age = int(_time.time() - os.path.getmtime(path))
+                kb = {"alive": age < 3 * kb_interval, "last_round_age_s": age,
+                      "ok": bool(st.get("ok")), "drift_clean": bool(st.get("drift_clean"))}
+            except Exception as e:
+                kb = {"alive": False, "error": str(e)[:120]}
+            break
+    out["kb_sync"] = kb
+
     # latest regression verdict — รัน infra-fail ไม่ใช่ verdict (SCRUM-57)
     try:
         import psycopg2
