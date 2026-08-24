@@ -257,13 +257,26 @@ def _python_write_guard(full_path: str, new_content: str, old_content, relocatin
                 return []
 
         if name != "models.py":
-            invented = _base_classes(new_tree)
+            # Only models this WRITE introduces are "invented". A legacy monolith (payment's
+            # main.py carries User/Order inline) already contains models — rejecting on their
+            # mere presence made EVERY write to that file impossible, additions included:
+            # SCRUM-37 burned three rounds (8+27+8 guard rejections) appending one import line.
+            # Pre-existing models pass; the additive rule still protects them from deletion.
+            old_model_names = set()
+            if old_content:
+                try:
+                    old_model_names = {c.name for c in _base_classes(ast.parse(old_content))}
+                except SyntaxError:
+                    pass
+            invented = [c for c in _base_classes(new_tree) if c.name not in old_model_names]
             if invented:
                 return (f"❌ REJECTED — {name} defines SQLAlchemy model(s) "
                         f"{[c.name for c in invented]} outside src/models.py.\nThe file was NOT "
                         f"changed. Models live ONLY in src/models.py, and the entity you need almost "
                         f"certainly exists already — REUSE one of: {_model_hint()}. Import it "
-                        f"(e.g. `from src.models import Session`) instead of defining a new class.")
+                        f"(e.g. `from src.models import Session`) instead of defining a new class. "
+                        f"If you are RELOCATING a legacy inline model into src/models.py, use "
+                        f"move_functions (it moves classes too) — never retype it.")
         else:
             tables = {}
             for cls in _base_classes(new_tree):
@@ -1137,11 +1150,15 @@ def move_functions(source_file: str, target_file: str, function_names: str) -> s
             return (f"❌ Error: {os.path.basename(src_path)} does not parse ({e.msg}, line "
                     f"{e.lineno}); fix the syntax before moving anything out of it.")
 
+        # classes are movable too — a legacy monolith's inline SQLAlchemy models can ONLY leave
+        # via this conservation-checked door (guard C refuses retyping them anywhere else, the
+        # additive rule refuses deleting them in place — SCRUM-37's impossible box, same shape
+        # as PLRS-94's)
         defined = {n.name: n for n in tree.body
-                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
         missing = [n for n in names if n not in defined]
         if missing:
-            return (f"❌ Error: {source_file} has no top-level function(s) {missing}. "
+            return (f"❌ Error: {source_file} has no top-level function(s)/class(es) {missing}. "
                     f"Defined here: {', '.join(sorted(defined)) or '(none)'}")
 
         src_lines = src_content.splitlines(keepends=True)
@@ -1178,7 +1195,7 @@ def move_functions(source_file: str, target_file: str, function_names: str) -> s
             return (f"❌ REJECTED — the move would leave invalid Python ({e.msg}, line {e.lineno}). "
                     f"Neither file was changed.")
         dst_defs = {n.name for n in new_dst_tree.body
-                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
         not_arrived = [n for n in names if n not in dst_defs]
         if not_arrived:
             return (f"❌ REJECTED — {not_arrived} would not arrive in {target_file}. "
