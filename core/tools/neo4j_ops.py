@@ -763,7 +763,8 @@ def get_test_results(issue_key: str, limit: int = 3) -> str:
     LIMIT $limit
     RETURN run.run_id AS run_id, run.source AS source, run.build_number AS build,
            run.started_at AS started_at, run.log_url AS log_url,
-           run.passed AS run_passed, run.failed AS run_failed, results
+           run.passed AS run_passed, run.failed AS run_failed,
+           run.infra_failure AS infra_failure, results
     """
     try:
         driver = get_neo4j_driver()
@@ -772,7 +773,7 @@ def get_test_results(issue_key: str, limit: int = 3) -> str:
             for rec in session.run(query, issue_key=issue_key, limit=limit):
                 ticket_results = rec["results"]
                 passed = sum(1 for r in ticket_results if r["status"] == "PASS")
-                runs.append({
+                row = {
                     "run_id": rec["run_id"],
                     "source": rec["source"],
                     "build": rec["build"],
@@ -783,14 +784,29 @@ def get_test_results(issue_key: str, limit: int = 3) -> str:
                         {k: v for k, v in r.items() if v is not None}
                         for r in sorted(ticket_results, key=lambda x: x["tc_id"] or "")
                     ],
-                })
+                }
+                # SCRUM-57: รอบที่ล่มเพราะ infra ไม่ใช่ verdict — ติดป้ายกันคนอ่าน (คนหรือ agent)
+                # เอา 0/31 ของ env พังไปสรุปว่าเทสตก (jenkins-19)
+                if rec["infra_failure"]:
+                    row["infra_failure"] = True
+                    row["note"] = ("INFRA FAILURE — environment died before the tests ran; "
+                                   "this run is history, NOT a verdict on the code")
+                runs.append(row)
         driver.close()
 
         if not runs:
             return json.dumps({"status": "Not Found",
                                "message": f"No test execution results recorded for {issue_key} yet. "
                                           f"Run the Jenkins regression job first."})
-        return json.dumps({"status": "Success", "issue": issue_key, "runs": runs}, default=str)
+        payload = {"status": "Success", "issue": issue_key, "runs": runs}
+        latest_real = next((r for r in runs if not r.get("infra_failure")), None)
+        if runs[0].get("infra_failure"):
+            payload["latest_verdict"] = (
+                f"run {latest_real['run_id']}: {latest_real['ticket_passed']} passed "
+                f"(the newer {runs[0]['run_id']} was an infra failure, not a verdict)"
+                if latest_real else
+                f"NONE — every recent run was an infra failure (fix the environment first)")
+        return json.dumps(payload, default=str)
     except Exception as e:
         return json.dumps({"status": "Error", "message": str(e)})
 

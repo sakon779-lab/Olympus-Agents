@@ -68,6 +68,41 @@ ALTER TABLE test_case_results ADD COLUMN IF NOT EXISTS robot_lineno INTEGER;
 """
 
 
+# ── infra-failure classification (SCRUM-57) ────────────────────────────────────────────────
+# "รันที่ล่มเพราะ infra" ≠ "รันที่แดงยกกระดาน": ถ้าใช้ passed=0 เพียวๆ (heuristic แรก 2026-07-29)
+# regression จริงที่ทำแอปพังทั้งแอปจะถูกติดธง infra แล้ว "latest verdict" โชว์เขียวเก่าค้างไว้ —
+# อันตรายกลับด้านกับปัญหาเดิม. จึงต้องมีหลักฐาน infra ประกอบ: เทสตายเร็วผิดปกติ (ไม่ทันได้ทำงาน
+# จริง — jenkins-19 ตายเคสละ ~0.01s) หรือ error ส่วนใหญ่เป็นภาษา "ต่อไม่ติด" ไม่ใช่ assertion.
+_INFRA_ERR_RE = re.compile(
+    r"connection\s*refused|connection\s*error|connectionerror|max retries exceeded"
+    r"|failed to establish|no route to host|name or service not known|could not connect"
+    r"|econnrefused|newconnectionerror|connection reset|timed?\s*out waiting for|502 bad gateway"
+    r"|503 service|connection aborted", re.IGNORECASE)
+
+
+def _classify_infra_failure(total: int, passed: int, rows: list) -> tuple:
+    """(is_infra, reason) — infra ต่อเมื่อแดงยกกระดาน AND มีหลักฐานว่าตายก่อนถึงตัวเทส"""
+    if total <= 0 or passed > 0:
+        return False, None
+    failed_rows = [r for r in rows if r["status"] == "FAIL"]
+    if not failed_rows:
+        return False, None
+    durations = sorted(r["duration_s"] or 0 for r in failed_rows)
+    median_dur = durations[len(durations) // 2]
+    fast_death = median_dur <= 1.0
+    infra_errs = sum(1 for r in failed_rows if _INFRA_ERR_RE.search(r["error_message"] or ""))
+    err_majority = infra_errs >= max(1, len(failed_rows) // 2)
+    if fast_death or err_majority:
+        why = []
+        if fast_death:
+            why.append(f"median fail duration {median_dur:.2f}s (died before doing real work)")
+        if err_majority:
+            why.append(f"{infra_errs}/{len(failed_rows)} failures are connection-class errors")
+        return True, "; ".join(why)
+    # แดงยกกระดานแต่ error เป็น assertion จริง + ใช้เวลารันจริง = regression จริง ห้ามซ่อน
+    return False, "all-red but failures look like real test verdicts (kept as latest)"
+
+
 def _issue_key_from_source(source_path: str) -> str:
     """ดึง SCRUM-XX จากชื่อไฟล์ .robot (convention: tests/SCRUM-30.robot)"""
     if not source_path:
@@ -128,6 +163,13 @@ def sync_test_results(xml_path: str, source: str = "local",
     matched = [r for r in rows if r["tc_uid"]]
     unmatched = [r["test_name"] for r in rows if not r["tc_uid"]]
 
+    infra_failure, infra_reason = _classify_infra_failure(stats.total, stats.passed, rows)
+    if infra_failure:
+        logger.warning(f"🚧 INFRA FAILURE run: {infra_reason} — recorded as history, "
+                       f"latest verdicts stay untouched")
+    elif infra_reason:
+        logger.warning(f"🟥 {infra_reason}")
+
     # 2. Postgres (idempotent: ลบ run เดิมก่อน)
     engine = create_engine(settings.DATABASE_URI)
     with engine.begin() as conn:
@@ -155,14 +197,15 @@ def sync_test_results(xml_path: str, source: str = "local",
                    "status": r["status"], "dur": r["duration_s"], "err": r["error_message"],
                    "robot_file": r.get("robot_file"), "robot_lineno": r.get("robot_lineno")})
 
-        # ── INFRA-FAIL FLAG (user decision 2026-07-29): รอบที่ตกยกกระดาน (0 passed ทั้งที่มีเทส)
-        # คือ environment พัง ไม่ใช่ verdict ของโค้ด — ติดธงไว้ให้ query "latest verdict" ข้ามได้
-        # (เคส jenkins-19: 0/31 เพราะยิง DB port ที่ดับ แต่กลายเป็นผลล่าสุดค้างอยู่)
+        # ── INFRA-FAIL FLAG (2026-07-29, refined SCRUM-57): รอบที่ล่มเพราะ environment ไม่ใช่
+        # verdict ของโค้ด — ติดธงให้ทุก query "latest verdict" ข้าม (เคส jenkins-19: 0/31 เพราะ
+        # DB port ดับ แต่กลายเป็นผลล่าสุดค้าง). ต้องมีหลักฐาน infra ประกอบ ไม่ใช่แค่ passed=0
+        # — ดู _classify_infra_failure ว่าทำไม.
         conn.execute(text(
             "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS infra_failure BOOLEAN DEFAULT false"))
         conn.execute(text(
-            "UPDATE test_runs SET infra_failure = (total > 0 AND passed = 0) WHERE run_id = :rid"),
-            {"rid": run_id})
+            "UPDATE test_runs SET infra_failure = :infra WHERE run_id = :rid"),
+            {"rid": run_id, "infra": infra_failure})
 
         # ── RETENTION (user decision 2026-07-29): เก็บผลล่าสุด ~1000 case-results — run ที่เก่ากว่า
         # เส้นนั้นถูกลบทั้ง run (ไม่ผ่า run กลางลำ; case rows หายตาม ON DELETE CASCADE)
@@ -186,10 +229,12 @@ def sync_test_results(xml_path: str, source: str = "local",
                 MERGE (r:TestRun {run_id: $rid})
                 SET r.source = $src, r.build_number = $build, r.log_url = $url,
                     r.started_at = $started, r.duration_s = $dur,
-                    r.total = $total, r.passed = $passed, r.failed = $failed
+                    r.total = $total, r.passed = $passed, r.failed = $failed,
+                    r.infra_failure = $infra
             """, rid=run_id, src=source, build=build_number, url=log_url,
                 started=started_at.isoformat(), dur=duration_s,
-                total=stats.total, passed=stats.passed, failed=stats.failed)
+                total=stats.total, passed=stats.passed, failed=stats.failed,
+                infra=infra_failure)
             # ลบ edge เดิมของ run นี้ก่อน (idempotent)
             session.run("MATCH (:TestRun {run_id: $rid})-[e:EXECUTED]->() DELETE e", rid=run_id)
             # ORPHANS: `matched` แปลว่าแกะ tc_uid จากชื่อไฟล์/ชื่อเทสได้ ไม่ได้แปลว่า TestCase node
@@ -201,16 +246,20 @@ def sync_test_results(xml_path: str, source: str = "local",
                 uids=[r["tc_uid"] for r in matched])}
             orphans = sorted({r["tc_uid"] for r in matched if r["tc_uid"] not in existing})
             matched = [r for r in matched if r["tc_uid"] in existing]
+            # infra-fail run: เก็บ EXECUTED edge ไว้เป็นประวัติ แต่ห้ามทับ tc.last_status —
+            # นั่นคือ "latest verdict" ที่ blast_radius / trace_code_impact / dashboard อ่าน
+            # (jenkins-19 คือเคสที่ 0/31 จาก DB ดับไปทับ 31/31 ของบิลด์ก่อนหน้า)
+            tc_update = "" if infra_failure else """,
+                        tc.last_status = $status, tc.last_run_at = $started,
+                        tc.robot_file = $robot_file, tc.robot_lineno = $robot_lineno"""
             for r in matched:
-                session.run("""
-                    MATCH (run:TestRun {run_id: $rid})
-                    MATCH (tc:TestCase {tc_uid: $tc_uid})
+                session.run(f"""
+                    MATCH (run:TestRun {{run_id: $rid}})
+                    MATCH (tc:TestCase {{tc_uid: $tc_uid}})
                     MERGE (run)-[e:EXECUTED]->(tc)
                     SET e.status = $status, e.duration_s = $dur, e.error_message = $err,
                         e.robot_file = $robot_file, e.robot_lineno = $robot_lineno,
-                        e.test_name = $test_name,
-                        tc.last_status = $status, tc.last_run_at = $started,
-                        tc.robot_file = $robot_file, tc.robot_lineno = $robot_lineno
+                        e.test_name = $test_name{tc_update}
                 """, rid=run_id, tc_uid=r["tc_uid"], status=r["status"],
                     dur=r["duration_s"], err=r["error_message"],
                     robot_file=r.get("robot_file"), robot_lineno=r.get("robot_lineno"),
@@ -246,6 +295,7 @@ def sync_test_results(xml_path: str, source: str = "local",
 
     return {"success": True, "run_id": run_id, "total": stats.total,
             "passed": stats.passed, "failed": stats.failed,
+            "infra_failure": infra_failure, "infra_reason": infra_reason,
             "linked": len(matched), "unmatched": unmatched,
             "orphans": orphans, "degraded": bool(degraded), "status": status_line}
 

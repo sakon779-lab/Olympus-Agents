@@ -100,8 +100,11 @@ def create_dashboard_from_sql(title: str, sql_query: str, panel_type: str = "tim
 
 
 _SCHEMA_DOC = """Analytics tables (PostgreSQL, read-only):
-- test_runs(run_id, source, build_number, started_at timestamptz, duration_s, total, passed, failed, skipped)
+- test_runs(run_id, source, build_number, started_at timestamptz, duration_s, total, passed, failed, skipped, infra_failure boolean)
     one row per test execution (e.g. a Jenkins build). run_id like 'jenkins-6'.
+    infra_failure=true means the ENVIRONMENT died before the tests ran (e.g. DB down, 0 passed in
+    milliseconds) — such a run is history, NOT a verdict. Any "latest result"/pass-rate query must
+    filter WHERE NOT infra_failure, and a dashboard should show flagged runs separately.
 - test_case_results(run_id, tc_id, issue_key, test_name, status, duration_s, error_message)
     one row per test case per run. status is 'PASS' or 'FAIL'. issue_key like 'SCRUM-29'.
 - jira_knowledge(issue_key, issue_type, parent_key, summary, status, story_point, assignee)

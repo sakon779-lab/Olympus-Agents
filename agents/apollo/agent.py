@@ -143,6 +143,11 @@ def ask_database_analyst(question: str) -> str:
             f"2. **Identify Table**: Look for the most relevant table based on keywords.\n"
             f"3. **Inspect Data (Crucial)**: Run `SELECT DISTINCT column FROM table LIMIT 10` first if filtering by text.\n"
             f"4. **Execute Final Query**: Generate the specific SQL, then give the Final Answer.\n\n"
+            f" DOMAIN RULE (test results): test_runs.infra_failure=true means the run died from an\n"
+            f" environment problem (DB down, connections refused) BEFORE the tests really ran.\n"
+            f" Such runs are history, never a verdict: any 'latest result', pass-rate, or\n"
+            f" 'did the tests pass' query MUST filter WHERE NOT infra_failure, and if you skipped\n"
+            f" a flagged run, say so in the Final Answer.\n\n"
             f"Question: {question}\n\n"
             f"Let's think step by step.\n"
         )
