@@ -281,9 +281,24 @@ class Settings(BaseSettings):
 
     @property
     def TARGET_REPO_URL(self) -> str:
-        """เลือก URL ตาม Role (Dev vs QA) — ไม่ embed token ใน URL (ส่งผ่าน http.extraheader แทน)"""
+        """เลือก URL ตาม Role (Dev vs QA) — ไม่ embed token ใน URL (ส่งผ่าน http.extraheader แทน)
+
+        โปรเจกต์เลือกตาม PREFIX ของการ์ดที่กำลังทำ (DEV_REPO_URL_<PREFIX> ใน .env) — กับดักที่
+        เจอจริง 2026-08-24: DEV_REPO_URL เป็นค่าเดียวทั้งระบบและชี้ PLRS ค้างจาก pilot ทำให้
+        full-chain ของ SCRUM-37 (payment) เขียน loyalty ลง repo ที่จอดรถ — gate 3 REJECT ทัน
+        ก่อน merge. ไม่รู้ prefix (ไม่มี issue key ใน context) = ค่า default เดิม พฤติกรรมไม่เปลี่ยน."""
         if self.is_qa_agent:
             return self.QA_REPO_URL
+        try:
+            from core.agent_context import get_issue_key
+            key = str(get_issue_key() or "")
+            prefix = key.split("-")[0].upper() if "-" in key else ""
+            if prefix:
+                override = env_value(f"DEV_REPO_URL_{prefix}")
+                if override:
+                    return override
+        except Exception:
+            pass
         return self.DEV_REPO_URL
 
     @property
