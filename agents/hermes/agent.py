@@ -726,6 +726,21 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             if not mig_ok:
                 return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"
 
+            # 3.6 ritual's reverse direction: every column the merged ORM expects must now EXIST
+            #     in the live QA DB. A column added in models.py that the contract never declared
+            #     gets no ALTER (create_all skips existing tables) → boots green, dies on first
+            #     query. Post-ritual is the only honest moment to check this.
+            from core.schema_gate import verify_orm_columns
+            orm_ok, orm_report = verify_orm_columns(issue_key, ws)
+            print(f"{'✅' if orm_ok else '❌'} ORM↔DB: {orm_report.splitlines()[0]}")
+            if not orm_ok:
+                return (f"❌ Deploy halted — merged code expects schema the live QA DB will not "
+                        f"have:\n{orm_report}\n"
+                        f"   Fix: declare the listed statement(s) in the design contract's "
+                        f"schema_changes (Prometheus owns the contract) and redeploy — do NOT "
+                        f"ALTER the DB by hand, the sandbox and every future rebuild would fall "
+                        f"behind again.")
+
             # 3.8 does the deployed surface match the contract's? Before the smoke, because a
             #     method mismatch makes the smoke fail for a reason that reads like broken code.
             surface_ok, surface_report = _surface_check(issue_key, cfg)

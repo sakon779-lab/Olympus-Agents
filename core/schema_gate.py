@@ -557,6 +557,130 @@ def apply_schema_changes(issue_key: str, stmts, breaking_changes=None) -> tuple:
         return False, f"schema_changes failed on live QA DB: {str(e).splitlines()[0][:300]}"
 
 
+# --- ORM ↔ live DB verification (closes the ritual's REVERSE direction, SCRUM-55) --------------
+# The ritual above covers contract→DB: declared schema_changes get applied at deploy. But
+# "Hephaestus mirrors the column in models.py" was only a convention — a column added in models.py
+# that the contract never declared gets NO ALTER (create_all skips existing tables), the app boots
+# green, and the card dies at runtime on its first query. This check runs AFTER apply_schema_changes
+# (so the live DB is post-ritual) and fails the deploy while the fix is still one contract edit away.
+
+_TABLENAME_RE = re.compile(r"__tablename__\s*=\s*[\"']([A-Za-z_]\w*)[\"']")
+_ORM_COLUMN_RE = re.compile(
+    r"^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:sa\.|sqlalchemy\.)?Column\(\s*"
+    r"(?:[\"']([A-Za-z_]\w*)[\"']\s*,\s*)?"       # optional explicit column-name first arg
+    r"([A-Za-z_]\w*(?:\([^)]*\))?)?",              # first type token, e.g. Integer / Numeric(10,2)
+    re.MULTILINE)
+# ORM type token → a Postgres type usable in the suggested ALTER (best-effort; unknown → TEXT)
+_ORM_TO_PG = {"integer": "INTEGER", "biginteger": "BIGINT", "smallinteger": "SMALLINT",
+              "string": "VARCHAR", "text": "TEXT", "boolean": "BOOLEAN", "float": "DOUBLE PRECISION",
+              "datetime": "TIMESTAMP", "date": "DATE", "time": "TIME", "numeric": "NUMERIC",
+              "json": "JSONB", "largebinary": "BYTEA"}
+
+
+def orm_columns_from_source(source: str) -> dict:
+    """Parse SQLAlchemy declarative models from source text → {table: {column: pg_type}}.
+
+    Regex-based on purpose: importing the target repo's models would execute its code inside
+    Olympus's process (wrong deps, wrong side effects). The declarative style is line-regular
+    enough — the same bet check_sql already makes on SQL text."""
+    tables = {}
+    current = None
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if re.match(r"class\s+\w+", stripped):
+            current = None  # a new class without __tablename__ yet owns no columns
+        m = _TABLENAME_RE.search(stripped)
+        if m:
+            current = m.group(1).lower()
+            tables.setdefault(current, {})
+            continue
+        if current is None:
+            continue
+        m = _ORM_COLUMN_RE.match(line)
+        if m:
+            attr, explicit, type_tok = m.group(1), m.group(2), (m.group(3) or "")
+            col = (explicit or attr).lower()
+            base = type_tok.split("(")[0].lower()
+            pg = _ORM_TO_PG.get(base, "TEXT")
+            if base == "numeric" and "(" in type_tok:
+                pg = "NUMERIC(" + type_tok.split("(", 1)[1]
+            if base == "string" and "(" in type_tok:
+                pg = "VARCHAR(" + type_tok.split("(", 1)[1]
+            tables[current][col] = pg
+    return {t: cols for t, cols in tables.items() if cols}
+
+
+def _find_model_files(workspace: str) -> list:
+    """models.py files in the deploy workspace, skipping virtualenv/vendor trees."""
+    import os
+    hits = []
+    for root, dirs, files in os.walk(workspace):
+        dirs[:] = [d for d in dirs if d not in (".git", ".venv", "venv", "node_modules",
+                                                "__pycache__", "site-packages")]
+        for f in files:
+            if f == "models.py":
+                hits.append(os.path.join(root, f))
+    return hits
+
+
+def verify_orm_columns(issue_key: str, workspace: str) -> tuple:
+    """Deploy gate: every column the merged code's ORM expects must EXIST in the live QA DB.
+
+    Run after apply_schema_changes — the DB is post-ritual, so anything still missing means the
+    code added a column the contract never declared (create_all will not ALTER it in). Fails with
+    the exact schema_changes statement to add, so the fix is a copy-paste, not a diagnosis.
+    Fail-open like the rest of this module: no DB / no models.py = skipped, never a block."""
+    live = load_live_schema(issue_key)
+    if not live:
+        return True, "ORM check skipped — SCHEMA_DB not configured or unreachable"
+    files = _find_model_files(workspace)
+    if not files:
+        return True, "ORM check skipped — no models.py in the deploy workspace"
+    orm = {}
+    for path in files:
+        try:
+            with open(path, encoding="utf-8") as f:
+                parsed = orm_columns_from_source(f.read())
+            for t, cols in parsed.items():
+                orm.setdefault(t, {}).update(cols)
+        except Exception as e:
+            return True, f"ORM check skipped — cannot parse {path}: {e}"
+    if not orm:
+        return True, "ORM check skipped — no declarative tables parsed"
+
+    errors, notes = [], []
+    for table, cols in sorted(orm.items()):
+        if table not in live:
+            # the app's own create_all makes brand-new tables at boot — existence is its job
+            notes.append(f"table '{table}' not in live DB (new table — create_all creates it)")
+            continue
+        missing = sorted(set(cols) - live[table])
+        for col in missing:
+            errors.append(
+                f"models.py expects '{table}.{col}' but the live QA DB does not have it and the "
+                f"contract's schema_changes never adds it — create_all does NOT alter existing "
+                f"tables, so the app boots green and dies on the first query that touches it. "
+                f"Add to the contract's schema_changes: "
+                f"\"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {cols[col]};\"")
+
+    # reverse drift is a warning, not a block: the DB has the column (ritual applied it) but the
+    # merged code never mirrored it — behaviour gates (smoke/robot) own that failure mode.
+    for s in schema_changes_for(issue_key):
+        m = _ADD_COLUMN_RE.search(s or "")
+        if m and m.group(1).lower() in orm and m.group(2).lower() not in orm[m.group(1).lower()]:
+            notes.append(f"contract adds '{m.group(1).lower()}.{m.group(2).lower()}' but models.py "
+                         f"does not mirror it — fresh create_all DBs (dev/tests) will lack it")
+
+    if errors:
+        return False, "\n".join(errors + notes)
+    detail = f"{sum(len(c) for c in orm.values())} ORM column(s) across {len(orm)} table(s) all exist in the live QA DB"
+    if notes:
+        detail += " | " + " | ".join(notes)
+    return True, detail
+
+
 def check_sql(statements, label: str, schema) -> list:
     """Validate SQL text against `schema`. Returns error strings that NAME the real schema, so the
     model can rewrite its own SQL on the retry (the feedback is the point, not just the rejection)."""

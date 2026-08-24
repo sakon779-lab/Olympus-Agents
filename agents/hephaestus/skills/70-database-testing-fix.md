@@ -30,3 +30,17 @@ that is the missing `check_same_thread=False` (TestClient runs the endpoint in a
 And if your app engine in `src/main.py` is the sqlite one (because `DATABASE_URL` points at
 `:memory:`), fix it THERE — conditionally, so prod Postgres is untouched — see skill 30 §2b.
 Never keep two engines / two DB-setup blocks: tables on engine A are invisible to engine B.
+
+*** 🧱 SCHEMA CHANGES: THE CONTRACT OWNS THEM, NOT YOU ***
+`create_all` NEVER alters an existing table — a column you invent in `models.py` will be missing
+from the live QA database forever, the app boots green there, and the card dies on the first
+query that touches it. The deploy gate (ORM↔DB) will halt the deploy and name your column.
+
+RULES:
+1. Add a column/table in `models.py` ONLY when the design contract's `schema_changes` declares it
+   (the deploy applies those statements to the live DB — that is the only ALTER path).
+2. Mirror EVERY `schema_changes` entry in `models.py` — same table, same column names — so fresh
+   `create_all` databases (your own tests) match the migrated live one.
+3. If your implementation truly needs a column the contract does not declare, STOP and say so in
+   your final report ("contract gap: needs <table>.<column> in schema_changes") instead of adding
+   it silently. A silent extra column is not initiative — it is a runtime crash scheduled for QA.
