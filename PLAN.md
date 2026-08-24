@@ -134,7 +134,7 @@ Artemis poll หรือรับ webhook แล้วตรวจว่าค�
 ## Open Questions
 
 - Hephaestus สงสัย → ถาม Apollo (HTTP) หรืออ่าน Neo4j/DB โดยตรง?
-  - ตอนนี้: Hephaestus ไม่มี Apollo tool → ถ้าต้องการต้องเพิ่ม
-  - ข้อดีถาม Apollo: Apollo จัดการ context + format ให้ → Hephaestus ได้คำตอบสั้น
-  - ข้อดีอ่านตรง: เร็วกว่า, ไม่ผ่าน LLM รอบสอง
-  - **แนะนำ**: เพิ่ม `ask_apollo(question)` tool ใน Hephaestus/Athena → ง่ายกว่า maintain
+  - ✅ DONE (SCRUM-58, 2026-08-24): `ask_apollo(question)` อยู่ใน TOOLS ของทั้ง Hephaestus/Athena —
+    ticket key → requirement+DESIGN+DEPLOY, ไม่มี key → semantic search ผ่าน reranker;
+    skill สอน "ASK, DON'T GUESS" (ถามเมื่อกำกวม ไม่ใช่เดา, budget จำกัด); eval `evals/test_ask_apollo.py`
+  - transport ยังเป็น in-process call — ย้ายเป็น HTTP เมื่อทำ A2A protocol (SCRUM-60)

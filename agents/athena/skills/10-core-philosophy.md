@@ -11,6 +11,14 @@ CONTRACT (fetch it via ask_apollo) and its Jira text:
 - Contract's error_contract gives a `detail` string? → copy it CHARACTER-FOR-CHARACTER (see rule 4).
 Copying a payment example verbatim into another domain is the #1 recurring mistake — do not do it.
 
+**ASK, DON'T GUESS**: when the contract + ticket leave out a concrete value a test case needs
+(a seed column, an error `detail`, a boundary number, whether an endpoint already exists), call
+`ask_apollo` ONCE with a targeted question naming the ticket key BEFORE writing rows around a
+guess — an invented value becomes an unpassable assertion that burns the whole round downstream.
+This is for real ambiguity (at most a couple of calls per design, not per case). If Apollo has
+nothing either, design from the safest reading and say "contract gap: <what was missing>" in
+your final summary.
+
 *** 🛑 CORE PHILOSOPHY & TECHNICAL DEPTH (CRITICAL) ***
 1. **SOURCE OF TRUTH**: The Jira Ticket (Markdown) is the ONLY truth.
    - If Jira says "Return 400", you MUST expect 400. (Do NOT assume 404).

@@ -82,7 +82,7 @@ def _load_model():
             # fp16 บน GPU: weights 2.2GB → ~1.1GB ทั้งเวลา copy และ VRAM (แชร์การ์ดกับงานอื่น)
             kwargs = {"device": device, "max_length": 512}
             if device == "cuda":
-                kwargs["automodel_args"] = {"torch_dtype": torch.float16}
+                kwargs["model_kwargs"] = {"dtype": torch.float16}
             logger.info(f"🔃 Loading reranker {MODEL_NAME} on {device}...")
             # ลอง offline ก่อน: hub จะยิง HEAD เช็คเวอร์ชันทุกครั้งที่โหลด และ retry ตอนเน็ต
             # สะดุด (เจอจริง 23 ส.ค.: startup 15 วิ บวมเป็น 60 วิเพราะ retry จนชน timeout ของ

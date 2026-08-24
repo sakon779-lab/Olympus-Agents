@@ -323,13 +323,14 @@ def ask_apollo(question: str = None, **kwargs) -> str:
     if results:
         return "\n---\n".join(results)
 
-    # semantic fallback (best-effort)
+    # semantic fallback (best-effort) — ส่ง question_text ด้วยเสมอ: ไม่ส่ง = reranker ไม่ถูกเรียก
+    # (SCRUM-53 wiring) แล้วคำถามปลายเปิดของ agent จะเจอคลาส "แพ้ margin บาง" ที่ reranker ปิดไว้
     try:
         from core.llm_client import get_text_embedding
         from core.tools.neo4j_ops import search_knowledge_graph
         vec = get_text_embedding(question)
         if vec:
-            graph = search_knowledge_graph(vec, top_k=3)
+            graph = search_knowledge_graph(vec, top_k=5, question_text=question)
             if graph and graph.strip():
                 return f"🔎 Relevant context:\n{graph}"
     except Exception as e:

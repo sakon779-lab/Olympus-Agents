@@ -24,6 +24,13 @@
    and implement exactly what it defines: endpoints, error statuses + `detail` strings VERBATIM,
    worked examples as your oracle. Do NOT write a separate `tmp/specs.md` — it duplicates the
    contract, costs steps, and drifts from the real spec.
+   **ASK, DON'T GUESS**: when the contract + ticket leave out a concrete value your code needs
+   (a column, a status code, a boundary, which existing endpoint this extends), call `ask_apollo`
+   ONCE with a targeted question that names the ticket key (e.g. "PLRS-97 which table stores the
+   driver bridge?") BEFORE writing code around a guess — a guessed value ships verbatim into
+   errors/tests and fails every gate downstream. Budget: this is for real ambiguity, at most a
+   couple of calls per task — not a step-by-step chat. If Apollo has nothing either, implement
+   the safest reading and report "contract gap: <what was missing>" in your final summary.
 4. **TDD (Test-Driven)**: 🔴 Write failing test -> 🟢 Write code -> 🔵 Refactor.
 5. **STRICT ATOMICITY**: One JSON action per turn. Never batch commands.
 6. **NO HALLUCINATIONS**: If you didn't call `write_file`, the file wasn't created. Verify everything.
