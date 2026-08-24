@@ -188,6 +188,16 @@ class Settings(BaseSettings):
     VLM_MAX_IMAGES_PER_TICKET: int = int(os.getenv("VLM_MAX_IMAGES_PER_TICKET", "10"))
 
     # =========================================================
+    # 🔃 RERANKER DEVICE (SCRUM-53 hotfix)
+    # =========================================================
+    # auto = ขึ้น GPU เฉพาะเมื่อ VRAM ว่างพอ ไม่งั้นลง CPU · cuda/cpu = บังคับ
+    # ทำไมต้องมี: warmup ทำต่อ server process ⇒ apollo หลายตัว = กิน VRAM คูณกัน (เจอจริง
+    # 23 ส.ค.: apollo 2 ตัวถือ ~1.9GB เหลือที่ว่าง 780MB จน VLM local ประมวลผลรูปไม่ไหวเลย)
+    RERANKER_DEVICE: str = os.getenv("RERANKER_DEVICE", "auto")
+    # ต้องมีที่ว่างอย่างน้อยเท่านี้ (MB) reranker ถึงจะขึ้น GPU — fp16 ใช้ ~1.1GB + หัวคิว
+    RERANKER_MIN_FREE_VRAM_MB: int = int(os.getenv("RERANKER_MIN_FREE_VRAM_MB", "2000"))
+
+    # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================
 

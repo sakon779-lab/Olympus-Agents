@@ -33,6 +33,40 @@ def is_enabled() -> bool:
     return os.environ.get("RERANKER_ENABLED", "true").strip().lower() not in ("false", "0", "no")
 
 
+def _pick_device(torch) -> str:
+    """เลือก device ของ reranker — GPU เฉพาะเมื่อยังมีที่ว่างพอจริงๆ
+
+    เหตุผล (บทเรียน 23 ส.ค.): warmup ทำต่อ server process และ MCP host spawn apollo ได้
+    มากกว่าหนึ่งตัว ⇒ VRAM ถูกกินคูณจำนวน server จนโมเดล VL ในเครื่องประมวลผลรูปไม่ไหว
+    (การ์ด 8GB: VL 5.5GB + apollo 2 ตัว 1.9GB = เหลือ 780MB → VLM ตายสนิท)
+    reranker เป็นของเสริมที่ CPU ก็ทำได้ (ช้าลงแต่ยังใช้งานได้) จึงต้องยอมถอยให้ VLM
+    """
+    from core.config import settings  # import ในฟังก์ชัน — กัน circular และให้ eval สลับค่าได้สด
+
+    forced = (settings.RERANKER_DEVICE or "auto").strip().lower()
+    if forced in ("cpu", "cuda"):
+        if forced == "cuda" and not torch.cuda.is_available():
+            logger.warning("⚠️ RERANKER_DEVICE=cuda แต่ไม่มี CUDA — ใช้ CPU แทน")
+            return "cpu"
+        return forced
+
+    if not torch.cuda.is_available():
+        return "cpu"
+    try:
+        free_bytes, _total = torch.cuda.mem_get_info()
+        free_mb = free_bytes / 1024 / 1024
+        need = settings.RERANKER_MIN_FREE_VRAM_MB
+        if free_mb < need:
+            logger.warning(f"⚠️ VRAM ว่าง {free_mb:.0f}MB < {need}MB ที่ต้องการ — reranker ลง CPU "
+                           f"(ปรับได้ที่ RERANKER_DEVICE / RERANKER_MIN_FREE_VRAM_MB)")
+            return "cpu"
+        logger.info(f"🎮 VRAM ว่าง {free_mb:.0f}MB — reranker ขึ้น GPU")
+        return "cuda"
+    except Exception as e:
+        logger.warning(f"⚠️ อ่าน VRAM ไม่ได้ ({e}) — reranker ลง CPU เพื่อความปลอดภัย")
+        return "cpu"
+
+
 def _load_model():
     global _MODEL, _MODEL_FAILED
     if _MODEL is not None or _MODEL_FAILED:
@@ -44,7 +78,7 @@ def _load_model():
             import torch
             from sentence_transformers import CrossEncoder
 
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = _pick_device(torch)
             # fp16 บน GPU: weights 2.2GB → ~1.1GB ทั้งเวลา copy และ VRAM (แชร์การ์ดกับงานอื่น)
             kwargs = {"device": device, "max_length": 512}
             if device == "cuda":

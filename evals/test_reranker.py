@@ -105,6 +105,48 @@ os.environ.pop("RERANKER_ENABLED", None)
 # บทเรียนจากฝั่ง DecoLens (DECO-24): เทสที่คุมแค่ตัว helper แต่ไม่คุมว่าโค้ดเรียกใช้จริง
 # ปล่อย mutation หลุด — ถ้าใครถอด want_rerank ออกจาก search_* ทุกเช็คข้างบนยังเขียวหมด
 # เช็คนี้ stub rerank เป็น spy แล้วยิงผ่านฟังก์ชันค้นจริง (กราฟจริง แต่ไม่แตะโมเดล)
+print("== device choice yields the GPU when VRAM is tight (23 Aug incident) ==")
+
+
+class FakeCuda:
+    """torch ปลอม — คุมค่า VRAM ว่างได้ ไม่ต้องพึ่งการ์ดจริงตอนรัน eval"""
+
+    def __init__(self, available=True, free_mb=8000):
+        self._avail = available
+        self._free = free_mb
+        self.cuda = self
+
+    def is_available(self):
+        return self._avail
+
+    def mem_get_info(self):
+        return int(self._free * 1024 * 1024), int(8192 * 1024 * 1024)
+
+
+orig_dev = settings.RERANKER_DEVICE
+try:
+    settings.RERANKER_DEVICE = "auto"
+    check("plenty of VRAM -> cuda", rr._pick_device(FakeCuda(free_mb=6000)) == "cuda")
+    check("VRAM starved by other servers -> cpu, not a doomed cuda load",
+          rr._pick_device(FakeCuda(free_mb=780)) == "cpu")
+    check("no CUDA at all -> cpu", rr._pick_device(FakeCuda(available=False)) == "cpu")
+
+    settings.RERANKER_DEVICE = "cpu"
+    check("explicit cpu wins even with free VRAM", rr._pick_device(FakeCuda(free_mb=8000)) == "cpu")
+    settings.RERANKER_DEVICE = "cuda"
+    check("explicit cuda without a card degrades to cpu instead of crashing",
+          rr._pick_device(FakeCuda(available=False)) == "cpu")
+
+    settings.RERANKER_DEVICE = "auto"
+
+    class Broken(FakeCuda):
+        def mem_get_info(self):
+            raise RuntimeError("driver said no")
+
+    check("unreadable VRAM -> cpu (safe side)", rr._pick_device(Broken()) == "cpu")
+finally:
+    settings.RERANKER_DEVICE = orig_dev
+
 print("== the search lines actually call the reranker ==")
 from core.tools import neo4j_ops
 

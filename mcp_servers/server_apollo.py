@@ -58,12 +58,11 @@ try:
 except ImportError:
     pass
 # SCRUM-53: torch ของ reranker เป็น DLL-bearer ตัวใหญ่สุด — ต้องขึ้นบน main thread ก่อน loop
-# เหมือนกัน รวมถึง CUDA context (บังคับโหลด cudart/cublas DLL ตอนนี้) — ตัวโมเดลจริง
-# โหลดทีหลังใน _preload thread (ปลอดภัยเพราะ DLL ครบแล้ว) ผ่าน reranker.preload()
 try:
     import torch  # noqa: F401
-    if torch.cuda.is_available():
-        torch.zeros(1).cuda()
+    # ไม่บังคับสร้าง CUDA context ตรงนี้ — ถ้า reranker ตัดสินใจลง CPU (VRAM ไม่พอ)
+    # context เปล่าๆ จะกิน VRAM ฟรีต่อ server หนึ่งตัว ซึ่งคือสิ่งที่ทำ VLM local ตาย
+    # (23 ส.ค.) · warmup() ข้างล่างโหลดโมเดลบน main thread อยู่แล้ว DLL จึงขึ้นครบเหมือนกัน
     # warmup เต็ม (โหลดโมเดล + predict หลอก) ต้องอยู่ตรงนี้ — ห่วงโซ่โมเดลดึง DLL เพิ่ม
     # (tokenizers/safetensors ตอนโหลด, cublas/cudnn ตอน predict แรก) ซึ่งโหลดในเธรดใต้
     # loop ไม่ได้ — เคยเอาไปไว้ใน _preload thread แล้วค้างที่ create_module ทั้ง server
