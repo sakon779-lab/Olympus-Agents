@@ -188,6 +188,16 @@ def get_issue_image_attachments(issue_key: str) -> tuple:
     return out, warnings
 
 
+def add_issue_comment(issue_key: str, text: str) -> bool:
+    """โพสต์ comment ลงการ์ด (plain text → ADF) — best-effort, ใช้กับ advisory/report อัตโนมัติ"""
+    key = (issue_key or "").strip().upper()
+    if not key or not (text or "").strip():
+        return False
+    status, _body = _jira_api("POST", f"{settings.JIRA_URL}/rest/api/3/issue/{key}/comment",
+                              {"body": _text_to_adf(text)})
+    return status == 201
+
+
 def get_issue_comments(issue_key: str, limit: int = 15) -> str:
     """คอมเมนต์ล่าสุดของตั๋ว เรียงเก่า→ใหม่ พร้อมชื่อคนเขียนและเวลา
 

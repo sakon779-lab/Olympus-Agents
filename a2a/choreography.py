@@ -70,6 +70,19 @@ def on_design_requested(event):
                  f"that closes every gap above.")
     res = run_prometheus_task(task)
     if _ok(res):
+        # early blast radius (advisory, never a gate): เดินกราฟจาก files_to_touch ของ contract
+        # ที่เพิ่ง publish แล้วแปะบนการ์ด — เตือน "ใบนี้ย่านเดียวกับการ์ดไหน" ก่อนเขียนโค้ด
+        # บรรทัดแรก. พังก็ข้าม — chain ห้ามสะดุดเพราะของเสริม
+        try:
+            from tools.blast_radius import early_advisory
+            advisory = early_advisory(key)
+            if advisory:
+                from core.tools.jira_ops import add_issue_comment
+                posted = add_issue_comment(key, advisory)
+                logger.info(f"🔭 early blast radius for {key}: "
+                            f"{'posted to Jira' if posted else 'computed (Jira post failed)'}")
+        except Exception as e:
+            logger.warning(f"early blast radius skipped for {key}: {e}")
         return [make_event("design.ready", {"issue_key": key,
                                             "revision": payload.get("revision", 0)})]
     return []

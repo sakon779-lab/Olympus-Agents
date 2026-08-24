@@ -103,8 +103,39 @@ def blast_radius(issue_key: str, changed_paths: list) -> str:
     return "\n".join(out)
 
 
+def early_advisory(issue_key: str) -> str:
+    """Design-time blast radius (จดไว้ 2026-07-30, ทำจริง 2026-08-24) — เดินกราฟจาก
+    `files_to_touch` ของ contract ที่เพิ่ง publish แทน diff จริงที่ยังไม่มี.
+
+    แม่นน้อยกว่ารอบ merge-time โดยธรรมชาติ (files_to_touch คือการเดา — PLRS-24 เคยชี้ main.py
+    ผิดๆ) แต่เตือน "ใบนี้จะย่านเดียวกับการ์ดไหน" ได้ตั้งแต่ก่อนเขียนโค้ดบรรทัดแรก ซึ่งคือตอนที่
+    การรู้ยังถูกอยู่. advisory เสมอ ไม่ block อะไร — คืน '' เมื่อไม่มีอะไรให้พูด."""
+    import json
+    import os
+    from core.config import settings as _st
+    path = os.path.join(_st.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            files = json.load(f).get("files_to_touch") or []
+    except Exception:
+        return ""
+    files = [f for f in files if isinstance(f, str) and f.strip()]
+    if not files:
+        return ""
+    report = blast_radius(issue_key, files)
+    header = (f"## 🔭 Early blast radius — {issue_key} (design-time)\n"
+              f"_walked from the contract's `files_to_touch` (a PLAN, not a diff — treat as a "
+              f"heads-up, the merge-time report is the accurate one)_\n")
+    # ตัดหัว markdown เดิมของ blast_radius ออก กันซ้อนสองหัว
+    body = report.split("\n", 1)[1] if report.startswith("## ") else report
+    return header + body
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(__doc__)
+        sys.exit(0)
+    if sys.argv[1] == "--early":
+        print(early_advisory(sys.argv[2]) or "(no advisory — contract missing or no files_to_touch)")
         sys.exit(0)
     print(blast_radius(sys.argv[1], sys.argv[2:]))
