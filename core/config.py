@@ -198,6 +198,15 @@ class Settings(BaseSettings):
     RERANKER_MIN_FREE_VRAM_MB: int = int(os.getenv("RERANKER_MIN_FREE_VRAM_MB", "2000"))
 
     # =========================================================
+    # 🧑‍⚖️ THEMIS GATE 3 (SCRUM-56)
+    # =========================================================
+    # จำนวนอักษร diff สูงสุดที่ส่งเข้า review_code (ทั้ง event code.ready และตัว review เอง).
+    # ค่าเดิม 12000/6000 จูนไว้สำหรับ ctx 64k ของ pod — diff จริงของ [WEB] card ยาวกว่านั้น
+    # (PLRS-103 = 12k+) ทำให้ reviewer เห็นครึ่งเดียวแล้ว REJECT ว่า "verify ไม่ได้" ซึ่งถูกหลัก
+    # แต่เป็น false reject เชิงปฏิบัติ. 48000 chars ≈ 16k tokens — ยังพอดีทั้ง pod และ hosted.
+    THEMIS_GATE3_DIFF_CAP: int = int(os.getenv("THEMIS_GATE3_DIFF_CAP", "48000"))
+
+    # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================
 

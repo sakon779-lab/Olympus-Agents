@@ -31,7 +31,10 @@ from a2a.bus import make_event
 
 logger = logging.getLogger("A2A.choreography")
 
-_DIFF_CAP = 12000  # chars of patch carried on the code.ready event (review_code re-caps internally)
+# chars of patch carried on the code.ready event (review_code re-caps with the same knob) —
+# configurable because the honest reviewer REJECTs what it cannot see: a truncated diff reads as
+# "cannot verify" (PLRS-103's real diff is 12k+ and got cut by the old hardcoded 12000)
+_DIFF_CAP = settings.THEMIS_GATE3_DIFF_CAP
 
 
 def _ok(result: str) -> bool:

@@ -117,11 +117,18 @@ _PRINCIPLES = _skill("10-role-and-principles.md")
 def _judge(criteria: str, context: str) -> dict:
     """Single-shot LLM verdict guided by `criteria`. Fails closed to REJECT.
     Returns {verdict, gaps, summary}."""
+    # gaps FIRST, verdict AFTER: the model writes tokens in order, so asking for the verdict
+    # first makes it commit before walking the evidence — live on SCRUM-56 a review wrote
+    # verdict REJECT, then worked through the contract finding everything satisfied, and closed
+    # with a summary saying "no gaps found" while the REJECT stood. Evidence, then judgement.
     prompt = [
         {"role": "system", "content":
             f"{_PRINCIPLES}\n\n{criteria}\n\n"
-            'Reply with STRICT JSON only: {"verdict": "APPROVE" or "REJECT", '
-            '"gaps": ["..."], "summary": "one line"}.'},
+            'Reply with STRICT JSON only, keys in THIS order: '
+            '{"gaps": ["..."], "verdict": "APPROVE" or "REJECT", "summary": "one line"}. '
+            '`gaps` lists VIOLATIONS ONLY — a requirement that IS satisfied must not appear '
+            'there in any form. Derive `verdict` from the gaps you just wrote: empty gaps = '
+            'APPROVE, any gap = REJECT. The two must never disagree.'},
         {"role": "user", "content": context},
     ]
     try:
@@ -135,7 +142,10 @@ def _judge(criteria: str, context: str) -> dict:
         return {"verdict": "REJECT", "gaps": ["reviewer output was not valid JSON"],
                 "summary": "parse error — failing closed"}
     verdict = "APPROVE" if str(data.get("verdict", "")).upper() == "APPROVE" else "REJECT"
-    return {"verdict": verdict, "gaps": data.get("gaps") or [], "summary": data.get("summary", "")}
+    gaps = data.get("gaps") or []
+    if verdict == "APPROVE" and gaps:
+        verdict = "REJECT"  # verdict ขัดกับหลักฐานของตัวเอง → เชื่อ gaps, fail closed
+    return {"verdict": verdict, "gaps": gaps, "summary": data.get("summary", "")}
 
 
 def _result(checkpoint: str, verdict_obj: dict) -> dict:
@@ -726,8 +736,10 @@ def review_code(issue_key: str, changes: str) -> dict:
     if verified:
         machine = ("MACHINE-VERIFIED ALREADY (do not spend judgement re-checking these):\n- "
                    + "\n- ".join(verified[:20]) + "\n\n")
+    # cap via the same knob as the code.ready event — an honest reviewer REJECTs a diff it cannot
+    # fully see, so a hardcoded 6000 turned every real [WEB] diff into "cannot verify" (PLRS-103)
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
-           f"{machine}CODE CHANGE:\n{changes[:6000]}")
+           f"{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
 
 
