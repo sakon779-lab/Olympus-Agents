@@ -103,15 +103,16 @@ APOLLO_MODEL=qwen2.5:14b            # query + routing, general reasoning
       (ต้องมี tunnel) · **`run_merge_watcher.py`** — poll ฝั่ง host เจอ merge ใหม่ที่ QA ยังไม่มีโค้ด
       (เช็คผ่าน deploy_gate_status กัน deploy ซ้ำ) แล้วเข้า chain เองทีละใบ; state กัน replay ประวัติ
 
-### 🔲 Next — Agent-to-Agent Communication
-ปัจจุบัน Claude เป็น orchestrator (เรียก MCP tool ทีละตัว)
-เป้าหมาย: agents trigger กันเองได้โดยไม่ต้องมีคนอยู่
+### ✅ DONE (แกนหลัก) — Agent-to-Agent Communication (SCRUM-60, 2026-08-24)
+agents trigger กันเองครบทั้งวงโดยไม่มี Claude คั่น:
 
-**แนวทาง: Event-driven + A2A Protocol (Google)**
-- แต่ละ agent มี FastAPI HTTP endpoint นอกจาก MCP server
-- ประกาศ capability ผ่าน `/.well-known/agent.json` (A2A standard)
-- Deploy Agent เรียก Artemis endpoint โดยตรงหลัง deploy เสร็จ
-- Hephaestus/Athena เรียก Apollo endpoint เมื่อต้องการข้อมูล
+- [x] Event-driven choreography (a2a/choreography.py + Redis bus) — ทุกข้อต่อ design→…→tests วิ่งเอง
+- [x] agent card ที่ `/agents/{name}/.well-known/agent.json` (A2A standard) บน gateway —
+      อัปเดตให้ตรง choreography จริง (gate 3 events เคย drift) + eval กัน drift ถาวร
+      (`evals/test_agent_cards.py`: consumes/emits ทุก card เทียบ source โดยตรง)
+- [x] ทางเข้า HTTP: gateway `POST /events` (บันทึก+dead-letter) · engine `POST /run` (spawn chain) ·
+      merge watcher (GitHub → code.merged)
+- [ ] per-handler timeout (agent ค้างกลาง chain = engine ค้าง) — รวมกับ token cap ใน monitor card (SCRUM-61)
 
 ```
 # ตัวอย่าง Agent Card (A2A)
