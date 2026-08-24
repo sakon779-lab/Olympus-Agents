@@ -19,8 +19,11 @@ Themis. It's off by default because — unlike gates #1/#2 — code review has n
 oracle, so the LLM verdict is advice, not a hard gate (see the config comment).
 
 Human stays at the PR-merge boundary (the circuit breaker): Hephaestus opens a PR and the
-chain pauses until 'code.merged' is emitted (by a webhook or a person). Gate #3 informs that
-decision; it does not press the merge button. Everything else flows automatically.
+chain pauses until 'code.merged' is emitted. Three emitters exist (SCRUM-59): gate #3 in auto
+mode merges and emits in-process; the gateway's /webhooks/github translates a GitHub merge
+event (needs a stable tunnel); and run_merge_watcher.py polls GitHub from the host and enters
+the chain for any merged PR whose code is not on QA yet — so a human merge is never lost even
+when no engine is running at the time.
 """
 import logging
 import sys

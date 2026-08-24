@@ -94,12 +94,14 @@ APOLLO_MODEL=qwen2.5:14b            # query + routing, general reasoning
 - [x] Thread-safe CURRENT_AGENT_NAME (threading.local)
 - [x] JOBS TTL + prune expired jobs
 
-### 🔲 Next — Deploy Agent
-ทริกเกอร์หลัง PR merge → build + deploy QA env → ส่ง signal ให้ Artemis
+### ✅ DONE — Deploy Agent (ปิดวง SCRUM-59, 2026-08-24)
+ทริกเกอร์หลัง PR merge → build + deploy QA env → ส่ง signal ให้ Artemis — ครบทุกทาง:
 
-- GitHub webhook รับ event `pull_request.closed` + `merged: true`
-- Deploy logic (docker build / k8s apply / etc.)
-- ส่ง signal ให้ Artemis ว่า deploy เสร็จ (HTTP call หรือ shared state)
+- [x] Hermes = deploy agent เต็มตัว (QA stack + schema ritual + ORM gate + smoke + sandbox + signal)
+- [x] chain: `code.merged` → Hermes → `deploy.done` → Artemis (สอง gate: CSV fidelity + deploy_gate_status)
+- [x] ทางเข้า `code.merged` ครบสามทาง: gate 3 auto (Themis merge เอง) · webhook `/webhooks/github`
+      (ต้องมี tunnel) · **`run_merge_watcher.py`** — poll ฝั่ง host เจอ merge ใหม่ที่ QA ยังไม่มีโค้ด
+      (เช็คผ่าน deploy_gate_status กัน deploy ซ้ำ) แล้วเข้า chain เองทีละใบ; state กัน replay ประวัติ
 
 ### 🔲 Next — Agent-to-Agent Communication
 ปัจจุบัน Claude เป็น orchestrator (เรียก MCP tool ทีละตัว)
