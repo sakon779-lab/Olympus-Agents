@@ -147,8 +147,15 @@ def _hephaestus_diff(key: str) -> str:
     ws = settings.AGENT_WORKSPACE
     try:
         branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
-        # branch's own changes = merge-base(base, HEAD)..HEAD (three-dot). Try the usual bases.
-        for base in ("origin/main", "origin/master", "main", "master"):
+        # ONLY a freshly-fetched origin base is an honest diff base. The old fallback chain
+        # (…, local main, master) burned us on SCRUM-37 round 2: the branch had NO commits, a
+        # STALE local `main` from July made `main...HEAD` replay already-merged work, and gate 3
+        # earnestly reviewed SCRUM-29's password validation as this card's change. A base that
+        # can be months old is worse than no diff — no diff just skips the gate.
+        run_git_cmd("git fetch origin", cwd=ws, timeout=60, check=False)
+        for base in ("origin/main", "origin/master"):
+            if not run_git_cmd(f"git rev-parse --verify {base}", cwd=ws, check=False).strip():
+                continue
             stat = run_git_cmd(f"git diff --stat {base}...HEAD", cwd=ws, timeout=30, check=False).strip()
             if stat:
                 patch = run_git_cmd(f"git diff {base}...HEAD", cwd=ws, timeout=30, check=False)
@@ -168,8 +175,13 @@ def on_design_approved_hephaestus(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
-    run_hephaestus_task(f"Implement {key}. Read the design contract via ask_apollo, code it, "
-                        f"run pytest (in-memory DB), commit, push, open a PR.")
+    res = run_hephaestus_task(f"Implement {key}. Read the design contract via ask_apollo, code it, "
+                              f"run pytest (in-memory DB), commit, push, open a PR.")
+    if not _ok(res):
+        # a failed round leaves no honest PR to review — firing gate 3 anyway made Themis judge
+        # whatever the workspace happened to diff to (SCRUM-37 round 2) and muddied the verdict log
+        logger.warning(f"gate3 skipped for {key}: Hephaestus round did not finish cleanly")
+        return []
 
     # Gate #3 is opt-in. When enabled, hand the pushed diff to Themis for an automatic code
     # review; when off, the PR sits at the human circuit breaker exactly as before.
