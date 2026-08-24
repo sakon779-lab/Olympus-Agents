@@ -251,6 +251,23 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
 
     Provider ถูกเลือกต่อ agent (LLM_PROVIDER / <AGENT>_PROVIDER) จึงย้ายทีละตัวได้
     """
+    # ── RUN TOKEN CAP (SCRUM-61): agent ที่วน = เผา token จนกว่าตาคนจะเห็น — ตัดที่ต้นทาง
+    # เดียวที่ทุก agent ต้องผ่าน. เกิน cap → คืน error string (convention ของ query_qwen)
+    # ทุก call ถัดไปของ run นั้นโดนปฏิเสธทันทีแบบไม่แตะโมเดล → loop จบเองที่ max_steps
+    # โดยไม่เผาต่อ. fail-open: อ่านยอดไม่ได้ = ไม่บล็อก (ห้ามให้ตัวเซฟเงินทำงานจริงล่ม)
+    cap = settings.RUN_TOKEN_CAP
+    if cap > 0:
+        from core.agent_context import get_run_id
+        _rid = get_run_id()
+        if _rid:
+            from core.token_usage import run_total_tokens
+            _used = run_total_tokens(_rid)
+            if _used >= cap:
+                logger.error(f"🛑 RUN TOKEN CAP: run {_rid} spent {_used:,} ≥ cap {cap:,} — call refused")
+                return (f"Error: RUN TOKEN CAP reached — this run already spent {_used:,} tokens "
+                        f"(cap {cap:,}, set RUN_TOKEN_CAP in .env). The job is halted; a human "
+                        f"should check the log for a loop before rerunning.")
+
     cfg = settings.get_llm_config(agent)
     model_name  = model or cfg["model"]
     base_url    = base_url or cfg["base_url"]

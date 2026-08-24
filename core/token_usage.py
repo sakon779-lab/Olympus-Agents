@@ -91,6 +91,24 @@ def ensure_table():
         conn.close()
 
 
+def run_total_tokens(run_id) -> int:
+    """ยอด token รวม (in+out) ของ run หนึ่ง — ตัวตรวจ RUN_TOKEN_CAP อ่านก่อนทุก LLM call.
+    fail-open: อ่านไม่ได้คืน 0 (ตัวเซฟเงินห้ามทำงานจริงล่ม)."""
+    if not run_id:
+        return 0
+    try:
+        conn = _connect()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT COALESCE(SUM(input_tokens + output_tokens), 0) "
+                            "FROM agent_token_usage WHERE run_id = %s", (run_id,))
+                return int(cur.fetchone()[0])
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
 def record(agent, model, input_tokens, output_tokens, total_duration_s, eval_duration_s,
            run_id=None, issue_key=None, provider=None, cached_input_tokens=None):
     """Insert one call's token usage. Best-effort — never raises to the caller.

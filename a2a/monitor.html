@@ -91,6 +91,12 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .lp-x:hover{color:var(--fail)}
 .rdot{width:8px;height:8px;border-radius:50%;background:var(--pass);display:inline-block;animation:pulse 1.4s infinite}
 .lp-body{margin:0;padding:12px 14px;max-height:340px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--text);white-space:pre-wrap;word-break:break-word}
+.ops{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 2px}
+.chip{font-family:var(--mono);font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:rgba(255,255,255,.02)}
+.chip b{color:var(--text);font-weight:600}
+.chip.ok{border-color:rgba(74,222,128,.35)}.chip.ok b{color:var(--pass)}
+.chip.warn{border-color:rgba(250,204,21,.45)}.chip.warn b{color:var(--gold)}
+.chip.bad{border-color:rgba(248,113,113,.5)}.chip.bad b{color:var(--fail)}
 </style></head><body>
 <header><span class="b">OLYMPUS · LIVE MONITOR</span>
 <span class="tokrate" id="tokrate"></span>
@@ -116,6 +122,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <button id="syncbtn" class="sync">⟳ Sync to KB</button>
 <span class="ctl-status" id="syncstatus">Apollo sync · Jira → Postgres + Neo4j + vector</span>
 </div>
+<div class="ops" id="ops"></div>
 <div class="flow" id="flow"></div>
 <div class="hint" id="cur"></div>
 <div class="logpanel" id="logpanel" style="display:none"></div>
@@ -147,9 +154,11 @@ const d=document.createElement('div');d.className='node';d.id='node-'+x.id;d.sty
 d.innerHTML='<div class="role">'+x.role+'</div><div class="n">'+x.n+'</div><div class="r">'+x.r+'</div><div class="s" id="s-'+x.id+'">idle</div><div class="tok" id="tok-'+x.id+'"></div>';
 d.style.cursor='pointer';d.title='คลิกดู log สดของ '+x.n;d.onclick=function(){openLog(x.id);};flow.appendChild(d);});
 function stCls(s){return s==='handled'?'st-handled':s==='emitted'?'st-emitted':(s==='dead-letter'||s==='no-handler')?'st-bad':'';}
+var ENGINE_RUNNING=false, LAST_EVENT_MS=null;
 async function tick(){
  try{
   const ev=await (await fetch('/events?limit=40')).json();
+  if(ev.events&&ev.events.length){var _t=ev.events[ev.events.length-1].ts;if(_t)LAST_EVENT_MS=Date.parse(_t.replace(' ','T'));}
   // แสดงเฉพาะ run ล่าสุด — Redis durable ทำให้ event รอบเก่าติดมาด้วย (cosmetic fix):
   // หา run_id ล่าสุด แล้วกรอง event ของ run นั้น + event ไม่มี run_id ที่เกิดหลัง run เริ่ม
   (function(){
@@ -282,6 +291,36 @@ async function refreshLog(){
 }
 tick();setInterval(tick,1500);
 
+// --- ops chips (SCRUM-61): gate3 mode · merge watcher · latest verdict · token cap · hung chain ---
+function chip(cls,txt){return '<span class="chip '+cls+'">'+txt+'</span>';}
+function ago(s){return s==null?'—':s<90?s+'s':s<5400?Math.round(s/60)+'m':Math.round(s/3600)+'h';}
+async function opsRefresh(){
+ var el=document.getElementById('ops'); if(!el)return;
+ var chips=[];
+ try{
+  var o=await (await fetch('/ops/status')).json();
+  var g=o.gate3_mode||'off';
+  chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3: <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')));
+  var w=o.watcher||{};
+  if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'));
+  else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง (python run_merge_watcher.py)'));
+  var t=o.tests||{};
+  if(t.run_id){
+   var good=(t.failed||0)===0;
+   chips.push(chip(good?'ok':'bad','regression: <b>'+t.passed+'/'+t.total+'</b> '+t.run_id+' · '+ (t.started_at||'').slice(5,16)));
+   if(t.newer_infra_fails>0)chips.push(chip('warn','⚠️ <b>'+t.newer_infra_fails+' infra-fail</b> ใหม่กว่า verdict (env พัง ไม่ใช่เทสตก)'));
+  }else if(t.error){chips.push(chip('','regression: <b>?</b>'));}
+  if(o.run_token_cap>0)chips.push(chip('','cap: <b>'+(o.run_token_cap/1e6).toFixed(1)+'M</b> tok/run'));
+ }catch(e){chips.push(chip('warn','ops: gateway ไม่ตอบ'));}
+ // hung chain: engine ว่า running แต่ event ล่าสุดเก่าเกิน 10 นาที = อาจแขวนเงียบ
+ if(ENGINE_RUNNING&&LAST_EVENT_MS){
+  var silent=(Date.now()-LAST_EVENT_MS)/1000;
+  if(silent>600)chips.push(chip('bad','🧊 chain เงียบ <b>'+ago(Math.round(silent))+'</b> ทั้งที่ running — เช็ค log agent ที่ค้าง (คลิก card) หรือกด Stop'));
+ }
+ el.innerHTML=chips.join('');
+}
+opsRefresh();setInterval(opsRefresh,10000);
+
 // --- token spend by model / project (the baseline a provider switch gets judged against) ---
 // Its own slow interval: these are GROUP BY scans over the whole window, pointless to re-run at
 // the 1.5s cadence the live cards need.
@@ -352,6 +391,7 @@ function renderSync(sy){
 }
 async function engineStatus(){
  try{const s=await (await fetch(ENGINE+'/status')).json();
+  ENGINE_RUNNING=!!s.running;
   if(s.running){$run.disabled=true;$stop.disabled=false;$entry.disabled=true;
    $ct.textContent='● running · '+s.issue_key+(s.entry&&s.entry!=='design.requested'?' · '+s.entry:'');$ct.style.color='var(--pass)';}
   else{$run.disabled=false;$stop.disabled=true;$entry.disabled=false;$ct.textContent='idle';$ct.style.color='var(--muted)';}

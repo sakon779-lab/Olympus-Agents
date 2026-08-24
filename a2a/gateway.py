@@ -425,6 +425,80 @@ def token_breakdown(days: int = 7):
         return {"available": False, "error": str(e)[:200]}
 
 
+def _env_value(name: str, default: str = "") -> str:
+    """อ่านค่าจาก .env ของ repo (bind-mounted ที่ /app) — container นี้ไม่ได้รับ env พวกนี้
+    ตอน start และตัว gateway ก็จงใจไม่ import core.config (slim image). best-effort."""
+    val = os.getenv(name)
+    if val:
+        return val
+    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        try:
+            with open(os.path.join(base, ".env"), encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith(f"{name}="):
+                        return line.split("=", 1)[1].strip()
+        except OSError:
+            continue
+    return default
+
+
+@app.get("/ops/status")
+def ops_status():
+    """SCRUM-61: สถานะปฏิบัติการที่หน้า monitor ไม่เคยมีท่อให้เห็น —
+    gate-3 mode (ระบบ merge เองอยู่หรือเปล่า), merge watcher (ยังเฝ้าอยู่ไหม),
+    latest regression verdict (กรอง infra-fail ตาม SCRUM-57), และ token cap ที่ตั้งไว้."""
+    out = {"gate3_mode": _env_value("THEMIS_GATE3_MODE", "off"),
+           "run_token_cap": int(_env_value("RUN_TOKEN_CAP", "4000000") or 0)}
+
+    # merge watcher — state file ถูกเขียนทุกรอบ poll ⇒ mtime = last poll
+    interval = int(_env_value("MERGE_WATCH_INTERVAL_S", "120") or 120)
+    watcher = {"alive": False}
+    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        path = os.path.join(base, "logs", "merge_watcher_state.json")
+        if os.path.exists(path):
+            try:
+                import json as _json
+                import time as _time
+                with open(path, encoding="utf-8") as f:
+                    st = _json.load(f)
+                age = int(_time.time() - os.path.getmtime(path))
+                watcher = {"alive": age < 3 * interval, "last_poll_age_s": age,
+                           "seen_prs": len(st.get("seen", {})),
+                           "watermark": st.get("watermark", "")[:19]}
+            except Exception as e:
+                watcher = {"alive": False, "error": str(e)[:120]}
+            break
+    out["watcher"] = watcher
+
+    # latest regression verdict — รัน infra-fail ไม่ใช่ verdict (SCRUM-57)
+    try:
+        import psycopg2
+        conn = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
+                                port=int(os.getenv("TOKEN_DB_PORT", "5432")),
+                                dbname=os.getenv("TOKEN_DB_NAME", "payment_poc"),
+                                user=os.getenv("TOKEN_DB_USER", "postgres"),
+                                password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"),
+                                connect_timeout=4)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT run_id, total, passed, failed, started_at FROM test_runs "
+                            "WHERE NOT infra_failure ORDER BY started_at DESC LIMIT 1")
+                row = cur.fetchone()
+                if row:
+                    cur.execute("SELECT count(*) FROM test_runs "
+                                "WHERE infra_failure AND started_at > %s", (row[4],))
+                    newer_infra = cur.fetchone()[0]
+                    out["tests"] = {"run_id": row[0], "total": row[1], "passed": row[2],
+                                    "failed": row[3], "started_at": str(row[4])[:19],
+                                    "newer_infra_fails": newer_infra}
+        finally:
+            conn.close()
+    except Exception as e:
+        out["tests"] = {"error": str(e)[:120]}
+    return out
+
+
 @app.post("/webhooks/github")
 async def github_webhook(request: Request):
     """PR merged → emit 'code.merged' → auto-triggers Hermes deploy (the entry auto-trigger)."""
