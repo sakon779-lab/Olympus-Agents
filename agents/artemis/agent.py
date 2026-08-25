@@ -731,6 +731,15 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
                     result_summary = args.get("summary") or args.get("result")
                     if not result_summary:
                         result_summary = "Task completed successfully."
+                    # A round that STOPPED instead of testing is not a pass. Artemis obeys the
+                    # NO-CSV guard and reports "BLOCKED: no test design CSV …" — a sentence with
+                    # no failure marker, so every reader of this return value (_ok in the chain,
+                    # the MCP job, the monitor) reads it as a success and the chain recorded
+                    # tests.passed for a suite that never ran (SCRUM-37, 25 Aug). Mark it here,
+                    # at the only place that knows the round ended without running anything.
+                    if re.match(r"\s*(⛔\s*)?BLOCKED\b", str(result_summary), re.IGNORECASE) \
+                            and not str(result_summary).lstrip().startswith("⛔"):
+                        result_summary = f"⛔ {result_summary}"
                     final_result = result_summary
                     step_outputs.append(f"Task Completed: {result_summary}")
                     break

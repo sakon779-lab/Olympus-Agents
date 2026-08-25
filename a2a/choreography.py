@@ -27,6 +27,7 @@ when no engine is running at the time.
 """
 import logging
 import os
+import re
 import sys
 import threading
 from core.config import settings
@@ -400,8 +401,18 @@ def on_deploy_done(event):
     settings.CURRENT_AGENT_NAME = "Artemis"
     from agents.artemis.agent import run_artemis_task
     res = run_artemis_task(f"Automate the test cases for ticket {key} against the deployed QA env.")
-    evt = "tests.passed" if _ok(res) else "tests.failed"
-    return [make_event(evt, {"issue_key": key})]
+    # `_ok` asks "does this look like an error?" — for a TEST result that is the wrong question.
+    # A round that stopped without running (no CSV to work from) returns a calm sentence, and the
+    # chain recorded tests.passed for a suite that never executed (SCRUM-37, 25 Aug). Green needs
+    # evidence of a run, so anything that says it was blocked/skipped is a failure here.
+    blocked = re.search(r"\bBLOCKED\b|\bSTOPPED\b|no test design CSV|never ran", str(res or ""),
+                        re.IGNORECASE)
+    passed = _ok(res) and not blocked
+    if blocked:
+        logger.warning(f"⛔ {key}: Artemis did not run the suite — recording tests.failed, not a "
+                       f"pass: {str(res)[:200]}")
+    return [make_event("tests.passed" if passed else "tests.failed",
+                       {"issue_key": key, "summary": str(res or "")[:300]})]
 
 
 # per-project app repo (Hephaestus workspace) for the auto code-sync — mirrors Hermes targets
