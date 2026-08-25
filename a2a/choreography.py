@@ -371,9 +371,43 @@ def on_testcsv_ready_review(event):
                                             "summary": res.get("summary", "")})]
 
 
+def _merge_athena_csv_pr(key: str) -> str:
+    """Merge Athena's test-design PR so the CSV actually reaches the QA repo's main.
+
+    Artemis reads its cases from `test_designs/<TICKET>.csv` in ITS OWN checkout of main, so a
+    CSV that stays on a branch does not exist as far as the run is concerned: SCRUM-37 piled up
+    FIVE approved-but-unmerged CSV PRs while every deploy ended with Artemis correctly refusing
+    to invent cases. Gate 2 already verified this artifact — leaving it unmerged is the same
+    'review nobody acts on' gap gate 3 had. Returns a human-readable outcome.
+    """
+    import subprocess
+    settings.CURRENT_AGENT_NAME = "Athena"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            return f"no test-design branch to merge (on '{branch}')"
+        r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
+                           cwd=ws, capture_output=True, text=True, timeout=90)
+        if r.returncode != 0:
+            return f"merge failed: {(r.stderr or '').strip()[:200]}"
+        # Artemis works from its own clone — refresh it so the CSV is on disk before it runs
+        settings.CURRENT_AGENT_NAME = "Artemis"
+        a_ws = settings.AGENT_WORKSPACE
+        if os.path.isdir(a_ws):
+            run_git_cmd("git fetch origin", cwd=a_ws, timeout=60, check=False)
+            run_git_cmd("git checkout -B main origin/main", cwd=a_ws, timeout=60, check=False)
+            run_git_cmd("git reset --hard origin/main", cwd=a_ws, timeout=60, check=False)
+        return f"merged {branch} and refreshed Artemis's checkout"
+    except Exception as e:
+        return f"merge error: {e}"
+
+
 def on_testcsv_approved(event):
-    """Test design cleared review — the QA-design branch is verified."""
-    logger.info(f"✅ testcsv.approved for {_key(event)} — test coverage verified by Themis")
+    """Test design cleared review — publish it, then the QA-design branch is verified."""
+    key = _key(event)
+    outcome = _merge_athena_csv_pr(key)
+    logger.info(f"✅ testcsv.approved for {key} — test coverage verified by Themis | {outcome}")
     return []
 
 
