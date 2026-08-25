@@ -143,7 +143,7 @@ def _is_satisfied_note(gap) -> bool:
     return bool(_SATISFIED_RE.search(text)) and not _VIOLATION_RE.search(text)
 
 
-def _judge(criteria: str, context: str) -> dict:
+def _judge(criteria: str, context: str, _retry: bool = False) -> dict:
     """Single-shot LLM verdict guided by `criteria`. Fails closed to REJECT.
     Returns {verdict, gaps, summary}."""
     # gaps FIRST, verdict AFTER: the model writes tokens in order, so asking for the verdict
@@ -157,7 +157,12 @@ def _judge(criteria: str, context: str) -> dict:
             '{"gaps": ["..."], "verdict": "APPROVE" or "REJECT", "summary": "one line"}. '
             '`gaps` lists VIOLATIONS ONLY — a requirement that IS satisfied must not appear '
             'there in any form. Derive `verdict` from the gaps you just wrote: empty gaps = '
-            'APPROVE, any gap = REJECT. The two must never disagree.'},
+            'APPROVE, any gap = REJECT. The two must never disagree.'
+            + ("\n\nYOUR PREVIOUS ANSWER WAS INCONSISTENT: you returned REJECT while listing no "
+               "violation at all (every line you wrote concluded that the item was satisfied). "
+               "Decide now: either name the concrete violation that justifies REJECT — quoting "
+               "the contract clause it breaks — or return APPROVE with an empty gaps list. Do "
+               "not restate what the change does correctly." if _retry else "")},
         {"role": "user", "content": context},
     ]
     try:
@@ -174,6 +179,19 @@ def _judge(criteria: str, context: str) -> dict:
     gaps = [g for g in (data.get("gaps") or []) if not _is_satisfied_note(g)]
     if verdict == "APPROVE" and gaps:
         verdict = "REJECT"  # verdict ขัดกับหลักฐานของตัวเอง → เชื่อ gaps, fail closed
+
+    # REJECT ที่ไม่มี gap เหลือเลย = คำตัดสินไม่มีหลักฐาน ("no violations found" แต่ REJECT —
+    # SCRUM-37 re-review 13:19). ปล่อยผ่านก็เสี่ยง ตีตกก็คือ gate ที่ไม่มีวันผ่านและไม่บอกเหตุผล
+    # ซึ่งเป็นความพังแบบเดียวกับที่ไล่ปิดมาทั้งวัน → ถามซ้ำ "ครั้งเดียว" ให้ตอบให้ตรงกับตัวเอง
+    if verdict == "REJECT" and not gaps and not _retry:
+        logger.warning("⚖️ reviewer returned REJECT with no stated gap — asking once for a "
+                       "verdict that matches its own evidence")
+        again = _judge(criteria, context, _retry=True)
+        if again.get("gaps") or again.get("verdict") == "APPROVE":
+            return again
+        again["summary"] = (again.get("summary") or "") + \
+            " (REJECT stands but the reviewer never named a violation — treat as unexplained)"
+        return again
     return {"verdict": verdict, "gaps": gaps, "summary": data.get("summary", "")}
 
 

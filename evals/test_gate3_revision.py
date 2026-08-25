@@ -117,6 +117,53 @@ check("...but a line that CONCLUDES with the miss stays a gap",
       not _is_satisfied_note("The router prefix is satisfied; however the 20000 boundary has no "
                              "test, so this case is missing."))
 
+print("== REJECT ที่ไม่มี gap เหลือเลย -> ถามซ้ำครั้งเดียวให้ตอบตรงกับหลักฐานตัวเอง ==")
+import agents.themis.agent as ta
+
+CALLS = []
+
+
+def make_llm(answers):
+    def _llm(messages, **kw):
+        CALLS.append(messages[0]["content"])
+        return answers[min(len(CALLS) - 1, len(answers) - 1)]
+    return _llm
+
+
+orig_q = ta.query_qwen_with_retry
+try:
+    # รอบแรก REJECT แต่ gaps เป็นบรรทัด 'ผ่านแล้ว' ทั้งหมด → ถามซ้ำ → ได้ APPROVE
+    ta.query_qwen_with_retry = make_llm([
+        '{"gaps": ["Endpoint path — this is correct. No gap."], "verdict": "REJECT", "summary": "no violations found"}',
+        '{"gaps": [], "verdict": "APPROVE", "summary": "implements the contract"}',
+    ])
+    CALLS.clear()
+    res = ta._judge("criteria", "ctx")
+    check("unexplained REJECT is re-asked once", len(CALLS) == 2)
+    check("...the re-ask says the previous answer was inconsistent",
+          "INCONSISTENT" in CALLS[1])
+    check("...and a consistent APPROVE is honoured", res["verdict"] == "APPROVE")
+
+    # ถามซ้ำแล้วยังยืน REJECT โดยไม่มี gap → คง REJECT (fail closed) แต่ติดป้ายว่าไม่มีเหตุผล
+    ta.query_qwen_with_retry = make_llm([
+        '{"gaps": [], "verdict": "REJECT", "summary": "nope"}',
+    ])
+    CALLS.clear()
+    res = ta._judge("criteria", "ctx")
+    check("still-unexplained REJECT stays REJECT", res["verdict"] == "REJECT")
+    check("...and is labelled unexplained", "unexplained" in res["summary"])
+    check("...asked exactly once more, never looping", len(CALLS) == 2)
+
+    # REJECT ที่มี gap จริง → ไม่ถามซ้ำ
+    ta.query_qwen_with_retry = make_llm([
+        '{"gaps": ["total_spend=20000 has no test"], "verdict": "REJECT", "summary": "missing test"}',
+    ])
+    CALLS.clear()
+    res = ta._judge("criteria", "ctx")
+    check("a REJECT with real evidence is not re-asked", len(CALLS) == 1 and res["verdict"] == "REJECT")
+finally:
+    ta.query_qwen_with_retry = orig_q
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
