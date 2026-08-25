@@ -1113,6 +1113,28 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             print("🚫 Blocked: No Markdown block found in memory.")
                             break
 
+                        # A STALE block must never become an edit_file REPLACEMENT. Memory exists
+                        # to rehydrate a whole-file write after a rejection; an edit's replacement
+                        # is written FOR its anchor, so reusing the last block silently swaps one
+                        # line for a whole file and the duplicate-binding guard rejects it —
+                        # forever, because the next turn reattaches the same stale block (SCRUM-37
+                        # round 10: eight identical rejections; the model even diagnosed it
+                        # correctly — "the tool is treating my markdown code block as a full file
+                        # replacement" — and had no way to say "use a smaller one").
+                        if action == "edit_file" and not new_code_block:
+                            msg = ("🛑 ERROR: edit_file needs the replacement written in THIS reply. "
+                                   "Your last Markdown block belongs to an earlier step, and using "
+                                   f"it would replace `{str(args.get('target_text', ''))[:60]}` with "
+                                   f"that whole {len(persistent_code_block)}-char block. Send a "
+                                   "```python block containing ONLY the lines that replace the "
+                                   "anchor, then the edit_file JSON. (An empty block deletes the "
+                                   "anchor.)")
+                            step_outputs.append(msg)
+                            history.append({"role": "assistant", "content": content})
+                            history.append({"role": "user", "content": msg})
+                            print("🚫 Blocked: stale memory would become an edit replacement.")
+                            break
+
                         args[target_key] = persistent_code_block
                         print(f"📝 Auto-attached Markdown content to {target_file} from memory.")
 
