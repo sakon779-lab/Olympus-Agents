@@ -55,6 +55,12 @@ def seed(s):
     s.run("MERGE (t:Ticket {id:'ZZDOCP-2'}) SET t.summary='a normal ticket', t.status='To Do', t.type='Story' "
           "MERGE (c:Chunk {chunk_id:'ZZDOCP-2::full'}) SET c.text='ticket body', c.embedding=$v "
           "MERGE (t)-[:HAS_CHUNK]->(c)", v=TICKET_V)
+    # ตั๋วสำรองอีกสองใบ: ด่าน "เอกสารห้ามเบียดตั๋ว" จะวัดได้จริงก็ต่อเมื่อ *มี* ตั๋วให้เบียด
+    # ถ้ามีตั๋วใบเดียว ช่องที่เหลือไม่ได้ถูกแย่งไปจากใคร มันว่างอยู่เฉยๆ (แก้พร้อม MVPitch 25 ส.ค.)
+    for n, jitter in ((3, 0.35), (4, 0.40)):   # ไกลกว่า ZZDOCP-2 (0.30) — มันต้องยังชนะ
+        s.run(f"MERGE (t:Ticket {{id:'ZZDOCP-{n}'}}) SET t.summary='ticket {n}', t.status='To Do', t.type='Story' "
+              f"MERGE (c:Chunk {{chunk_id:'ZZDOCP-{n}::full'}}) SET c.text='body {n}', c.embedding=$v "
+              f"MERGE (t)-[:HAS_CHUNK]->(c)", v=[TICKET_V[0], jitter] + list(TICKET_V[2:]))
     # เอกสาร .md ของโปรเจกต์เดียวกัน
     s.run("MERGE (d:CodeNode {node_id:'ZZDOC/PRODUCT.md::Overview'}) "
           "SET d.name='Overview', d.type='doc_section', d.file_path='ZZDOC/PRODUCT.md', "
@@ -134,9 +140,24 @@ try:
           bool(twice_rows) and "full body of the section" in twice_rows[0])
 
     print("== docs are capped so they cannot crowd out tickets (round-8 crowd bug) ==")
-    # ตอนนี้มีเอกสารใกล้คำถาม 2 ใบ (PRODUCT + DUP) — top_k=3 ต้องเหลือเอกสารไม่เกิน 1 แถว
+    # มีตั๋วใกล้คำถาม 3 ใบ และเอกสาร 2 ใบ (PRODUCT + DUP) — top_k=3 ต้องเหลือเอกสารไม่เกิน 1 แถว
     merged = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=True)
     check("at most one document row in a top-3 answer", merged.count("📄 Document:") <= 1)
+    check("...and the answer is actually full (tickets took the other slots)",
+          merged.count("🎯 Ticket:") + merged.count("📄 Document:") == 3)
+
+    print("== ช่องที่ตั๋วเติมไม่เต็ม ต้องตกเป็นของเอกสาร ไม่ใช่ปล่อยว่าง ==")
+    # MVPitch 25 ส.ค.: โปรเจกต์มีตั๋วใบเดียวแต่โค้ด/เอกสาร 1,230 โหนด — เพดาน 1/3 แบบตายตัว
+    # ทำให้ top_k=5 คืนผลจริงแค่ 2 แถว ทั้งที่คำตอบรออยู่ในเอกสาร เพดานมีไว้กันเบียด ไม่ใช่กันเต็ม
+    with driver.session() as s:
+        for n in (2, 3, 4):
+            s.run(f"MATCH (t:Ticket {{id:'ZZDOCP-{n}'}})-[:HAS_CHUNK]->(c:Chunk) DETACH DELETE c")
+    time.sleep(3)
+    thin = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=True)
+    check("no ticket left to compete, so documents fill the empty slots",
+          thin.count("📄 Document:") >= 2)
+    check("...still never more rows than asked for",
+          thin.count("🎯 Ticket:") + thin.count("📄 Document:") <= 3)
     check("tickets keep their slot", "ZZDOCP-2" in merged)
 
     print("== the doc line is fail-open ==")

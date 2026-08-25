@@ -277,17 +277,23 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
                     + [("doc", block) for _s, block in doc_rows])
             ranked = _reranker.rerank(question_text,
                                       [((kind, block), block) for kind, block in pool])
+            # เหตุผลเดียวกับสาขาไม่ rerank: ช่องที่ตั๋วเติมไม่เต็มต้องตกเป็นของเอกสาร
+            room = max(doc_cap, top_k - sum(1 for kind, _ in pool if kind == "ticket"))
             results_text, docs_used = [], 0
             for (kind, block), _score in ranked:
                 if kind == "doc":
-                    if docs_used >= doc_cap:
+                    if docs_used >= room:
                         continue
                     docs_used += 1
                 results_text.append(block)
                 if len(results_text) == top_k:
                     break
         else:
-            scored.extend(doc_rows[:doc_cap])
+            # เพดานเอกสารคุม "การเบียดตั๋ว" ไม่ใช่คุมจำนวนช่องทั้งหมด — ช่องที่ตั๋วเติมไม่เต็ม
+            # ต้องตกเป็นของเอกสาร ไม่ใช่ปล่อยว่าง (MVPitch มีตั๋วใบเดียวแต่โค้ด 1,230 โหนด:
+            # top_k=5 เคยได้ผลจริงแค่ 2 ช่อง ทั้งที่คำตอบอยู่ในเอกสาร/โค้ดที่รออยู่)
+            room = max(doc_cap, top_k - len(scored))
+            scored.extend(doc_rows[:room])
             scored.sort(key=lambda pair: pair[0], reverse=True)
             results_text = [block for _score, block in scored[:top_k]]
 

@@ -369,12 +369,24 @@ def ask_apollo(question: str = None, **kwargs) -> str:
 
     # semantic fallback (best-effort) — ส่ง question_text ด้วยเสมอ: ไม่ส่ง = reranker ไม่ถูกเรียก
     # (SCRUM-53 wiring) แล้วคำถามปลายเปิดของ agent จะเจอคลาส "แพ้ margin บาง" ที่ reranker ปิดไว้
+    #
+    # ...และต้องผูกโปรเจกต์ด้วย: ด่านกัน key หล่นข้างบนแก้เฉพาะคำถามที่ "มี" key อยู่แล้ว
+    # คำถามปลายเปิดที่ไม่มี key เลยยังค้นทั้ง KB รวมกันเป็นกองเดียว — วัดจริง 25 ส.ค. หลังเอา
+    # MVPitch เข้ากราฟ: "PktAnchorPair มีฟิลด์อะไร" ตอบด้วย PLRS-88 (สัญญา auth ของลานจอดรถ)
+    # และ "hub_bench_enabled อยู่ตารางไหน" ตอบด้วย PLRS-99 — คนละโปรเจกต์ คนละโดเมน
+    # ขอบเขตมาจากตั๋วของ run ปัจจุบัน (agent_context) หรือจะสั่งตรงด้วย project= ก็ได้
+    # ตั้งใจไม่ fallback กลับไปค้นข้ามโปรเจกต์เมื่อในขอบเขตไม่เจอ: ตอบผิดโปรเจกต์แย่กว่าไม่ตอบ
     try:
         from core.llm_client import get_text_embedding
         from core.tools.neo4j_ops import search_knowledge_graph
+        scope = kwargs.get("project") or kwargs.get("project_key")
+        if not scope:
+            from core.agent_context import get_issue_key
+            scope = get_issue_key()
         vec = get_text_embedding(question)
         if vec:
-            graph = search_knowledge_graph(vec, top_k=5, question_text=question)
+            graph = search_knowledge_graph(vec, top_k=5, question_text=question,
+                                           project_key=scope)
             if graph and graph.strip():
                 return _remember(_key_q, f"🔎 Relevant context:\n{graph}")
     except Exception as e:
