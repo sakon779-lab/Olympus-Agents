@@ -247,6 +247,14 @@ export const BottomNav: React.FC<NavProps> = ({ items }) => {
 
 const clampSpeed = (v: number): number => Math.min(v, 100);
 
+export async function updateGroupPlan(
+  groupId: string,
+  plan: string
+): Promise<{ error?: string }> {
+  await requireSuperAdmin();
+  return {};
+}
+
 export const MAX_KICK_KMH = 140;   // เพดานความเร็วที่ยอมรับว่าเป็นการยิงจริง
 """
 ts_path = write_tmp(".tsx", TS_SRC)
@@ -269,6 +277,15 @@ check("UPPER_CASE const still lands as a constant with its rationale",
       and "ยิงจริง" in by_name.get("MAX_KICK_KMH", {}).get("docstring", ""))
 check("a symbol is never reported twice (function wins over type scan)",
       len(ts_nodes) == len(by_name))
+# `): Promise<{ error?: string }> {` — ปีกกาตัวแรกเป็นของ *ชนิดข้อมูล* ไม่ใช่ body
+# ถ้า brace-match เริ่มจากตรงนั้น snippet จะจบในบรรทัดเดียวและได้แต่ลายเซ็น
+# เคสจริง: updateGroupPlan ของ MVPitch เก็บได้ 27-30 จากของจริง 27-44 — ตัวที่ทำให้ downgrade
+# พังไม่เคยเข้ากราฟ ทั้งที่โหนดมีชื่ออยู่ครบ (วัดแล้ว 27 จุด 10 ไฟล์)
+check("a return type with an inline object does NOT cut the body off",
+      "requireSuperAdmin" in by_name.get("updateGroupPlan", {}).get("code_snippet", ""))
+check("...so its line range covers the whole function, not just the signature",
+      by_name.get("updateGroupPlan", {}).get("end_lineno", 0)
+      - by_name.get("updateGroupPlan", {}).get("lineno", 0) >= 5)
 os.unlink(ts_path)
 
 ts_plain = write_tmp(".ts", "export function helper(a: string): void {}\n")

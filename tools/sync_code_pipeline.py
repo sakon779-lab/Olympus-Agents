@@ -343,9 +343,29 @@ _JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "
                 "new", "await", "async", "else", "do", "in", "of", "delete", "void", "throw"}
 
 
+def _body_brace(source: str, start: int, limit: int = 4000) -> int:
+    """ตำแหน่ง { ที่เปิด body จริง — ข้ามปีกกาที่อยู่ในวงเล็บมุมของ type
+
+    TS เขียน `): Promise<{ error?: string }> {` ได้ ปีกกาตัวแรกที่เจอคือของ *ชนิดข้อมูล*
+    ไม่ใช่ของ body — brace-match จากตรงนั้นจะปิดในบรรทัดเดียวกัน แล้ว snippet ที่ได้จะมีแต่
+    ลายเซ็น ไม่มีเนื้อฟังก์ชันเลย (updateGroupPlan ของ MVPitch: เก็บได้ 27-30 จากของจริง 27-44
+    แปลว่าตัวที่ทำให้ downgrade พังไม่เคยเข้ากราฟ ทั้งที่โหนดมีชื่ออยู่) — วัดแล้ว 27 จุด 10 ไฟล์
+    """
+    angle = 0
+    for i in range(start, min(len(source), start + limit)):
+        ch = source[i]
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "{" and angle == 0:
+            return i
+    return -1
+
+
 def _js_snippet(source: str, start: int) -> str:
     """ตัด snippet จากจุดประกาศ: brace-match ถ้ามี body, จบ statement ถ้าเป็น arrow บรรทัดเดียว"""
-    brace = source.find("{", start)
+    brace = _body_brace(source, start)
     newline = source.find("\n", start)
     # arrow แบบ expression เดียวไม่มี { — จบที่บรรทัด (พอสำหรับ snippet)
     if brace == -1 or (newline != -1 and brace > newline and "=>" in source[start:newline]):
