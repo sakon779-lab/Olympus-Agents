@@ -224,6 +224,35 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
     return results
 
 
+def _norm_for_compare(text: str) -> str:
+    """ข้อความสำหรับเทียบซ้ำ — ตัดช่องว่าง/ตัวพิมพ์ออก เหลือแก่นที่โมเดลพูดจริง"""
+    return " ".join((text or "").split()).lower()
+
+
+def repeats_previous(content: str, previous: str, min_chars: int = 200,
+                     overlap_ratio: float = 0.85) -> bool:
+    """True เมื่อคำตอบเทิร์นนี้ 'เหมือนเดิม' กับเทิร์นก่อน — repetition ข้ามเทิร์น
+
+    ต่างจาก is_degenerate_repetition ที่ดูภายในคำตอบเดียว: เคสนี้แต่ละคำตอบดูปกติดี แต่เป็น
+    คำตอบเดิมซ้ำ ๆ (SCRUM-37 รอบ 5-6: deepseek-reasoner พิมพ์ย่อหน้าวิเคราะห์ StaticPool เดิม
+    เป๊ะสามเทิร์นติดจนโดนตัดรอบ). ทำไมมันวน: ไม่มี action = ไม่มี tool result ใหม่เข้า history
+    และ hint ที่ส่งกลับก็ข้อความเดิม ⇒ input เทิร์นหน้าแทบเท่าเดิม โมเดลจึงตอบเดิม — วงจรปิด
+    ที่ต้องมีใครสักคนหักออก. คืน True แล้วให้ caller เปลี่ยน 'ของที่ส่งเข้าไป' ไม่ใช่ย้ำกฎเดิม.
+    """
+    a, b = _norm_for_compare(content), _norm_for_compare(previous)
+    if len(a) < min_chars or len(b) < min_chars:
+        return False
+    if a == b:
+        return True
+    # เทียบด้วยประโยคยาว: ซ้ำเกิน overlap_ratio ของฝั่งที่สั้นกว่า = คำตอบเดิม
+    def _sentences(t):
+        return {s.strip() for s in re.split(r"[.!?\n]+", t) if len(s.strip()) >= 60}
+    sa, sb = _sentences(a), _sentences(b)
+    if not sa or not sb:
+        return False
+    return len(sa & sb) / min(len(sa), len(sb)) >= overlap_ratio
+
+
 def is_degenerate_repetition(content: str, min_repeats: int = 3) -> bool:
     """True when a reply is the same long sentence over and over.
 

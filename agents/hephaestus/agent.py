@@ -21,7 +21,8 @@ from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger, agent_log_path
 from core.parser import (extract_all_jsons as _extract_all_jsons, sanitize_json_input,
-                         is_degenerate_repetition as _is_degenerate_repetition)
+                         is_degenerate_repetition as _is_degenerate_repetition,
+                         repeats_previous as _repeats_previous)
 
 # ✅ Core Tools
 from core.tools.jira_ops import get_jira_issue
@@ -535,6 +536,28 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
 # 🚀 MAIN LOOP
 # ==============================================================================
 
+def _drop_duplicate_rejections(history: list) -> int:
+    """ตัด guard rejection ที่ข้อความ 'เหมือนเดิม' ออกจาก history เหลือไว้ตัวล่าสุดตัวเดียว (SCRUM-64)
+
+    ทำไม: การถูกปัดซ้ำข้อความเดิมสิบครั้งไม่ได้บอกอะไรมากกว่าครั้งเดียว แต่มันครองสัดส่วน context
+    จนคำสั่งงานจริงจมหาย และเป็นเชื้อไฟของ loop (โมเดลอ่านกำแพงเดิมซ้ำ ๆ ก็สรุปเดิมซ้ำ ๆ).
+    เก็บตัวล่าสุดไว้เสมอ — นั่นคือกำแพงที่ยังต้องข้าม; ที่ลบคือสำเนาเก่าของกำแพงเดียวกัน.
+    คืนจำนวนที่ลบ."""
+    seen, keep_from_end = set(), []
+    for msg in reversed(history):
+        text = msg.get("content") or ""
+        if msg.get("role") == "user" and "❌ REJECTED" in text:
+            fingerprint = " ".join(text.split())[:400]
+            if fingerprint in seen:
+                continue          # สำเนาเก่าของ rejection ที่เก็บตัวล่าสุดไว้แล้ว
+            seen.add(fingerprint)
+        keep_from_end.append(msg)
+    removed = len(history) - len(keep_from_end)
+    if removed:
+        history[:] = list(reversed(keep_from_end))
+    return removed
+
+
 def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
     if settings.CURRENT_AGENT_NAME != "Hephaestus":
         settings.CURRENT_AGENT_NAME = "Hephaestus"
@@ -574,6 +597,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         max_interventions = int(os.getenv("HEPHAESTUS_MAX_INTERVENTIONS", "8"))
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+        last_assistant_content = ""   # SCRUM-64: จับคำตอบซ้ำข้ามเทิร์น
 
         history = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -804,6 +828,30 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             "or markdown (`**Action:** ...`). Respond with exactly one "
                             'JSON object, e.g. { "action": "read_file", '
                             '"args": { "file_path": "src/main.py" } }')
+
+                # CROSS-TURN REPETITION (SCRUM-64): the reply is the PREVIOUS reply again. Nothing
+                # new entered the context (no action ⇒ no tool result) and the same hint went back,
+                # so the model re-derives the same dead end until the no-action cap ends the round
+                # (SCRUM-37 rounds 5+6 died here, one step short of a PR). Repeating the format
+                # rule cannot break a loop whose cause is an unchanged input — so change the input:
+                # drop the duplicated guard rejections that are feeding the dead end, and answer
+                # the obstacle with a concrete, minimal next move.
+                if _repeats_previous(content, last_assistant_content or ""):
+                    pruned = _drop_duplicate_rejections(history)
+                    print(f"🔁 Repeat of the previous reply — escalating "
+                          f"(pruned {pruned} duplicate rejection(s) from context)")
+                    hint = ("You just sent the SAME reply as your previous turn, so you are in a "
+                            "loop: re-reasoning about a constraint instead of acting on it. Stop "
+                            "analysing. In THIS reply do all three, nothing else:\n"
+                            "  1. one sentence: the single concrete obstacle you are stuck on;\n"
+                            "  2. the SMALLEST action that makes progress even if imperfect — "
+                            "read_file to see the current text, or append_file with only the new "
+                            "code; a partial step that runs beats a perfect plan that never does;\n"
+                            "  3. the action JSON on the FIRST line of the reply.\n"
+                            "If a guard rejected a write, its message names the allowed route — "
+                            "take that route; do not re-argue it. If a file's real content is "
+                            "unclear, read_file it rather than reasoning about what it might hold.")
+                last_assistant_content = content
                 history.append({"role": "user", "content": hint})
                 continue
             no_action_turns = 0
