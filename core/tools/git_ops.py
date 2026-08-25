@@ -237,12 +237,32 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # ==========================================
         # 🧹 PREPARE TMP DIRECTORY (Scratchpad)
         # ==========================================
+        # เคลียร์เฉพาะของที่ agent ทิ้งไว้ — ห้ามแตะไฟล์ที่ repo track ไว้ใน tmp/
+        # (บทเรียน SCRUM-37: rmtree ทั้งโฟลเดอร์ลบ `tmp/specs.md` ที่ SCRUM-29 commit ไว้ทุกครั้ง
+        # แล้วโผล่เป็น "deleted file" ใน diff — gate 3 ปฏิเสธงานที่ถูกต้องสองรอบติดเพราะ
+        # ลบไฟล์นอกขอบเขตการ์ด ทั้งที่ agent ไม่ได้เป็นคนลบ ตัว setup ของเราเองลบ)
         tmp_dir = os.path.join(agent_workspace, "tmp")
-
-        if os.path.exists(tmp_dir):
-            shutil.rmtree(tmp_dir)
-
         os.makedirs(tmp_dir, exist_ok=True)
+        # git clean -fdx = ลบเฉพาะ untracked/ignored — ไฟล์ที่ track อยู่รอดเสมอ
+        clean = run_command("git clean -fdx tmp", cwd=agent_workspace, timeout=60)
+        if isinstance(clean, str) and clean.strip().startswith("❌"):
+            # repo อ่านสถานะไม่ได้ → เก็บกวาดมือ แต่ยังต้องเว้นไฟล์ที่ track
+            tracked = run_command("git ls-files tmp", cwd=agent_workspace, timeout=60)
+            keep = {os.path.normcase(os.path.normpath(os.path.join(agent_workspace, p.strip())))
+                    for p in str(tracked).splitlines() if p.strip()}
+            for root, dirs, files in os.walk(tmp_dir, topdown=False):
+                for f in files:
+                    full = os.path.join(root, f)
+                    if os.path.normcase(os.path.normpath(full)) not in keep:
+                        try:
+                            os.remove(full)
+                        except OSError:
+                            pass
+                if root != tmp_dir and not os.listdir(root):
+                    try:
+                        os.rmdir(root)
+                    except OSError:
+                        pass
 
         return (f"✅ Workspace Ready!\n"
                 f"📂 Location: {agent_workspace}\n"
