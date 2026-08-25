@@ -143,26 +143,31 @@ def _is_satisfied_note(gap) -> bool:
     return bool(_SATISFIED_RE.search(text)) and not _VIOLATION_RE.search(text)
 
 
-def _judge(criteria: str, context: str, _retry: bool = False) -> dict:
+def _judge(criteria: str, context: str) -> dict:
     """Single-shot LLM verdict guided by `criteria`. Fails closed to REJECT.
-    Returns {verdict, gaps, summary}."""
-    # gaps FIRST, verdict AFTER: the model writes tokens in order, so asking for the verdict
-    # first makes it commit before walking the evidence — live on SCRUM-56 a review wrote
-    # verdict REJECT, then worked through the contract finding everything satisfied, and closed
-    # with a summary saying "no gaps found" while the REJECT stood. Evidence, then judgement.
+    Returns {verdict, gaps, notes, summary}."""
+    # THREE fields, in reasoning order: notes → gaps → verdict.
+    #
+    # `notes` exists because the reviewer needs somewhere to THINK. Without it, a model walking
+    # the contract clause by clause writes that walk into `gaps` — 46 lines each ending "this is
+    # satisfied; no gap" — and then applies our own "any gap = REJECT" rule to its own scratch
+    # paper. That is where an unexplained REJECT came from (SCRUM-37, 25 Aug): not a confused
+    # reviewer, a field asked to hold both the reasoning and the conclusion.
+    #
+    # gaps BEFORE verdict stays: the model writes tokens in order, so asking for the verdict
+    # first makes it commit before walking the evidence (SCRUM-56).
     prompt = [
         {"role": "system", "content":
             f"{_PRINCIPLES}\n\n{criteria}\n\n"
             'Reply with STRICT JSON only, keys in THIS order: '
-            '{"gaps": ["..."], "verdict": "APPROVE" or "REJECT", "summary": "one line"}. '
-            '`gaps` lists VIOLATIONS ONLY — a requirement that IS satisfied must not appear '
-            'there in any form. Derive `verdict` from the gaps you just wrote: empty gaps = '
-            'APPROVE, any gap = REJECT. The two must never disagree.'
-            + ("\n\nYOUR PREVIOUS ANSWER WAS INCONSISTENT: you returned REJECT while listing no "
-               "violation at all (every line you wrote concluded that the item was satisfied). "
-               "Decide now: either name the concrete violation that justifies REJECT — quoting "
-               "the contract clause it breaks — or return APPROVE with an empty gaps list. Do "
-               "not restate what the change does correctly." if _retry else "")},
+            '{"notes": ["..."], "gaps": ["..."], "verdict": "APPROVE" or "REJECT", '
+            '"summary": "one line"}.\n'
+            '`notes` is YOUR SCRATCH PAD: walk the contract clause by clause here, including '
+            'everything you find SATISFIED. Nothing in `notes` affects the verdict.\n'
+            '`gaps` lists VIOLATIONS ONLY — if an item is satisfied it belongs in `notes`, '
+            'never here. An empty `gaps` list is the normal outcome for a good change.\n'
+            'Derive `verdict` from `gaps` alone: empty gaps = APPROVE, any gap = REJECT. '
+            'The two must never disagree.'},
         {"role": "user", "content": context},
     ]
     try:
@@ -176,31 +181,43 @@ def _judge(criteria: str, context: str, _retry: bool = False) -> dict:
         return {"verdict": "REJECT", "gaps": ["reviewer output was not valid JSON"],
                 "summary": "parse error — failing closed"}
     verdict = "APPROVE" if str(data.get("verdict", "")).upper() == "APPROVE" else "REJECT"
-    gaps = [g for g in (data.get("gaps") or []) if not _is_satisfied_note(g)]
+    notes = [str(n) for n in (data.get("notes") or []) if str(n).strip()]
+
+    # ตาข่ายรอง: ถึงจะมี `notes` ให้แล้ว โมเดลก็ยังเผลอเขียนบรรทัด "ข้อนี้ผ่าน" ลง gaps ได้
+    # — ย้ายไปกอง notes แทนที่จะนับเป็นข้อบกพร่อง (ตัวกรองเดิม แต่ตอนนี้เป็นแค่ backstop)
+    raw_gaps = [g for g in (data.get("gaps") or []) if str(g).strip()]
+    gaps = [g for g in raw_gaps if not _is_satisfied_note(g)]
+    misfiled = [g for g in raw_gaps if _is_satisfied_note(g)]
+    if misfiled:
+        notes.extend(str(g) for g in misfiled)
+        logger.info(f"📝 moved {len(misfiled)} satisfied line(s) out of gaps into notes")
+
     if verdict == "APPROVE" and gaps:
         verdict = "REJECT"  # verdict ขัดกับหลักฐานของตัวเอง → เชื่อ gaps, fail closed
-
-    # REJECT ที่ไม่มี gap เหลือเลย = คำตัดสินไม่มีหลักฐาน ("no violations found" แต่ REJECT —
-    # SCRUM-37 re-review 13:19). ปล่อยผ่านก็เสี่ยง ตีตกก็คือ gate ที่ไม่มีวันผ่านและไม่บอกเหตุผล
-    # ซึ่งเป็นความพังแบบเดียวกับที่ไล่ปิดมาทั้งวัน → ถามซ้ำ "ครั้งเดียว" ให้ตอบให้ตรงกับตัวเอง
-    if verdict == "REJECT" and not gaps and not _retry:
-        logger.warning("⚖️ reviewer returned REJECT with no stated gap — asking once for a "
-                       "verdict that matches its own evidence")
-        again = _judge(criteria, context, _retry=True)
-        if again.get("gaps") or again.get("verdict") == "APPROVE":
-            return again
-        again["summary"] = (again.get("summary") or "") + \
-            " (REJECT stands but the reviewer never named a violation — treat as unexplained)"
-        return again
-    return {"verdict": verdict, "gaps": gaps, "summary": data.get("summary", "")}
+    if verdict == "REJECT" and not gaps:
+        # REJECT ที่ไม่มีข้อบกพร่องระบุไว้เลย: คงคำตัดสินไว้ (fail closed — ไม่เดาแทน Themis)
+        # แต่ติดป้ายให้คนเห็นว่ามันไม่ได้บอกเหตุผล จะได้ไม่ไปนั่งหาข้อผิดที่ไม่มีอยู่
+        logger.warning("⚖️ REJECT with no stated violation — verdict stands, flagged as unexplained")
+        return {"verdict": "REJECT", "gaps": [], "notes": notes,
+                "summary": (data.get("summary") or "")
+                           + " [unexplained REJECT — the reviewer named no violation]"}
+    return {"verdict": verdict, "gaps": gaps, "notes": notes,
+            "summary": data.get("summary", "")}
 
 
 def _result(checkpoint: str, verdict_obj: dict) -> dict:
     approved = verdict_obj["verdict"] == "APPROVE"
+    notes = verdict_obj.get("notes") or []
     logger.info(f"Themis[{checkpoint}] {verdict_obj['verdict']}: {verdict_obj['summary']} "
                 f"| gaps={verdict_obj['gaps']}")
+    # notes ไม่มีผลกับคำตัดสิน แต่คือบันทึกว่า reviewer "ตรวจอะไรไปบ้าง" — เขียนลง log ต่างหาก
+    # เพื่อให้ย้อนดูได้ว่ามันมองข้ามข้อไหน โดยไม่ไปปนกับบรรทัดที่คนอ่านเพื่อหาเหตุผลของ verdict
+    if notes:
+        logger.info(f"📝 Themis[{checkpoint}] walked {len(notes)} item(s): "
+                    + " | ".join(str(n)[:90] for n in notes[:12])
+                    + (f" | (+{len(notes) - 12} more)" if len(notes) > 12 else ""))
     return {"checkpoint": checkpoint, "approved": approved, "verdict": verdict_obj["verdict"],
-            "gaps": verdict_obj["gaps"], "summary": verdict_obj["summary"]}
+            "gaps": verdict_obj["gaps"], "notes": notes, "summary": verdict_obj["summary"]}
 
 
 def _requirement(issue_key: str) -> str:

@@ -25,7 +25,10 @@ Cite only what the contract says, and put ONLY violations in `gaps`:
 - A "missing case" is a gap only when the contract LISTS it — a `worked_examples` input, an
   `error_contract` condition, an `edge_cases` boundary. Quote the contract value you are citing
   so the fix is unambiguous, and do not invent neighbouring values to demand.
-- `gaps` is not a checklist. Do NOT write an entry per contract clause ending "this is satisfied;
-  no gap" — the verdict is derived from that list, so a walkthrough of everything that PASSES
-  turns your own APPROVE into a rejection (SCRUM-37 round 15: 46 satisfied-notes, verdict
-  APPROVE, change rejected anyway). Say what is wrong; say nothing about what is right.
+- `gaps` is not a checklist — `notes` is. Walk the contract clause by clause in `notes`,
+  including everything you find satisfied; nothing there touches the verdict, and it is what a
+  human reads later to see what you actually checked. `gaps` holds violations only, because the
+  verdict is derived from it: a walkthrough filed there turns your own APPROVE into a rejection
+  (SCRUM-37 round 15: 46 satisfied-notes, verdict APPROVE, change rejected anyway).
+- An empty `gaps` list is the normal, expected shape for a change that implements its contract.
+  Do not manufacture an objection to look thorough — thoroughness belongs in `notes`.

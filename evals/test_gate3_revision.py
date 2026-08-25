@@ -95,7 +95,7 @@ print("== skill: อ้างได้เฉพาะสิ่งที่สั
 skill = open(r"D:\Project\Olympus-Agents\agents\themis\skills\40-code-review.md", encoding="utf-8").read()
 check("skill demands the cited value comes from the contract", "Cite only what the contract says" in skill)
 check("...counts edge_cases as contract material", "edge_cases" in skill)
-check("...and forbids the satisfied-checklist that sank round 15", "not a checklist" in skill)
+check("...and points the walkthrough at notes instead", "not a checklist — `notes` is" in skill)
 
 print("== _judge: บรรทัด 'ผ่านแล้ว' ต้องไม่ถูกนับเป็น gap ==")
 from agents.themis.agent import _is_satisfied_note
@@ -117,50 +117,58 @@ check("...but a line that CONCLUDES with the miss stays a gap",
       not _is_satisfied_note("The router prefix is satisfied; however the 20000 boundary has no "
                              "test, so this case is missing."))
 
-print("== REJECT ที่ไม่มี gap เหลือเลย -> ถามซ้ำครั้งเดียวให้ตอบตรงกับหลักฐานตัวเอง ==")
+print("== notes: ที่ทดของ reviewer — ไม่มีผลกับ verdict ==")
 import agents.themis.agent as ta
 
 CALLS = []
 
 
-def make_llm(answers):
+def make_llm(answer):
     def _llm(messages, **kw):
         CALLS.append(messages[0]["content"])
-        return answers[min(len(CALLS) - 1, len(answers) - 1)]
+        return answer
     return _llm
 
 
 orig_q = ta.query_qwen_with_retry
 try:
-    # รอบแรก REJECT แต่ gaps เป็นบรรทัด 'ผ่านแล้ว' ทั้งหมด → ถามซ้ำ → ได้ APPROVE
-    ta.query_qwen_with_retry = make_llm([
-        '{"gaps": ["Endpoint path — this is correct. No gap."], "verdict": "REJECT", "summary": "no violations found"}',
-        '{"gaps": [], "verdict": "APPROVE", "summary": "implements the contract"}',
-    ])
+    print("-- เดินสัญญาใน notes + gaps ว่าง -> APPROVE (รูปแบบปกติของงานที่ดี)")
+    ta.query_qwen_with_retry = make_llm(
+        '{"notes": ["endpoint path matches", "tier boundaries match", "404 handled"], '
+        '"gaps": [], "verdict": "APPROVE", "summary": "implements the contract"}')
     CALLS.clear()
     res = ta._judge("criteria", "ctx")
-    check("unexplained REJECT is re-asked once", len(CALLS) == 2)
-    check("...the re-ask says the previous answer was inconsistent",
-          "INCONSISTENT" in CALLS[1])
-    check("...and a consistent APPROVE is honoured", res["verdict"] == "APPROVE")
+    check("approve with a full walkthrough in notes", res["verdict"] == "APPROVE")
+    check("notes survive to the caller", len(res["notes"]) == 3)
+    check("asked exactly once — no re-ask", len(CALLS) == 1)
+    check("the prompt gives the model a scratch pad", "SCRATCH PAD" in CALLS[0])
+    check("...and says notes cannot affect the verdict", "Nothing in `notes` affects" in CALLS[0])
 
-    # ถามซ้ำแล้วยังยืน REJECT โดยไม่มี gap → คง REJECT (fail closed) แต่ติดป้ายว่าไม่มีเหตุผล
-    ta.query_qwen_with_retry = make_llm([
-        '{"gaps": [], "verdict": "REJECT", "summary": "nope"}',
-    ])
-    CALLS.clear()
+    print("-- เผลอเขียนบรรทัด 'ผ่านแล้ว' ลง gaps -> ย้ายไป notes ไม่นับเป็นข้อบกพร่อง")
+    ta.query_qwen_with_retry = make_llm(
+        '{"notes": [], "gaps": ["Endpoint path is correct. No gap."], '
+        '"verdict": "REJECT", "summary": "no violations found"}')
     res = ta._judge("criteria", "ctx")
-    check("still-unexplained REJECT stays REJECT", res["verdict"] == "REJECT")
-    check("...and is labelled unexplained", "unexplained" in res["summary"])
-    check("...asked exactly once more, never looping", len(CALLS) == 2)
+    check("misfiled satisfied line does not count as a gap", res["gaps"] == [])
+    check("...it is kept in notes instead", len(res["notes"]) == 1)
 
-    # REJECT ที่มี gap จริง → ไม่ถามซ้ำ
-    ta.query_qwen_with_retry = make_llm([
-        '{"gaps": ["total_spend=20000 has no test"], "verdict": "REJECT", "summary": "missing test"}',
-    ])
-    CALLS.clear()
+    print("-- REJECT ที่ไม่ระบุข้อบกพร่อง -> คง REJECT (fail closed) แต่ติดป้าย")
+    check("verdict stands", res["verdict"] == "REJECT")
+    check("...flagged as unexplained for the human", "unexplained REJECT" in res["summary"])
+
+    print("-- ข้อบกพร่องจริง -> REJECT พร้อมเหตุผล")
+    ta.query_qwen_with_retry = make_llm(
+        '{"notes": ["path ok"], "gaps": ["total_spend=20000 has no test"], '
+        '"verdict": "REJECT", "summary": "missing test"}')
     res = ta._judge("criteria", "ctx")
-    check("a REJECT with real evidence is not re-asked", len(CALLS) == 1 and res["verdict"] == "REJECT")
+    check("real gap survives", res["gaps"] == ["total_spend=20000 has no test"])
+    check("verdict REJECT", res["verdict"] == "REJECT")
+
+    print("-- APPROVE ที่มีข้อบกพร่องจริง -> บังคับเป็น REJECT (เข้มเหมือนเดิม)")
+    ta.query_qwen_with_retry = make_llm(
+        '{"notes": [], "gaps": ["404 case not handled"], "verdict": "APPROVE", "summary": "lgtm"}')
+    res = ta._judge("criteria", "ctx")
+    check("self-contradicting APPROVE fails closed", res["verdict"] == "REJECT")
 finally:
     ta.query_qwen_with_retry = orig_q
 
