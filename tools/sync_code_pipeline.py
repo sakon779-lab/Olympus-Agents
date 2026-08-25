@@ -724,6 +724,44 @@ def parse_cpp_file(file_path, epic_key):
     return _attach_constant_references(extracted)
 
 
+# ── INI (platformio.ini: board target + lib_deps ของ firmware) ───────────────
+# หนึ่ง section = หนึ่งโหนด ไม่แตกเป็นราย key — ไฟล์ config ทั้งไฟล์มีค่าเท่ากับย่อหน้าเดียว
+# และการแตกละเอียดกว่านี้จะเอา pytest.ini/alembic.ini ของทุกรีโปมากลบผลค้นจริง
+_INI_SECTION = re.compile(r"^[ \t]*\[([^\]\n]+)\]", re.MULTILINE)
+
+
+def parse_ini_file(file_path, epic_key):
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as file:
+            source = file.read()
+    except Exception as e:
+        logger.warning(f"⚠️ ข้ามไฟล์ {file_path} อ่านไม่ได้: {e}")
+        return []
+
+    resolved = str(Path(file_path).resolve())
+    stem = Path(file_path).name
+    heads = list(_INI_SECTION.finditer(source))
+    extracted, used = [], {}
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(source)
+        raw = f"{stem} [{m.group(1).strip()}]"
+        n = used.get(raw, 0)
+        used[raw] = n + 1
+        extracted.append({
+            "type": "config",
+            "name": (raw if n == 0 else f"{raw} ({n + 1})")[:120],
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": "",
+            "code_snippet": source[m.start():end].strip()[:4000],
+            "calls": [],
+            "lineno": source[:m.start()].count("\n") + 1,
+            "end_lineno": source[:end].count("\n") + 1,
+        })
+    return extracted
+
+
 def parse_markdown_file(file_path, epic_key):
     """หัวข้อ + ย่อหน้าใต้มัน = หนึ่ง node — พอให้ README และเอกสารตัดสินใจเข้ากราฟได้ (SCRUM-39)"""
     try:
@@ -769,7 +807,7 @@ def parse_markdown_file(file_path, epic_key):
 
 
 SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
-                        ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
+                        ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini"}
 
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
@@ -822,12 +860,14 @@ def parse_file(file_path, epic_key):
         return parse_sql_file(file_path, epic_key)
     if suffix in (".c", ".cc", ".cpp", ".h", ".hpp", ".ino"):
         return parse_cpp_file(file_path, epic_key)
+    if suffix == ".ini":
+        return parse_ini_file(file_path, epic_key)
     if suffix == ".md":
         return parse_markdown_file(file_path, epic_key)
     return []
 
 
-def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
+def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None, extra_excludes=None) -> list:
     if exclude_dirs is None:
         # .claude/.impeccable/build/dist ฯลฯ เพิ่มคืนพิธี SCRUM-44: rglob ที่ root ของ Roomatch
         # กวาดสคริปต์ของ skill กับ build output เข้ามา 4,991 nodes — tooling ในรีโปไม่ใช่โค้ดของระบบ
@@ -838,6 +878,11 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
                         # MVPitch: ".next" คือ build ของ Next.js, ".pio"/"libdeps" คือ library
                         # ที่ PlatformIO ดึงมาให้ — โค้ดของคนอื่น ไม่ใช่ความรู้ของระบบนี้
                         ".next", ".pio", "libdeps", "vendor", "third_party"}
+
+    # ขอบเขตเฉพาะรีโป (เช่น MVPitch ที่ mvpitch-docs/ ถูกติดป้าย ARCHIVED แล้ว) — เพิ่ม
+    # ไม่ใช่แทนที่ ไม่งั้นการสั่งกันโฟลเดอร์เดียวจะปลด node_modules ออกไปด้วยโดยไม่ตั้งใจ
+    if extra_excludes:
+        exclude_dirs = set(exclude_dirs) | {e.strip().strip("/\\") for e in extra_excludes if e.strip()}
 
     files_to_parse = []
 
@@ -1496,12 +1541,12 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
         return err_msg
 
 
-def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32"):
+def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32", extra_excludes=None):
     epic_key = validate_epic_key(epic_key)  # raises — a full sync is too expensive to run and discard
     logger.info(f"🚀 เริ่มต้นการรัน Sync Pipeline สำหรับ Epic: {epic_key}")
 
     logger.info("\n" + "=" * 50 + "\n🛠️ STEP 1: AST Code Extraction\n" + "=" * 50)
-    raw_nodes = scan_codebase(project_root, epic_key)
+    raw_nodes = scan_codebase(project_root, epic_key, extra_excludes=extra_excludes)
     logger.info(f"♻️ สแกนพบ {len(raw_nodes)} โหนดใหม่")
 
     logger.info("\n" + "=" * 50 + "\n🧠 STEP 2: AI Code Summarization\n" + "=" * 50)
@@ -1523,9 +1568,20 @@ if __name__ == "__main__":
         print("⚠️ Usage:")
         print("  1. Single File : python -m tools.sync_code_pipeline <file_path> [epic_key]")
         print("  2. Recent Files: python -m tools.sync_code_pipeline --recent <repo_path> <hours> [epic_key]")
+        print("  3. Full Repo   : python -m tools.sync_code_pipeline --full <repo_path> <epic_key> "
+              "[--exclude dir1,dir2]")
         sys.exit(1)
 
-    if sys.argv[1] == "--recent":
+    if sys.argv[1] == "--full":
+        if len(sys.argv) < 4:
+            print("⚠️ Error: --full needs <repo_path> <epic_key>")
+            sys.exit(1)
+        extra = []
+        if "--exclude" in sys.argv:
+            extra = sys.argv[sys.argv.index("--exclude") + 1].split(",")
+        run_full_sync_pipeline(sys.argv[2], sys.argv[3], extra_excludes=extra)
+
+    elif sys.argv[1] == "--recent":
         if len(sys.argv) < 3:
             print("⚠️ Error: Missing arguments for --recent")
             print("Usage: python -m tools.sync_code_pipeline --recent <repo_path> <hours> [epic_key]")

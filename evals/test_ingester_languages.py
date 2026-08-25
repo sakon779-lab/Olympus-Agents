@@ -187,9 +187,9 @@ check("unsupported answer lists what IS supported",
       all(ext in msg for ext in sorted(SUPPORTED_EXTENSIONS)))
 os.unlink(java_path)
 
-check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)",
+check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)/ini",
       SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
-                               ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"})
+                               ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini"})
 
 # ── data-file guard (เกิดจาก model_demo.js 6.2MB ของ DecoLens) ──────────────
 print("== data-file guard ==")
@@ -385,15 +385,36 @@ print("== vendored code stays out ==")
 from tools.sync_code_pipeline import scan_codebase  # noqa: E402
 
 vend = tempfile.mkdtemp()
-os.makedirs(os.path.join(vend, ".pio", "libdeps", "RadioLib", "src"))
-os.makedirs(os.path.join(vend, "src"))
-open(os.path.join(vend, ".pio", "libdeps", "RadioLib", "src", "RadioLib.h"), "w").write(
-    "#define RADIOLIB_VERSION 6\n")
-open(os.path.join(vend, "src", "main.cpp"), "w").write("void setup() { begin(); }\n")
+
+
+def plant(rel, text):
+    path = os.path.join(vend, *rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:      # cp1252 คือค่า default บนเครื่องนี้
+        fh.write(text)
+
+
+plant((".pio", "libdeps", "RadioLib", "src", "RadioLib.h"), "#define RADIOLIB_VERSION 6\n")
+plant(("src", "main.cpp"), "void setup() { begin(); }\n")
+plant(("platformio.ini",), "[env:heltec_wifi_lora_32_V3]\nboard = heltec_wifi_lora_32_V3\n"
+                           "lib_deps =\n    jgromes/RadioLib @ ^6.6.0\n")
+plant(("old-docs", "design.md"), "# ยุคออกแบบ\n\nเนื้อหาเก่า\n")
 scanned = {n["name"] for n in scan_codebase(vend, "ZZEVAL-1")}
 check("our own firmware file is scanned", "setup" in scanned)
 check("PlatformIO libdeps (someone else's library) is NOT",
       "RADIOLIB_VERSION" not in scanned)
+check("platformio.ini is one node per section, carrying board + lib_deps",
+      any(n["name"].endswith("[env:heltec_wifi_lora_32_V3]")
+          and "RadioLib" in n["code_snippet"] and n["type"] == "config"
+          for n in scan_codebase(vend, "ZZEVAL-1")))
+
+# ── กันโฟลเดอร์เฉพาะรีโป (MVPitch: mvpitch-docs/ ติดป้าย ARCHIVED แล้ว) ──────
+print("== per-repo exclusions ==")
+narrowed = {n["name"] for n in scan_codebase(vend, "ZZEVAL-1", extra_excludes=["old-docs"])}
+check("named folder drops out", "ยุคออกแบบ" not in narrowed)
+check("...while the rest of the repo still comes in", "setup" in narrowed)
+check("extra_excludes ADDS to the defaults, never replaces them",
+      "RADIOLIB_VERSION" not in narrowed)
 
 print()
 if FAILURES:
