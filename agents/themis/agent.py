@@ -124,11 +124,22 @@ def _is_satisfied_note(gap) -> bool:
     """True เมื่อบรรทัดใน `gaps` ที่จริงแล้วบอกว่า 'ข้อนี้ผ่าน' — ไม่ใช่ข้อบกพร่อง
 
     ทำไมต้องกรอง: reviewer บางรอบใช้ช่อง gaps เป็น checklist เดินสัญญาทีละข้อแล้วปิดท้ายว่า
-    "This is satisfied; no gap." ทั้ง 46 บรรทัด — โค้ด fail-closed (APPROVE ที่มี gaps = REJECT)
-    เลยพลิก APPROVE ของ reviewer เป็น REJECT และงานที่ผ่านแล้วตกฟรี (SCRUM-37 รอบ 15)
-    เงื่อนไขจงใจเข้ม: ต้องประกาศว่าผ่าน และต้องไม่มีคำที่บอกว่ามีอะไรพลาดปนอยู่ในบรรทัดเดียวกัน
+    "This is satisfied; no gap." — โค้ด fail-closed (APPROVE ที่มี gaps = REJECT) เลยพลิก
+    APPROVE ของ reviewer เป็น REJECT และงานที่ผ่านแล้วตกฟรี (SCRUM-37 รอบ 15: 46 บรรทัด)
+
+    ตัดสินที่ **ประโยคปิดท้าย** เพราะนั่นคือข้อสรุปของบรรทัด: รอบถัดมา reviewer เขียนแบบแซนด์วิช
+    "The change does not implement X … which is correct. No gap." — ขึ้นต้นเหมือนตำหนิ ปิดท้ายว่า
+    ผ่าน ตัวกรองรุ่นแรกที่ดูทั้งบรรทัดจึงเก็บมันไว้เป็น gap แล้ว REJECT ซ้ำอีกรอบ
     """
-    text = str(gap or "")
+    text = " ".join(str(gap or "").split())
+    if not text:
+        return False
+    tail = re.split(r"[.;]", text.rstrip(". "))[-1] or ""
+    if len(tail.strip()) < 4:                       # "… No gap." → ประโยคสุดท้ายสั้นมาก
+        tail = " ".join(re.split(r"[.;]", text.rstrip(". "))[-2:])
+    if _SATISFIED_RE.search(tail) and not _VIOLATION_RE.search(tail):
+        return True
+    # ไม่มีข้อสรุปชัดที่ท้ายบรรทัด → ใช้เกณฑ์เดิม (ทั้งบรรทัดต้องไม่มีคำตำหนิเลย)
     return bool(_SATISFIED_RE.search(text)) and not _VIOLATION_RE.search(text)
 
 

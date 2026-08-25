@@ -107,6 +107,15 @@ check("a real violation stays a gap",
 check("mixed line that names a miss stays a gap",
       not _is_satisfied_note("Boundary 5000 is satisfied, but 20000 is missing a test."))
 check("None is safe", _is_satisfied_note(None) is False)
+# แซนด์วิช: ขึ้นต้นเหมือนตำหนิ ปิดท้ายว่าผ่าน — ข้อสรุปอยู่ที่ประโยคสุดท้าย (re-review 13:11)
+check("violation-sounding opener that concludes 'No gap' is not a gap",
+      _is_satisfied_note("The change does not implement the contract's endpoint path: contract "
+                         "specifies GET /api/v1/users/{user_id}/loyalty, but the router is "
+                         "registered with prefix '/api/v1/users' and route '/{user_id}/loyalty', "
+                         "which is correct. No gap."))
+check("...but a line that CONCLUDES with the miss stays a gap",
+      not _is_satisfied_note("The router prefix is satisfied; however the 20000 boundary has no "
+                             "test, so this case is missing."))
 
 print()
 if FAILURES:
