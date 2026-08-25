@@ -179,16 +179,17 @@ os.unlink(p)
 
 # ── Honest unsupported answer ───────────────────────────────────────────────
 print("== unsupported extension ==")
-cpp_path = write_tmp(".cpp", "void setup() {}\n")   # firmware ของ MVPitch — ยังไม่รองรับจริง
-msg = run_code_file_sync(cpp_path, "ZZEVAL-999")  # epic never consulted for this answer
+java_path = write_tmp(".java", "class Foo {}\n")   # legacy ฝั่ง Atlas — ยังไม่รองรับจริง
+msg = run_code_file_sync(java_path, "ZZEVAL-999")  # epic never consulted for this answer
 check("unsupported extension names itself, not 'skipped'",
-      "ยังไม่รองรับ" in msg and ".cpp" in msg and "Skipped" not in msg)
+      "ยังไม่รองรับ" in msg and ".java" in msg and "Skipped" not in msg)
 check("unsupported answer lists what IS supported",
       all(ext in msg for ext in sorted(SUPPORTED_EXTENSIONS)))
-os.unlink(cpp_path)
+os.unlink(java_path)
 
-check("supported set covers py/js(x)/mjs/ts(x)/md/sql",
-      SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql"})
+check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)",
+      SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
+                               ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"})
 
 # ── data-file guard (เกิดจาก model_demo.js 6.2MB ของ DecoLens) ──────────────
 print("== data-file guard ==")
@@ -316,6 +317,83 @@ check("EVERY column of a multi-column ALTER is captured (not just the first)",
       sql_by.get("groups.hub_field_width", {}).get("type") == "column"
       and sql_by.get("groups.hub_field_height", {}).get("type") == "column")
 os.unlink(sql_path)
+
+# ── C / C++ (MVPitch firmware: ESP32 anchor + hub_receiver) ─────────────────
+# protocol.h คือสัญญาสายไฟระหว่าง firmware กับ hub — หาไม่ได้จากที่อื่น
+print("== C / C++ ==")
+CPP_SRC = """\
+// anchor firmware — TDMA slave
+#include <stdint.h>
+
+// Values start at 0x10 so they can never collide with anchor_slot
+#define CMD_ANCHOR_PAIR  0x12  // assign anchor its TDMA slot
+#define MAX_ANCHORS      8
+#define ANCHOR_H              // include guard — ไม่ใช่ค่าคงที่
+#define SQUARE(x) ((x)*(x))   // function-like macro — ไม่ใช่ค่าคงที่
+
+// CMD_ANCHOR_PAIR — hub assigns slot + TDMA timing to one anchor
+typedef struct {
+    uint8_t  anchor_slot;
+    uint16_t cycle_ms;
+} PktAnchorPair;
+
+enum State { IDLE, RANGING };
+
+struct BleRssiEntry {
+    uint8_t mac[6];
+};
+
+static inline uint8_t rssi_encode(int8_t dbm) { return (uint8_t)(dbm + 200); }
+
+void handleLoraPacket(const uint8_t *buf, size_t len) {
+    if (len < 2) { return; }
+    while (len > 0) { len--; }
+    savePairing(buf);
+}
+"""
+cpp_path = write_tmp(".cpp", CPP_SRC)
+cpp = {n["name"]: n for n in parse_file(cpp_path, "ZZEVAL-1")}
+check("top-level function found", cpp.get("handleLoraPacket", {}).get("type") == "function")
+check("static inline one-liner found", cpp.get("rssi_encode", {}).get("type") == "function")
+check("if/while inside a body are NOT mistaken for functions",
+      not {"if", "while", "return"} & set(cpp))
+check("callee captured, control flow excluded",
+      "savePairing" in cpp.get("handleLoraPacket", {}).get("calls", [])
+      and "if" not in cpp.get("handleLoraPacket", {}).get("calls", []))
+check("`typedef struct {...} Name;` is named by its TAIL", "PktAnchorPair" in cpp)
+check("...and its packet fields are in the snippet",
+      "cycle_ms" in cpp.get("PktAnchorPair", {}).get("code_snippet", ""))
+check("...and the comment above it is the docstring",
+      "TDMA timing" in cpp.get("PktAnchorPair", {}).get("docstring", ""))
+check("tagged enum found", cpp.get("State", {}).get("type") == "enum")
+check("tagged struct found", cpp.get("BleRssiEntry", {}).get("type") == "struct")
+check("#define with a trailing comment keeps value AND rationale",
+      cpp.get("CMD_ANCHOR_PAIR", {}).get("value") == "0x12"
+      and "TDMA slot" in cpp.get("CMD_ANCHOR_PAIR", {}).get("docstring", ""))
+check("#define without a comment still lands", cpp.get("MAX_ANCHORS", {}).get("value") == "8")
+check("include guard (no value) is not a constant", "ANCHOR_H" not in cpp)
+check("function-like macro is not a constant", "SQUARE" not in cpp)
+os.unlink(cpp_path)
+
+h_path = write_tmp(".h", "#define HUB_ID_LEN 8   // ยาวเท่านี้เพราะ MAC สั้นกว่า\n")
+check(".h dispatches to the C parser too",
+      [n["name"] for n in parse_file(h_path, "ZZEVAL-1")] == ["HUB_ID_LEN"])
+os.unlink(h_path)
+
+# ── โค้ดของคนอื่นต้องไม่เข้ากราฟ (คำสั่ง: เอาเฉพาะที่เราเขียน) ──────────────
+print("== vendored code stays out ==")
+from tools.sync_code_pipeline import scan_codebase  # noqa: E402
+
+vend = tempfile.mkdtemp()
+os.makedirs(os.path.join(vend, ".pio", "libdeps", "RadioLib", "src"))
+os.makedirs(os.path.join(vend, "src"))
+open(os.path.join(vend, ".pio", "libdeps", "RadioLib", "src", "RadioLib.h"), "w").write(
+    "#define RADIOLIB_VERSION 6\n")
+open(os.path.join(vend, "src", "main.cpp"), "w").write("void setup() { begin(); }\n")
+scanned = {n["name"] for n in scan_codebase(vend, "ZZEVAL-1")}
+check("our own firmware file is scanned", "setup" in scanned)
+check("PlatformIO libdeps (someone else's library) is NOT",
+      "RADIOLIB_VERSION" not in scanned)
 
 print()
 if FAILURES:

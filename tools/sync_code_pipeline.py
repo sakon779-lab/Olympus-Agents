@@ -621,6 +621,109 @@ def parse_sql_file(file_path, epic_key):
     return extracted
 
 
+# ── C / C++ (MVPitch firmware: ESP32 anchor + hub_receiver) ──────────────────
+# protocol.h คือ "สัญญาสายไฟ" ระหว่าง firmware กับ hub — struct ของแพ็กเก็ตและ #define
+# ที่มีคอมเมนต์อธิบายว่าทำไมค่านั้น (เช่น cmd เริ่มที่ 0x10 เพื่อไม่ชนกับ anchor_slot)
+# เป็นความรู้ที่หาไม่ได้จากที่อื่นเลย
+_CPP_DEFINE = re.compile(r"^[ \t]*#define\s+([A-Za-z_]\w*)\s+([^\n]*)", re.MULTILINE)
+_CPP_TYPEDEF_STRUCT = re.compile(
+    r"^[ \t]*typedef\s+(struct|union|enum)\s*(?:[A-Za-z_]\w*\s*)?\{", re.MULTILINE)
+_CPP_TAGGED_TYPE = re.compile(
+    r"^[ \t]*(?:typedef\s+)?(struct|union|class|enum)\s+(?:class\s+)?([A-Za-z_]\w*)"
+    r"(?:\s*:\s*[\w:\s]+)?\s*\{", re.MULTILINE)
+_CPP_FUNC = re.compile(
+    r"^((?:static|inline|extern|virtual|constexpr|const|unsigned|signed)\s+)*"
+    r"[A-Za-z_][\w:]*(?:\s*<[^>\n]*>)?[\s\*&]+([A-Za-z_]\w*)\s*\([^;{)]*\)"
+    r"\s*(?:const\s*)?(?:override\s*)?\{",
+    re.MULTILINE)
+# คำที่หน้าตาเหมือนการประกาศฟังก์ชันแต่เป็น control flow
+_CPP_NOT_FUNC = {"if", "for", "while", "switch", "catch", "return", "else", "do"}
+
+
+def parse_cpp_file(file_path, epic_key):
+    """#define ที่มีเหตุผลกำกับ + struct/enum ของแพ็กเก็ต + ฟังก์ชันระดับไฟล์"""
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as file:
+            source = file.read()
+    except Exception as e:
+        logger.warning(f"⚠️ ข้ามไฟล์ {file_path} อ่านไม่ได้: {e}")
+        return []
+
+    resolved = str(Path(file_path).resolve())
+    lines = source.splitlines()
+    extracted, seen = [], set()
+
+    def add(node_type, name, start, snippet, **extra):
+        if not name or name in seen or name in _CPP_NOT_FUNC:
+            return
+        seen.add(name)
+        lineno_0 = source[:start].count("\n")
+        node = {
+            "type": node_type,
+            "name": name,
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": (_comment_block_above(lines, lineno_0, "//")
+                          or _trailing_comment(lines[lineno_0], "//")),
+            "code_snippet": snippet[:4000],
+            "calls": [],
+            "lineno": lineno_0 + 1,
+            "end_lineno": lineno_0 + 1 + snippet.count("\n"),
+        }
+        node.update(extra)
+        extracted.append(node)
+
+    for m in _CPP_FUNC.finditer(source):
+        snippet = _js_snippet(source, m.start())
+        calls = {c for c in re.findall(r"([A-Za-z_]\w*)\s*\(", snippet)
+                 if c not in _CPP_NOT_FUNC and c not in _JS_KEYWORDS and c != m.group(2)}
+        add("function", m.group(2), m.start(), snippet, calls=sorted(calls))
+
+    for m in _CPP_TAGGED_TYPE.finditer(source):
+        add(m.group(1), m.group(2), m.start(), _js_snippet(source, m.start()))
+
+    # `typedef struct { ... } PktAnchorPair;` — ชื่ออยู่ "ท้าย" คนละฝั่งกับปีกกาปิด
+    # ที่ _js_snippet ตัดจบ จึงต้องเดินต่ออีกนิดถึงจะเจอชื่อ
+    for m in _CPP_TYPEDEF_STRUCT.finditer(source):
+        snippet = _js_snippet(source, m.start())
+        after = source[m.start() + len(snippet):]
+        tail = re.match(r"[ \t]*([A-Za-z_]\w*)\s*;", after)
+        if tail:
+            add(m.group(1), tail.group(1), m.start(), snippet + after[:tail.end()])
+
+    for m in _CPP_DEFINE.finditer(source):
+        name, rest = m.group(1), m.group(2).strip()
+        if "(" in name or rest.startswith("("):     # function-like macro — ไม่ใช่ค่าคงที่
+            continue
+        value = rest.split("//", 1)[0].split("/*", 1)[0].strip()
+        if not value:                               # #define GUARD_H (include guard)
+            continue
+        lineno_0 = source[:m.start()].count("\n")
+        if name in seen:
+            continue
+        seen.add(name)
+        extracted.append({
+            "type": "constant",
+            "name": name,
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": (_trailing_comment(lines[lineno_0], "//")
+                          or _comment_block_above(lines, lineno_0, "//")),
+            "value": value[:500],
+            "code_snippet": lines[lineno_0].strip()[:500],
+            "calls": [],
+            "lineno": lineno_0 + 1,
+            "end_lineno": lineno_0 + 1,
+        })
+
+    header = _js_module_header(source)               # // และ /* */ เหมือนกันทั้งสองภาษา
+    if header:
+        extracted.append(_module_node(header, file_path, epic_key))
+    return _attach_constant_references(extracted)
+
+
 def parse_markdown_file(file_path, epic_key):
     """หัวข้อ + ย่อหน้าใต้มัน = หนึ่ง node — พอให้ README และเอกสารตัดสินใจเข้ากราฟได้ (SCRUM-39)"""
     try:
@@ -665,7 +768,8 @@ def parse_markdown_file(file_path, epic_key):
     return extracted
 
 
-SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql"}
+SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
+                        ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
 
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
@@ -716,6 +820,8 @@ def parse_file(file_path, epic_key):
         return parse_ts_file(file_path, epic_key)
     if suffix == ".sql":
         return parse_sql_file(file_path, epic_key)
+    if suffix in (".c", ".cc", ".cpp", ".h", ".hpp", ".ino"):
+        return parse_cpp_file(file_path, epic_key)
     if suffix == ".md":
         return parse_markdown_file(file_path, epic_key)
     return []
@@ -728,7 +834,10 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None) -> list:
         exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules", ".idea",
                         "chroma_db", "logs", "pg_data", "Lib", "site-packages",
                         ".claude", ".impeccable", ".pytest_cache", ".github",
-                        "build", "dist", "htmlcov", "coverage"}
+                        "build", "dist", "htmlcov", "coverage",
+                        # MVPitch: ".next" คือ build ของ Next.js, ".pio"/"libdeps" คือ library
+                        # ที่ PlatformIO ดึงมาให้ — โค้ดของคนอื่น ไม่ใช่ความรู้ของระบบนี้
+                        ".next", ".pio", "libdeps", "vendor", "third_party"}
 
     files_to_parse = []
 
