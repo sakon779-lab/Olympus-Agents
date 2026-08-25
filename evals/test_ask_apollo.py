@@ -101,6 +101,41 @@ for agent_name, mod_name, skill in (
     check(f"{agent_name}: skill carries ASK, DON'T GUESS", "ASK, DON'T GUESS" in text)
     check(f"{agent_name}: skill caps the budget (no per-step chatter)", "a couple of calls" in text)
 
+print("== ถามผิดเครื่องมือ (git/ไฟล์/workspace) -> ชี้ verb ที่ถูก ไม่ตอบครึ่งๆ ==")
+import core.tools.apollo_client as ac2
+
+ko.get_knowledge_from_sql = lambda k: "[should not be reached]"
+try:
+    for q in ("What is the current git status of the qa-automation-repo_Athena workspace?",
+              "What files exist in the qa-automation-repo_Athena workspace? List them",
+              "Show me the git log for SCRUM-37.csv",
+              "What is the exact content of the SCRUM-37.csv file that was delivered?"):
+        out = ac2.ask_apollo(q)
+        check(f"redirected: {q[:38]}…", out.startswith("❌ Wrong tool"))
+    check("...names list_files / read_file", "list_files" in out and "read_file" in out)
+
+    print("== คำถามเรื่อง ticket/contract ยังทำงานปกติ ==")
+    ko.get_knowledge_from_sql = sql_stub
+    ac2._ASK_CACHE.clear()
+    SQL_CALLS.clear()
+    out1 = ac2.ask_apollo("design contract for PLRS-97")
+    check("real KB question still answered", "[PLRS-97]" in out1)
+
+    print("== ถามซ้ำคำถามเดิม -> คืนคำตอบเดิมพร้อมบอกว่าซ้ำ (ไม่เผา step ไปเรื่อยๆ) ==")
+    SQL_CALLS.clear()
+    out2 = ac2.ask_apollo("design contract for PLRS-97")
+    check("repeat is answered from cache (no new KB lookup)", SQL_CALLS == [])
+    check("...says plainly that it was already asked", out2.startswith("ℹ️ You already asked this"))
+    check("...and still carries the same content", "[PLRS-97]" in out2)
+
+    print("== คำถามใหม่ยังไปค้นจริง ==")
+    SQL_CALLS.clear()
+    ac2.ask_apollo("design contract for PLRS-99")
+    check("a different question does hit the KB", SQL_CALLS != [])
+finally:
+    ko.get_knowledge_from_sql = orig_sql
+    ac2._ASK_CACHE.clear()
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -23,6 +23,12 @@ DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contract
 
 _TICKET_RE = re.compile(r"[A-Z]+-\d+(?:-(?:DESIGN|DEPLOY))?")
 
+# คำถามที่เคยตอบไปแล้วในโปรเซสนี้ (normalized question -> answer). เล็กและอยู่ในหน่วยความจำล้วน:
+# หน้าที่ของมันคือกัน "ถามซ้ำจนหมด step" ไม่ใช่ทำ cache เพื่อความเร็ว — KB เปลี่ยนระหว่าง run
+# ได้ก็จริง แต่ภายในรอบเดียวของ agent มันคงที่พอที่คำตอบเดิมจะยังใช้ได้
+_ASK_CACHE = {}
+_ASK_CACHE_MAX = 40
+
 
 def publish_design_contract(issue_key: str) -> str:
     """Store Prometheus's saved Design Contract into Apollo's knowledge base.
@@ -279,6 +285,15 @@ def deploy_gate_status(issue_key: str) -> tuple:
     return False, f"no deploy signal for {issue_key} — run Hermes deploy first"
 
 
+def _remember(key: str, answer: str) -> str:
+    """จำคำตอบไว้กันการถามซ้ำในรอบเดียวกัน — FIFO เล็กๆ ไม่ให้โตไม่จำกัด"""
+    if key:
+        if len(_ASK_CACHE) >= _ASK_CACHE_MAX:
+            _ASK_CACHE.pop(next(iter(_ASK_CACHE)), None)
+        _ASK_CACHE[key] = answer
+    return answer
+
+
 def ask_apollo(question: str = None, **kwargs) -> str:
     # MERGE every identifying part — never pick just one. An LLM commonly splits the ask across
     # kwargs: {"query": "design_contract", "issue_key": "PLRS-13"}. Taking the first non-empty one
@@ -294,6 +309,35 @@ def ask_apollo(question: str = None, **kwargs) -> str:
     question = " ".join(str(p).strip() for p in parts if p and str(p).strip())
     if not question:
         return "Error: provide a 'question' argument (e.g. 'design contract for SCRUM-37')"
+
+    # WRONG TOOL, not a missing answer. Apollo knows requirements, contracts and the graph — it
+    # cannot see a workspace. Asked about git state or file contents it answers with the nearest
+    # ticket text, which looks like an answer, so the agent asks again, and again: SCRUM-37 burned
+    # 20 of Athena's 25 steps on "git status of qa-automation-repo_Athena", "what files exist",
+    # "content of SCRUM-37.csv". Name the right verb instead of half-answering.
+    _fs_q = re.search(r"\bgit (status|log|diff|history|branch)\b|\bworkspace\b|\bwhat files\b"
+                      r"|\bfile (exists?|contents?)\b|\bcontent of the .*\.(csv|py|robot|md)\b"
+                      r"|\blist (the )?files\b", question, re.IGNORECASE)
+    if _fs_q:
+        return ("❌ Wrong tool. Apollo is the knowledge base (Jira requirements, design contracts, "
+                "code/test graph) — it cannot see your workspace, git state or file contents.\n"
+                "Use these instead, they act on the real checkout:\n"
+                "  • `list_files` — what exists in the workspace\n"
+                "  • `read_file` — the actual content of a file\n"
+                "  • `git_pull` / `git_setup_workspace` — refresh or prepare the checkout\n"
+                "Ask Apollo only about the TICKET or its CONTRACT (e.g. "
+                "'design contract for SCRUM-37', 'what does PLRS-97 require?').")
+
+    # THE SAME QUESTION TWICE MEANS THE ANSWER WAS NOT USED. Repeating it cannot change the KB,
+    # so the second ask is a step spent to stand still — hand back the same answer with that said
+    # plainly, so the round moves on instead of grinding to its step cap.
+    _key_q = " ".join(question.lower().split())
+    _prev = _ASK_CACHE.get(_key_q)
+    if _prev is not None:
+        logger.info(f"ask_apollo: repeat question — returning the cached answer ({_key_q[:60]}…)")
+        return ("ℹ️ You already asked this and the knowledge base has not changed. Same answer "
+                "below — act on it, or use a DIFFERENT tool if it does not contain what you "
+                f"need.\n\n{_prev}")
     """Query Apollo's knowledge base — requirements AND design contracts.
 
     Mentioning a ticket key (e.g. SCRUM-29) returns that ticket's knowledge; the linked
@@ -321,7 +365,7 @@ def ask_apollo(question: str = None, **kwargs) -> str:
                 results.append(data.strip())
 
     if results:
-        return "\n---\n".join(results)
+        return _remember(_key_q, "\n---\n".join(results))
 
     # semantic fallback (best-effort) — ส่ง question_text ด้วยเสมอ: ไม่ส่ง = reranker ไม่ถูกเรียก
     # (SCRUM-53 wiring) แล้วคำถามปลายเปิดของ agent จะเจอคลาส "แพ้ margin บาง" ที่ reranker ปิดไว้
@@ -332,7 +376,7 @@ def ask_apollo(question: str = None, **kwargs) -> str:
         if vec:
             graph = search_knowledge_graph(vec, top_k=5, question_text=question)
             if graph and graph.strip():
-                return f"🔎 Relevant context:\n{graph}"
+                return _remember(_key_q, f"🔎 Relevant context:\n{graph}")
     except Exception as e:
         logger.warning(f"ask_apollo semantic fallback failed: {e}")
 
