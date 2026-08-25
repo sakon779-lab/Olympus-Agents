@@ -200,6 +200,73 @@ def _python_write_guard(full_path: str, new_content: str, old_content, relocatin
                     f"every other suite (the test_owners incident). Rewrite the tests on the "
                     f"conftest fixtures and resend the file.")
 
+    # (B2) THE SAME ROUTE IN TWO FILES. SCRUM-37 shipped `/api/v1/users/{user_id}/loyalty` twice —
+    #      once as @app.get in main.py and once on a router with a matching prefix — so FastAPI
+    #      served whichever registered last and the other implementation was dead code that still
+    #      looked alive. Guard B catches a name bound twice in ONE file; a route is the same hazard
+    #      spread across files, and only gate 3 was catching it, after the work was already done.
+    def _routes_in(tree, text):
+        prefixes = {}          # router variable -> prefix
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                fn = node.value.func
+                if (getattr(fn, "id", None) or getattr(fn, "attr", None)) == "APIRouter":
+                    pre = next((kw.value.value for kw in node.value.keywords
+                                if kw.arg == "prefix" and isinstance(kw.value, ast.Constant)), "")
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            prefixes[t.id] = pre
+        found = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)):
+                    continue
+                method = dec.func.attr.lower()
+                holder = getattr(dec.func.value, "id", "")
+                if method not in ("get", "post", "put", "patch", "delete") or not dec.args:
+                    continue
+                arg = dec.args[0]
+                if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                    continue
+                found.add((method, (prefixes.get(holder, "") + arg.value) or arg.value))
+        return found
+
+    ws_root_probe = os.path.dirname(full_path)
+    if name.endswith(".py") and ws_root_probe:
+        try:
+            new_routes = _routes_in(new_tree, new_content)
+        except Exception:
+            new_routes = set()
+        if new_routes:
+            src_root = ws_root_probe
+            while src_root and os.path.basename(src_root) != "src" and os.path.dirname(src_root) != src_root:
+                src_root = os.path.dirname(src_root)
+            clashes = []
+            if os.path.isdir(src_root):
+                for root, dirs, files in os.walk(src_root):
+                    dirs[:] = [d for d in dirs if d != "__pycache__"]
+                    for f in files:
+                        other = os.path.join(root, f)
+                        if not f.endswith(".py") or os.path.abspath(other) == os.path.abspath(full_path):
+                            continue
+                        try:
+                            with open(other, encoding="utf-8") as fh:
+                                other_routes = _routes_in(ast.parse(fh.read()), "")
+                        except Exception:
+                            continue
+                        for m, p in sorted(new_routes & other_routes):
+                            clashes.append(f"{m.upper()} {p} (already in {os.path.relpath(other, src_root)})")
+            if clashes:
+                return (f"❌ REJECTED — {name} registers route(s) that ANOTHER file already "
+                        f"registers: {clashes}. The file was NOT changed.\n"
+                        f"FastAPI keeps whichever is registered last, so the other implementation "
+                        f"becomes dead code that still looks alive. Put the endpoint in ONE place: "
+                        f"if the router module owns it, delete nothing here — just do not add a "
+                        f"second copy; if this file owns it, remove it from the router module "
+                        f"instead (move_functions).")
+
     # (C) PHANTOM LOCAL IMPORTS: importing a project module that doesn't exist (`src.schemas`,
     #     PLRS-13) passes every syntax check and detonates later as a pytest exit-4 collection
     #     error. Verify each `src.*` import against the workspace at write time.

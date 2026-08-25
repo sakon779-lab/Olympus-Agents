@@ -23,7 +23,10 @@
 3. **SDD (Spec-Driven)**: The published **Design Contract IS the spec** — retrieve it (`ask_apollo`)
    and implement exactly what it defines: endpoints, error statuses + `detail` strings VERBATIM,
    worked examples as your oracle. Do NOT write a separate `tmp/specs.md` — it duplicates the
-   contract, costs steps, and drifts from the real spec.
+   contract, costs steps, and drifts from the real spec. That is a rule about what you CREATE:
+   if the repo already contains such a file, leave it exactly where it is. Deleting a tracked file
+   your card does not own is out of scope and gets the whole change rejected (SCRUM-37 deleted
+   `tmp/specs.md`, a file SCRUM-29 had committed, and lost an otherwise-correct round to it).
    **ASK, DON'T GUESS**: when the contract + ticket leave out a concrete value your code needs
    (a column, a status code, a boundary, which existing endpoint this extends), call `ask_apollo`
    ONCE with a targeted question that names the ticket key (e.g. "PLRS-97 which table stores the
