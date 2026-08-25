@@ -114,6 +114,24 @@ def _skill(filename: str) -> str:
 _PRINCIPLES = _skill("10-role-and-principles.md")
 
 
+_SATISFIED_RE = re.compile(r"\bno gap\b|\bis satisfied\b|\bthis is satisfied\b", re.IGNORECASE)
+_VIOLATION_RE = re.compile(
+    r"\bmissing\b|\bdoes not\b|\bdoesn't\b|\bfails?\b|\bnot implement|\babsent\b|\bincorrect\b"
+    r"|\bwrong\b|\bviolat|\bout[- ]of[- ]scope\b|\bduplicate\b|\bnever\b", re.IGNORECASE)
+
+
+def _is_satisfied_note(gap) -> bool:
+    """True เมื่อบรรทัดใน `gaps` ที่จริงแล้วบอกว่า 'ข้อนี้ผ่าน' — ไม่ใช่ข้อบกพร่อง
+
+    ทำไมต้องกรอง: reviewer บางรอบใช้ช่อง gaps เป็น checklist เดินสัญญาทีละข้อแล้วปิดท้ายว่า
+    "This is satisfied; no gap." ทั้ง 46 บรรทัด — โค้ด fail-closed (APPROVE ที่มี gaps = REJECT)
+    เลยพลิก APPROVE ของ reviewer เป็น REJECT และงานที่ผ่านแล้วตกฟรี (SCRUM-37 รอบ 15)
+    เงื่อนไขจงใจเข้ม: ต้องประกาศว่าผ่าน และต้องไม่มีคำที่บอกว่ามีอะไรพลาดปนอยู่ในบรรทัดเดียวกัน
+    """
+    text = str(gap or "")
+    return bool(_SATISFIED_RE.search(text)) and not _VIOLATION_RE.search(text)
+
+
 def _judge(criteria: str, context: str) -> dict:
     """Single-shot LLM verdict guided by `criteria`. Fails closed to REJECT.
     Returns {verdict, gaps, summary}."""
@@ -142,7 +160,7 @@ def _judge(criteria: str, context: str) -> dict:
         return {"verdict": "REJECT", "gaps": ["reviewer output was not valid JSON"],
                 "summary": "parse error — failing closed"}
     verdict = "APPROVE" if str(data.get("verdict", "")).upper() == "APPROVE" else "REJECT"
-    gaps = data.get("gaps") or []
+    gaps = [g for g in (data.get("gaps") or []) if not _is_satisfied_note(g)]
     if verdict == "APPROVE" and gaps:
         verdict = "REJECT"  # verdict ขัดกับหลักฐานของตัวเอง → เชื่อ gaps, fail closed
     return {"verdict": verdict, "gaps": gaps, "summary": data.get("summary", "")}

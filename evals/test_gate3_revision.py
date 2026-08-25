@@ -91,10 +91,22 @@ finally:
     else:
         sys.modules.pop("agents.hephaestus.agent", None)
 
-print("== skill ห้าม reviewer อ้างเคสที่ contract ไม่มี ==")
+print("== skill: อ้างได้เฉพาะสิ่งที่สัญญาระบุ + gaps ใส่เฉพาะข้อบกพร่อง ==")
 skill = open(r"D:\Project\Olympus-Agents\agents\themis\skills\40-code-review.md", encoding="utf-8").read()
 check("skill demands the cited value comes from the contract", "Cite only what the contract says" in skill)
-check("...and names the real incident", "4999.99" in skill)
+check("...counts edge_cases as contract material", "edge_cases" in skill)
+check("...and forbids the satisfied-checklist that sank round 15", "not a checklist" in skill)
+
+print("== _judge: บรรทัด 'ผ่านแล้ว' ต้องไม่ถูกนับเป็น gap ==")
+from agents.themis.agent import _is_satisfied_note
+
+check("a satisfied walkthrough line is not a gap",
+      _is_satisfied_note("Contract edge_case: 4999.99 -> Bronze. This is satisfied; no gap."))
+check("a real violation stays a gap",
+      not _is_satisfied_note("The change is missing a test for total_spend=20000."))
+check("mixed line that names a miss stays a gap",
+      not _is_satisfied_note("Boundary 5000 is satisfied, but 20000 is missing a test."))
+check("None is safe", _is_satisfied_note(None) is False)
 
 print()
 if FAILURES:

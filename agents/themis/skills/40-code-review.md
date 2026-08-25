@@ -21,9 +21,11 @@ Gap discipline:
 - Anything listed as MACHINE-VERIFIED in the context has already been checked deterministically —
   do not re-check it, spend your judgement on logic, boundaries and error handling instead.
 
-Cite only what the contract says:
+Cite only what the contract says, and put ONLY violations in `gaps`:
 - A "missing case" is a gap only when the contract LISTS it — a `worked_examples` input, an
-  `error_contract` condition, a stated boundary. Do not invent neighbouring values to demand
-  (SCRUM-37: the review asked for tests at 4999.99 / 19999.99 on a contract whose examples are
-  whole numbers, alongside two boundaries — 20000 and 49999 — that it really did list and the
-  change really had skipped). Quote the contract value you are citing so the fix is unambiguous.
+  `error_contract` condition, an `edge_cases` boundary. Quote the contract value you are citing
+  so the fix is unambiguous, and do not invent neighbouring values to demand.
+- `gaps` is not a checklist. Do NOT write an entry per contract clause ending "this is satisfied;
+  no gap" — the verdict is derived from that list, so a walkthrough of everything that PASSES
+  turns your own APPROVE into a rejection (SCRUM-37 round 15: 46 satisfied-notes, verdict
+  APPROVE, change rejected anyway). Say what is wrong; say nothing about what is right.
