@@ -1341,6 +1341,7 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — ดู core.progress.RepeatedCallGuard
         repeat_guard = RepeatedCallGuard()
+        _already_delivered = False   # save ถูกปฏิเสธเพราะเคสถูกส่งมอบไปแล้ว (SCRUM-64)
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         consecutive_save_rejects = 0
@@ -1447,6 +1448,22 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
                 # ✅ แก้ไขจุดที่ทำให้ Result เป็น None
                 if action == "task_complete":
+                    # ทางออกที่ซื่อสัตย์: บางรอบ "ไม่มีอะไรให้ส่งมอบ" จริงๆ — เคสจริง SCRUM-37
+                    # (25 ส.ค.): เคสเทสถูกส่งมอบไปแล้วบน main และการ์ดไม่ได้ประกาศ modifies.cases
+                    # ตัว save จึงปฏิเสธอย่างถูกต้อง ไม่มี PR ให้เปิด แต่ DoD gate บังคับต้องมี PR
+                    # ก่อนจบงาน → agent ที่วินิจฉัยถูกแล้วกลับติดกับ ต้องวนจนหมด step
+                    # (กล่องแบบเดียวกับที่ไล่ปิดมาทั้งวัน) ⇒ ยอมให้จบได้ ถ้ารายงานตรงกับสิ่งที่
+                    # เครื่องมือเพิ่งบอก และติดป้ายให้ chain รู้ว่า "ไม่มีของใหม่" ไม่ใช่ "สำเร็จ"
+                    _sum = str(args.get("summary") or args.get("result") or "")
+                    if not pr_created and _already_delivered and re.search(
+                            r"already (been )?delivered|duplicate|no changes? (are )?needed"
+                            r"|modifies\.cases", _sum, re.IGNORECASE):
+                        task_finished = True
+                        final_result = ("ℹ️ NOTHING TO DELIVER — " + _sum.strip())
+                        step_outputs.append(f"Task Completed: {final_result}")
+                        print("ℹ️ Athena finished with 'nothing to deliver' (save refused as "
+                              "already-delivered) — no PR expected")
+                        break
                     # 🛡️ DoD gate: เคยเกิด agent หลุด chat mode แล้วจบงานปลอมทั้งที่ยังไม่ push/PR
                     if not pr_created:
                         print("🚫 blocked task_complete: no successful create_pr yet")
@@ -1544,6 +1561,8 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                 if action == "create_pr" and res_data.get("success"):
                     pr_created = True
 
+                if action == "save_test_design" and "already DELIVERED" in str(result_for_ai):
+                    _already_delivered = True
                 print(f"📄 Result: {str(result_for_ai)[:300]}...")
                 step_outputs.append(f"Tool Output ({action}): {result_for_ai}"
                                     + (f"\n\n{repeat_note}" if repeat_note else ""))

@@ -13,6 +13,10 @@ except Exception:
     pass
 
 sys.path.insert(0, r"D:\Project\Olympus-Agents")
+import os
+os.environ["A2A_CHOREOGRAPHY"] = "off"
+from core.config import settings
+settings.CURRENT_AGENT_NAME = "Apollo"
 
 from core.progress import RepeatedCallGuard
 
@@ -66,6 +70,22 @@ src = open(r"D:\Project\Olympus-Agents\agents\athena\agent.py", encoding="utf-8"
 check("Athena builds a guard per round", "repeat_guard = RepeatedCallGuard()" in src)
 check("...skips a call whose answer is known", "repeat_guard.would_repeat(action, args)" in src)
 check("...and attaches the directive to the tool output", "repeat_note" in src)
+
+print("== ทางออกที่ซื่อสัตย์: ไม่มีอะไรให้ส่งมอบ ก็ต้องจบได้ ==")
+src_a = open(r"D:\Project\Olympus-Agents\agents\athena\agent.py", encoding="utf-8").read()
+check("Athena tracks an already-delivered refusal", "_already_delivered = True" in src_a)
+check("...and may finish without a PR in that case",
+      "not pr_created and _already_delivered" in src_a)
+check("...only when its own summary says so (no free pass)",
+      "already (been )?delivered|duplicate" in src_a)
+check("...labelled so the chain sees 'nothing new', not 'success'",
+      "NOTHING TO DELIVER" in src_a)
+check("the normal DoD gate still demands a PR", "blocked task_complete: no successful create_pr" in src_a)
+
+print("== chain: 'ไม่มีอะไรให้ส่งมอบ' ต้องไม่ถูกอ่านเป็นความล้มเหลวของ Athena ==")
+import a2a.choreography as ch2
+check("_ok() treats the informational result as fine (chain continues)",
+      ch2._ok("ℹ️ NOTHING TO DELIVER — cases already delivered on main"))
 
 print()
 if FAILURES:
