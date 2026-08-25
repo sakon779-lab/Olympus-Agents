@@ -327,9 +327,12 @@ def parse_python_file(file_path, epic_key):
 _JS_FUNC_DECL = re.compile(
     r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
     re.MULTILINE)
+# MVPitch: TS เขียน `const Foo: React.FC<Props> = (...) => {}` และ `= (a: X): Y => {}` —
+# annotation คั่นได้ทั้งหน้าและหลังวงเล็บ ถ้าไม่ยอมรับ component ทั้งแอปจะหายจากกราฟเงียบๆ
 _JS_ARROW = re.compile(
-    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*"
-    r"(?:async\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*=>",
+    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*"
+    r"(?::\s*[^=\n]+?)?\s*=\s*"
+    r"(?:async\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]+?)?\s*=>",
     re.MULTILINE)
 _JS_FUNC_EXPR = re.compile(
     r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b",
@@ -474,6 +477,150 @@ def extract_js_constants(source: str, file_path: str, epic_key: str) -> list:
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 
 
+_TS_TYPE_DECL = re.compile(
+    r"^[ \t]*(?:export\s+)?(?:declare\s+)?(interface|type|enum)\s+([A-Za-z_$][\w$]*)",
+    re.MULTILINE)
+
+
+def _ts_decl_snippet(source: str, start: int) -> str:
+    """interface/enum จบด้วย brace-match; `type X = A | B` จบที่ ; หรือบรรทัดว่าง"""
+    line_end = source.find("\n", start)
+    line_end = len(source) if line_end == -1 else line_end
+    brace = source.find("{", start)
+    if brace != -1 and brace < line_end:
+        return _js_snippet(source, start)
+    semi = source.find(";", start)
+    blank = source.find("\n\n", start)
+    ends = [e for e in (semi + 1 if semi != -1 else -1, blank) if e > start]
+    return source[start:min(ends)] if ends else source[start:line_end]
+
+
+def parse_ts_file(file_path, epic_key):
+    """TS/TSX = JS parser (regex ครอบคลุม function/arrow/const แล้ว) + ประกาศชนิดข้อมูล
+
+    interface/type/enum คือ "สัญญา" ของ TS — agent ที่จะแก้ route ต้องรู้รูปร่าง payload
+    ไม่งั้นได้แต่ตัวฟังก์ชันโดยไม่รู้ว่ามันรับอะไร
+    """
+    extracted = parse_js_file(file_path, epic_key)
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            source = file.read()
+    except Exception:
+        return extracted
+
+    resolved = str(Path(file_path).resolve())
+    lines = source.splitlines()
+    seen = {n.get("name") for n in extracted}
+    for m in _TS_TYPE_DECL.finditer(source):
+        kind, name = m.group(1), m.group(2)
+        if name in seen:
+            continue
+        seen.add(name)
+        lineno_0 = source[:m.start()].count("\n")
+        snippet = _ts_decl_snippet(source, m.start())
+        extracted.append({
+            "type": kind,                       # interface | type | enum
+            "name": name,
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": (_js_docblock(source, m.start())
+                          or _comment_block_above(lines, lineno_0, "//")),
+            "code_snippet": snippet[:4000],
+            "calls": [],
+            "lineno": lineno_0 + 1,
+            "end_lineno": lineno_0 + 1 + snippet.count("\n"),
+        })
+    return extracted
+
+
+# ── SQL ───────────────────────────────────────────────────────────────────────
+# "ตารางนี้มีคอลัมน์อะไร" คือคำถามที่ agent ถามบ่อยที่สุด — ปล่อยให้ schema เป็นไฟล์ที่
+# กราฟมองไม่เห็น แปลว่าทุกคำตอบเรื่อง data model เดาเอาล้วนๆ
+_SQL_OBJECT = re.compile(
+    r"^[ \t]*CREATE\s+(?:OR\s+REPLACE\s+)?(?:GLOBAL\s+|LOCAL\s+|TEMP\s+|TEMPORARY\s+)?"
+    r"(TABLE|MATERIALIZED\s+VIEW|VIEW|FUNCTION|PROCEDURE|TRIGGER|POLICY|TYPE)\s+"
+    r'(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[\w$]+)(?:\s*\.\s*(?:"[^"]+"|[\w$]+))*)',
+    re.MULTILINE | re.IGNORECASE)
+
+
+def _sql_name(raw: str) -> str:
+    """`"public"."beacons"` -> `beacons`; schema อื่น (auth/storage) คงคำนำหน้าไว้เพราะมันคือข้อมูล"""
+    parts = [p.strip().strip('"') for p in raw.split(".")]
+    if len(parts) > 1 and parts[0].lower() == "public":
+        parts = parts[1:]
+    return ".".join(parts)
+
+# MVPitch: schema.sql เป็น snapshot ที่หยุดอยู่ต้นมิถุนา ส่วนคอลัมน์จริงหลังจากนั้นเกิดจาก
+# ALTER TABLE ใน migration — ถ้าเก็บแต่ CREATE กราฟจะตอบ data model เป็นภาพเมื่อสามเดือนก่อน
+_SQL_ALTER_HEAD = re.compile(
+    r"^[ \t]*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"
+    r"((?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))*)",
+    re.MULTILINE | re.IGNORECASE)
+# ALTER เดียวเติมได้หลายคอลัมน์ (add column a…, add column b…) — ต้องเก็บให้ครบทุกตัว
+_SQL_ADD_COLUMN = re.compile(
+    r"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\"[^\"]+\"|[\w$]+)", re.IGNORECASE)
+
+MAX_SQL_SNIPPET = 8000
+
+
+def _sql_statement(source: str, start: int) -> str:
+    """จบ statement ที่ ; ตัวถัดไป — ข้าม body ที่ห่อด้วย $$ ... $$ (plpgsql) ก่อน"""
+    semi = source.find(";", start)
+    dollar = source.find("$$", start)
+    if dollar != -1 and (semi == -1 or dollar < semi):
+        close = source.find("$$", dollar + 2)
+        semi = source.find(";", close + 2) if close != -1 else -1
+    if semi == -1:
+        return source[start:start + MAX_SQL_SNIPPET]
+    return source[start:semi + 1][:MAX_SQL_SNIPPET]
+
+
+def parse_sql_file(file_path, epic_key):
+    """หนึ่ง CREATE = หนึ่ง node (ตาราง/วิว/ฟังก์ชัน/policy) พร้อมคอมเมนต์ -- ที่อยู่เหนือมัน"""
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            source = file.read()
+    except Exception as e:
+        logger.warning(f"⚠️ ข้ามไฟล์ {file_path} อ่านไม่ได้: {e}")
+        return []
+
+    resolved = str(Path(file_path).resolve())
+    lines = source.splitlines()
+    found = []                                  # (offset, kind, name, snippet)
+    for m in _SQL_OBJECT.finditer(source):
+        kind = " ".join(m.group(1).split()).lower().replace(" ", "_")
+        found.append((m.start(), kind, _sql_name(m.group(2)), _sql_statement(source, m.start())))
+    for m in _SQL_ALTER_HEAD.finditer(source):
+        stmt = _sql_statement(source, m.start())
+        table = _sql_name(m.group(1))
+        for c in _SQL_ADD_COLUMN.finditer(stmt):
+            found.append((m.start() + c.start(), "column",
+                          table + "." + _sql_name(c.group(1)), stmt))
+    found.sort()
+
+    extracted, used = [], {}
+    for offset, kind, name, snippet in found:
+        # policy ชื่อซ้ำได้ข้ามตาราง — เติมลำดับกัน node_id ทับกันเงียบๆ (เหตุผลเดียวกับ .md)
+        n = used.get(name, 0)
+        used[name] = n + 1
+        display = name if n == 0 else f"{name} ({n + 1})"
+        lineno_0 = source[:offset].count("\n")
+        extracted.append({
+            "type": kind,                       # table | view | function | policy | column | ...
+            "name": display[:120],
+            "file_path": resolved,
+            "epic_key": epic_key,
+            "parent_class": "",
+            "docstring": _comment_block_above(lines, lineno_0, "--"),
+            "code_snippet": snippet,
+            "calls": [],
+            "lineno": lineno_0 + 1,
+            "end_lineno": lineno_0 + 1,
+        })
+    return extracted
+
+
 def parse_markdown_file(file_path, epic_key):
     """หัวข้อ + ย่อหน้าใต้มัน = หนึ่ง node — พอให้ README และเอกสารตัดสินใจเข้ากราฟได้ (SCRUM-39)"""
     try:
@@ -518,7 +665,7 @@ def parse_markdown_file(file_path, epic_key):
     return extracted
 
 
-SUPPORTED_EXTENSIONS = {".py", ".js", ".mjs", ".md"}
+SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql"}
 
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
@@ -563,8 +710,12 @@ def parse_file(file_path, epic_key):
     suffix = Path(file_path).suffix.lower()
     if suffix == ".py":
         return parse_python_file(file_path, epic_key)
-    if suffix in (".js", ".mjs"):
+    if suffix in (".js", ".jsx", ".mjs"):
         return parse_js_file(file_path, epic_key)
+    if suffix in (".ts", ".tsx"):
+        return parse_ts_file(file_path, epic_key)
+    if suffix == ".sql":
+        return parse_sql_file(file_path, epic_key)
     if suffix == ".md":
         return parse_markdown_file(file_path, epic_key)
     return []
@@ -620,7 +771,7 @@ def summarize_code_node(node: dict) -> str:
         code_snippet = code_snippet[:1500] + "\n...[TRUNCATED]..."
 
     system_prompt = """
-    You are an expert Software Architect. Your task is to briefly summarize the purpose of a source code snippet (Python or JavaScript) or a documentation section.
+    You are an expert Software Architect. Your task is to briefly summarize the purpose of a source code snippet (Python, JavaScript/TypeScript, or SQL) or a documentation section.
     - Keep it SHORT and CONCISE (1-3 sentences maximum).
     - Explain WHAT it does and WHY it exists in the system.
     - Focus on the business logic or core utility.

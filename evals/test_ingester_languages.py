@@ -179,16 +179,16 @@ os.unlink(p)
 
 # ── Honest unsupported answer ───────────────────────────────────────────────
 print("== unsupported extension ==")
-ts_path = write_tmp(".ts", "export function hello(): void {}\n")
-msg = run_code_file_sync(ts_path, "ZZEVAL-999")  # epic never consulted for this answer
+cpp_path = write_tmp(".cpp", "void setup() {}\n")   # firmware ของ MVPitch — ยังไม่รองรับจริง
+msg = run_code_file_sync(cpp_path, "ZZEVAL-999")  # epic never consulted for this answer
 check("unsupported extension names itself, not 'skipped'",
-      "ยังไม่รองรับ" in msg and ".ts" in msg and "Skipped" not in msg)
+      "ยังไม่รองรับ" in msg and ".cpp" in msg and "Skipped" not in msg)
 check("unsupported answer lists what IS supported",
       all(ext in msg for ext in sorted(SUPPORTED_EXTENSIONS)))
-os.unlink(ts_path)
+os.unlink(cpp_path)
 
-check("supported set is exactly py/js/mjs/md",
-      SUPPORTED_EXTENSIONS == {".py", ".js", ".mjs", ".md"})
+check("supported set covers py/js(x)/mjs/ts(x)/md/sql",
+      SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql"})
 
 # ── data-file guard (เกิดจาก model_demo.js 6.2MB ของ DecoLens) ──────────────
 print("== data-file guard ==")
@@ -220,6 +220,102 @@ check("constant snippet capped at 500 chars even when the line is huge",
       big_entries and len(big_entries[0]["code_snippet"]) <= 500
       and len(big_entries[0]["value"]) <= 500)
 os.unlink(py_big)
+
+# ── TypeScript (MVPitch: src/ ทั้ง 180 ไฟล์เป็น .ts/.tsx) ────────────────────
+# ถ้า parser มองไม่เห็น แอปทั้งตัวจะ "เข้ากราฟสำเร็จ 0 โหนด" — ล้มเหลวที่ดูเหมือนสำเร็จ
+print("== TypeScript / TSX ==")
+TS_SRC = """\
+export type SlowMoFps = 120 | 240;
+
+/** payload ที่ hub ส่งกลับ */
+export interface BallDetection {
+  x: number;
+  y: number;
+}
+
+export enum Zone { Left, Right }
+
+export async function GET(req: Request): Promise<Response> {
+  const rows = await loadRows();
+  return Response.json(rows);
+}
+
+export const BottomNav: React.FC<NavProps> = ({ items }) => {
+  return <nav>{items.length}</nav>;
+};
+
+const clampSpeed = (v: number): number => Math.min(v, 100);
+
+export const MAX_KICK_KMH = 140;   // เพดานความเร็วที่ยอมรับว่าเป็นการยิงจริง
+"""
+ts_path = write_tmp(".tsx", TS_SRC)
+ts_nodes = parse_file(ts_path, "ZZEVAL-1")
+by_name = {n["name"]: n for n in ts_nodes}
+check("plain function survives type annotations", "GET" in by_name)
+check("arrow with a TYPED name is found (const X: React.FC<P> = ...)", "BottomNav" in by_name)
+check("arrow with a RETURN type is found ((v: number): number => ...)", "clampSpeed" in by_name)
+check("interface becomes its own node", by_name.get("BallDetection", {}).get("type") == "interface")
+check("type alias becomes its own node", by_name.get("SlowMoFps", {}).get("type") == "type")
+check("enum becomes its own node", by_name.get("Zone", {}).get("type") == "enum")
+check("interface body is captured, not just its name",
+      "x: number" in by_name.get("BallDetection", {}).get("code_snippet", ""))
+check("JSDoc above the interface is kept as its docstring",
+      "hub" in by_name.get("BallDetection", {}).get("docstring", ""))
+check("type alias snippet stops at the semicolon",
+      by_name.get("SlowMoFps", {}).get("code_snippet", "").count("\n") == 0)
+check("UPPER_CASE const still lands as a constant with its rationale",
+      by_name.get("MAX_KICK_KMH", {}).get("type") == "constant"
+      and "ยิงจริง" in by_name.get("MAX_KICK_KMH", {}).get("docstring", ""))
+check("a symbol is never reported twice (function wins over type scan)",
+      len(ts_nodes) == len(by_name))
+os.unlink(ts_path)
+
+ts_plain = write_tmp(".ts", "export function helper(a: string): void {}\n")
+check(".ts dispatches to the TS parser too",
+      [n["name"] for n in parse_file(ts_plain, "ZZEVAL-1")] == ["helper"])
+os.unlink(ts_plain)
+
+# ── SQL (Supabase schema + migrations) ──────────────────────────────────────
+# "ตารางนี้มีคอลัมน์อะไร" คือคำถามที่ agent ถามบ่อยที่สุด
+print("== SQL ==")
+SQL_SRC = """\
+-- ผู้เล่นหนึ่งคนต่อหนึ่งกลุ่ม
+CREATE TABLE IF NOT EXISTS "public"."group_members" (
+  "id" uuid PRIMARY KEY,
+  "role" text NOT NULL
+);
+
+CREATE POLICY "members_select" ON "public"."group_members" FOR SELECT USING (true);
+
+CREATE OR REPLACE FUNCTION public.join_group_by_code(code text)
+RETURNS uuid AS $$
+BEGIN
+  RETURN NULL;   -- ; ข้างในต้องไม่ทำให้ snippet ขาดกลาง
+END;
+$$ LANGUAGE plpgsql;
+
+alter table groups
+  add column if not exists hub_field_width  float default 40.0,
+  add column if not exists hub_field_height float default 25.0;
+"""
+sql_path = write_tmp(".sql", SQL_SRC)
+sql_nodes = parse_file(sql_path, "ZZEVAL-1")
+sql_by = {n["name"]: n for n in sql_nodes}
+check("CREATE TABLE becomes a table node named without the public. prefix",
+      sql_by.get("group_members", {}).get("type") == "table")
+check("column list is inside the snippet",
+      "role" in sql_by.get("group_members", {}).get("code_snippet", ""))
+check("-- comment above the table is kept",
+      "ผู้เล่นหนึ่งคน" in sql_by.get("group_members", {}).get("docstring", ""))
+check("CREATE POLICY becomes a policy node", sql_by.get("members_select", {}).get("type") == "policy")
+check("CREATE FUNCTION becomes a function node",
+      sql_by.get("join_group_by_code", {}).get("type") == "function")
+check("a $$-quoted body is not cut at the first inner semicolon",
+      "LANGUAGE plpgsql" in sql_by.get("join_group_by_code", {}).get("code_snippet", ""))
+check("EVERY column of a multi-column ALTER is captured (not just the first)",
+      sql_by.get("groups.hub_field_width", {}).get("type") == "column"
+      and sql_by.get("groups.hub_field_height", {}).get("type") == "column")
+os.unlink(sql_path)
 
 print()
 if FAILURES:
