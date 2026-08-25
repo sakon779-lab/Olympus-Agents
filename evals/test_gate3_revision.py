@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+"""SCRUM-64: gate 3 REJECT ต้องส่ง gaps กลับให้ Hephaestus แก้ (เหมือน gate 1) ไม่ใช่แค่ log
+
+เดิม: gate 1 rejected → Prometheus ได้ gaps ไปแก้ต่อ; gate 3 rejected → log แล้วจบ
+ผล (SCRUM-37 รอบ 14): โค้ดถูกทั้งหมด reviewer บอกชัดว่าขาดเทสสองเคส แต่ไม่มีใครรับไปทำ
+รอบถัดไปเริ่มจากศูนย์ใหม่ทั้งใบ
+"""
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+sys.path.insert(0, r"D:\Project\Olympus-Agents")
+os.environ["A2A_CHOREOGRAPHY"] = "off"
+
+from core.config import settings
+
+settings.CURRENT_AGENT_NAME = "Apollo"
+
+import a2a.choreography as ch
+
+FAILURES = []
+
+
+def check(name, condition):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+
+
+GAPS = ["contract example total_spend=20000 has no test", "total_spend=49999 has no test"]
+TASKS = []
+
+
+class FakeHeph:
+    """แทน agents.hephaestus.agent — จดคำสั่งที่ถูกส่งมา"""
+
+    @staticmethod
+    def run_hephaestus_task(task, **kw):
+        TASKS.append(task)
+        return "✅ MISSION ACCOMPLISHED"
+
+
+import types
+
+fake_mod = types.ModuleType("agents.hephaestus.agent")
+fake_mod.run_hephaestus_task = FakeHeph.run_hephaestus_task
+orig_mod = sys.modules.get("agents.hephaestus.agent")
+orig_diff = ch._hephaestus_diff
+orig_mode = settings.THEMIS_GATE3_MODE
+try:
+    sys.modules["agents.hephaestus.agent"] = fake_mod
+    ch._hephaestus_diff = lambda key: "diff --git a/x b/x\n+fixed"
+    settings.THEMIS_GATE3_MODE = "auto"
+
+    print("== REJECT ครั้งแรก -> ส่งกลับให้แก้ + ยิง code.ready รอบใหม่ ==")
+    out = ch.on_code_rejected({"payload": {"issue_key": "SCRUM-37", "gaps": GAPS,
+                                           "summary": "missing boundary tests", "revision": 0}})
+    check("a revision round was dispatched", len(TASKS) == 1)
+    check("the reviewer's gaps are in the task", all(g in TASKS[0] for g in GAPS))
+    check("told to stay on the same branch", "SAME branch" in TASKS[0])
+    check("told to judge cases against the contract's worked_examples",
+          "worked_examples" in TASKS[0])
+    check("re-enters gate 3", [e["type"] for e in out] == ["code.ready"])
+    check("revision counter advanced", out[0]["payload"]["revision"] == 1)
+
+    print("== REJECT รอบสอง -> หยุด ให้คนตัดสิน (กันวนไม่รู้จบ) ==")
+    TASKS.clear()
+    out = ch.on_code_rejected({"payload": {"issue_key": "SCRUM-37", "gaps": GAPS,
+                                           "summary": "still not happy", "revision": 1}})
+    check("no second auto-revision", TASKS == [] and out == [])
+
+    print("== REJECT ที่ไม่มี gaps -> ไม่มีอะไรให้แก้ หยุด ==")
+    out = ch.on_code_rejected({"payload": {"issue_key": "SCRUM-37", "gaps": [],
+                                           "summary": "vague", "revision": 0}})
+    check("empty gaps -> no dispatch", TASKS == [] and out == [])
+
+    print("== รอบแก้ที่จบไม่สะอาด -> ไม่ยิง gate 3 ต่อ ==")
+    fake_mod.run_hephaestus_task = lambda task, **kw: "❌ Stalled"
+    out = ch.on_code_rejected({"payload": {"issue_key": "SCRUM-37", "gaps": GAPS,
+                                           "summary": "x", "revision": 0}})
+    check("failed revision -> no code.ready", out == [])
+finally:
+    ch._hephaestus_diff = orig_diff
+    settings.THEMIS_GATE3_MODE = orig_mode
+    if orig_mod is not None:
+        sys.modules["agents.hephaestus.agent"] = orig_mod
+    else:
+        sys.modules.pop("agents.hephaestus.agent", None)
+
+print("== skill ห้าม reviewer อ้างเคสที่ contract ไม่มี ==")
+skill = open(r"D:\Project\Olympus-Agents\agents\themis\skills\40-code-review.md", encoding="utf-8").read()
+check("skill demands the cited value comes from the contract", "Cite only what the contract says" in skill)
+check("...and names the real incident", "4999.99" in skill)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

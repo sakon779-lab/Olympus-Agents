@@ -26,6 +26,7 @@ the chain for any merged PR whose code is not on QA yet — so a human merge is 
 when no engine is running at the time.
 """
 import logging
+import os
 import sys
 import threading
 from core.config import settings
@@ -248,14 +249,16 @@ def on_code_ready_review(event):
                                                  " (auto-merge FAILED — merge manually)"})]
         return [make_event("code.rejected", {"issue_key": key,
                                              "gaps": res.get("gaps", []),
-                                             "summary": res.get("summary", "")})]
+                                             "summary": res.get("summary", ""),
+                                             "revision": int(payload.get("revision", 0))})]
 
     if mode == "blocking":
         if approved:
             return [make_event("code.approved", {"issue_key": key, "summary": res.get("summary", "")})]
         return [make_event("code.rejected", {"issue_key": key,
                                              "gaps": res.get("gaps", []),
-                                             "summary": res.get("summary", "")})]
+                                             "summary": res.get("summary", ""),
+                                             "revision": int(payload.get("revision", 0))})]
     # advisory: record the verdict but never gate the merge
     return [make_event("code.reviewed", {"issue_key": key,
                                          "verdict": "APPROVE" if approved else "REJECT",
@@ -281,12 +284,52 @@ def on_code_approved(event):
     return []
 
 
+GATE3_MAX_REVISIONS = int(os.getenv("GATE3_MAX_REVISIONS", "1"))
+
+
 def on_code_rejected(event):
-    """Blocking gate-3 fail — the diff diverges from the contract; surfaced so it isn't merged."""
+    """Gate-3 fail — hand the reviewer's gaps BACK to Hephaestus for one revision, then stop.
+
+    Gate 1 has always worked this way (design.rejected re-runs Prometheus with the gaps), but
+    gate 3 only logged: the reviewer named exactly what was missing and nobody was listening,
+    so a round that was one small edit from passing ended as a dead branch and the next attempt
+    started from zero (SCRUM-37 shipped correct code twice and stalled on 'these two contract
+    examples have no test'). Bounded by GATE3_MAX_REVISIONS so a reviewer that keeps finding
+    new objections cannot cycle forever — after that the human decides.
+    """
     key = _key(event)
     p = event.get("payload", {})
-    logger.warning(f"⛔ code.rejected for {key}: {p.get('summary')} | gaps={p.get('gaps')}")
-    return []
+    gaps = p.get("gaps") or []
+    revision = int(p.get("revision", 0))
+    logger.warning(f"⛔ code.rejected for {key}: {p.get('summary')} | gaps={gaps}")
+
+    if revision >= GATE3_MAX_REVISIONS or not gaps:
+        logger.info(f"gate3: no further auto-revision for {key} "
+                    f"(revision {revision}/{GATE3_MAX_REVISIONS}) — over to a human")
+        return []
+
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    from agents.hephaestus.agent import run_hephaestus_task
+    listed = "\n".join(f"  - {g}" for g in gaps)
+    res = run_hephaestus_task(
+        f"REVISION for {key}. Your branch is already open and its code is otherwise accepted — "
+        f"the reviewer asked for these specific fixes:\n{listed}\n\n"
+        f"Make ONLY those changes on the SAME branch (do not restart the feature), run pytest, "
+        f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
+        f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "
+        f"contract, say so in your summary instead of inventing a test for it.")
+    if not _ok(res):
+        logger.warning(f"gate3: revision round for {key} did not finish cleanly")
+        return []
+
+    mode = settings.THEMIS_GATE3_MODE
+    if mode not in ("advisory", "blocking", "auto"):
+        return []
+    diff = _hephaestus_diff(key)
+    if not diff:
+        return []
+    return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode,
+                                      "revision": revision + 1})]
 
 
 def on_testcsv_ready_review(event):
