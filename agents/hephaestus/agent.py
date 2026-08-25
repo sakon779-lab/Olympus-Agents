@@ -536,6 +536,47 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
 # 🚀 MAIN LOOP
 # ==============================================================================
 
+def conftest_facts(workspace: str) -> str:
+    """สิ่งที่ tests/conftest.py ของ repo นี้ 'มีจริง' — ฉีดเข้า prompt ตอนรัน (SCRUM-64)
+
+    ทำไมต้องอ่านของจริงแทนที่จะเขียนไว้ใน skill: skill บอกว่า conftest มี fixture `client`/`db`
+    ซึ่งจริงกับ repo PLRS แต่ payment มีแต่บรรทัดตั้ง DATABASE_URL — SCRUM-37 รอบ 7 เขียนเทสตาม
+    คำสั่ง แล้วเทสตกเพราะ fixture ไม่มีอยู่จริง 8 ครั้งจนหมดรอบ โดยที่ agent ก็รู้ตัว (มันเขียนว่า
+    "This is contradictory") แต่ไม่มีอำนาจแก้ prompt. ข้อเท็จจริงของ repo ต้องมาจาก repo เสมอ.
+    """
+    import ast
+    path = os.path.join(workspace, "tests", "conftest.py")
+    if not os.path.isfile(path):
+        return ("FACTS about THIS repo's tests (read from disk, they override any example in the "
+                "skills):\n- tests/conftest.py does NOT exist. Build each test's own client/session "
+                "inside the test file (TestClient(app) at module level is fine).")
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+    except Exception:
+        return ""
+    fixtures = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                target = dec.func if isinstance(dec, ast.Call) else dec
+                if (getattr(target, "attr", None) or getattr(target, "id", None)) == "fixture":
+                    fixtures.append(node.name)
+    lines = ["FACTS about THIS repo's tests (read from disk, they override any example in the "
+             "skills):"]
+    if fixtures:
+        lines.append(f"- tests/conftest.py PROVIDES these fixtures: {sorted(set(fixtures))}. "
+                     f"Take them as test-function PARAMETERS; never import or redefine them.")
+    else:
+        lines.append("- tests/conftest.py exists but provides NO fixtures (it only does setup such "
+                     "as setting DATABASE_URL). There is no `client` or `db` fixture to take as a "
+                     "parameter — a test that asks for one ERRORS. Follow the pattern the existing "
+                     "test files in tests/ already use (typically `client = TestClient(app)` at "
+                     "module level) and create any DB session your test needs inside the test file.")
+    lines.append("- conftest.py itself is read-only: do NOT edit it to add fixtures.")
+    return "\n".join(lines)
+
+
 def _drop_duplicate_rejections(history: list) -> int:
     """ตัด guard rejection ที่ข้อความ 'เหมือนเดิม' ออกจาก history เหลือไว้ตัวล่าสุดตัวเดียว (SCRUM-64)
 
@@ -599,8 +640,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         last_assistant_content = ""   # SCRUM-64: จับคำตอบซ้ำข้ามเทิร์น
 
+        # ข้อเท็จจริงของ repo ตัวจริงต่อท้าย prompt: skill เขียนจากประสบการณ์ repo หนึ่ง แต่ agent
+        # ทำงานหลาย repo — ตรงไหนที่ตัวอย่างใน skill ขัดกับของจริง ให้ของจริงชนะ (SCRUM-64)
+        facts = conftest_facts(settings.AGENT_WORKSPACE)
         history = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": SYSTEM_PROMPT + (f"\n\n{facts}" if facts else "")},
             {"role": "user", "content": task}
         ]
 

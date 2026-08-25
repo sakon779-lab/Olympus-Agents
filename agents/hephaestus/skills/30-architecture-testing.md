@@ -160,11 +160,17 @@
      — do NOT rewrite or edit it.** If a test errors with `'function' object has no attribute ...`,
      the bug is in **your test file** (missing parameter / stray import), never in conftest. Editing
      conftest is BLOCKED.
+   - ⚠️ **WHICH fixtures exist is a FACT OF THIS REPO, not a rule** — the FACTS block at the end of
+     this prompt lists what `tests/conftest.py` actually provides, read from disk at run time. When
+     the examples below (written from a repo whose conftest provides `client`/`db`) disagree with
+     that block, the block wins: a repo whose conftest only does setup has NO fixture to take as a
+     parameter, and a test that asks for one errors before it runs (SCRUM-37 lost a whole round to
+     this contradiction). Either way conftest stays read-only.
    - 🚫 **NEVER define your own `get_test_db` / `TestingSessionLocal` / session generator in the test
      file and call `next(...)` on it.** `next(get_test_db())` raises `TypeError: 'function' object is
-     not an iterator` (you passed the function, not a generator) — this dead-looped PLRS-5. There is
-     nothing to build: `conftest.py` already provides the `db` session and `client` fixtures on the
-     in-memory engine. Need a DB session in a test? Add `db` as a parameter and use it directly
+     not an iterator` (you passed the function, not a generator) — this dead-looped PLRS-5. When the
+     FACTS block says conftest provides them, there is nothing to build: it already gives the `db`
+     session and `client` fixtures on the in-memory engine. Need a DB session in a test? Add `db` as a parameter and use it directly
      (`db.query(...)`, `db.add(...)`). Need to seed via the API? Use the `client` fixture. Do not
      re-plumb the session yourself.
    - 📋 **Copy the pattern from `tests/test_health.py`** (it already uses the `client` fixture
