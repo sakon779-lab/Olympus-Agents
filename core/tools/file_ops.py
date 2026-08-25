@@ -99,19 +99,47 @@ def _python_write_guard(full_path: str, new_content: str, old_content, relocatin
     seen_bind = {}
     dup_bind = set()
     bind_lines = {}          # name -> [line, line] so the message can point AT the two definitions
-    for node in new_tree.body:
-        bindings = []
+    def _direct_bindings(node):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bindings = [(node.name, "def", None)]
-        elif isinstance(node, ast.Assign):
-            bindings = [(t.id, "assign", None) for t in node.targets if isinstance(t, ast.Name)]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            bindings = [(node.target.id, "assign", None)]
-        elif isinstance(node, ast.ImportFrom):
-            bindings = [((a.asname or a.name), "import", node.module or "")
-                        for a in node.names if a.name != "*"]
-        elif isinstance(node, ast.Import):
-            bindings = [((a.asname or a.name.split(".")[0]), "import", a.name) for a in node.names]
+            return [(node.name, "def", None)]
+        if isinstance(node, ast.Assign):
+            return [(t.id, "assign", None) for t in node.targets if isinstance(t, ast.Name)]
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            return [(node.target.id, "assign", None)]
+        if isinstance(node, ast.ImportFrom):
+            return [((a.asname or a.name), "import", node.module or "")
+                    for a in node.names if a.name != "*"]
+        if isinstance(node, ast.Import):
+            return [((a.asname or a.name.split(".")[0]), "import", a.name) for a in node.names]
+        return []
+
+    def _branch_bindings(node):
+        """Names a module-level if/try REBINDS. Branches are alternatives — only one runs — so a
+        name bound in several branches of the SAME statement counts ONCE (`try: import ujson as
+        json / except: import json` is correct code). What this catches is the other shape: a name
+        already bound unconditionally and then quietly reassigned in a conditional block, which
+        leaves the first definition dead while it still looks alive. SCRUM-37 shipped exactly that
+        — three `engine =` in main.py, two of them inside `if …startswith("sqlite")` blocks, so
+        this guard saw only one and gate 3 had to catch it downstream."""
+        out = {}
+        for branch in ([node.body, node.orelse] + ([node.finalbody] if isinstance(node, ast.Try) else [])
+                       + [h.body for h in getattr(node, "handlers", [])]):
+            for st in branch:
+                for name, kind, src in _direct_bindings(st):
+                    out.setdefault(name, (kind, src, getattr(st, "lineno", 0)))
+        return [(n, k, s, ln) for n, (k, s, ln) in out.items()]
+
+    for node in new_tree.body:
+        bindings = _direct_bindings(node)
+        # module-level if/try that rebinds a name is still a module-level binding
+        conditional = _branch_bindings(node) if isinstance(node, (ast.If, ast.Try)) else []
+        for bname, kind, src, ln in conditional:
+            bind_lines.setdefault(bname, []).append(ln)
+            prev = seen_bind.get(bname)
+            if prev is None:
+                seen_bind[bname] = (kind, src)
+            elif not (kind == "import" and prev[0] == "import" and prev[1] == src):
+                dup_bind.add(bname)
         for bname, kind, src in bindings:
             bind_lines.setdefault(bname, []).append(getattr(node, "lineno", 0))
             prev = seen_bind.get(bname)
@@ -129,7 +157,10 @@ def _python_write_guard(full_path: str, new_content: str, old_content, relocatin
                           for n in sorted(dup_bind))
         advice = ("Fix: the name is ALREADY in this file. If you meant to CHANGE that definition, "
                   "replace the existing lines in place — do not append a second copy. If this is a "
-                  "genuinely different thing, give it its own name.")
+                  "genuinely different thing, give it its own name. If you need the value to depend "
+                  "on a condition (e.g. a different engine under sqlite), do NOT add a base "
+                  "definition plus a conditional override — write ONE if/else that assigns the name "
+                  "exactly once, replacing the original line with edit_file.")
         if "router" in dup_bind:
             advice = ("Fix: append ONLY your NEW endpoint function(s), decorated on the EXISTING "
                       "router already in the file — a second `router = APIRouter(...)` "
