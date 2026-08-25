@@ -558,6 +558,7 @@ def parse_js_file(file_path, epic_key):
                 "end_lineno": lineno + snippet.count("\n"),
             })
     extracted.extend(extract_js_constants(source, file_path, epic_key))
+    extracted.extend(extract_imports(source, file_path, epic_key))
     header = _js_module_header(source)
     if header:
         extracted.append(_module_node(header, file_path, epic_key))
@@ -649,6 +650,43 @@ def _ts_decl_snippet(source: str, start: int) -> str:
     return source[start:min(ends)] if ends else source[start:line_end]
 
 
+# "ไฟล์นี้ดึงอะไรมาจากไหน" ตอบไม่ได้เลยถ้า import ไม่เข้ากราฟ — และมันคือคำถามแรกของทุกคน
+# ที่กำลังจะแก้ไฟล์ที่ไม่เคยเห็น เก็บเป็นโหนดเดียวต่อไฟล์ (ไม่ใช่โหนดต่อบรรทัด) เพราะบล็อก
+# import คือข้อเท็จจริงก้อนเดียว การแตกเป็น 20 โหนดจะกลบผลค้นด้วยของที่ไม่มีใครถามทีละตัว
+# ชื่อที่ import เข้ามาใส่ไว้ในช่อง calls ด้วย → กราฟลากเส้นไปหาโหนดจริงที่ชื่อตรงกันในไฟล์อื่น
+_JS_IMPORT = re.compile(
+    r"^[ \t]*import\s+(?:type\s+)?(?:([^;'\"]+?)\s+from\s+)?['\"]([^'\"]+)['\"]", re.MULTILINE)
+_JS_IMPORT_NAME = re.compile(r"[A-Za-z_$][\w$]*")
+_IMPORT_NOISE = {"type", "as", "from", "default"}
+
+
+def extract_imports(source: str, file_path, epic_key) -> list:
+    matches = list(_JS_IMPORT.finditer(source))
+    if not matches:
+        return []
+    lines = source.splitlines()
+    first, last = matches[0], matches[-1]
+    start_line = source[:first.start()].count("\n")
+    end_line = source[:last.end()].count("\n")
+    symbols, modules = [], []
+    for m in matches:
+        modules.append(m.group(2))
+        clause = (m.group(1) or "").strip()
+        symbols += [s for s in _JS_IMPORT_NAME.findall(clause) if s not in _IMPORT_NOISE]
+    return [{
+        "type": "imports",
+        "name": f"{Path(file_path).name} imports",
+        "file_path": str(Path(file_path).resolve()),
+        "epic_key": epic_key,
+        "parent_class": "",
+        "docstring": "ดึงมาจาก: " + ", ".join(dict.fromkeys(modules)),
+        "code_snippet": "\n".join(lines[start_line:end_line + 1])[:4000],
+        "calls": sorted(dict.fromkeys(symbols)),
+        "lineno": start_line + 1,
+        "end_lineno": end_line + 1,
+    }]
+
+
 def parse_ts_file(file_path, epic_key):
     """TS/TSX = JS parser (regex ครอบคลุม function/arrow/const แล้ว) + ประกาศชนิดข้อมูล
 
@@ -707,6 +745,16 @@ def _sql_name(raw: str) -> str:
 
 # MVPitch: schema.sql เป็น snapshot ที่หยุดอยู่ต้นมิถุนา ส่วนคอลัมน์จริงหลังจากนั้นเกิดจาก
 # ALTER TABLE ใน migration — ถ้าเก็บแต่ CREATE กราฟจะตอบ data model เป็นภาพเมื่อสามเดือนก่อน
+# RLS คือคำตอบของ "ตารางนี้ใครอ่านได้บ้าง" ซึ่งเป็นคำถามด้านความปลอดภัย ไม่ใช่ด้านสไตล์
+# `ALTER TABLE x ENABLE ROW LEVEL SECURITY` เป็น ALTER คนละรูปกับ ADD COLUMN จึงไม่เคยเข้ากราฟ
+# ผลคือกราฟมี policy ครบ 78 ตัว แต่ตอบไม่ได้ว่าตารางไหน "เปิด" RLS แล้วบ้าง — policy ที่นั่งอยู่
+# บนตารางที่ยังไม่เปิด RLS ไม่มีผลบังคับใดๆ เลย ซึ่งเป็นคนละเรื่องกับ policy ที่เขียนผิด
+_SQL_RLS = re.compile(
+    r"^[ \t]*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"
+    r"((?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))*)"
+    r"\s+(ENABLE|DISABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY",
+    re.MULTILINE | re.IGNORECASE)
+
 _SQL_ALTER_HEAD = re.compile(
     r"^[ \t]*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"
     r"((?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))*)",
@@ -751,6 +799,10 @@ def parse_sql_file(file_path, epic_key):
         for c in _SQL_ADD_COLUMN.finditer(stmt):
             found.append((m.start() + c.start(), "column",
                           table + "." + _sql_name(c.group(1)), stmt))
+    for m in _SQL_RLS.finditer(source):
+        verb = m.group(2).upper()
+        found.append((m.start(), "rls", f"{_sql_name(m.group(1))} RLS {verb}D",
+                      _sql_statement(source, m.start())))
     found.sort()
 
     extracted, used = [], {}

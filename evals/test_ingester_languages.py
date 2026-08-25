@@ -277,6 +277,30 @@ check("UPPER_CASE const still lands as a constant with its rationale",
       and "ยิงจริง" in by_name.get("MAX_KICK_KMH", {}).get("docstring", ""))
 check("a symbol is never reported twice (function wins over type scan)",
       len(ts_nodes) == len(by_name))
+
+# "ไฟล์นี้ดึงอะไรมาจากไหน" คือคำถามแรกของทุกคนที่จะแก้ไฟล์ที่ไม่เคยเห็น
+print("== import block ==")
+IMP = ('import { createServiceClient } from "@/lib/supabase/server";\n'
+       'import type { Club } from "@/lib/types";\n'
+       'import revalidatePath from "next/cache";\n\n'
+       'export function go() { return 1; }\n')
+p = write_tmp(".ts", IMP)
+imp = [n for n in parse_file(p, "ZZEVAL-1") if n["type"] == "imports"]
+check("one node per file, not one per line", len(imp) == 1)
+check("the module it came from is recorded",
+      "@/lib/supabase/server" in imp[0]["docstring"] and "next/cache" in imp[0]["docstring"])
+check("imported symbols land in calls, so the graph can link them to the real node",
+      "createServiceClient" in imp[0]["calls"] and "revalidatePath" in imp[0]["calls"])
+check("...and `type`/`from` are not mistaken for symbols",
+      "type" not in imp[0]["calls"] and "from" not in imp[0]["calls"])
+check("the block's line range spans first import to last",
+      imp[0]["lineno"] == 1 and imp[0]["end_lineno"] == 3)
+os.unlink(p)
+
+p = write_tmp(".ts", "export function alone() { return 1; }\n")
+check("a file with no imports gets no empty node",
+      [n for n in parse_file(p, "ZZEVAL-1") if n["type"] == "imports"] == [])
+os.unlink(p)
 # `): Promise<{ error?: string }> {` — ปีกกาตัวแรกเป็นของ *ชนิดข้อมูล* ไม่ใช่ body
 # ถ้า brace-match เริ่มจากตรงนั้น snippet จะจบในบรรทัดเดียวและได้แต่ลายเซ็น
 # เคสจริง: updateGroupPlan ของ MVPitch เก็บได้ 27-30 จากของจริง 27-44 — ตัวที่ทำให้ downgrade
@@ -422,6 +446,8 @@ $$ LANGUAGE plpgsql;
 alter table groups
   add column if not exists hub_field_width  float default 40.0,
   add column if not exists hub_field_height float default 25.0;
+
+ALTER TABLE "public"."group_members" ENABLE ROW LEVEL SECURITY;
 """
 sql_path = write_tmp(".sql", SQL_SRC)
 sql_nodes = parse_file(sql_path, "ZZEVAL-1")
@@ -437,6 +463,10 @@ check("CREATE FUNCTION becomes a function node",
       sql_by.get("join_group_by_code", {}).get("type") == "function")
 check("a $$-quoted body is not cut at the first inner semicolon",
       "LANGUAGE plpgsql" in sql_by.get("join_group_by_code", {}).get("code_snippet", ""))
+check("ALTER TABLE ... ENABLE ROW LEVEL SECURITY becomes its own node",
+      any(n["type"] == "rls" and "group_members" in n["name"] for n in sql_nodes))
+check("...and it says which way it was flipped",
+      any(n["name"].endswith("ENABLED") for n in sql_nodes if n["type"] == "rls"))
 check("EVERY column of a multi-column ALTER is captured (not just the first)",
       sql_by.get("groups.hub_field_width", {}).get("type") == "column"
       and sql_by.get("groups.hub_field_height", {}).get("type") == "column")
