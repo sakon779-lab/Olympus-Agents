@@ -41,6 +41,7 @@ ENTRY_POINTS = {
     "design.requested",  # full: Prometheus → Themis(gate1) → {Athena, Hephaestus} → …
     "design.approved",   # skip Prometheus+Themis: Athena+Hephaestus on the published contract
     "testcsv.ready",     # re-run Themis gate2 against the existing test CSV
+    "code.ready",        # re-review an EXISTING branch at gate 3 (no rework)
     "code.merged",       # skip to Hermes (deploy QA)
     "deploy.done",       # skip to Artemis (run tests)
 }

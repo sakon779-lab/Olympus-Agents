@@ -230,8 +230,13 @@ def on_code_ready_review(event):
                THEMIS_GATE3_MODE=auto to enable.)"""
     key = _key(event)
     payload = event.get("payload", {})
-    diff = payload.get("diff", "")
+    # entering the chain AT gate 3 (run_fullchain … code.ready) carries no diff — read the open
+    # branch instead, so an existing PR can be re-reviewed without redoing the implementation
+    diff = payload.get("diff") or _hephaestus_diff(key)
     mode = payload.get("mode", settings.THEMIS_GATE3_MODE)
+    if not diff:
+        logger.warning(f"gate3: nothing to review for {key} (no diff on the event or the branch)")
+        return []
 
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import review_code

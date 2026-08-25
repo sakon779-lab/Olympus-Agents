@@ -49,6 +49,7 @@ ENTRIES = [
     ("design.requested", "Full chain — Prometheus → Themis → Athena + Hephaestus → …"),
     ("design.approved", "Resume: Athena + Hephaestus (contract already approved)"),
     ("testcsv.ready", "Re-run Themis gate 2 (against existing test CSV)"),
+    ("code.ready", "Re-review the open branch at gate 3 (no rework)"),
     ("code.merged", "Skip to Hermes (deploy QA)"),
     ("deploy.done", "Skip to Artemis (run tests)"),
 ]
