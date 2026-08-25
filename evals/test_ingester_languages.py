@@ -340,6 +340,13 @@ check("a legitimately tiny one-liner with a body is not flagged",
 check("a complete one-line arrow expression is not flagged",
       hollow_snippet_reason(
           {"type": "function", "code_snippet": "const px = (i: number) => ML + i * PW;"}) == "")
+check("a body shorter than its own declared line range is flagged, in ANY language",
+      "จากช่วงที่ประกาศไว้" in hollow_snippet_reason(
+          {"type": "function", "file_path": "hub_main.py", "lineno": 27, "end_lineno": 44,
+           "code_snippet": "def f():\n    pass"}))
+check("...but a container node legitimately stores only its header",
+      hollow_snippet_reason({"type": "class", "file_path": "hub_main.py", "lineno": 276,
+                             "end_lineno": 415, "code_snippet": "class PlayerState: ..."}) == "")
 check("Python is exempt — indentation, not braces, closes a body",
       hollow_snippet_reason({"type": "function", "file_path": "hub_main.py",
                              "code_snippet": "def rssi_to_dist(r):\n    return 10 ** r"}) == "")
@@ -354,6 +361,37 @@ p = write_tmp(".tsx", MULTI_ARROW)
 got = {n["name"]: n for n in parse_file(p, "ZZEVAL-1")}
 check("a multi-line arrow expression keeps its whole expression",
       "oy + (ym + buf)" in got.get("toSvg", {}).get("code_snippet", ""))
+os.unlink(p)
+
+# ของที่ "ไม่มีอยู่" ตรวจไม่เจอว่าหายไป — hollow จับได้แต่โหนดที่เกิดแล้วเนื้อขาด
+# generic function ที่ regex ไม่รับไม่เกิดโหนดเลย จึงต้องมีด่านที่นับของแทนที่จะตรวจของ
+print("== ด่านนับ: ประกาศที่มองเห็น เทียบกับโหนดที่สร้างได้ ==")
+from tools.sync_code_pipeline import missing_symbol_gap  # noqa: E402
+
+p = write_tmp(".ts", "export function a() { return 1; }\nexport function b() { return 2; }\n")
+check("all declarations accounted for -> silent",
+      missing_symbol_gap(p, [{"type": "function"}, {"type": "function"}]) == "")
+check("a declaration with no node -> flagged",
+      "parser" in missing_symbol_gap(p, [{"type": "function"}]))
+os.unlink(p)
+
+blob = write_tmp(".ts", "export function embedded() { return 1; }\nconst B64 = '"
+                 + "Q" * 5000 + "';\n")
+check("a file the data guard rejects is not counted as loss (og-font.ts)",
+      missing_symbol_gap(blob, []) == "")
+os.unlink(blob)
+check("an unsupported language is left alone", missing_symbol_gap("x.rb", []) == "")
+
+# ชื่อซ้ำในไฟล์เดียวเกิดได้จริง (ratings.ts: overallForIds สองตัว คนละฟังก์ชันแม่)
+DUP = ("export async function outerA() {\n  function overallForIds(a) { return a; }\n}\n"
+       "export async function outerB() {\n  function overallForIds(a) { return a * 2; }\n}\n")
+p = write_tmp(".ts", DUP)
+dup_names = [n["name"] for n in parse_file(p, "ZZEVAL-1") if n["type"] == "function"]
+check("a same-named helper in another scope is kept, not silently dropped",
+      dup_names.count("overallForIds") + dup_names.count("overallForIds (2)") == 2)
+check("...and the two carry different bodies",
+      len({n["code_snippet"] for n in parse_file(p, "ZZEVAL-1")
+           if n["name"].startswith("overallForIds")}) == 2)
 os.unlink(p)
 os.unlink(ts_path)
 

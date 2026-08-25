@@ -399,6 +399,37 @@ def _body_brace(source: str, start: int, limit: int = 4000) -> int:
 # ด่านนี้จับที่ "อาการ" ไม่ใช่ที่สาเหตุ จึงจับตัวถัดไปในตระกูลนี้ได้โดยไม่ต้องรู้จักมันล่วงหน้า
 _HOLLOW_MIN_LINES = 2
 
+# ของที่ "ไม่มีอยู่" ตรวจไม่เจอว่าหายไป — hollow_snippet_reason จับได้แต่โหนดที่เกิดแล้วเนื้อขาด
+# ส่วนฟังก์ชัน generic ที่ regex ไม่รับ (`function pick<T>(`) ไม่เกิดโหนดเลยแม้แต่ชื่อ
+# ด่านนี้จึงนับ "จำนวนประกาศที่ตาเปล่ามองเห็น" เทียบกับจำนวนโหนดที่ parser สร้างได้จริง
+_DECL_COUNTERS = {
+    ".py": re.compile(r"^[ \t]*(?:async\s+)?def\s+\w+|^[ \t]*class\s+\w+", re.MULTILINE),
+    # จงใจนับเฉพาะคำว่า function: arrow นับไม่ได้เพราะ `arr.map((p) => p.id)` ก็เข้าข่าย
+    # แล้วด่านจะเตือน 63 ไฟล์ทั้งที่ไม่มีอะไรผิด — ด่านที่เตือนลอยๆ คือด่านที่ไม่มีใครอ่าน
+    ".ts": re.compile(r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+\w+",
+                      re.MULTILINE),
+}
+_DECL_COUNTERS[".tsx"] = _DECL_COUNTERS[".js"] = _DECL_COUNTERS[".jsx"] = _DECL_COUNTERS[".mjs"] = \
+    _DECL_COUNTERS[".ts"]
+
+
+def missing_symbol_gap(file_path, nodes: list) -> str:
+    """ประกาศที่นับด้วยตาเปล่ามีกี่ตัว เทียบกับโหนดที่ parser สร้างได้ — ต่างกันมาก = มีของหาย"""
+    counter = _DECL_COUNTERS.get(Path(file_path).suffix.lower())
+    if not counter:
+        return ""
+    if data_file_reason(file_path):
+        return ""       # ไฟล์ที่ด่านข้อมูลกันไว้ตั้งใจให้ได้ 0 โหนด ไม่ใช่ของหาย (og-font.ts)
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            declared = len(counter.findall(f.read()))
+    except Exception:
+        return ""
+    built = sum(1 for n in nodes if n.get("type") in ("function", "class"))
+    if declared and built < declared:
+        return f"เห็นประกาศ {declared} ตัว แต่สร้างโหนดได้ {built} — น่าจะมีรูปแบบที่ parser ไม่รับ"
+    return ""
+
 
 def hollow_snippet_reason(node: dict) -> str:
     """บอกว่าโหนดฟังก์ชัน/คลาสนี้ได้ snippet ที่ว่างผิดปกติหรือไม่ (คืน "" ถ้าปกติ)"""
@@ -407,9 +438,21 @@ def hollow_snippet_reason(node: dict) -> str:
     snippet = node.get("code_snippet") or ""
     if not snippet.strip():
         return "snippet ว่างเปล่า"
-    # ด่านนี้อ่าน "ความสมดุลของปีกกา" ซึ่งเป็นสัญญาณของภาษาที่ใช้ปีกกาเท่านั้น
-    # Python ตัดขอบเขตด้วยการย่อหน้า `def f(x):\n    return x` สองบรรทัดคือของครบ
-    # และปีกกาที่โผล่มาก็คือ dict literal ไม่ใช่โครงสร้างของ body
+
+    # ด่านที่ไม่ผูกกับภาษา: โหนดประกาศช่วงบรรทัดของตัวเองไว้ ถ้าเนื้อที่เก็บได้สั้นกว่าช่วงนั้น
+    # แปลว่ามันถูกตัด ไม่ว่าจะเพราะเหตุใด — ใช้ได้กับทุกภาษาเพราะไม่ได้อ่านไวยากรณ์เลย
+    # เฉพาะ function: โหนด class/struct/interface เก็บแค่หัวโดยตั้งใจ (method เป็นโหนดแยกที่มี
+    # parent_class ชี้กลับมา) ช่วงบรรทัดของมันยาวกว่าเนื้อที่เก็บจึงเป็นเรื่องปกติ ไม่ใช่ของขาด
+    span = ((node.get("end_lineno") or 0) - (node.get("lineno") or 0) + 1
+            if node.get("type") == "function" else 1)
+    got = snippet.count("\n") + 1
+    if span > 1 and got < span:
+        return f"เก็บได้ {got} บรรทัดจากช่วงที่ประกาศไว้ {span} บรรทัด"
+
+    # ด่านที่เหลืออ่าน "ความสมดุลของปีกกา" ซึ่งเป็นสัญญาณของภาษาที่ใช้ปีกกาเท่านั้น
+    # Python ตัดขอบเขตด้วยการย่อหน้า — `def f(x):\n    return x` สองบรรทัดคือของครบ
+    # และปีกกาที่โผล่มาคือ dict literal ไม่ใช่โครงสร้างของ body
+    # (ฝั่ง parser ของ Python ใช้ ast.parse อยู่แล้ว ไม่เคยนับปีกกา — ยกเว้นเฉพาะด่านนี้)
     if Path(node.get("file_path") or "").suffix.lower() == ".py":
         return ""
     if snippet.count("\n") + 1 <= _HOLLOW_MIN_LINES and snippet.count("{") == 0:
@@ -478,13 +521,19 @@ def parse_js_file(file_path, epic_key):
         return []
 
     resolved = str(Path(file_path).resolve())
-    extracted, seen = [], set()
+    # dedup ด้วย "ตำแหน่ง" ไม่ใช่ "ชื่อ": ชื่อซ้ำในไฟล์เดียวเกิดได้จริงกับ helper ในสโคปคนละอัน
+    # (ratings.ts มี overallForIds สองตัว คนละฟังก์ชันแม่) การ dedup ด้วยชื่อทำให้ตัวหลังหายเงียบ
+    # ส่วนตำแหน่งซ้ำคือฟังก์ชันเดียวที่เข้าเงื่อนไข pattern มากกว่าหนึ่งอัน — อันนั้นต้องกันจริง
+    extracted, seen_pos, used_names = [], set(), {}
     for pattern in (_JS_FUNC_DECL, _JS_FUNC_EXPR, _JS_ARROW):
         for m in pattern.finditer(source):
-            name = m.group(1)
-            if name in seen:
+            if m.start() in seen_pos:
                 continue
-            seen.add(name)
+            seen_pos.add(m.start())
+            name = m.group(1)
+            n = used_names.get(name, 0)
+            used_names[name] = n + 1
+            name = name if n == 0 else f"{name} ({n + 1})"
             snippet = _js_snippet(source, m.start())
             calls = {c for c in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", snippet)
                      if c not in _JS_KEYWORDS and c != name}
@@ -755,6 +804,9 @@ def parse_cpp_file(file_path, epic_key):
         if not name or name in seen or name in _CPP_NOT_FUNC:
             return
         seen.add(name)
+        # ตัดก่อนแล้วค่อยคิดช่วงบรรทัด — คิดจากของเต็มแล้วเก็บของสั้นกว่า แปลว่าโหนดประกาศ
+        # ช่วงที่ตัวเองไม่มีเนื้อครบ (handleLoraPacket: บอก 119 บรรทัด เก็บจริง 103)
+        snippet = snippet[:8000]
         lineno_0 = source[:start].count("\n")
         node = {
             "type": node_type,
@@ -764,7 +816,7 @@ def parse_cpp_file(file_path, epic_key):
             "parent_class": "",
             "docstring": (_comment_block_above(lines, lineno_0, "//")
                           or _trailing_comment(lines[lineno_0], "//")),
-            "code_snippet": snippet[:4000],
+            "code_snippet": snippet,            # ตัดไปแล้วข้างบน ช่วงบรรทัดจึงตรงกับเนื้อเสมอ
             "calls": [],
             "lineno": lineno_0 + 1,
             "end_lineno": lineno_0 + 1 + snippet.count("\n"),
