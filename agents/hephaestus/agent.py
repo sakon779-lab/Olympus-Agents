@@ -544,36 +544,28 @@ def conftest_facts(workspace: str) -> str:
     คำสั่ง แล้วเทสตกเพราะ fixture ไม่มีอยู่จริง 8 ครั้งจนหมดรอบ โดยที่ agent ก็รู้ตัว (มันเขียนว่า
     "This is contradictory") แต่ไม่มีอำนาจแก้ prompt. ข้อเท็จจริงของ repo ต้องมาจาก repo เสมอ.
     """
-    import ast
+    from core.repo_facts import conftest_fixtures, existing_test_client_pattern
     path = os.path.join(workspace, "tests", "conftest.py")
-    if not os.path.isfile(path):
-        return ("FACTS about THIS repo's tests (read from disk, they override any example in the "
-                "skills):\n- tests/conftest.py does NOT exist. Build each test's own client/session "
-                "inside the test file (TestClient(app) at module level is fine).")
-    try:
-        with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read())
-    except Exception:
-        return ""
-    fixtures = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for dec in node.decorator_list:
-                target = dec.func if isinstance(dec, ast.Call) else dec
-                if (getattr(target, "attr", None) or getattr(target, "id", None)) == "fixture":
-                    fixtures.append(node.name)
+    fixtures = conftest_fixtures(workspace)
+    if fixtures is None:
+        return ""      # อ่าน conftest ไม่ได้ = ไม่รู้ ⇒ เงียบ ดีกว่าใส่ข้อเท็จจริงที่อาจผิด
     lines = ["FACTS about THIS repo's tests (read from disk, they override any example in the "
              "skills):"]
     if fixtures:
-        lines.append(f"- tests/conftest.py PROVIDES these fixtures: {sorted(set(fixtures))}. "
-                     f"Take them as test-function PARAMETERS; never import or redefine them.")
+        lines.append(f"- tests/conftest.py PROVIDES these fixtures: {sorted(fixtures)}. "
+                     f"Take them as test-function PARAMETERS; never import or redefine them. "
+                     f"Building your own TestClient in a test file is REJECTED here.")
+        lines.append("- conftest.py itself is read-only: do NOT edit it to add fixtures.")
     else:
-        lines.append("- tests/conftest.py exists but provides NO fixtures (it only does setup such "
-                     "as setting DATABASE_URL). There is no `client` or `db` fixture to take as a "
-                     "parameter — a test that asks for one ERRORS. Follow the pattern the existing "
-                     "test files in tests/ already use (typically `client = TestClient(app)` at "
-                     "module level) and create any DB session your test needs inside the test file.")
-    lines.append("- conftest.py itself is read-only: do NOT edit it to add fixtures.")
+        example = existing_test_client_pattern(workspace)
+        where = "exists but provides NO fixtures" if os.path.isfile(path) else "does NOT exist"
+        lines.append(f"- tests/conftest.py {where}. There is no `client` or `db` fixture to take "
+                     f"as a parameter — a test that asks for one ERRORS before it runs. Build the "
+                     f"client in your test file the same way this repo's merged tests already do"
+                     + (f": `{example}`." if example else " (module-level TestClient(app)).")
+                     + " Create any DB session your test needs inside the test file too.")
+        if os.path.isfile(path):
+            lines.append("- conftest.py itself is read-only: do NOT edit it to add fixtures.")
     return "\n".join(lines)
 
 

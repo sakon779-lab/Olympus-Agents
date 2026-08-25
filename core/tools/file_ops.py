@@ -181,11 +181,20 @@ def _python_write_guard(full_path: str, new_content: str, old_content, relocatin
     #     conftest.py itself is the ONE legitimate home for both (and guard D already protects it).
     _norm = full_path.replace("\\", "/").lower()
     if ("/tests/" in _norm or name.startswith("test_")) and name != "conftest.py":
-        _banned_tokens = [t for t in ("dependency_overrides", "TestClient(") if t in new_content]
+        # `dependency_overrides` leaks global state in ANY repo. `TestClient(` is only wrong where
+        # conftest actually hands out a `client` fixture to use instead — on a repo whose conftest
+        # provides nothing and whose merged tests all build their own client, banning it made
+        # writing a test impossible (SCRUM-37 lost two rounds to that unwinnable rule).
+        from core.repo_facts import conftest_fixtures
+        # None = อ่าน conftest ไม่ได้ ⇒ ไม่รู้ว่ามี fixture ไหม; เลือกฝั่งปล่อยผ่าน (guard ที่
+        # ปัดโดยไม่รู้จริงคือกำแพงที่ agent ชนะไม่ได้ ซึ่งคือบทเรียนของการ์ดใบนี้)
+        _fixtures = conftest_fixtures(full_path) or set()
+        _banned = ["dependency_overrides"] + (["TestClient("] if "client" in _fixtures else [])
+        _banned_tokens = [t for t in _banned if t in new_content]
         if _banned_tokens:
             return (f"❌ REJECTED — {name} uses {_banned_tokens}, which test files must NEVER "
                     f"touch. The file was NOT changed.\n"
-                    f"This project's tests get their client and db as conftest FIXTURES — write "
+                    f"This repo's conftest.py PROVIDES the fixtures {sorted(_fixtures)} — write "
                     f"`def test_x(client, db):` and use them directly. Overriding dependencies or "
                     f"building your own TestClient inside a test file leaks global state into "
                     f"every other suite (the test_owners incident). Rewrite the tests on the "
