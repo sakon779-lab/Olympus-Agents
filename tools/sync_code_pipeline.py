@@ -340,6 +340,12 @@ _JS_ARROW = re.compile(
 _JS_FUNC_EXPR = re.compile(
     r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b",
     re.MULTILINE)
+# `return function overallForIds(...) {` — factory ที่คืนฟังก์ชันมีชื่อ ตัวนี้ไม่ได้เริ่มบรรทัด
+# ด้วยคำว่า function จึงหลุดจาก _JS_FUNC_DECL ที่ยึดหัวบรรทัด แล้ว "หายทั้งตัว" ไม่ใช่แค่เนื้อขาด
+# (เจอตอน MVPitch รวบ overallForIds สองตัวเป็น factory ตัวเดียว — ของที่เพิ่งแก้ให้ดีขึ้น
+#  กลับหายจากกราฟ เพราะเปลี่ยนรูปการประกาศ)
+_JS_FUNC_RETURNED = re.compile(
+    r"\breturn\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(")
 
 # คำที่ตามด้วย ( แต่ไม่ใช่การเรียกฟังก์ชัน
 _JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof",
@@ -406,8 +412,9 @@ _DECL_COUNTERS = {
     ".py": re.compile(r"^[ \t]*(?:async\s+)?def\s+\w+|^[ \t]*class\s+\w+", re.MULTILINE),
     # จงใจนับเฉพาะคำว่า function: arrow นับไม่ได้เพราะ `arr.map((p) => p.id)` ก็เข้าข่าย
     # แล้วด่านจะเตือน 63 ไฟล์ทั้งที่ไม่มีอะไรผิด — ด่านที่เตือนลอยๆ คือด่านที่ไม่มีใครอ่าน
-    ".ts": re.compile(r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+\w+",
-                      re.MULTILINE),
+    # จงใจ "ไม่" ยึดหัวบรรทัดแบบ regex ของ parser: ตัวนับที่ใช้แพตเทิร์นเดียวกับ parser จะ
+    # ตาบอดจุดเดียวกัน แล้วยืนยันความผิดของตัวเองว่าถูก — ด่านนับต้องมองกว้างกว่าของที่มันตรวจ
+    ".ts": re.compile(r"\bfunction\s+\w+\s*[(<]", re.MULTILINE),
 }
 _DECL_COUNTERS[".tsx"] = _DECL_COUNTERS[".js"] = _DECL_COUNTERS[".jsx"] = _DECL_COUNTERS[".mjs"] = \
     _DECL_COUNTERS[".ts"]
@@ -525,7 +532,7 @@ def parse_js_file(file_path, epic_key):
     # (ratings.ts มี overallForIds สองตัว คนละฟังก์ชันแม่) การ dedup ด้วยชื่อทำให้ตัวหลังหายเงียบ
     # ส่วนตำแหน่งซ้ำคือฟังก์ชันเดียวที่เข้าเงื่อนไข pattern มากกว่าหนึ่งอัน — อันนั้นต้องกันจริง
     extracted, seen_pos, used_names = [], set(), {}
-    for pattern in (_JS_FUNC_DECL, _JS_FUNC_EXPR, _JS_ARROW):
+    for pattern in (_JS_FUNC_DECL, _JS_FUNC_EXPR, _JS_ARROW, _JS_FUNC_RETURNED):
         for m in pattern.finditer(source):
             if m.start() in seen_pos:
                 continue
@@ -763,7 +770,10 @@ def parse_sql_file(file_path, epic_key):
             "code_snippet": snippet,
             "calls": [],
             "lineno": lineno_0 + 1,
-            "end_lineno": lineno_0 + 1,
+            # CREATE TABLE ยาว 40 บรรทัดก็ยังเป็นโหนดเดียว ถ้าประกาศช่วงเป็นบรรทัดเดียว
+            # reference จะพาไปที่บรรทัดหัวเปล่าๆ ทั้งที่เนื้อที่เก็บไว้คือทั้งคำสั่ง
+            # (ALTER ... ADD COLUMN หลายคอลัมน์ใช้ snippet ก้อนเดียวกัน จึงชี้ช่วงเดียวกันโดยตั้งใจ)
+            "end_lineno": lineno_0 + 1 + snippet.count("\n"),
         })
     return extracted
 
