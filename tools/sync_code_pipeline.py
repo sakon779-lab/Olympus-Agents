@@ -1021,6 +1021,10 @@ def parse_markdown_file(file_path, epic_key):
 SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
                         ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini"}
 
+# นามสกุลที่อ่านด้วย grammar จริง (tree-sitter) — Python ใช้ ast ของภาษาเองอยู่แล้ว
+# SQL วัดแล้วว่า sqlglot แพ้ regex บนคอร์ปัสนี้ (192 statement ตกเป็น Command รวม CREATE POLICY)
+_AST_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
+
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
 # กราฟผ่านตัวเก็บค่าคงที่ แล้วกลบผลค้นจริง — ไฟล์ที่สคริปต์เขียนคือ "ข้อมูล" ไม่ใช่ "ความรู้เรื่องโค้ด"
@@ -1064,6 +1068,14 @@ def parse_file(file_path, epic_key):
     suffix = Path(file_path).suffix.lower()
     if suffix == ".py":
         return parse_python_file(file_path, epic_key)
+    # grammar จริงก่อนเสมอ — ตัวแยกแบบ regex ข้างล่างเก็บไว้เป็นทางถอยของเครื่องที่ยังไม่ได้
+    # ลง tree-sitter เท่านั้น ไม่ใช่ทางหลัก (เหตุผลอยู่ใน tools/ast_extract.py)
+    if suffix in _AST_SUFFIXES:
+        from tools import ast_extract
+        nodes = ast_extract.extract(file_path, epic_key)
+        if nodes is not None:
+            return _attach_constant_references(nodes)
+
     if suffix in (".js", ".jsx", ".mjs"):
         return parse_js_file(file_path, epic_key)
     if suffix in (".ts", ".tsx"):

@@ -570,6 +570,49 @@ check("...while the rest of the repo still comes in", "setup" in narrowed)
 check("extra_excludes ADDS to the defaults, never replaces them",
       "RADIOLIB_VERSION" not in narrowed)
 
+# ── grammar จริงเป็นทางหลัก regex เป็นทางถอย ────────────────────────────────
+# ทุกเช็คข้างบนวิ่งผ่าน parse_file ซึ่งเลือก tree-sitter ก่อน — แปลว่าบั๊กแปดตัวของ 25 ส.ค.
+# ถูกทดสอบกับ parser ตัวใหม่ทั้งหมดแล้ว ส่วนนี้ยืนยันว่ามันเป็นตัวที่ทำงานอยู่จริง
+print("== tree-sitter เป็นทางหลัก ==")
+from tools import ast_extract  # noqa: E402
+
+check("tree-sitter พร้อมใช้ในเครื่องนี้", ast_extract.is_available())
+check("นามสกุลที่ส่งเข้า grammar จริง ครอบ ts/tsx/js/c/cpp",
+      {".ts", ".tsx", ".js", ".c", ".cpp"} <= set(ast_extract._LANG_BY_SUFFIX))
+check("Python ไม่ถูกส่งเข้า tree-sitter (ast ของภาษาเองแม่นกว่า)",
+      ".py" not in ast_extract._LANG_BY_SUFFIX)
+check("SQL ก็ไม่ถูกส่ง (วัดแล้ว sqlglot แพ้ regex บน Supabase)",
+      ".sql" not in ast_extract._LANG_BY_SUFFIX)
+
+CLASSY = """\
+export class Tracker {
+  /** เริ่มจับตำแหน่ง */
+  start(matchId: string) {
+    if (!matchId) { return null; }
+    return this.supabase.from("matches").eq("id", matchId);
+  }
+}
+"""
+p = write_tmp(".ts", CLASSY)
+cls = {n["name"]: n for n in parse_file(p, "ZZEVAL-1")}
+check("class becomes a node listing its methods",
+      cls.get("Tracker", {}).get("type") == "class"
+      and "start" in cls.get("Tracker", {}).get("calls", []))
+check("its method is its own node, tagged with the owning class",
+      cls.get("start", {}).get("parent_class") == "Tracker")
+check("the method's JSDoc is kept", "เริ่มจับ" in cls.get("start", {}).get("docstring", ""))
+check("calls come from real call sites — method names included, `if` never",
+      "from" in cls.get("start", {}).get("calls", [])
+      and "if" not in cls.get("start", {}).get("calls", []))
+os.unlink(p)
+
+p = write_tmp(".ts", "export function ok() { return 1; }\n")
+check("a fallback to regex still parses when tree-sitter is unavailable",
+      [n["name"] for n in parse_js_file(p, "ZZEVAL-1")] == ["ok"])
+check("...and extract() reports None for a language it does not own, so the caller falls back",
+      ast_extract.extract("nothing.rb", "ZZEVAL-1") is None)
+os.unlink(p)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed: {FAILURES}")
