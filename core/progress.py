@@ -132,3 +132,51 @@ class ProgressTracker:
                     f"pass honestly, call task_complete and report what the code really does — "
                     f"that is a finding, not a failure.")
         return None
+
+
+class RepeatedCallGuard:
+    """The same call answered the same way, again: the round is standing still.
+
+    ProgressTracker above counts repeated FAILURES. This counts repeated NON-EVENTS — a call
+    that succeeds, changes nothing, and gets made again. SCRUM-37 (25 Aug) lost an Athena round
+    to `git_pull` returning, fourteen times, a success message whose own text reads "This is
+    NORMAL and is not an error to retry. Carry on with the actual work." Advice inside a result
+    cannot stop a model that is not reading results; a mechanism can.
+
+    Used by the agent loops: record every (action, args, result). On the `limit`-th identical
+    triple the guard returns a directive AND the caller skips the execution — repeating a call
+    whose answer is already known cannot produce a new answer, only a smaller step budget.
+    """
+
+    def __init__(self, limit: int = 3):
+        self.limit = limit
+        self.seen = {}
+
+    @staticmethod
+    def _sig(action, args, result) -> str:
+        import json as _json
+        try:
+            a = _json.dumps(args, sort_keys=True, ensure_ascii=False)[:300]
+        except Exception:
+            a = str(args)[:300]
+        # ผลลัพธ์ยาวๆ ต่างกันแค่ timestamp/ตัวเลขเล็กน้อยไม่ควรนับเป็นคนละอย่าง — ตัดหัวมาพอ
+        return f"{action}|{a}|{' '.join(str(result or '').split())[:200]}"
+
+    def record(self, action: str, args: dict, result) -> str:
+        """คืนข้อความสั่งการเมื่อ call เดิม+ผลเดิมซ้ำถึงเพดาน ไม่งั้นคืน '' """
+        sig = self._sig(action, args, result)
+        self.seen[sig] = self.seen.get(sig, 0) + 1
+        n = self.seen[sig]
+        if n < self.limit:
+            return ""
+        return (f"🔁 STOP REPEATING `{action}` — you have made this exact call {n} times and it "
+                f"returned the same answer every time. It will keep returning that answer; the "
+                f"state you are waiting for is not going to change by asking again.\n"
+                f"👉 Take the next REAL step of the task with what you already know. If you "
+                f"believe you are blocked, say so via your completion action and name what is "
+                f"missing — do not spend the rest of the round on this call.")
+
+    def would_repeat(self, action: str, args: dict, result_hint: str = "") -> bool:
+        """เคยเจอ (action,args) นี้แล้วถึงเพดานหรือยัง — ใช้ตัดสินว่าจะข้ามการรันซ้ำไหม"""
+        prefix = self._sig(action, args, result_hint).rsplit("|", 1)[0] + "|"
+        return sum(c for s, c in self.seen.items() if s.startswith(prefix)) >= self.limit

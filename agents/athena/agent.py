@@ -13,6 +13,7 @@ import core.network_fix
 
 # ✅ Core Configuration & LLM
 from core.config import settings
+from core.progress import RepeatedCallGuard
 from core.tool_result import is_success_output
 from core.llm_client import query_qwen_with_retry, LLMQueryError
 from core.utils import DualLogger, agent_log_path
@@ -1338,6 +1339,8 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
 
         pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
 
+        # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — ดู core.progress.RepeatedCallGuard
+        repeat_guard = RepeatedCallGuard()
         no_action_turns = 0
         max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
         consecutive_save_rejects = 0
@@ -1520,18 +1523,32 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
                             )
                             continue
 
+                # A call already known to return the same answer is not worth a step: SCRUM-37
+                # spent 14 of 25 on git_pull answering "Nothing to pull … not an error to retry"
+                # every single time. Skip the execution and hand back the directive instead.
+                if repeat_guard.would_repeat(action, args):
+                    directive = repeat_guard.record(action, args, "(skipped — known answer)")
+                    print(f"🔁 Skipped repeat call: {action}")
+                    step_outputs.append(f"Tool Output ({action}): {directive}")
+                    continue
+
                 print(f"🔧 Executing: {action}")
 
                 # Execute with Schema Validation
                 res_data = execute_tool_dynamic(action, args)
                 result_for_ai = res_data["output"]
 
+                repeat_note = repeat_guard.record(action, args, result_for_ai)
+
                 # 🛡️ DoD gate tracking
                 if action == "create_pr" and res_data.get("success"):
                     pr_created = True
 
                 print(f"📄 Result: {str(result_for_ai)[:300]}...")
-                step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
+                step_outputs.append(f"Tool Output ({action}): {result_for_ai}"
+                                    + (f"\n\n{repeat_note}" if repeat_note else ""))
+                if repeat_note:
+                    print(f"🔁 Repeat detected on {action} — directive attached")
 
                 # REJECTION CAP. The no-action cap above cannot see this loop: Athena DOES call
                 # save_test_design every turn, it just gets refused every turn. PLRS-55 refused
