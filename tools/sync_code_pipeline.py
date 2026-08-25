@@ -325,7 +325,10 @@ def parse_python_file(file_path, epic_key):
 # floor the card asks for (declaration/arrow/export) — ไม่ใช่ parser เต็มรูป แต่พอให้กราฟเห็น.
 
 _JS_FUNC_DECL = re.compile(
-    r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
+    # `function pick<T>(...)` — generic parameter list คั่นระหว่างชื่อกับวงเล็บได้ ถ้าไม่ยอมรับ
+    # ฟังก์ชัน generic จะไม่กลายเป็นโหนดเลยแม้แต่ชื่อ (หายเงียบ ไม่ใช่แค่เนื้อขาด)
+    r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"
+    r"\s*(?:<[^>\n]*>)?\s*\(",
     re.MULTILINE)
 # MVPitch: TS เขียน `const Foo: React.FC<Props> = (...) => {}` และ `= (a: X): Y => {}` —
 # annotation คั่นได้ทั้งหน้าและหลังวงเล็บ ถ้าไม่ยอมรับ component ทั้งแอปจะหายจากกราฟเงียบๆ
@@ -343,36 +346,111 @@ _JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "
                 "new", "await", "async", "else", "do", "in", "of", "delete", "void", "throw"}
 
 
-def _body_brace(source: str, start: int, limit: int = 4000) -> int:
-    """ตำแหน่ง { ที่เปิด body จริง — ข้ามปีกกาที่อยู่ในวงเล็บมุมของ type
+# หน้าเพจของ Next.js เขียนยาวเกิน 20,000 ตัวอักษรได้จริง (GroupDetailPage ของ MVPitch)
+# เพดานเดิมตัดกลาง แล้วได้ snippet ที่ปีกกาไม่สมดุล — เข้ากราฟครบแต่โครงพัง
+MAX_BODY_SCAN = 60000
 
-    TS เขียน `): Promise<{ error?: string }> {` ได้ ปีกกาตัวแรกที่เจอคือของ *ชนิดข้อมูล*
-    ไม่ใช่ของ body — brace-match จากตรงนั้นจะปิดในบรรทัดเดียวกัน แล้ว snippet ที่ได้จะมีแต่
-    ลายเซ็น ไม่มีเนื้อฟังก์ชันเลย (updateGroupPlan ของ MVPitch: เก็บได้ 27-30 จากของจริง 27-44
-    แปลว่าตัวที่ทำให้ downgrade พังไม่เคยเข้ากราฟ ทั้งที่โหนดมีชื่ออยู่) — วัดแล้ว 27 จุด 10 ไฟล์
+
+def _body_brace(source: str, start: int, limit: int = 4000) -> int:
+    """ตำแหน่ง { ที่เปิด body จริง — ไม่ใช่ปีกกาที่อยู่ในลายเซ็น
+
+    ลายเซ็นสมัยใหม่มีปีกกาได้สองที่ และทั้งคู่ไม่ใช่ body:
+      - destructured parameter — `function GroupPlanSelect({ groupId, currentPlan }: Props) {`
+      - object literal ใน return type — `): Promise<{ error?: string }> {`
+    ปีกกาแรกที่ find() เจอคือของลายเซ็นทั้งคู่ และมันปิดก่อนถึง body → snippet ที่ได้มีแต่
+    ลายเซ็นเปล่า วัดจริงบน MVPitch: EditClubForm ไฟล์ 225 บรรทัด เก็บเข้ากราฟได้ 1 บรรทัด
+    และ updateGroupPlan (ตัวที่ทำให้ downgrade พังใน MVPIT-2) ได้ 27-30 จากของจริง 27-44
+
+    กติกา: body brace = { ตัวแรกที่ทุก depth เป็นศูนย์ทั้ง () <> [] และอยู่ *หลัง* วงเล็บ
+    พารามิเตอร์ปิดครบแล้ว — ครอบทั้งสองเคสในกฎเดียว ส่วน arrow ที่ไม่มีวงเล็บเลย
+    (`x => {`) ไม่ต้องรอวงเล็บปิด
     """
-    angle = 0
+    paren = angle = square = 0
+    opened_params = False
+    closed_params = True                      # ไม่มีวงเล็บเลยก็ถือว่าผ่านแล้ว
     for i in range(start, min(len(source), start + limit)):
         ch = source[i]
-        if ch == "<":
+        if ch == "(":
+            if not opened_params:
+                opened_params, closed_params = True, False
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+            if paren == 0:
+                closed_params = True
+        elif ch == "[":
+            square += 1
+        elif ch == "]":
+            square = max(0, square - 1)
+        elif ch == "<":
             angle += 1
         elif ch == ">":
-            angle = max(0, angle - 1)
-        elif ch == "{" and angle == 0:
+            angle = max(0, angle - 1)         # `=>` ก็ลดลงมาที่ 0 เหมือนกัน ไม่กระทบ
+        elif ch == "{" and closed_params and angle == 0 and square == 0:
+            # ปล่อย depth ของ paren ตรงนี้โดยตั้งใจ: `=> ({` คือ arrow ที่คืน object literal
+            # ปีกกานั้นคือเนื้อของมันจริงๆ ส่วนช่วงก่อนพารามิเตอร์ปิด paren ยังคุมอยู่
             return i
     return -1
+
+
+# ── ด่านจับ snippet ที่ "เข้าครบแต่ว่างเปล่า" ────────────────────────────────
+# บั๊กสองตัวข้างบนเป็นตระกูลเดียวกัน (brace matcher หยิบปีกกาผิดตัว) และไม่มีสัญญาณเตือนเลย:
+# โหนดเข้าครบ มีชื่อ มี summary มี embedding — ตอบอะไรไม่ได้เท่านั้นเอง
+# ด่านนี้จับที่ "อาการ" ไม่ใช่ที่สาเหตุ จึงจับตัวถัดไปในตระกูลนี้ได้โดยไม่ต้องรู้จักมันล่วงหน้า
+_HOLLOW_MIN_LINES = 2
+
+
+def hollow_snippet_reason(node: dict) -> str:
+    """บอกว่าโหนดฟังก์ชัน/คลาสนี้ได้ snippet ที่ว่างผิดปกติหรือไม่ (คืน "" ถ้าปกติ)"""
+    if node.get("type") not in ("function", "class", "struct", "union", "enum", "interface"):
+        return ""
+    snippet = node.get("code_snippet") or ""
+    if not snippet.strip():
+        return "snippet ว่างเปล่า"
+    # ด่านนี้อ่าน "ความสมดุลของปีกกา" ซึ่งเป็นสัญญาณของภาษาที่ใช้ปีกกาเท่านั้น
+    # Python ตัดขอบเขตด้วยการย่อหน้า `def f(x):\n    return x` สองบรรทัดคือของครบ
+    # และปีกกาที่โผล่มาก็คือ dict literal ไม่ใช่โครงสร้างของ body
+    if Path(node.get("file_path") or "").suffix.lower() == ".py":
+        return ""
+    if snippet.count("\n") + 1 <= _HOLLOW_MIN_LINES and snippet.count("{") == 0:
+        # `const px = (i: number) => ML + (i / (N - 1)) * PW;` จบสมบูรณ์ในบรรทัดเดียว —
+        # arrow แบบ expression ไม่มีปีกกา body ตั้งแต่ต้น ไม่ใช่ของที่ถูกตัด
+        if "=>" in snippet and snippet.rstrip().endswith((";", ",")):
+            return ""
+        return f"snippet เหลือแค่ลายเซ็น ({snippet.count(chr(10)) + 1} บรรทัด ไม่มี body)"
+    if snippet.count("{") != snippet.count("}"):
+        return f"ปีกกาไม่สมดุล ({snippet.count('{')} เปิด {snippet.count('}')} ปิด)"
+    return ""
+
+
+def _expression_end(source: str, start: int, limit: int = 4000) -> int:
+    """ท้าย statement ของ expression: ; ตัวแรกที่ทุกวงเล็บปิดครบ (ไม่เจอ = จบที่บรรทัด)"""
+    depth = 0
+    for i in range(start, min(len(source), start + limit)):
+        ch = source[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:                     # ปีกกาของ scope ข้างนอก — เลยขอบเขตแล้ว
+                break
+        elif ch == ";" and depth == 0:
+            return i + 1
+    end = source.find("\n", start)
+    return end if end != -1 else len(source)
 
 
 def _js_snippet(source: str, start: int) -> str:
     """ตัด snippet จากจุดประกาศ: brace-match ถ้ามี body, จบ statement ถ้าเป็น arrow บรรทัดเดียว"""
     brace = _body_brace(source, start)
     newline = source.find("\n", start)
-    # arrow แบบ expression เดียวไม่มี { — จบที่บรรทัด (พอสำหรับ snippet)
+    # arrow แบบ expression ไม่มี { — จบที่ ; ของ statement ไม่ใช่จบที่บรรทัด
+    # เพราะ expression กระจายหลายบรรทัดได้: `=> [\n  ox + ...,\n  oy + ...,\n];`
+    # หรือ ternary ที่ขึ้นบรรทัดใหม่ ถ้าตัดที่บรรทัดแรกจะเหลือแต่ลายเซ็น
     if brace == -1 or (newline != -1 and brace > newline and "=>" in source[start:newline]):
-        end = source.find("\n", start)
-        return source[start:end if end != -1 else len(source)]
+        return source[start:_expression_end(source, start)]
     depth = 0
-    for i in range(brace, min(len(source), brace + 20000)):
+    for i in range(brace, min(len(source), brace + MAX_BODY_SCAN)):
         if source[i] == "{":
             depth += 1
         elif source[i] == "}":
@@ -929,6 +1007,13 @@ def scan_codebase(target_path: str, epic_key: str, exclude_dirs=None, extra_excl
         logger.info(f"📄 กำลังอ่านไฟล์: {file_path}")
         extracted_nodes = parse_file(file_path, epic_key)
         all_extracted_nodes.extend(extracted_nodes)
+
+    hollow = [(n, r) for n in all_extracted_nodes if (r := hollow_snippet_reason(n))]
+    if hollow:
+        logger.warning(f"⚠️ {len(hollow)} โหนดได้ snippet ที่ว่างผิดปกติ — โหนดจะเข้ากราฟครบ "
+                       f"แต่ตอบคำถามเรื่องเนื้อในไม่ได้ (ตัวอย่าง 5 ตัวแรก):")
+        for n, reason in hollow[:5]:
+            logger.warning(f"   • {n['name']} ({Path(n['file_path']).name}:{n['lineno']}) — {reason}")
 
     logger.info(f"✅ สแกนเสร็จสิ้น! พบ Class และ Function ทั้งหมด {len(all_extracted_nodes)} โหนด")
     return all_extracted_nodes

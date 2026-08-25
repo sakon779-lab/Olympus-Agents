@@ -286,6 +286,75 @@ check("a return type with an inline object does NOT cut the body off",
 check("...so its line range covers the whole function, not just the signature",
       by_name.get("updateGroupPlan", {}).get("end_lineno", 0)
       - by_name.get("updateGroupPlan", {}).get("lineno", 0) >= 5)
+
+# ปีกกาในลายเซ็นมีได้สองที่ และไม่ใช่ body ทั้งคู่ — destructured param เป็นสไตล์มาตรฐาน
+# ของ React component ทุกตัว (108 จุดใน src/ ของ MVPitch) เคสจริง: EditClubForm ไฟล์ 225
+# บรรทัด เคยเก็บเข้ากราฟได้ 1 บรรทัด
+print("== ปีกกาในลายเซ็น ไม่ใช่ปีกกาของ body ==")
+SIG_CASES = {
+    "destructured param": (
+        "export default function GroupPlanSelect({ groupId, currentPlan }: Props) {\n"
+        "  const marker = 1;\n  return marker;\n}\n", "GroupPlanSelect"),
+    "two brace pairs before the body": (
+        "export default function EditClubForm({ club }: { club: Club }) {\n"
+        "  const marker = 1;\n  return marker;\n}\n", "EditClubForm"),
+    "signature broken across lines": (
+        "export default function HubDashboard({\n  groupId,\n  anchors,\n}: Props) {\n"
+        "  const marker = 1;\n  return marker;\n}\n", "HubDashboard"),
+    "object default value": (
+        "function withDefaults({ a, b } = {}) {\n  const marker = 1;\n  return marker;\n}\n",
+        "withDefaults"),
+    "arrow with a destructured param": (
+        "const Row = ({ id }: RowProps) => {\n  const marker = 1;\n  return marker;\n};\n", "Row"),
+    "generic AND destructure together": (
+        "function pick<T>({ item }: Props<T>): T | null {\n  const marker = 1;\n  return marker;\n}\n",
+        "pick"),
+}
+for label, (src, sym) in SIG_CASES.items():
+    p = write_tmp(".tsx", src)
+    found = {n["name"]: n for n in parse_file(p, "ZZEVAL-1")}
+    check(f"{label}: the body is captured, not the signature alone",
+          "marker" in found.get(sym, {}).get("code_snippet", ""))
+    os.unlink(p)
+
+# ด่านจับ "เข้าครบแต่ว่างเปล่า" — จับที่อาการ จึงจับบั๊กตัวถัดไปในตระกูลนี้ได้โดยไม่ต้องรู้จักมันก่อน
+print("== ด่านจับโหนดที่เข้าครบแต่ไม่มีเนื้อ ==")
+from tools.sync_code_pipeline import hollow_snippet_reason  # noqa: E402
+
+check("a signature-only function node is flagged",
+      "ลายเซ็น" in hollow_snippet_reason(
+          {"type": "function", "code_snippet": "export function f(a: string)"}))
+check("an unbalanced snippet is flagged",
+      "ปีกกา" in hollow_snippet_reason(
+          {"type": "function", "code_snippet": "function f() {\n  return 1;\n"}))
+check("an empty snippet is flagged",
+      hollow_snippet_reason({"type": "function", "code_snippet": ""}) != "")
+check("a real function body is NOT flagged",
+      hollow_snippet_reason(
+          {"type": "function", "code_snippet": "function f() {\n  return 1;\n}"}) == "")
+check("a one-line constant is not a function, so it is left alone",
+      hollow_snippet_reason({"type": "constant", "code_snippet": "const MAX = 5"}) == "")
+check("a legitimately tiny one-liner with a body is not flagged",
+      hollow_snippet_reason(
+          {"type": "function", "code_snippet": "const ok = () => { return 1; };"}) == "")
+check("a complete one-line arrow expression is not flagged",
+      hollow_snippet_reason(
+          {"type": "function", "code_snippet": "const px = (i: number) => ML + i * PW;"}) == "")
+check("Python is exempt — indentation, not braces, closes a body",
+      hollow_snippet_reason({"type": "function", "file_path": "hub_main.py",
+                             "code_snippet": "def rssi_to_dist(r):\n    return 10 ** r"}) == "")
+check("...and a Python dict literal is not an unbalanced brace",
+      hollow_snippet_reason({"type": "function", "file_path": "hub_main.py",
+                             "code_snippet": "def f():\n    return {'a': 1"}) == "")
+
+# arrow แบบ expression กระจายหลายบรรทัดได้ — ตัดที่บรรทัดแรกจะเหลือแต่ลายเซ็น
+MULTI_ARROW = ("  const toSvg = (xm: number, ym: number): [number, number] => [\n"
+               "    ox + (xm + buf) * scale,\n    oy + (ym + buf) * scale,\n  ];\n")
+p = write_tmp(".tsx", MULTI_ARROW)
+got = {n["name"]: n for n in parse_file(p, "ZZEVAL-1")}
+check("a multi-line arrow expression keeps its whole expression",
+      "oy + (ym + buf)" in got.get("toSvg", {}).get("code_snippet", ""))
+os.unlink(p)
 os.unlink(ts_path)
 
 ts_plain = write_tmp(".ts", "export function helper(a: string): void {}\n")
