@@ -175,6 +175,49 @@ def daemon_stop(name: str):
     return {"ok": True, "stopped": name, "pid": pid}
 
 
+# ── gate-3 mode switch (monitor chip) ────────────────────────────────────────────────────────
+# โหมดนี้เป็นสวิตช์ที่ผลแรงที่สุดบนหน้า monitor (auto = Themis กด merge เอง) แต่เดิมเปลี่ยนได้
+# ทางเดียวคือเปิด .env แก้มือ — ทั้งที่ทุกปุ่มอื่นบนหน้านั้นสั่งได้หมดแล้ว
+GATE3_MODES = ("off", "advisory", "blocking", "auto")
+
+
+def set_gate3_mode_text(env_text: str, mode: str) -> str:
+    """คืนเนื้อ .env ที่ THEMIS_GATE3_MODE ถูกตั้งเป็น `mode` — แก้บรรทัดเดิมในที่ ไม่แตะบรรทัดอื่น
+    (ถ้าไม่มีบรรทัดนั้นเลยก็ต่อท้ายให้) แยกเป็นฟังก์ชันบริสุทธิ์เพื่อ eval ได้โดยไม่แตะไฟล์จริง"""
+    lines = env_text.splitlines()
+    out, found = [], False
+    for line in lines:
+        if line.strip().startswith("THEMIS_GATE3_MODE=") and not line.strip().startswith("#"):
+            out.append(f"THEMIS_GATE3_MODE={mode}")
+            found = True
+        else:
+            out.append(line)
+    if not found:
+        out.append(f"THEMIS_GATE3_MODE={mode}")
+    return "\n".join(out) + ("\n" if env_text.endswith("\n") else "")
+
+
+@app.post("/config/gate3")
+async def set_gate3(request: Request):
+    body = await request.json()
+    mode = str(body.get("mode", "")).strip().lower()
+    if mode not in GATE3_MODES:
+        return JSONResponse({"ok": False, "error": f"mode must be one of {list(GATE3_MODES)}"},
+                            status_code=400)
+    env_path = os.path.join(ROOT, ".env")
+    try:
+        with open(env_path, encoding="utf-8") as f:
+            text = f.read()
+        with open(env_path, "w", encoding="utf-8", newline="") as f:
+            f.write(set_gate3_mode_text(text, mode))
+    except OSError as e:
+        return JSONResponse({"ok": False, "error": f"cannot write .env: {e}"}, status_code=500)
+    print(f"⚙️  gate3 mode -> {mode}", flush=True)
+    # การรันครั้งถัดไปอ่านค่าใหม่เอง (chain เกิดเป็น process ใหม่ทุกครั้ง); ที่กำลังวิ่งอยู่ใช้ค่าเดิม
+    return {"ok": True, "mode": mode,
+            "note": "applies to the next chain run; a run in flight keeps the old mode"}
+
+
 @app.post("/sync")
 async def sync(request: Request):
     body = await request.json()

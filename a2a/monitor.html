@@ -300,6 +300,16 @@ async function daemonCtl(name,act){
  setTimeout(opsRefresh,800);
 }
 function dbtn(name,act,label){return ' <a href="#" onclick="daemonCtl(\''+name+'\',\''+act+'\');return false" style="color:inherit;text-decoration:underline">'+label+'</a>';}
+// สลับโหมด gate 3 วนไปทีละขั้น — 'auto' ถามยืนยันเพราะมันจะ merge PR เอง
+var GATE3_ORDER=['off','advisory','blocking','auto'];
+async function cycleGate3(cur){
+ var next=GATE3_ORDER[(GATE3_ORDER.indexOf(cur)+1)%GATE3_ORDER.length];
+ if(next==='auto'&&!confirm('เปลี่ยนเป็น auto: Themis จะ merge PR ที่ผ่าน gate 3 เองโดยไม่ถามอีก — ยืนยันไหม?'))return;
+ try{const r=await fetch(ENGINE+'/config/gate3',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:next})});
+  const j=await r.json(); if(!j.ok)alert('เปลี่ยนไม่สำเร็จ: '+(j.error||r.status));
+ }catch(e){alert('engine ไม่ตอบ — เปิดก่อน: python run_engine.py');}
+ setTimeout(opsRefresh,600);
+}
 function ago(s){return s==null?'—':s<90?s+'s':s<5400?Math.round(s/60)+'m':Math.round(s/3600)+'h';}
 async function opsRefresh(){
  var el=document.getElementById('ops'); if(!el)return;
@@ -312,7 +322,8 @@ async function opsRefresh(){
    if(o.kb_sync)o.kb_sync.alive=!!(d.kb_sync&&d.kb_sync.running);
   }catch(e){}
   var g=o.gate3_mode||'off';
-  chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3: <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')));
+  chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3: <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')
+    +' <a href="#" onclick="cycleGate3(\''+g+'\');return false" title="สลับโหมด: off → advisory → blocking → auto" style="color:inherit;text-decoration:underline">เปลี่ยน</a>'));
   var w=o.watcher||{};
   if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'+dbtn('merge_watcher','stop','■')));
   else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง'+dbtn('merge_watcher','start','▶ start')));
