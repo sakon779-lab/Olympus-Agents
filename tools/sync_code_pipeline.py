@@ -1518,7 +1518,17 @@ def find_candidate_tickets(session, embedding_vector, top_k=5):
     return [record.data() for record in result]
 
 
-def ask_llm_to_match(code_name, code_summary, candidates) -> list:
+def ask_llm_to_match(code_name, code_summary, candidates, file_path: str = "") -> list:
+    """ถามว่าโค้ดชิ้นนี้เขียนขึ้นเพื่อการ์ดใบไหน — ค่าตั้งต้นคือ "ไม่ใบไหนเลย"
+
+    ที่ต้องเขียนใหม่ (26 ส.ค. 2026): candidate มาจาก vector search บนสรุปของโค้ดอยู่แล้ว
+    ทุกใบที่ยื่นให้จึง "ฟังดูใกล้เคียง" โดยธรรมชาติ พอถามว่า "ใบไหนตรง" คำถามมันเชียร์ให้ตอบว่าตรง
+    ผลคือฟังก์ชันชื่อ save เจ็ดตัวจากคนละไฟล์คนละโลก — ตั้งค่า Wi-Fi บน Raspberry Pi กับแก้ชื่อกลุ่ม
+    บนเว็บ — ได้ชุดตั๋วเดียวกันเป๊ะทั้งเจ็ด ทั้งที่สรุปของแต่ละตัวเขียนต่างกันชัดเจน
+    ข้อมูลมีพอให้แยก แต่คำถามไม่ได้บังคับให้แยก
+
+    file_path ส่งเข้าไปด้วย: ชื่อ save + สรุปสั้นๆ ไม่พอให้แยก แต่ path บอกได้ทันทีว่าอยู่คนละระบบ
+    """
     if not candidates:
         return []
 
@@ -1527,21 +1537,31 @@ def ask_llm_to_match(code_name, code_summary, candidates) -> list:
         candidates_text += f"{i + 1}. TICKET: {cand['ticket_id']} | SUMMARY: {cand['summary']}\n"
 
     system_prompt = """
-    You are an AI System Architect. Your job is to map a source code function to the correct Jira Tickets.
-    Read the Code Summary and the list of Candidate Jira Tickets.
-    Determine which ticket(s) this code was written for. It can match multiple tickets, one ticket, or none.
+    You map a piece of source code to the Jira ticket it was WRITTEN FOR.
 
-    CRITICAL RULE:
-    You MUST output ONLY a valid JSON object in this exact format:
+    The candidates below were pre-selected by similarity search, so every one of them will sound
+    related. Sounding related is not evidence. Default to matching NOTHING.
+
+    Match a ticket ONLY if you can name the specific thing in that ticket's summary that THIS
+    code implements. Do NOT match when:
+    - the code is generic plumbing (a save handler, a form submit, a fetch wrapper, an entry point)
+      that many different tickets would each need their own version of
+    - the connection is only topical ("both are about groups", "both save something")
+    - you would give the same answer for any other function with this name in a different file
+
+    One ticket is the normal answer. Two is rare. Three or more means you are guessing — return
+    an empty list instead.
+
+    Output ONLY a valid JSON object:
     {
-      "matched_tickets": ["SCRUM-XX", "SCRUM-YY"],
-      "reason": "Short explanation of why."
+      "matched_tickets": ["SCRUM-XX"],
+      "reason": "What in that ticket this specific code implements, or why nothing matched."
     }
-    If no tickets match, return an empty list for matched_tickets.
     """
 
     user_prompt = f"""
     CODE FUNCTION: {code_name}
+    FILE: {file_path or "(unknown)"}
     CODE SUMMARY: {code_summary}
 
     CANDIDATE TICKETS:
@@ -1586,6 +1606,41 @@ def link_code_to_tickets(session, node_id, ticket_ids):
     MERGE (c)-[:IMPLEMENTS]->(t)
     """
     session.run(query, node_id=node_id, ticket_ids=ticket_ids)
+
+
+# ── ด่านหลัง mapper: จับ "ตอบเหมือนกันหมด" = ไม่ได้แยกแยะ ────────────────────
+# ไม่พึ่ง LLM และไม่ต้องรู้เฉลย — อ่านจากรูปของคำตอบเอง: ถ้าโหนดที่ชื่อเหมือนกันหลายตัว
+# จากคนละไฟล์ ได้ชุดตั๋วเดียวกันเป๊ะทุกตัว แปลว่าตัวจับคู่ไม่ได้ดูตัวโค้ด มันดูแค่ชื่อ
+# เคสจริง: save 7 ตัว (ตั้งค่า Wi-Fi บน RPi / แก้ชื่อกลุ่ม / แก้ค่าหารบิล) ได้ [MVPIT-2, 70, 10] เท่ากันหมด
+UNDISCRIMINATING_MIN_COPIES = 3
+
+
+def drop_undiscriminating_links(session, epic_key: str) -> int:
+    rows = [r.data() for r in session.run(
+        "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) "
+        "MATCH (c)-[:IMPLEMENTS]->(t:Ticket) "
+        "RETURN c.node_id AS nid, c.name AS name, t.id AS tid", e=epic_key)]
+    by_node, node_name = {}, {}
+    for r in rows:
+        by_node.setdefault(r["nid"], set()).add(r["tid"])
+        node_name[r["nid"]] = r["name"]
+
+    groups = {}
+    for nid, tix in by_node.items():
+        groups.setdefault(node_name[nid], []).append((nid, frozenset(tix)))
+
+    victims = []
+    for name, members in groups.items():
+        if len(members) < UNDISCRIMINATING_MIN_COPIES:
+            continue
+        if len({tix for _nid, tix in members}) == 1:     # ทุกตัวตอบเหมือนกันเป๊ะ
+            victims += [nid for nid, _ in members]
+    if not victims:
+        return 0
+    res = session.run(
+        "MATCH (c:CodeNode)-[r:IMPLEMENTS]->(:Ticket) WHERE c.node_id IN $ids "
+        "DELETE r RETURN count(r) AS n", ids=victims).single()
+    return res["n"] if res else 0
 
 
 def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
@@ -1633,7 +1688,8 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
                     logger.warning(f"⚠️ ไม่พบตั๋วที่ใกล้เคียงสำหรับ {name}")
                     continue
 
-                matched_tickets = ask_llm_to_match(name, summary, candidates)
+                matched_tickets = ask_llm_to_match(name, summary, candidates,
+                                                   file_path=node.get("file_path", ""))
 
                 if matched_tickets:
                     logger.info(f"✅ AI จับคู่ {name} เข้ากับตั๋ว: {matched_tickets}")
@@ -1641,6 +1697,10 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
                     success_count += 1
                 else:
                     logger.info(f"🤷 AI มองว่า {name} ไม่ตรงกับตั๋วใบไหนเลยใน Candidate")
+
+            dropped = drop_undiscriminating_links(session, epic_key)
+            if dropped:
+                logger.warning(f"🧹 ตัดเส้นที่ไม่ได้แยกแยะทิ้ง {dropped} เส้น")
 
         logger.info(f"\n🎉 Auto-Mapping เสร็จสิ้น! จับคู่สำเร็จ {success_count}/{len(unmapped_nodes)} โหนด")
     except Exception as e:
