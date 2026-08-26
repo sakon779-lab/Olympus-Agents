@@ -130,14 +130,24 @@ def _code_ref(file_path: str, lineno=None, end_lineno=None) -> str:
 # consult_technical_architecture
 DOC_NODE_TYPES = ["doc_section"]
 
+# SCRUM-65: เอกสารบอกว่าระบบ *ควร* ทำงานยังไง ส่วนบั๊กคือช่องว่างระหว่าง "ควร" กับ "จริง"
+# ซึ่งมีอยู่ในโค้ดฝั่งเดียว — คำถามที่ขึ้นต้นว่า "ทำไม...ถึงพัง" หรือ "แก้ตรงนี้ได้ไหม" จึงตอบ
+# จากเอกสารไม่ได้เลย วัดจริง 25 ส.ค.: MVPitch ลงกราฟ 1,478 โหนด ในนั้นเป็นโค้ด 591 function
+# 26 struct 209 constant 173 imports — ask_apollo มองไม่เห็นสักตัวเพราะกรองแต่ doc_section
+# module ไม่อยู่ในชุดนี้ด้วยเหตุผลเดิมของ SCRUM-50: หัวไฟล์เคยเบียดตั๋วในคำถามกฎธุรกิจ
+CODE_NODE_TYPES = ["function", "class", "method", "struct", "union", "enum", "interface",
+                   "type", "constant", "config", "imports",
+                   "table", "column", "policy", "rls", "trigger", "view"]
+
 
 def search_doc_knowledge(question_embedding: list, top_k: int = 3,
-                         project_key: str = None) -> list:
+                         project_key: str = None, node_types=None, label: str = "Document") -> list:
     """ค้นเอกสาร/หัวไฟล์ในกราฟ คืน list ของ (score, block) เพื่อให้ผู้เรียกรวมกับผลจากตั๋วได้
 
     ค้นระดับ CodeChunk เหมือนที่เส้นโค้ดทำ (ไม่ใช่ระดับ node) หัวข้อยาวๆ จะได้ถูกตัดเป็นท่อน
     แล้วแข่งด้วยท่อนที่ตรงคำถามจริง
     """
+    node_types = node_types or DOC_NODE_TYPES
     prefix = project_prefix(project_key)
     candidates = top_k * 10 if prefix else top_k * 5
     candidates = min(candidates, 100)
@@ -172,12 +182,17 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
             with driver.session() as session:
                 for record in session.run(query, candidates=candidates, top_k=top_k,
                                           embedding=question_embedding, prefix=prefix,
-                                          doc_types=DOC_NODE_TYPES):
+                                          doc_types=node_types):
                     path = record["file_path"] or ""
                     file_name = path.replace("\\", "/").split("/")[-1]
                     epics = [e for e in (record["epics"] or []) if e]
                     where = f" [Epic: {', '.join(epics)}]" if epics else ""
-                    block = (f"📄 Document: {file_name} — หัวข้อ \"{record['section']}\"{where}\n"
+                    # เส้นเอกสารคงรูปแบบเดิมทุกตัวอักษร — เปลี่ยนโดยไม่จำเป็นคือทำให้ของที่
+                    # อ่านผลอยู่แล้วพังฟรีๆ ส่วนเลนโค้ดใช้ไอคอน/ป้ายของตัวเองให้คนแยกออกว่ามาจากไหน
+                    head = (f"📄 Document: {file_name} — หัวข้อ \"{record['section']}\""
+                            if label == "Document" else
+                            f"🧩 Code: {file_name} — {record['section']}")
+                    block = (f"{head}{where}\n"
                              f"📌 Summary: {record['summary'] or 'None'}\n"
                              f"📖 Details: {record['context']}\n"
                              f"🔗 Reference: {_code_ref(path, record['lineno'], record['end_lineno']) or file_name}\n"
@@ -186,7 +201,7 @@ def search_doc_knowledge(question_embedding: list, top_k: int = 3,
     except Exception as e:
         import logging
         # fail-open: เส้นเอกสารเป็นของเสริม ห้ามทำให้คำตอบจากตั๋วหายไปด้วย
-        logging.getLogger("Neo4jOps").error(f"❌ Doc Search Error (ignored): {e}")
+        logging.getLogger("Neo4jOps").error(f"❌ {label} Search Error (ignored): {e}")
     return out
 
 
@@ -263,37 +278,44 @@ def search_knowledge_graph(question_embedding: list, top_k: int = 3,
         # สอบทุกคืน") เบียดตั๋วที่ตอบตรงหลุดสองใบ ⇒ เส้นความรู้เป็นของตั๋วก่อน เอกสารเป็นตัวเสริม
         # กินได้อย่างมาก ~1/3 ของช่อง (top_k=3 → 1 ช่อง) ใบที่ดีที่สุดยังขึ้นได้เสมอ
         doc_cap = max(1, top_k // 3)
-        doc_rows = []
+        doc_rows, code_rows = [], []
         if include_docs:
             doc_rows = sorted(search_doc_knowledge(question_embedding, top_k=top_k,
                                                    project_key=project_key),
                               key=lambda pair: pair[0], reverse=True)
+            # SCRUM-65: เลนที่สาม — โหนดโค้ด เลนนี้มีเพดานของตัวเองแยกจากเอกสาร ไม่ใช่ยัดรวม
+            # เข้า DOC_NODE_TYPES เพราะสัดส่วนที่ tune ไว้ระหว่างตั๋วกับเอกสาร (SCRUM-50) จะเพี้ยน
+            code_rows = sorted(search_doc_knowledge(question_embedding, top_k=top_k,
+                                                    project_key=project_key,
+                                                    node_types=CODE_NODE_TYPES, label="Code"),
+                               key=lambda pair: pair[0], reverse=True)
+
+        # เพดานคุม "การเบียดตั๋ว" ไม่ใช่คุมจำนวนช่องทั้งหมด — ช่องที่ตั๋วเติมไม่เต็มต้องตกเป็น
+        # ของเลนอื่น ไม่ใช่ปล่อยว่าง (MVPitch มีตั๋วใบเดียวแต่โค้ดพันกว่าโหนด)
+        spare = max(0, top_k - len(scored))
+        caps = {"doc": max(doc_cap, spare), "code": max(doc_cap, spare)}
 
         if want_rerank:
             # SCRUM-53: cross-encoder อ่านคู่ (คำถาม, เนื้อ) ตรงๆ แล้วจัดอันดับใหม่ทั้ง pool
-            # ตั๋ว+เอกสาร — เพดานเอกสารยังคุมบน "ลำดับใหม่" (rerank แก้อันดับได้ แต่สัดส่วน
-            # ช่องยังเป็นของตั๋วก่อนตามดีไซน์ SCRUM-50) · fail-open: rerank พัง = ลำดับ vector เดิม
+            # เพดานยังคุมบน "ลำดับใหม่" (rerank แก้อันดับได้ แต่สัดส่วนช่องยังเป็นของตั๋วก่อน)
+            # fail-open: rerank พัง = ลำดับ vector เดิม
             pool = ([("ticket", block) for _s, block in scored]
-                    + [("doc", block) for _s, block in doc_rows])
+                    + [("doc", block) for _s, block in doc_rows]
+                    + [("code", block) for _s, block in code_rows])
             ranked = _reranker.rerank(question_text,
                                       [((kind, block), block) for kind, block in pool])
-            # เหตุผลเดียวกับสาขาไม่ rerank: ช่องที่ตั๋วเติมไม่เต็มต้องตกเป็นของเอกสาร
-            room = max(doc_cap, top_k - sum(1 for kind, _ in pool if kind == "ticket"))
-            results_text, docs_used = [], 0
+            results_text, used = [], {"doc": 0, "code": 0}
             for (kind, block), _score in ranked:
-                if kind == "doc":
-                    if docs_used >= room:
+                if kind in caps:
+                    if used[kind] >= caps[kind]:
                         continue
-                    docs_used += 1
+                    used[kind] += 1
                 results_text.append(block)
                 if len(results_text) == top_k:
                     break
         else:
-            # เพดานเอกสารคุม "การเบียดตั๋ว" ไม่ใช่คุมจำนวนช่องทั้งหมด — ช่องที่ตั๋วเติมไม่เต็ม
-            # ต้องตกเป็นของเอกสาร ไม่ใช่ปล่อยว่าง (MVPitch มีตั๋วใบเดียวแต่โค้ด 1,230 โหนด:
-            # top_k=5 เคยได้ผลจริงแค่ 2 ช่อง ทั้งที่คำตอบอยู่ในเอกสาร/โค้ดที่รออยู่)
-            room = max(doc_cap, top_k - len(scored))
-            scored.extend(doc_rows[:room])
+            scored.extend(doc_rows[:caps["doc"]])
+            scored.extend(code_rows[:caps["code"]])
             scored.sort(key=lambda pair: pair[0], reverse=True)
             results_text = [block for _score, block in scored[:top_k]]
 

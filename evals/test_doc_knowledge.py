@@ -146,6 +146,41 @@ try:
     check("...and the answer is actually full (tickets took the other slots)",
           merged.count("🎯 Ticket:") + merged.count("📄 Document:") == 3)
 
+    # ── SCRUM-65: เลนโค้ด ─────────────────────────────────────────────────
+    # เอกสารบอกว่าระบบ *ควร* ทำงานยังไง ส่วนบั๊กคือช่องว่างระหว่าง "ควร" กับ "จริง"
+    # คำถาม "ทำไมถึงพัง" จึงตอบจากเอกสารไม่ได้ ต้องเห็นโหนดโค้ด
+    print("== โหนดโค้ดเข้าถึงได้จากเส้นความรู้ (SCRUM-65) ==")
+    with driver.session() as s:
+        s.run("MERGE (f:CodeNode {node_id:'ZZDOC/bookings.py::LOCK_TTL_SEC'}) "
+              "SET f.name='LOCK_TTL_SEC', f.type='constant', f.file_path='ZZDOC/bookings.py', "
+              "    f.ai_summary='เพดานเวลาถือ soft lock', f.lineno=12, f.end_lineno=12 "
+              "MERGE (fc:CodeChunk {chunk_id:'ZZDOC/bookings.py::LOCK_TTL_SEC::0'}) "
+              "SET fc.text='LOCK_TTL_SEC = 900  # ปล่อยช่องคืนถ้าไม่จ่ายใน 15 นาที', fc.embedding=$v "
+              "MERGE (f)-[:HAS_CHUNK]->(fc) "
+              "MERGE (e:Ticket {id:'ZZDOCP-1'}) MERGE (f)-[:BELONGS_TO]->(e)",
+              v=[1.0, 0.03] + [0.0] * (DIM - 2))
+    time.sleep(3)
+    coded = search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP", include_docs=True,
+                                   question_text="soft lock ถือได้กี่นาที")
+    check("a code node reaches the knowledge line at all", "LOCK_TTL_SEC" in coded)
+    check("...and it is labelled Code, not Document (คนอ่านต้องแยกออกว่ามาจากไหน)",
+          "🧩 Code:" in coded)
+    check("...with a line reference into the file", "ZZDOC/bookings.py:12" in coded)
+    # ตั๋ว *ใบไหน* ได้ช่องขึ้นกับ reranker (เนื้อตั๋วในกองทดสอบไม่ต่างกันเชิงความหมาย)
+    # สิ่งที่ต้องคงเสมอคือ "เลนตั๋วยังได้ช่อง" ไม่ใช่ "ต้องเป็นใบนี้"
+    check("the ticket lane still holds its own slot", "🎯 Ticket: ZZDOCP-" in coded)
+    check("code has its own cap — it does not take the whole answer",
+          coded.count("🧩 Code:") <= max(1, 3 // 3))
+
+    from core.tools.neo4j_ops import CODE_NODE_TYPES  # noqa: E402
+    check("doc lane and code lane do not overlap (คนละเพดาน ต้องไม่ซ้อนกัน)",
+          not (set(CODE_NODE_TYPES) & set(DOC_NODE_TYPES)))
+    check("module headers stay out of BOTH lanes (เหตุผลเดิมของ SCRUM-50)",
+          "module" not in CODE_NODE_TYPES and "module" not in DOC_NODE_TYPES)
+    check("include_docs=False ยังปิดทั้งสองเลน (สัญญาเดิมของผู้เรียก)",
+          "LOCK_TTL_SEC" not in search_knowledge_graph(QUERY, top_k=3, project_key="ZZDOCP",
+                                                       include_docs=False))
+
     print("== ช่องที่ตั๋วเติมไม่เต็ม ต้องตกเป็นของเอกสาร ไม่ใช่ปล่อยว่าง ==")
     # MVPitch 25 ส.ค.: โปรเจกต์มีตั๋วใบเดียวแต่โค้ด/เอกสาร 1,230 โหนด — เพดาน 1/3 แบบตายตัว
     # ทำให้ top_k=5 คืนผลจริงแค่ 2 แถว ทั้งที่คำตอบรออยู่ในเอกสาร เพดานมีไว้กันเบียด ไม่ใช่กันเต็ม
