@@ -175,6 +175,41 @@ def daemon_stop(name: str):
     return {"ok": True, "stopped": name, "pid": pid}
 
 
+# ── KB retrieval probe: กดวัดเดี๋ยวนี้ (SCRUM-65) ────────────────────────────────────────────
+# probe ไม่กิน token เลย — embedding เป็น Ollama ในเครื่อง, reranker เป็น CrossEncoder ในเครื่อง,
+# ask_apollo ไม่เรียก LLM สักครั้ง (วัดจริง 26 ส.ค.: หน้าต่างที่ probe ยิง 18 คำถาม = 0 call)
+# ที่กินคือ GPU ไม่กี่วินาที ปุ่มนี้จึงมีไว้เพื่อ "อยากรู้เดี๋ยวนี้" ไม่ใช่เพื่อประหยัดเงิน
+# ต้องรันฝั่ง host: gateway อยู่ใน Docker ซึ่งไม่มีทั้ง Ollama และ torch
+_probe_lock = threading.Lock()
+
+
+@app.post("/kb/probe")
+def kb_probe():
+    if not _probe_lock.acquire(blocking=False):
+        return JSONResponse({"error": "probe กำลังรันอยู่แล้ว"}, status_code=409)
+    try:
+        import json as _json
+
+        from run_kb_sync import STATE_PATH, run_probe
+        result = run_probe()
+        # เขียนกลับลง state file เดิม เพื่อให้ chip บน monitor อ่านที่เดียวกับรอบอัตโนมัติ
+        try:
+            with open(STATE_PATH, encoding="utf-8") as f:
+                st = _json.load(f)
+        except Exception:
+            st = {}
+        st["probe"] = result
+        os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+        with open(STATE_PATH, "w", encoding="utf-8") as f:
+            _json.dump(st, f, ensure_ascii=False, indent=1)
+        print(f"🔎 probe: {result['passed']}/{result['scored']} · ปน {result['bleed']}", flush=True)
+        return {"ok": True, **result}
+    except Exception as e:                                    # noqa: BLE001
+        return JSONResponse({"error": str(e)[:300]}, status_code=500)
+    finally:
+        _probe_lock.release()
+
+
 # ── gate-3 mode switch (monitor chip) ────────────────────────────────────────────────────────
 # โหมดนี้เป็นสวิตช์ที่ผลแรงที่สุดบนหน้า monitor (auto = Themis กด merge เอง) แต่เดิมเปลี่ยนได้
 # ทางเดียวคือเปิด .env แก้มือ — ทั้งที่ทุกปุ่มอื่นบนหน้านั้นสั่งได้หมดแล้ว

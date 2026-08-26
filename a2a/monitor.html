@@ -300,6 +300,18 @@ async function daemonCtl(name,act){
  setTimeout(opsRefresh,800);
 }
 function dbtn(name,act,label){return ' <a href="#" onclick="daemonCtl(\''+name+'\',\''+act+'\');return false" style="color:inherit;text-decoration:underline">'+label+'</a>';}
+// วัดคุณภาพการค้นเดี๋ยวนี้ — ยิงผ่าน run_engine เพราะ probe ต้องใช้ Ollama กับ torch ในเครื่อง
+// ซึ่ง gateway (ใน Docker) ไม่มี · ใช้เวลาราวครึ่งนาที จึงบอกผู้ใช้ก่อนแทนที่จะปล่อยให้เงียบ
+var _probing=false;
+async function runProbe(){
+ if(_probing)return; _probing=true;
+ var el=document.getElementById('ops'); if(el)el.insertAdjacentHTML('beforeend',chip('','🔎 กำลังวัด…'));
+ try{const r=await fetch(ENGINE+'/kb/probe',{method:'POST'});
+  const d=await r.json();
+  if(!r.ok)alert('วัดไม่สำเร็จ: '+(d.error||r.status));
+ }catch(e){alert('engine ไม่ตอบ — เปิดก่อน: python run_engine.py');}
+ finally{_probing=false; opsRefresh();}
+}
 // สลับโหมด gate 3 วนไปทีละขั้น — 'auto' ถามยืนยันเพราะมันจะ merge PR เอง
 var GATE3_ORDER=['off','advisory','blocking','auto'];
 async function cycleGate3(cur){
@@ -331,12 +343,11 @@ async function opsRefresh(){
   if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')+dbtn('kb_sync','stop','■')));
   else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift'+dbtn('kb_sync','start','▶ start')));
   // SCRUM-65: "ข้อมูลเข้าครบ" กับ "ถามแล้วเจอ" เป็นคนละสัญญาณ chip เลยแยกจาก KB sync
-  var p=k.probe;
-  if(p){
-   if(p.error)chips.push(chip('warn','🔎 KB ค้น: <b>วัดไม่ได้</b> — '+String(p.error).slice(0,40)));
-   else chips.push(chip(p.clean?'ok':'bad','🔎 KB ค้น: <b>'+p.passed+'/'+p.scored+'</b>'
-     +(p.bleed?' · ⚠️ ปนข้ามโปรเจกต์ '+p.bleed:'')+' · '+String(p.at||'').slice(5,16)));
-  }
+  var p=k.probe, pb=' <a href="#" onclick="runProbe();return false" title="ยิงคำถามชุดตรวจกับกราฟเดี๋ยวนี้ — ไม่กิน token ใช้ embedding กับ reranker ในเครื่อง" style="color:inherit;text-decoration:underline">วัดเลย</a>';
+  if(!p)chips.push(chip('','🔎 KB ค้น: <b>ยังไม่ได้วัด</b>'+pb));
+  else if(p.error)chips.push(chip('warn','🔎 KB ค้น: <b>วัดไม่ได้</b> — '+String(p.error).slice(0,40)+pb));
+  else chips.push(chip(p.clean?'ok':'bad','🔎 KB ค้น: <b>'+p.passed+'/'+p.scored+'</b>'
+    +(p.bleed?' · ⚠️ ปนข้ามโปรเจกต์ '+p.bleed:'')+' · '+String(p.at||'').slice(5,16)+pb));
   var t=o.tests||{};
   if(t.run_id){
    var good=(t.failed||0)===0;
