@@ -330,6 +330,13 @@ async function opsRefresh(){
   var k=o.kb_sync||{};
   if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')+dbtn('kb_sync','stop','■')));
   else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift'+dbtn('kb_sync','start','▶ start')));
+  // SCRUM-65: "ข้อมูลเข้าครบ" กับ "ถามแล้วเจอ" เป็นคนละสัญญาณ chip เลยแยกจาก KB sync
+  var p=k.probe;
+  if(p){
+   if(p.error)chips.push(chip('warn','🔎 KB ค้น: <b>วัดไม่ได้</b> — '+String(p.error).slice(0,40)));
+   else chips.push(chip(p.clean?'ok':'bad','🔎 KB ค้น: <b>'+p.passed+'/'+p.scored+'</b>'
+     +(p.bleed?' · ⚠️ ปนข้ามโปรเจกต์ '+p.bleed:'')+' · '+String(p.at||'').slice(5,16)));
+  }
   var t=o.tests||{};
   if(t.run_id){
    var good=(t.failed||0)===0;

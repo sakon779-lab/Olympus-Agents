@@ -53,7 +53,33 @@ def _default_runner(args: list) -> tuple:
     return r.returncode, out[-2000:]
 
 
-def run_round(runner=_default_runner) -> dict:
+PROBE_EVERY_N = int(os.getenv("KB_PROBE_EVERY_N", "4"))   # 4 รอบ × 30 นาที = ทุก 2 ชม.
+
+
+def run_probe() -> dict:
+    """ยิงคำถามชุดเดียวกับ evals/kb_retrieval_probe กับกราฟจริง
+
+    sync สำเร็จ ไม่ได้แปลว่าค้นเจอ — สามเส้นข้างบนตอบแค่ว่า "ข้อมูลเข้าไปครบมั้ย" ส่วนตัวนี้ตอบว่า
+    "ถามแล้วได้ของที่ควรได้มั้ย" ซึ่งเป็นคนละคำถาม และเป็นคำถามที่ agent เจอจริงทุกวัน
+    วัดจริง 25 ส.ค.: ข้อมูล MVPitch เข้ากราฟครบ 1,478 โหนด แต่คำถามครึ่งหนึ่งตอบไม่ได้อยู่ดี
+
+    ใช้โมดูล eval ตัวเดียวกันโดยตั้งใจ — ถ้าแยกชุดคำถามเป็นสองที่ มันจะ drift ออกจากกันเงียบๆ
+    fail-open: probe ล้ม (กราฟ/embedding ล่ม) ไม่ทำให้รอบ sync กลายเป็นล้มเหลว
+    """
+    from evals.kb_retrieval_probe import run as probe_run
+    rows = probe_run()
+    scored = [r for r in rows if r["hit"] is not None]
+    bleed = [r["q"] for r in rows
+             if [t for t in r["all_tickets"] if not t.startswith(r["scope"].split("-")[0] + "-")]]
+    missed = [r["q"] for r in scored if not r["hit"]]
+    return {"at": datetime.now().isoformat(timespec="seconds"),
+            "asked": len(rows), "scored": len(scored),
+            "passed": len(scored) - len(missed),
+            "bleed": len(bleed), "missed": missed[:5], "bleed_q": bleed[:5],
+            "clean": not missed and not bleed}
+
+
+def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     """หนึ่งรอบ sync+check — คืน state dict (แยก runner ไว้ให้ eval ยิงแบบไม่แตะระบบจริง)"""
     report = {"at": datetime.now().isoformat(timespec="seconds"), "steps": {}, "drift": {}}
 
@@ -72,6 +98,13 @@ def run_round(runner=_default_runner) -> dict:
     clean = rc == 0 and "nothing to retire" in out
     report["drift"]["retired"] = {"clean": clean, "tail": out[-400:]}
 
+    if with_probe:
+        try:
+            report["probe"] = run_probe()
+        except Exception as e:                                # noqa: BLE001
+            report["probe"] = {"error": str(e)[:200], "clean": None,
+                               "at": datetime.now().isoformat(timespec="seconds")}
+
     report["ok"] = all(s["ok"] for s in report["steps"].values())
     report["drift_clean"] = all(d["clean"] for d in report["drift"].values())
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
@@ -86,15 +119,26 @@ def main(once: bool = False):
         print(f"⛔ kb sync daemon already running (pid {holder('kb_sync')})", flush=True)
         return
     try:
-        print(f"🔄 KB sync daemon — every {INTERVAL_S}s, lookback {LOOKBACK_H}h "
-              f"(state: {STATE_PATH})", flush=True)
+        print(f"🔄 KB sync daemon — every {INTERVAL_S}s, lookback {LOOKBACK_H}h, "
+              f"probe every {PROBE_EVERY_N} rounds (state: {STATE_PATH})", flush=True)
+        rounds = 0
         while True:
             t0 = time.time()
             try:
-                rep = run_round()
-                mark = "✅" if rep["ok"] and rep["drift_clean"] else "⚠️"
+                # probe ถี่กว่านี้ไม่ได้ข้อมูลเพิ่ม — คุณภาพการค้นขยับตามข้อมูลที่ ingest เข้ามา
+                # ไม่ได้ขยับทุกครึ่งชั่วโมง · รอบเดียวจบ (--once) ยิงเสมอ จะได้ใช้เช็คด้วยมือได้
+                do_probe = once or (rounds % PROBE_EVERY_N == 0)
+                rep = run_round(with_probe=do_probe)
+                rounds += 1
+                p = rep.get("probe") or {}
+                mark = "✅" if rep["ok"] and rep["drift_clean"] and p.get("clean") is not False else "⚠️"
+                extra = ""
+                if p:
+                    extra = (f" · probe {p.get('passed')}/{p.get('scored')}"
+                             f"{' · ปน ' + str(p['bleed']) if p.get('bleed') else ''}"
+                             if "error" not in p else f" · probe error: {p['error'][:60]}")
                 print(f"{mark} round done in {time.time()-t0:.0f}s — "
-                      f"steps ok={rep['ok']} drift clean={rep['drift_clean']}", flush=True)
+                      f"steps ok={rep['ok']} drift clean={rep['drift_clean']}{extra}", flush=True)
             except Exception as e:
                 print(f"❌ round failed: {e}", flush=True)
             if once:

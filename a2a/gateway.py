@@ -485,6 +485,11 @@ def ops_status():
                 age = int(_time.time() - os.path.getmtime(path))
                 kb = {"alive": age < 3 * kb_interval, "last_round_age_s": age,
                       "ok": bool(st.get("ok")), "drift_clean": bool(st.get("drift_clean"))}
+                # SCRUM-65: "sync สำเร็จ" กับ "ถามแล้วเจอ" เป็นคนละสัญญาณ — chip แยกกัน
+                pr = st.get("probe")
+                if pr:
+                    kb["probe"] = {k: pr.get(k) for k in
+                                   ("clean", "passed", "scored", "bleed", "at", "error")}
             except Exception as e:
                 kb = {"alive": False, "error": str(e)[:120]}
             break

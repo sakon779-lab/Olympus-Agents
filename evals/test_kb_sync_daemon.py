@@ -88,6 +88,43 @@ rep = kb.run_round(runner=runner_broken)
 check("failed jira sync -> ok=false", not rep["ok"])
 check("state file still written for the monitor", json.load(open(kb.STATE_PATH, encoding="utf-8"))["ok"] is False)
 
+# SCRUM-65: "ข้อมูลเข้าครบ" กับ "ถามแล้วเจอ" เป็นคนละสัญญาณ — MVPitch เข้ากราฟครบ 1,478 โหนด
+# แล้วคำถามครึ่งหนึ่งยังตอบไม่ได้ ถ้าใช้สัญญาณเดียวกันคุมทั้งสองเรื่อง อาการนั้นจะไม่มีใครเห็น
+print("== probe คุณภาพการค้น: เป็นสัญญาณของตัวเอง ไม่ปนกับ sync ==")
+orig_probe = kb.run_probe
+
+kb.run_probe = lambda: {"at": "2026-08-26T00:00:00", "asked": 18, "scored": 16,
+                        "passed": 16, "bleed": 0, "missed": [], "bleed_q": [], "clean": True}
+rep = kb.run_round(runner=runner_clean, with_probe=True)
+check("probe result lands in the state file", rep["probe"]["clean"] is True)
+check("...and is reported separately from steps/drift",
+      "probe" in rep and rep["ok"] and rep["drift_clean"])
+
+kb.run_probe = lambda: {"at": "2026-08-26T00:00:00", "asked": 18, "scored": 16,
+                        "passed": 12, "bleed": 2, "missed": ["q1"], "bleed_q": ["q2"],
+                        "clean": False}
+rep = kb.run_round(runner=runner_clean, with_probe=True)
+check("a failing probe does NOT mark the sync round failed (คนละเรื่องกัน)",
+      rep["ok"] and rep["drift_clean"] and rep["probe"]["clean"] is False)
+check("cross-project bleed is carried out for the chip", rep["probe"]["bleed"] == 2)
+
+
+def probe_boom():
+    raise RuntimeError("Neo4j unreachable")
+
+
+kb.run_probe = probe_boom
+rep = kb.run_round(runner=runner_clean, with_probe=True)
+check("probe ล่ม -> บันทึกเป็น error ไม่ใช่ทำรอบ sync ล่มตาม",
+      rep["probe"].get("error") and rep["ok"])
+check("...and clean is None, not False (วัดไม่ได้ ไม่เท่ากับวัดแล้วตก)",
+      rep["probe"]["clean"] is None)
+
+rep = kb.run_round(runner=runner_clean)
+check("ไม่สั่ง probe ก็ไม่ยิง (รอบปกติไม่ต้องจ่ายค่า embedding ทุกครึ่งชั่วโมง)",
+      "probe" not in rep)
+kb.run_probe = orig_probe
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
