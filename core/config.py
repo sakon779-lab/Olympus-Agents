@@ -164,8 +164,12 @@ class Settings(BaseSettings):
     # URL ของเครื่องตัวเอง (Localhost)
     OLLAMA_LOCAL_URL: str = os.getenv("OLLAMA_LOCAL_URL", "http://localhost:11434")
 
-    # Model สำหรับแปลงข้อความ (Nomic กินทรัพยากรน้อย รัน local ไหว)
-    EMBEDDING_MODEL: str = "nomic-embed-text"
+    # Model สำหรับแปลงข้อความ — bge-m3 (1024 มิติ, multilingual ไทย/อังกฤษในสเกลเดียวกัน)
+    # ดีฟอลต์นี้ต้องตรงกับมิติของเวกเตอร์ที่อยู่ในกราฟจริง: SCRUM-44 ย้ายทั้งกราฟจาก
+    # nomic-embed-text (768) → bge-m3 (1024) ไปแล้ว การปล่อยดีฟอลต์เป็น nomic ไว้จึงเป็น
+    # กับดักเงียบ — เครื่องที่ไม่มี EMBEDDING_MODEL ใน .env จะสร้างเวกเตอร์ 768 มิติยิงใส่
+    # index 1024 มิติโดยไม่มีด่านไหนทัก ดีฟอลต์ต้องเป็นของที่ระบบใช้จริง ไม่ใช่ของที่เบาที่สุด
+    EMBEDDING_MODEL: str = "bge-m3"
 
     # =========================================================
     # 👁️ VLM CONFIG (SCRUM-54: อ่านรูปแนบใน Jira เป็น UI contract)

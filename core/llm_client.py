@@ -67,17 +67,28 @@ def allowed_gai_family():
 def get_text_embedding(text: str, model: str = None) -> list:
     """ฟังก์ชันกลางสำหรับแปลงข้อความเป็น Vector Embedding (รัน Local ตาม Config)"""
 
-    # 🎯 1. ถ้าไม่ได้ระบุ Model มา ให้ใช้ค่า Default จาก Config (nomic-embed-text)
-    target_model = model or getattr(settings, "EMBEDDING_MODEL", "nomic-embed-text")
+    # 🎯 1. ถ้าไม่ได้ระบุ Model มา ให้ใช้ค่า Default จาก Config (bge-m3)
+    # fallback ตรงนี้ต้องตรงกับ config.EMBEDDING_MODEL เสมอ — ถ้าสองที่ไม่ตรงกัน
+    # เครื่องที่ config โหลดไม่ขึ้นจะเงียบๆ เปลี่ยนมิติเวกเตอร์ทั้งระบบ
+    target_model = model or getattr(settings, "EMBEDDING_MODEL", "bge-m3")
 
     try:
         # ดึง URL ของเครื่อง Local จาก Config
         local_ollama_url = getattr(settings, "OLLAMA_LOCAL_URL", "http://localhost:11434")
 
         # ตรวจสอบขนาดข้อความก่อนส่ง (ป้องกัน context length exceeded)
-        # nomic-embed-text รับได้สูงสุด 8192 chars (≈2048 tokens) ปลอดภัยสุด
+        # เพดาน 8192 chars นี้มาจากยุค nomic-embed-text แต่ตัวที่บีบจริงอยู่ต่ำกว่านั้น:
+        # วัดเมื่อ 18 ก.ย. 2026 — ollama 0.33.2 ตัด input ของ /api/embed ที่ 2048 token เสมอ
+        # ถึงตัวโมเดลจะประกาศ bert.context_length = 8192 ก็ตาม และแก้ไม่ได้ทั้งสามทาง:
+        # options.num_ctx ต่อ request / Modelfile PARAMETER num_ctx / OLLAMA_CONTEXT_LENGTH
+        # ระดับเซิร์ฟเวอร์ — ลองครบแล้ว prompt_eval_count คืน 2048 ทุกครั้ง
+        # (ตรงกับ ollama issue #7741 / #9519 ที่ยังเปิดค้าง)
+        # ⚠️ อย่าขยับเพดานนี้: เวกเตอร์ทุกตัวในกราฟถูกสร้างภายใต้ค่านี้ ขยับเมื่อไหร่ข้อความยาว
+        # จะได้เวกเตอร์คนละแบบกับของที่เก็บไว้ ต้อง re-embed ทั้งกราฟ (tools/migrate_graph_embeddings.py)
+        # อยากให้การตัดดังแทนที่จะเงียบ: ส่ง "truncate": false ไปกับ payload แล้วจะได้ 400
+        # "the input length exceeds the context length" แทนเวกเตอร์ที่ขาดท้าย
         if len(text) > 8192:
-            logger.warning(f"Text too long ({len(text)} chars), truncating to 8192 chars for nomic-embed-text")
+            logger.warning(f"Text too long ({len(text)} chars), truncating to 8192 chars before embedding")
             text = text[:8192]
 
         # ใช้ Session ที่ถูก patch ด้วย network_fix
