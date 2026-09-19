@@ -11,3 +11,8 @@ chroma_db/
 *.sqlite3
 logs/
 evals/output/
+
+# .env สำรอง: `.env` บรรทัดเดียวไม่ครอบ .env.bak / .env.local / .env.2026-09-18
+# เจอ 19 ก.ย. 2026 — สำรอง .env ก่อนแก้ค่าแล้วไฟล์ไปโผล่ใน git status พร้อมคีย์ครบ
+.env.*
+!.env.example
