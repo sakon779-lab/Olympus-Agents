@@ -20,6 +20,25 @@ import logging
 import os
 import threading
 
+# ⚠️ ต้องตั้งที่หัวไฟล์ ก่อน sentence_transformers/huggingface_hub จะถูก import ที่ไหนก็ตาม
+# huggingface_hub อ่านค่านี้ "ตอน import module" ครั้งเดียวแล้วเก็บเป็น constant:
+#     HF_HUB_OFFLINE = _is_true(os.environ.get("HF_HUB_OFFLINE") or os.environ.get("TRANSFORMERS_OFFLINE"))
+# ⇒ ตั้งทาง os.environ หลังจาก import ไปแล้ว ไม่มีผลเลย ซึ่งเป็นเหตุผลที่เวอร์ชันก่อนหน้า
+# ของไฟล์นี้ตั้งค่าใน _load_model() แล้วไม่เคยทำงาน — hub ยังยิง HEAD ไป huggingface.co
+# ทุกครั้งที่โหลด แล้ว retry ถอยหลัง 5 ครั้งตอนเน็ตสะดุด
+#
+# วัดจริง 14 ต.ค. 2026 (startup ของ MCP server apollo):
+#   reranker.warmup()  40.69s -> 6.89s     · initialize ทั้ง server  28-56s -> 10-11s
+# ตัวเลข 28-56 คือเหตุที่ host ตัดทิ้งว่า "Request timed out" เป็นครั้งคราว (timeout 30s)
+#
+# `local_files_only=True` ที่ CrossEncoder ใช้แทนไม่ได้ — รับเป็น kwarg แต่ไม่ส่งต่อถึงชั้น hub
+# (ลองแล้ว 14 ต.ค.: ยังยิงเน็ตและยัง ConnectionReset เหมือนเดิม)
+#
+# ไม่ทับค่าที่ตั้งมาจากข้างนอก: .env / env ของ shell ชนะ เพื่อให้เครื่องที่ยังไม่มี cache
+# ปิดโหมดนี้แล้วโหลดโมเดลรอบแรกได้ (ถ้าไม่ปิด _load_model จะ fail-open — retrieval ยังทำงาน
+# แต่เรียงตามคะแนน vector เฉยๆ)
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
 logger = logging.getLogger("Reranker")
 
 MODEL_NAME = os.environ.get("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
@@ -84,25 +103,17 @@ def _load_model():
             if device == "cuda":
                 kwargs["model_kwargs"] = {"dtype": torch.float16}
             logger.info(f"🔃 Loading reranker {MODEL_NAME} on {device}...")
-            # ลอง offline ก่อน: hub จะยิง HEAD เช็คเวอร์ชันทุกครั้งที่โหลด และ retry ตอนเน็ต
-            # สะดุด (เจอจริง 23 ส.ค.: startup 15 วิ บวมเป็น 60 วิเพราะ retry จนชน timeout ของ
-            # MCP host) — โมเดล cache ในเครื่องแล้ว ไม่มีเหตุต้องถามเน็ต; เครื่องใหม่ที่ยังไม่มี
-            # cache จะ fallback ไปโหลดออนไลน์รอบเดียว
-            offline_before = os.environ.get("HF_HUB_OFFLINE")
-            try:
-                os.environ["HF_HUB_OFFLINE"] = "1"
-                _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
-            except Exception:
-                logger.info("🌐 model not in local cache — downloading once...")
-                if offline_before is None:
-                    os.environ.pop("HF_HUB_OFFLINE", None)
-                else:
-                    os.environ["HF_HUB_OFFLINE"] = offline_before
-                _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
+            # โหมด offline ถูกตั้งที่หัวไฟล์แล้ว (ดูเหตุผลยาวๆ ตรงนั้น) — ห้ามย้ายมาตั้งตรงนี้
+            # เพราะ huggingface_hub อ่านค่าไปตั้งแต่ตอน import `sentence_transformers` ข้างบน
+            _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
             logger.info(f"✅ Reranker ready on {device}")
         except Exception as e:
             _MODEL_FAILED = True
-            logger.error(f"❌ Reranker load failed (retrieval falls back to vector order): {e}")
+            hint = ""
+            if os.environ.get("HF_HUB_OFFLINE", "").strip() not in ("", "0", "false", "no"):
+                hint = (f" · HF_HUB_OFFLINE เปิดอยู่ ถ้าเครื่องนี้ยังไม่มี cache ของ {MODEL_NAME} "
+                        f"ให้ตั้ง HF_HUB_OFFLINE=0 รันหนึ่งรอบเพื่อโหลดโมเดล แล้วเปิดกลับ")
+            logger.error(f"❌ Reranker load failed (retrieval falls back to vector order): {e}{hint}")
     return _MODEL
 
 
