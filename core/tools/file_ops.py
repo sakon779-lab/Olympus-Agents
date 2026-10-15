@@ -1,5 +1,6 @@
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import sys
 import time
 import logging
@@ -542,7 +543,7 @@ def _retired_messages() -> list:
         try:
             head = os.path.join(settings.AGENT_WORKSPACE, ".git", "HEAD")
             with open(head, encoding="utf-8") as f:
-                match = _re.search(r"[A-Z]+-\d+", f.read())
+                match = _re.search(TICKET_KEY, f.read())
             issue_key = match.group(0) if match else None
         except Exception:
             issue_key = None
@@ -680,7 +681,7 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
     # ended up REWRITING the file down to 1 of 9 cases (and drifted that survivor's seed data +
     # assertions away from the CSV entirely) — every earlier case silently vanished with no error
     # anywhere. Best-effort: only fires when a matching CSV is actually found.
-    _m = re.search(r"([A-Z]+-\d+)\.robot$", full_path, re.IGNORECASE)
+    _m = re.search(rf"({TICKET_KEY})\.robot$", full_path, re.IGNORECASE)
     if _m:
         _csv_path = _find_test_design_csv(full_path, _m.group(1))
         if _csv_path:
@@ -1024,7 +1025,7 @@ def _pending_cases_note(full_path: str, content: str) -> str:
     a model that batches its write has no signal that batch 2 is owed and stops at a suite the
     delivery check will reject anyway.
     """
-    m = re.search(r"([A-Z]+-\d+)\.robot$", full_path, re.IGNORECASE)
+    m = re.search(rf"({TICKET_KEY})\.robot$", full_path, re.IGNORECASE)
     if not m:
         return ""
     try:

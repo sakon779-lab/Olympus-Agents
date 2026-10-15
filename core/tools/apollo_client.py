@@ -11,6 +11,7 @@ under A2A they become HTTP calls to Apollo without changing the agents.
 """
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import json
 import logging
 
@@ -21,7 +22,7 @@ logger = logging.getLogger("ApolloClient")
 # path เดียวกับที่ Prometheus เขียน contract (คำนวณอิสระ เลี่ยง circular import)
 DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
 
-_TICKET_RE = re.compile(r"[A-Z]+-\d+(?:-(?:DESIGN|DEPLOY))?")
+_TICKET_RE = re.compile(rf"{TICKET_KEY}(?:-(?:DESIGN|DEPLOY))?")
 
 # คำถามที่เคยตอบไปแล้วในโปรเซสนี้ (normalized question -> answer). เล็กและอยู่ในหน่วยความจำล้วน:
 # หน้าที่ของมันคือกัน "ถามซ้ำจนหมด step" ไม่ใช่ทำ cache เพื่อความเร็ว — KB เปลี่ยนระหว่าง run
@@ -259,7 +260,7 @@ def deploy_gate_status(issue_key: str) -> tuple:
     of this project happen AFTER this ticket's code merged?
     """
     issue_key = issue_key.strip().upper()
-    m = re.search(r"[A-Z]+-\d+", issue_key)
+    m = re.search(TICKET_KEY, issue_key)
     if m:
         issue_key = m.group(0)
     from core.tools.knowledge_ops import get_knowledge_from_sql

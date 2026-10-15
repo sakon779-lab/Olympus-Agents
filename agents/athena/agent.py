@@ -2,6 +2,7 @@ import sys
 import json
 import logging
 import re
+from core.ticket_key import TICKET_KEY
 import os
 import ast
 import csv
@@ -520,7 +521,7 @@ def _error_contract_for_file(filename: str) -> list:
     the Jira id in the filename (e.g. PLRS-5.csv → PLRS-5). Returns [] on any miss/failure — a KB or
     network problem must never block saving a design."""
     try:
-        m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
+        m = re.search(rf"({TICKET_KEY})", os.path.basename(filename))
         if not m:
             return []
         from core.tools.apollo_client import get_design_contract
@@ -818,7 +819,7 @@ def _validate_row_schema(filename: str, rows: list) -> list:
     seeded against an invented table (`INSERT INTO bookings ... expired`, PLRS-13) passes every
     LLM-side check and only dies later, inside the robot run."""
     try:
-        m = re.search(r"([A-Z]+-\d+)", os.path.basename(filename))
+        m = re.search(rf"({TICKET_KEY})", os.path.basename(filename))
         if not m:
             return []
         from core.schema_gate import (load_live_schema, load_fk_map, check_sql,

@@ -531,7 +531,8 @@ async def github_webhook(request: Request):
     if body.get("action") == "closed" and pr.get("merged"):
         import re
         text = f"{pr.get('title', '')} {pr.get('head', {}).get('ref', '')} {pr.get('body', '')}"
-        m = re.search(r"[A-Z]+-\d+", text)
+        from core.ticket_key import TICKET_KEY
+        m = re.search(TICKET_KEY, text)
         if m:
             evt = BUS.emit(make_event("code.merged", {"issue_key": m.group(0)}))
             return {"triggered": "code.merged", "issue_key": m.group(0), "event_id": evt["id"]}

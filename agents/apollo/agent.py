@@ -1,5 +1,6 @@
 import logging
 import re
+from core.ticket_key import TICKET_KEY
 import os
 import sys
 import time
@@ -244,7 +245,7 @@ def ask_guru(question: str, project_key: str = None) -> str:
     logger.info(f" Guru received: {question}")
 
     # Layer 1: The Sniper (Exact Match via Regex)
-    ticket_pattern = r"([A-Z]+-\d+)"
+    ticket_pattern = rf"({TICKET_KEY})"
     matches = re.findall(ticket_pattern, question)
 
     if matches:

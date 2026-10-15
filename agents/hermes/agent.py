@@ -9,6 +9,7 @@ Pipeline: sync workspace to origin/main -> bring up the QA docker stack (payment
 """
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import sys
 import json
 from urllib.parse import urljoin
@@ -812,7 +813,7 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
 
 def run_hermes_task(task: str, job_id: str = None) -> str:
     """Entry point matching the agent runner/MCP pattern. Extracts the ticket key."""
-    m = re.search(r"[A-Z]+-\d+", task or "")
+    m = re.search(TICKET_KEY, task or "")
     if not m:
         return "❌ No Jira ticket key found in the task (e.g. 'Deploy SCRUM-29 to QA')."
     return run_hermes_deploy(m.group(0), job_id=job_id)

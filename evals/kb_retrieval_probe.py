@@ -79,13 +79,13 @@ def run():
         heads = [ln.strip() for ln in ans.splitlines()
                  if ln.startswith(("📄", "🎯", "🧩", "❌", "❓"))]
         tickets_in_order = [m.group(1) for h in heads
-                            for m in [re.search(r"Ticket: ([A-Z]+-[\w-]+)", h)] if m]
+                            for m in [re.search(r"Ticket: ([A-Z][A-Z0-9]*-[\w-]+)", h)] if m]
         hit = None
         if must or must_not:
             hit = all(m in ans for m in must) and not any(m in ans for m in must_not)
         rows.append({"scope": scope, "q": q, "must": must, "must_not": must_not,
                      "heads": heads[:6], "tickets": tickets_in_order,
-                     "all_tickets": sorted(set(re.findall(r"Ticket: ([A-Z]+-[\w-]+)", ans))),
+                     "all_tickets": sorted(set(re.findall(r"Ticket: ([A-Z][A-Z0-9]*-[\w-]+)", ans))),
                      "hit": hit, "len": len(ans)})
     return rows
 

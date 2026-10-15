@@ -2,6 +2,7 @@ import sys
 import json
 import logging
 import re
+from core.ticket_key import TICKET_KEY
 import os
 import ast
 import uuid
@@ -161,7 +162,7 @@ def _check_html_literals(contract: dict) -> list:
 # reuses. The ticket in parentheses is optional; without it the endpoint index resolves the owner.
 _DELEGATES_RE = re.compile(
     r"delegat\w*\s+to\s+(GET|POST|PUT|PATCH|DELETE)\s+(/[^\s,;)'\"]+)"
-    r"(?:\s*\(([A-Z]+-\d+)\))?", re.IGNORECASE)
+    rf"(?:\s*\(({TICKET_KEY})\))?", re.IGNORECASE)
 
 
 def _check_delegated_errors(contract: dict) -> list:

@@ -54,7 +54,9 @@ def tag_run_from_task(task: str) -> None:
     import re
     import uuid
 
-    m = re.search(r"[A-Z]+-\d+", (task or "").upper())
+    from core.ticket_key import TICKET_KEY
+
+    m = re.search(TICKET_KEY, (task or "").upper())
     if m:
         set_issue_key(m.group(0))
     set_run_id(uuid.uuid4().hex[:12])

@@ -17,6 +17,7 @@ review_tests / review_code are on-demand capabilities (MCP tools / direct calls)
 """
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import sys
 import json
 import glob
@@ -813,7 +814,7 @@ def run_themis_task(task: str) -> str:
     """CLI/runner entry — defaults to a design review of the ticket key found in `task`."""
     import re
     settings.CURRENT_AGENT_NAME = "Themis"
-    m = re.search(r"[A-Z]+-\d+", (task or "").upper())
+    m = re.search(TICKET_KEY, (task or "").upper())
     if not m:
         return "Error: no Jira ticket key found in the task."
     res = review_design(m.group(0))

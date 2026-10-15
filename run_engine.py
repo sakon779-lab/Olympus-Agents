@@ -19,6 +19,7 @@ Start once on the host, then drive everything from the monitor:
 import sys
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import subprocess
 import threading
 import core.network_fix
@@ -90,7 +91,7 @@ async def run(request: Request):
     body = await request.json()
     key = str(body.get("issue_key", "")).strip().upper()
     entry = str(body.get("entry") or DEFAULT_ENTRY).strip()
-    if not re.fullmatch(r"[A-Z]+-\d+", key):
+    if not re.fullmatch(TICKET_KEY, key):
         return JSONResponse({"ok": False, "error": "issue_key must look like SCRUM-37"}, status_code=400)
     if entry not in VALID_ENTRIES:
         return JSONResponse({"ok": False, "error": f"unknown entry '{entry}'",
@@ -257,7 +258,7 @@ async def set_gate3(request: Request):
 async def sync(request: Request):
     body = await request.json()
     key = str(body.get("issue_key", "")).strip().upper()
-    if not re.fullmatch(r"[A-Z]+-\d+", key):
+    if not re.fullmatch(TICKET_KEY, key):
         return JSONResponse({"ok": False, "error": "issue_key must look like PLRS-8"}, status_code=400)
     if _sync_alive():
         return JSONResponse({"ok": False, "error": "a sync is already running",

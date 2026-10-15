@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from core.ticket_key import TICKET_KEY
 import os
 import sys
 import uuid
@@ -546,7 +547,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
 
         # 🚪 DEPLOY GATE — test the deployed QA env, so require Hermes's deploy signal first.
         if os.getenv("ARTEMIS_SKIP_DEPLOY_GATE", "false").lower() != "true":
-            m = re.search(r"[A-Z]+-\d+", task or "")
+            m = re.search(TICKET_KEY, task or "")
             if m:
                 from core.tools.apollo_client import deploy_gate_status
                 ok, detail = deploy_gate_status(m.group(0))
@@ -559,7 +560,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         # 📁 PROJECT ROUTING — the QA repo is multi-project. Tell Artemis the EXACT output folder +
         # config import for THIS ticket's project (from the issue-key prefix), overriding the old
         # single-project paths (tests/<key>.robot + ../resources/config.robot).
-        _m = re.search(r"[A-Z]+-\d+", task or "")
+        _m = re.search(TICKET_KEY, task or "")
         _ik = _m.group(0) if _m else ""
         _svc = _service_for(_ik)
         _routing = (

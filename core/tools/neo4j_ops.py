@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+from core.ticket_key import TICKET_KEY
 from neo4j import GraphDatabase
 from core.config import settings
 import json
@@ -682,7 +683,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     """
     import re as _re
 
-    ticket_match = _re.fullmatch(r"[A-Z]+-\d+", target.strip().upper())
+    ticket_match = _re.fullmatch(TICKET_KEY, target.strip().upper())
     epic_filter = "($epic_key IS NULL OR (seed)-[:BELONGS_TO]->(:Ticket {id: $epic_key}))"
     epic_param = (epic_key or "").strip().upper() or None
 

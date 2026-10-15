@@ -23,6 +23,7 @@ Docker ปิด choreography โดยตั้งใจ — event ถูกบ
 import json
 import os
 import re
+from core.ticket_key import TICKET_KEY
 import sys
 import threading
 import time
@@ -42,7 +43,7 @@ settings.CURRENT_AGENT_NAME = "Hermes"  # ตัวแรกที่ chain น�
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ["A2A_CHOREOGRAPHY"] = "on"
 
-_KEY_RE = re.compile(r"[A-Z]+-\d+")
+_KEY_RE = re.compile(TICKET_KEY)
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "logs", "merge_watcher_state.json")
 INTERVAL_S = int(os.getenv("MERGE_WATCH_INTERVAL_S", "120"))

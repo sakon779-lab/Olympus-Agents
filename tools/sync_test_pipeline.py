@@ -2,6 +2,7 @@ import csv
 import logging
 import os
 import re
+from core.ticket_key import TICKET_KEY
 from neo4j import GraphDatabase
 from robot.api import get_model
 from robot.api.parsing import ModelVisitor
@@ -291,7 +292,7 @@ if __name__ == "__main__":
     base_name = os.path.basename(file_path)
     
     # 2. ใช้ Regex นักสืบ ดึง Key ออกมา (ค้นหาตัวอักษรพิมพ์ใหญ่ ตามด้วยขีดและตัวเลข)
-    match = re.search(r'([A-Z]+-\d+)', base_name)
+    match = re.search(rf"({TICKET_KEY})", base_name)
     
     if not match:
         print(f"❌ Error: ไม่พบ Jira Ticket Key ในชื่อไฟล์ '{base_name}'")
