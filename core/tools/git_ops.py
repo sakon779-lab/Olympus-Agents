@@ -95,8 +95,34 @@ def _get_current_branch() -> str:
 # ==============================================================================
 # 🔧 GIT SETUP
 # ==============================================================================
+def _unrouted_project(issue_key: str):
+    """The project prefix of this card when no DEV_REPO_URL_<PREFIX> exists for it, else None.
+
+    TARGET_REPO_URL falls back to DEV_REPO_URL (the PLRS repo) when a prefix has no repo of its
+    own. That fallback is right for a run with no ticket at all, and wrong for a card of a project
+    nobody registered: SOB2-4 was a correct key away from being implemented in the parking-lot
+    repo, silently. Not knowing which repo is a reason to stop, never to guess one in use."""
+    from core.agent_context import get_issue_key
+    from core.config import env_value
+    from core.ticket_key import TICKET_KEY
+    if settings.is_qa_agent:
+        return None  # QA agents share QA_REPO_URL by design; no per-project routing to miss
+    for key in (get_issue_key(), issue_key):
+        m = re.fullmatch(TICKET_KEY, str(key or "").strip().upper())
+        if m:
+            prefix = m.group(0).split("-")[0]
+            return None if env_value(f"DEV_REPO_URL_{prefix}") else prefix
+    return None  # no ticket in play (e.g. "design-read") → the default repo is the intended one
+
+
 def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: str = "ai-agent",
                         job_id: str = None) -> str:
+    unrouted = _unrouted_project(issue_key)
+    if unrouted:
+        return (f"❌ Error: no repository is configured for project '{unrouted}'. "
+                f"Set DEV_REPO_URL_{unrouted}=<git url> in .env (and restart the MCP server). "
+                f"Refusing to fall back to the default repo — that is another project's code. "
+                f"This is a configuration problem a human must fix; do not retry.")
     remote_url = settings.TARGET_REPO_URL
     auth_url = _get_auth_url(remote_url)
     agent_workspace = settings.AGENT_WORKSPACE
