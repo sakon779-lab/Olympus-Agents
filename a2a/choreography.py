@@ -272,8 +272,42 @@ def on_code_ready_review(event):
                                          "summary": res.get("summary", "")})]
 
 
+def _comment_on_hephaestus_pr(key: str, body: str) -> bool:
+    """Post `body` on the PR of Hephaestus's current feature branch. Best-effort: a failed
+    comment is logged, never raised — the verdict is still in the event log."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        import subprocess
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            logger.warning(f"gate3 comment: no feature branch to comment on for {key} (on '{branch}')")
+            return False
+        r = subprocess.run(["gh", "pr", "comment", branch, "--body-file", "-"], input=body,
+                           cwd=ws, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if r.returncode == 0:
+            return True
+        logger.warning(f"gate3 comment failed for {key}: {(r.stderr or '')[:300]}")
+        return False
+    except Exception as e:
+        logger.warning(f"gate3 comment error for {key}: {e}")
+        return False
+
+
+def _verdict_comment(p: dict) -> str:
+    gaps = p.get("gaps") or []
+    lines = [f"**Themis gate 3 (advisory): {p.get('verdict', '?')}**", "", p.get("summary") or "(no summary)"]
+    if gaps:
+        lines += ["", "Gaps:"] + [f"- {g}" for g in gaps]
+    lines += ["", "_Advisory only — Themis does not merge in this mode; the merge is a human's call._"]
+    return "\n".join(lines)
+
+
 def on_code_reviewed(event):
-    """Advisory gate-3 verdict — surfaced next to the PR, never blocks the human merge."""
+    """Advisory gate-3 verdict — posted on the PR and logged, never blocks the human merge.
+
+    The comment is the point of advisory mode: whoever reviews the PR next morning should read
+    Themis's reasons on the PR itself, not dig them out of the event log (SOB2 pilot, 2026-10-15)."""
     key = _key(event)
     p = event.get("payload", {})
     if p.get("verdict") == "APPROVE":
@@ -281,6 +315,7 @@ def on_code_reviewed(event):
     else:
         logger.warning(f"⚠️ code.reviewed for {key}: Themis flags the diff (advisory, non-blocking): "
                        f"{p.get('summary')} | gaps={p.get('gaps')}")
+    _comment_on_hephaestus_pr(key, _verdict_comment(p))
     return []
 
 
