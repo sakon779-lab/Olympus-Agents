@@ -569,6 +569,25 @@ def conftest_facts(workspace: str) -> str:
     return "\n".join(lines)
 
 
+def _preexisting_failing_tests(pytest_output: str, workspace: str) -> list:
+    """Failing tests (from pytest's `FAILED path::[Class::]name` lines) whose test function
+    already exists on origin/main — i.e. tests this round did not write. Function-level, not
+    file-level: appending a new test to an existing file is normal and that new test may well be
+    the buggy one. Best-effort: any git trouble answers [] and the old escalation applies."""
+    pinned = []
+    for path, name in re.findall(r"FAILED\s+([\w./\\-]+\.py)::(?:\w+::)*(\w+)", str(pytest_output or "")):
+        path = path.replace("\\", "/")
+        for base in ("origin/main", "origin/master"):
+            try:
+                src = run_git_cmd(f'git show "{base}:{path}"', cwd=workspace, timeout=15, check=False)
+            except Exception:
+                src = ""
+            if src and re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\(", src, re.M):
+                pinned.append(f"{path}::{name}")
+                break
+    return list(dict.fromkeys(pinned))
+
+
 def _drop_duplicate_rejections(history: list) -> int:
     """ตัด guard rejection ที่ข้อความ 'เหมือนเดิม' ออกจาก history เหลือไว้ตัวล่าสุดตัวเดียว (SCRUM-64)
 
@@ -1443,13 +1462,26 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                         # escalation: the SAME assertion failing repeatedly usually means the TEST
                         # is wrong, not the code (coder:32b burned 20+ steps re-"fixing" working
                         # code against a broken self-written assertion on PLRS-8/13)
+                        # ...but only a test THIS round wrote can be the bug. A failing test that was
+                        # already on origin/main is somebody's spec (SOB2 keeps 27 rule invariants
+                        # as tests): "fix the TEST" there is how a suite goes green on wrong code
+                        # (PLRS-50). Which side of that line a test sits on is a git fact, so the
+                        # machine decides it instead of asking the model to judge.
                         test_suspect_hint = ""
                         if consecutive_test_failures >= 3:
-                            test_suspect_hint = (
-                                "\n🔁 ESCALATION — the same failure keeps repeating. STOP editing the "
-                                "source. Re-derive the expected value BY HAND from the design "
-                                "contract's worked_examples; if your test asserts anything else, the "
-                                "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
+                            _pinned = _preexisting_failing_tests(result_for_ai, settings.AGENT_WORKSPACE)
+                            if _pinned:
+                                test_suspect_hint = (
+                                    "\n🔒 ESCALATION — these failing tests already existed on origin/main "
+                                    "BEFORE this round: " + ", ".join(_pinned) + ". They are the "
+                                    "specification, not your draft — the SOURCE is wrong. Do NOT edit, "
+                                    "weaken, skip or delete them; fix the code until they pass.\n")
+                            else:
+                                test_suspect_hint = (
+                                    "\n🔁 ESCALATION — the same failure keeps repeating. STOP editing the "
+                                    "source. Re-derive the expected value BY HAND from the design "
+                                    "contract's worked_examples; if your test asserts anything else, the "
+                                    "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
                         # ENDPOINT-FIRST: pytest ตกทั้งที่รอบนี้ยังไม่เคยเขียนไฟล์ใต้ src/ เลย =
                         # ของจริงยังไม่ถูกสร้าง — ไล่แก้เทสไปก็ไม่มีวันเขียว (PLRS-20 r1: 48 steps
                         # หมดไปกับ test_penalty.py ล้วนๆ) และต้องกลบ test_suspect_hint ที่จะพาไป

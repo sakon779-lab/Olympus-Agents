@@ -42,3 +42,6 @@
    - **THINK**: "Is the test case itself logically sound?"
    - **ACTION**: Open the test file, read the inputs, and compare them with the expected outputs.
    - If the input already satisfies the rule, you MUST fix the TEST file instead of the source code.
+   - This applies ONLY to tests YOU wrote this round. A test that already existed on origin/main is
+     the specification: never edit, weaken, skip or delete it — the source is what's wrong. The
+     SYSTEM INTERVENTION tells you which failing tests are pre-existing (🔒); trust that list.
