@@ -416,6 +416,7 @@ _DECL_COUNTERS = {
     # ตาบอดจุดเดียวกัน แล้วยืนยันความผิดของตัวเองว่าถูก — ด่านนับต้องมองกว้างกว่าของที่มันตรวจ
     ".ts": re.compile(r"\bfunction\s+\w+\s*[(<]", re.MULTILINE),
 }
+_DECL_COUNTERS[".gd"] = re.compile(r"\bfunc\s+\w+\s*\(", re.MULTILINE)
 _DECL_COUNTERS[".tsx"] = _DECL_COUNTERS[".js"] = _DECL_COUNTERS[".jsx"] = _DECL_COUNTERS[".mjs"] = \
     _DECL_COUNTERS[".ts"]
 
@@ -1019,11 +1020,11 @@ def parse_markdown_file(file_path, epic_key):
 
 
 SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
-                        ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini"}
+                        ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini", ".gd"}
 
 # นามสกุลที่อ่านด้วย grammar จริง (tree-sitter) — Python ใช้ ast ของภาษาเองอยู่แล้ว
 # SQL วัดแล้วว่า sqlglot แพ้ regex บนคอร์ปัสนี้ (192 statement ตกเป็น Command รวม CREATE POLICY)
-_AST_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
+_AST_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".gd"}
 
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า

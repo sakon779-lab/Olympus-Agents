@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tools.sync_code_pipeline import (  # noqa: E402
     SUPPORTED_EXTENSIONS,
+    missing_symbol_gap,
     parse_file,
     parse_js_file,
     parse_markdown_file,
@@ -187,9 +188,57 @@ check("unsupported answer lists what IS supported",
       all(ext in msg for ext in sorted(SUPPORTED_EXTENSIONS)))
 os.unlink(java_path)
 
-check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)/ini",
+check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)/ini/gd",
       SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
-                               ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini"})
+                               ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini", ".gd"})
+
+# ── GDScript (SOB2, Godot) ────────────────────────────────────────────────────
+GD = """## Answer checking for the tower.
+
+extends Node
+class_name TowerJudge
+
+const MAX_WRONG_PER_DAY := 5  ## per floor, per player
+const near_cutoff = 1
+enum Verdict { OK, NEAR, WRONG }
+
+## Normalize, then compare hashes.
+func judge(answer: String) -> int:
+\tvar n = normalize(answer)
+\tif hasher.matches(n):
+\t\treturn Verdict.OK
+\treturn Verdict.WRONG
+
+static func normalize(s: String) -> String:
+\treturn s.strip_edges().to_lower()
+
+class Quota:
+\t## Wrong answers left today.
+\tfunc left() -> int:
+\t\treturn MAX_WRONG_PER_DAY
+"""
+p = write_tmp(".gd", GD)
+gd = {(n["type"], n["name"]): n for n in parse_file(p, "ZZEVAL-1")}
+check(".gd: class_name becomes a class node carrying the file header",
+      gd.get(("class", "TowerJudge"), {}).get("docstring") == "Answer checking for the tower.")
+check(".gd: functions (incl. static) belong to the script class",
+      gd.get(("function", "judge"), {}).get("parent_class") == "TowerJudge"
+      and gd.get(("function", "normalize"), {}).get("parent_class") == "TowerJudge")
+check(".gd: ## doc above a func is captured without the leading #",
+      gd.get(("function", "judge"), {}).get("docstring") == "Normalize, then compare hashes.")
+check(".gd: plain and obj.method() calls are both captured",
+      gd.get(("function", "judge"), {}).get("calls") == ["matches", "normalize"])
+check(".gd: an inner class owns its own methods",
+      ("class", "Quota") in gd and gd.get(("function", "left"), {}).get("parent_class") == "Quota")
+check(".gd: UPPER_CASE const (:= form) is a constant with value and trailing reason",
+      gd.get(("constant", "MAX_WRONG_PER_DAY"), {}).get("value") == "5"
+      and gd[("constant", "MAX_WRONG_PER_DAY")]["docstring"] == "per floor, per player")
+check(".gd: lower_case const is not a constant node (same rule as JS)",
+      ("constant", "near_cutoff") not in gd)
+check(".gd: enum becomes a node", ("enum", "Verdict") in gd)
+check(".gd: declaration counter agrees with the parser (no missing-symbol gap)",
+      missing_symbol_gap(p, list(gd.values())) == "")
+os.unlink(p)
 
 # ── data-file guard (เกิดจาก model_demo.js 6.2MB ของ DecoLens) ──────────────
 print("== data-file guard ==")

@@ -274,7 +274,8 @@ def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") 
     Correct sync order: epic → tickets → code. Sync the epic and its child tickets FIRST —
     the mapper links IMPLEMENTS to tickets already in the graph. Code synced too early is
     backfilled when its ticket arrives later, but you get a warning instead of links.
-    Supported file types: .py .js .mjs .md — other extensions are reported as unsupported.
+    Supported file types: .py .js .jsx .mjs .ts .tsx .md .sql .c .cc .cpp .h .hpp .ino .ini .gd
+    (tools/sync_code_pipeline.SUPPORTED_EXTENSIONS) — other extensions are reported as unsupported.
     Args:
         epic_key: The Jira Epic ticket ID to bind this codebase to (e.g., SCRUM-32).
         target_directory: (Optional) Absolute path to the repository. If not provided, uses default workspace.
@@ -568,7 +569,8 @@ def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
 
     Correct sync order: epic → tickets → code. If the epic has no child tickets in the graph
     yet, the result carries a warning — IMPLEMENTS links appear once tickets are synced
-    (ticket sync backfills them). Supported: .py .js .mjs .md; anything else answers
+    (ticket sync backfills them). Supported: see SUPPORTED_EXTENSIONS in tools/sync_code_pipeline.py
+    (incl. .gd); anything else answers
     "ยังไม่รองรับนามสกุลนี้" instead of a misleading skip.
     Args:
         file_path: Absolute path to the source code file to sync.

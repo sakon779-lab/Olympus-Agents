@@ -16,7 +16,7 @@
 ไม่มีข้อไหนเกิดได้กับ parser ที่อ่านไวยากรณ์จริง เพราะขอบเขตของ node มาจากตัว grammar
 ไม่ใช่จากการนับตัวอักษร — และ "ตัวถัดไป" ที่เรายังไม่รู้จักก็จะไม่เกิดเช่นกัน
 
-ขอบเขตของโมดูลนี้: TS/TSX/JS + C/C++ เท่านั้น
+ขอบเขตของโมดูลนี้: TS/TSX/JS + C/C++ + GDScript เท่านั้น
   - Python ใช้ ast ของภาษาเองอยู่แล้ว (ถูกต้องมาตั้งแต่ต้น ไม่มีเหตุให้เปลี่ยน)
   - SQL วัดแล้วว่า sqlglot แพ้: 192 statement ของ Supabase ตกเป็น Command รวมทั้ง
     CREATE POLICY (78 ตัว) และ ENABLE ROW LEVEL SECURITY — regex เดิมจับได้ครบกว่า
@@ -37,6 +37,7 @@ _LANG_BY_SUFFIX = {
     ".ts": "typescript", ".tsx": "tsx",
     ".js": "javascript", ".jsx": "tsx", ".mjs": "javascript",
     ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".ino": "cpp",
+    ".gd": "gdscript",
 }
 
 
@@ -431,6 +432,76 @@ def extract_cpp(source: str, file_path, epic_key: str, lang: str) -> list:
     return out
 
 
+# ── GDScript (Godot) ─────────────────────────────────────────────────────────
+# SOB2 (15 ต.ค. 2026): เกม Godot — ไม่มีตัวแยกเดิมให้ถอย ถ้า tree-sitter ไม่พร้อม .gd ก็แค่ไม่เข้ากราฟ
+_GD_DOC = re.compile(r"^\s*#+\s?", re.MULTILINE)   # `## doc` ของ Godot — _COMMENT_CLEAN ลอกออกแค่ `#` เดียว
+
+
+def _gd_doc(node) -> str:
+    return _GD_DOC.sub("", _doc_above(node)).strip()
+
+
+def _gd_calls_in(node, own_name: str) -> list:
+    """`f()` เป็น call, `obj.f()` เป็น attribute_call — ชื่ออยู่ที่ identifier ตัวแรกของทั้งคู่"""
+    out = []
+    for n in _walk(node):
+        if n.type in ("call", "attribute_call") and n.children and n.children[0].type == "identifier":
+            out.append(_text(n.children[0]))
+    return sorted({c for c in out if c and c not in (own_name, "super")})
+
+
+def _gd_owner_class(node) -> str:
+    cur = node.parent
+    while cur is not None:
+        if cur.type == "class_definition":
+            return _named_field(cur, "name")
+        cur = cur.parent
+    return ""
+
+
+def extract_gd(source: str, file_path, epic_key: str, lang: str = "gdscript") -> list:
+    root = _parser(lang).parse(source.encode("utf-8")).root_node
+    out, seen = [], set()
+    script_class = next((_named_field(n, "name") for n in root.children
+                         if n.type == "class_name_statement"), "")
+    if script_class:
+        # ทั้งไฟล์คือคลาส (`class_name X`) — โหนดคลาสถือหัวไฟล์ไว้ ไม่ใช่ทั้งไฟล์ซ้ำอีกรอบ
+        out.append(_node("class", script_class, root, file_path, epic_key,
+                         _GD_DOC.sub("", _file_header(root)).strip(),
+                         snippet="\n".join(source.splitlines()[:40])))
+        seen.add(script_class)
+
+    for n in _walk(root):
+        if n.type == "function_definition":
+            name = _named_field(n, "name")
+            owner = _gd_owner_class(n) or script_class
+            key = f"{owner}.{name}"
+            if not name or key in seen:
+                continue
+            seen.add(key)
+            out.append(_node("function", name, n, file_path, epic_key, _gd_doc(n),
+                             _gd_calls_in(n, name), parent_class=owner))
+
+        elif n.type in ("class_definition", "enum_definition"):
+            name = _named_field(n, "name")
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            out.append(_node("class" if n.type == "class_definition" else "enum", name, n,
+                             file_path, epic_key, _gd_doc(n)))
+
+        elif n.type == "const_statement" and n.parent is not None and n.parent.type == "source":
+            name = _named_field(n, "name")
+            value = _named_field(n, "value").strip()
+            if not name or name in seen or not value or not _UPPER.match(name):
+                continue
+            seen.add(name)
+            doc = _GD_DOC.sub("", _trailing_comment_on(n)).strip() or _gd_doc(n)
+            out.append(_node("constant", name, n, file_path, epic_key, doc,
+                             value=value[:500], snippet=_text(n)[:500]))
+    return out
+
+
 def extract(file_path, epic_key: str):
     """คืน list ของโหนดในรูปแบบเดียวกับตัวแยกเดิม หรือ None ถ้าภาษานี้ไม่ได้อยู่ในขอบเขต"""
     lang = language_for(file_path)
@@ -445,6 +516,8 @@ def extract(file_path, epic_key: str):
     try:
         if lang in ("c", "cpp"):
             return extract_cpp(source, file_path, epic_key, lang)
+        if lang == "gdscript":
+            return extract_gd(source, file_path, epic_key, lang)
         return extract_ts(source, file_path, epic_key, lang)
     except Exception as e:                                    # noqa: BLE001
         logger.warning(f"⚠️ tree-sitter แยก {file_path} ไม่สำเร็จ ({e}) — ถอยไปใช้ regex")
