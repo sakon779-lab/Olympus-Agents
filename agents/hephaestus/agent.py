@@ -30,6 +30,7 @@ from core.tools.file_ops import (read_file, write_file, append_file, list_files,
                                 revert_file, replace_function, move_functions)
 from core.tools.git_ops import git_setup_workspace, git_commit, git_push, create_pr, git_pull, git_refresh_auth
 from core.tools.git_ops import run_git_cmd
+from core.tools.repo_gates import run_repo_gates, format_gate_report
 
 # Logging Setup
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Hephaestus] %(message)s')
@@ -1049,7 +1050,12 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                             elif config_files and not source_files:
                                 print("⚠️ Note: Only config files changed. Assuming infrastructure task.")
 
-                            elif not is_main and not validation_error:
+                            if not validation_error and has_changes:
+                                gate_res = run_repo_gates(workspace)
+                                if not gate_res["ok"]:
+                                    validation_error = ("❌ REJECTED: the repo's own gates fail on your branch.\n"
+                                                        + format_gate_report(gate_res))
+                            if not validation_error and not is_main:
                                 pr_check = run_sandbox_command(f"gh pr list --head {current_branch}", cwd=workspace)
                                 if "no open pull requests" in pr_check or not pr_check.strip():
                                     validation_error = "❌ REJECTED: Code committed but NO Pull Request (PR) found. Please create a PR first."
@@ -1252,6 +1258,23 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                         history.append({"role": "assistant", "content": content})
                         history.append({"role": "user", "content": msg})
                         print("🚫 Blocked: Attempted to modify the scaffold's tests/conftest.py.")
+                        break
+
+                # 🛑 3c. REPO GATES — the target repo's own declared checks (.olympus/gates.json:
+                # protected spec files, an executable spec) must pass before a PR can exist.
+                # GitHub cannot enforce them on a private free-plan repo, and gate 3 never sees a
+                # card fired outside the chain — so this is the one place every run passes through.
+                if action == "create_pr":
+                    gate_res = run_repo_gates(settings.AGENT_WORKSPACE)
+                    if not gate_res["ok"]:
+                        msg = ("❌ BLOCKED: the repo's own gates failed — no PR until they pass.\n"
+                               + format_gate_report(gate_res) +
+                               "\n👉 Fix your IMPLEMENTATION. If a protected spec file changed, revert it "
+                               "(revert_file) — those files are the card, never the fix.")
+                        step_outputs.append(msg)
+                        history.append({"role": "assistant", "content": content})
+                        history.append({"role": "user", "content": msg})
+                        print("🚫 Blocked: create_pr while repo gates fail.")
                         break
 
                 # =========================================================

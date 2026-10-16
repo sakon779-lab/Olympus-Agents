@@ -239,10 +239,20 @@ def on_code_ready_review(event):
         logger.warning(f"gate3: nothing to review for {key} (no diff on the event or the branch)")
         return []
 
+    # the repo's own declared gates (.olympus/gates.json) are a machine verdict: failing them is a
+    # REJECT in every mode, whatever the LLM reviewer thinks of the diff
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    from core.tools.repo_gates import run_repo_gates, format_gate_report
+    gate_res = run_repo_gates(settings.AGENT_WORKSPACE)
+
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import review_code
     res = review_code(key, diff)
     approved = res.get("verdict", "").upper() == "APPROVE" or res.get("approved") is True
+    if not gate_res["ok"]:
+        approved = False
+        res["gaps"] = [format_gate_report(gate_res)] + list(res.get("gaps") or [])
+        res["summary"] = "repo gates FAILED (hard reject) — " + (res.get("summary") or "")
 
     if mode == "auto":
         if approved and _merge_hephaestus_pr(key):
