@@ -234,6 +234,20 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # =========================================================
         venv_path = os.path.join(agent_workspace, ".venv")
 
+        # The .venv is ours, not the repo's: a non-Python repo (SOB2, Godot) has no .gitignore
+        # entry for it, so it showed up as untracked, the dirty-workspace gate demanded a commit,
+        # and `git add .` would have shipped a whole virtualenv into the game. .git/info/exclude
+        # ignores it locally without touching any file the repo tracks.
+        try:
+            exclude = os.path.join(agent_workspace, ".git", "info", "exclude")
+            os.makedirs(os.path.dirname(exclude), exist_ok=True)
+            existing = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
+            if ".venv/" not in existing.split():
+                with open(exclude, "a", encoding="utf-8") as f:
+                    f.write(("" if existing.endswith("\n") or not existing else "\n") + ".venv/\n")
+        except OSError as e:
+            logger.warning(f"⚠️ could not add .venv/ to .git/info/exclude: {e}")
+
         if not os.path.exists(venv_path):
             logger.info(f"📦 Creating virtual environment...")
             create_cmd = f'"{sys.executable}" -m venv .venv'

@@ -569,6 +569,10 @@ def conftest_facts(workspace: str) -> str:
     return "\n".join(lines)
 
 
+_SOURCE_EXTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".gd",
+                ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".sql")
+
+
 def _preexisting_failing_tests(pytest_output: str, workspace: str) -> list:
     """Failing tests (from pytest's `FAILED path::[Class::]name` lines) whose test function
     already exists on origin/main — i.e. tests this round did not write. Function-level, not
@@ -1011,8 +1015,11 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                                 for f in changed_files:
                                     f = f.strip()
                                     if not f: continue
+                                    # any code file counts as source, not only .py — a Node/Godot repo
+                                    # (SOB2: server/answer/index.mjs) was read as "tests-only" and rejected
                                     if f.startswith("src/") or f.startswith("app/") or (
-                                            f.endswith(".py") and "test" not in f):
+                                            f.endswith(_SOURCE_EXTS) and "test" not in f
+                                            and "/spec/" not in f"/{f}"):
                                         source_files.append(f)
                                     elif f.startswith("tests/") or "test" in f:
                                         test_files.append(f)
