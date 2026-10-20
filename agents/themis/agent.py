@@ -369,6 +369,54 @@ def _rules_as_code_gate(contract: dict, requirement: str):
 
 # --- checkpoint 1: design ---------------------------------------------------
 
+# ไฟล์ที่ "เป็น migration" — ดูจากตำแหน่งในรีโป ไม่ใช่จากคำในประโยค
+_MIGRATION_PATH = re.compile(r"(^|[\s`'\"(/\\])(supabase[/\\])?migrations?[/\\]", re.IGNORECASE)
+# ไฟล์ที่ "เป็นเทสต์" — ชื่อไฟล์เท่านั้น ไม่ใช่คำว่า test ที่ลอยอยู่ในคำอธิบาย
+_TEST_FILENAME = re.compile(r"[\w.\-]*(test|spec)[\w.\-]*\.(m?js|ts|py|mjs)\b", re.IGNORECASE)
+
+
+def _unapplied_migration_gap(contract: dict) -> list:
+    """สัญญาที่สั่งให้เขียนไฟล์ migration แต่ไม่ประกาศ schema_changes = ไฟล์ที่ไม่มีใครรัน
+
+    ท่อมีผู้รันไฟล์ schema อยู่คนเดียวคือ Hermes และมันอ่านจาก contract["schema_changes"]
+    ถ้าช่องนั้นว่าง ไฟล์ SQL ที่ files_to_touch สั่งให้สร้างจะถูก commit ลงรีโปแล้วไม่มีสเตจไหน
+    แตะมันอีกเลย — ความไม่ตรงระหว่าง SQL กับโค้ดจะไปโผล่ตอน Artemis รันกับ DB จริง
+    ซึ่งอาจเป็นอีกหลายการ์ดข้างหน้า หรือไม่โผล่เลยถ้าโปรเจกต์นั้นไม่มี QA env
+
+    ตระกูลเดียวกับ ADD COLUMN IF NOT EXISTS ของ MVPIT-2: migration มีอยู่ อ่านแล้วดูถูก
+    แต่ไม่มีอะไรบังคับว่ามันถูก แล้วเงียบไปสามเดือน
+
+    สองทางที่ยอมรับได้ (ไม่ใช่ทางเดียว — การ์ดที่ตั้งใจเลื่อน backend ต้องไปต่อได้):
+      1. ประกาศ schema_changes → Hermes เอาไป apply จริง = มีคนรัน
+      2. ใส่ไฟล์เทสต์ที่อ่าน migration นั้นไว้ใน files_to_touch = มีคนตรวจ
+    ไม่มีสักทาง → REJECT พร้อมบอกว่าต้องเลือกทางไหน ไม่ใช่แค่บอกว่าผิด
+    """
+    raw = contract.get("files_to_touch") or []
+    entries = [x if isinstance(x, str) else json.dumps(x, ensure_ascii=False) for x in raw]
+    migrations = [e for e in entries if _MIGRATION_PATH.search(e)]
+    if not migrations:
+        return []
+    if contract.get("schema_changes"):
+        return []  # ทาง 1: Hermes รันให้
+
+    # ทาง 2: ต้องมีไฟล์เทสต์ที่พูดถึง migration อยู่ใน files_to_touch ด้วยกัน
+    for e in entries:
+        if _TEST_FILENAME.search(e) and _MIGRATION_PATH.search(e):
+            return []
+        # เทสต์ที่ชื่อมันเองบอกว่าตรวจ migration (เช่น migration.test.mjs) ก็นับ
+        m = _TEST_FILENAME.search(e)
+        if m and "migration" in m.group(0).lower():
+            return []
+
+    return [f"files_to_touch สั่งให้สร้างไฟล์ migration ({migrations[0][:110]}) "
+            f"แต่ schema_changes ว่าง — Hermes เป็นสเตจเดียวที่รันไฟล์ schema และมันอ่านจาก "
+            f"schema_changes เท่านั้น ไฟล์นี้จึงจะถูก commit ลงรีโปโดยไม่มีสเตจไหนรันหรือตรวจมันเลย "
+            f"เลือกทางใดทางหนึ่ง: (1) ประกาศ schema_changes ให้ Hermes apply จริง หรือ "
+            f"(2) เพิ่มไฟล์เทสต์ที่อ่าน migration นั้นแล้วเทียบกับโครงสร้างที่โค้ดใช้ ลงใน files_to_touch "
+            f"(ตั้งชื่อให้มีคำว่า migration เพื่อให้ด่านนี้เห็น) — "
+            f"ถ้าเลื่อน backend จริงออกไปการ์ดหลัง ทาง (2) คือทางที่ถูก"]
+
+
 @_logged("design")
 def review_design(issue_key: str) -> dict:
     """Review the published Design Contract against the Jira requirement."""
@@ -450,6 +498,13 @@ def review_design(issue_key: str) -> dict:
         return _result("design", {"verdict": "REJECT", "gaps": literal_gaps,
                                   "summary": "the contract drops literals the card specifies — "
                                              "it delivers less than was asked for"})
+
+    # Deterministic gate — a file nothing in the pipeline will ever run.
+    orphan = _unapplied_migration_gap(contract)
+    if orphan:
+        return _result("design", {"verdict": "REJECT", "gaps": orphan,
+                                  "summary": "the contract ships a migration no stage executes and "
+                                             "no test reads — it would be believed, never checked"})
 
     # deterministic numeric gate — execute rules_code vs the requirement's own truth
     ran, failures, verified = _rules_as_code_gate(contract, requirement)
