@@ -413,6 +413,23 @@ check("a legitimately tiny one-liner with a body is not flagged",
 check("a complete one-line arrow expression is not flagged",
       hollow_snippet_reason(
           {"type": "function", "code_snippet": "const px = (i: number) => ML + i * PW;"}) == "")
+# ภาษาที่ย่อหน้าตัดขอบเขต: body ที่ครบก็ไม่มีปีกกาสักตัว ด่านนับปีกกาจึงต้องไม่แตะ
+# เคสจริงจาก secret_of_babylon_II 20 ต.ค. 2026 — เตือนผิด 10 ตัวรวด เพราะ .gd ไม่ได้
+# อยู่ในรายการยกเว้นตอนที่ GDScript เข้ามา (b7b5241)
+check(".gd: a two-line func with a real body is NOT flagged (indentation, not braces)",
+      hollow_snippet_reason(
+          {"type": "function", "file_path": "game/town-phase1/hud.gd", "lineno": 421,
+           "end_lineno": 422,
+           "code_snippet": "func character_visible() -> bool:\n\treturn _char.visible"}) == "")
+check(".gd: a signature with NO body is still flagged (span gate survives the exemption)",
+      hollow_snippet_reason(
+          {"type": "function", "file_path": "game/town-phase1/hud.gd", "lineno": 421,
+           "end_lineno": 430,
+           "code_snippet": "func character_visible() -> bool:"}) != "")
+check(".py keeps the same exemption",
+      hollow_snippet_reason(
+          {"type": "function", "file_path": "core/x.py", "lineno": 1, "end_lineno": 2,
+           "code_snippet": "def f(x):\n    return x"}) == "")
 check("a body shorter than its own declared line range is flagged, in ANY language",
       "จากช่วงที่ประกาศไว้" in hollow_snippet_reason(
           {"type": "function", "file_path": "hub_main.py", "lineno": 27, "end_lineno": 44,
