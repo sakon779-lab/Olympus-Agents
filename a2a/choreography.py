@@ -13,7 +13,10 @@ so the chain drives itself:
     code.merged      → Hermes (deploy)       → deploy.done
     deploy.done      → Artemis (gated tests) → tests.passed / tests.failed
 
-Gate #3 (code review) is OPT-IN via settings.THEMIS_GATE3_MODE (off | advisory | blocking):
+Gate #3 (code review) is OPT-IN via THEMIS_GATE3_MODE (off | advisory | blocking | auto),
+per project with THEMIS_<PREFIX>_GATE3_MODE — SOB2 reserves its own merge button, so `auto`
+(which merges for you) can never be right there while PLRS may want it. Resolved through
+settings.gate3_mode_for(issue_key):
 after Hephaestus opens the PR we diff its workspace and, when the mode is on, hand the diff to
 Themis. It's off by default because — unlike gates #1/#2 — code review has no deterministic
 oracle, so the LLM verdict is advice, not a hard gate (see the config comment).
@@ -187,7 +190,7 @@ def on_design_approved_hephaestus(event):
 
     # Gate #3 is opt-in. When enabled, hand the pushed diff to Themis for an automatic code
     # review; when off, the PR sits at the human circuit breaker exactly as before.
-    mode = settings.THEMIS_GATE3_MODE
+    mode = settings.gate3_mode_for(key)   # THEMIS_<PREFIX>_GATE3_MODE ทับค่ารวมได้
     if mode not in ("advisory", "blocking", "auto"):
         return []  # off (or unknown) → human review is the only gate
     diff = _hephaestus_diff(key)
@@ -234,7 +237,7 @@ def on_code_ready_review(event):
     # entering the chain AT gate 3 (run_fullchain … code.ready) carries no diff — read the open
     # branch instead, so an existing PR can be re-reviewed without redoing the implementation
     diff = payload.get("diff") or _hephaestus_diff(key)
-    mode = payload.get("mode", settings.THEMIS_GATE3_MODE)
+    mode = payload.get("mode", settings.gate3_mode_for(key))
     if not diff:
         logger.warning(f"gate3: nothing to review for {key} (no diff on the event or the branch)")
         return []
@@ -373,7 +376,7 @@ def on_code_rejected(event):
         logger.warning(f"gate3: revision round for {key} did not finish cleanly")
         return []
 
-    mode = settings.THEMIS_GATE3_MODE
+    mode = settings.gate3_mode_for(key)
     if mode not in ("advisory", "blocking", "auto"):
         return []
     diff = _hephaestus_diff(key)

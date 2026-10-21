@@ -64,3 +64,40 @@ if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
     sys.exit(1)
 print("✅ all checks passed")
+
+
+# ── โหมดต่อโปรเจกต์ (21 ต.ค. 2026) ────────────────────────────────────────────
+# SOB2 สงวนปุ่ม merge ไว้กับเซสชันของตัวเอง `auto` จึงใช้กับมันไม่ได้เลย ส่วน PLRS ไม่มีเงื่อนไขนั้น
+# ค่าเดียวทั้งระบบจึงบังคับให้ต้องเลือกระหว่าง "ปล่อย SOB2 หลวม" กับ "เปลี่ยน PLRS ทั้งที่ไม่มีใครขอ"
+print("\n== gate3 โหมดต่อโปรเจกต์ ==")
+import os as _os  # noqa: E402
+from core.config import settings as _st  # noqa: E402
+
+_saved = {k: _os.environ.get(k) for k in
+          ("THEMIS_GATE3_MODE", "THEMIS_SOB2_GATE3_MODE", "THEMIS_PLRS_GATE3_MODE")}
+try:
+    _os.environ["THEMIS_SOB2_GATE3_MODE"] = "blocking"
+    _os.environ.pop("THEMIS_PLRS_GATE3_MODE", None)
+
+    check("prefix ที่ตั้งค่าเฉพาะ ใช้ค่าของตัวเอง",
+          _st.gate3_mode_for("SOB2-29") == "blocking")
+    check("prefix ที่ไม่ได้ตั้ง ตกไปใช้ค่ารวม เหมือนเดิมทุกประการ",
+          _st.gate3_mode_for("PLRS-97") == _st.THEMIS_GATE3_MODE)
+    check("ไม่มี issue key ก็ยังได้ค่ารวม ไม่ใช่ error",
+          _st.gate3_mode_for("") == _st.THEMIS_GATE3_MODE)
+    check("คีย์ที่ไม่มีขีดกลาง ไม่ถูกตีความเป็น prefix",
+          _st.gate3_mode_for("SOB2") == _st.THEMIS_GATE3_MODE)
+
+    _os.environ["THEMIS_SOB2_GATE3_MODE"] = "bolcking"   # พิมพ์ผิด
+    check("ค่าที่ไม่รู้จักถือว่าไม่ได้ตั้ง — ตกไปใช้ค่ารวม ไม่ใช่ปิดด่านเงียบๆ",
+          _st.gate3_mode_for("SOB2-29") == _st.THEMIS_GATE3_MODE)
+
+    _os.environ["THEMIS_SOB2_GATE3_MODE"] = "BLOCKING"
+    check("ตัวพิมพ์ใหญ่ก็ใช้ได้",
+          _st.gate3_mode_for("sob2-29") == "blocking")
+finally:
+    for _k, _v in _saved.items():
+        if _v is None:
+            _os.environ.pop(_k, None)
+        else:
+            _os.environ[_k] = _v

@@ -305,6 +305,33 @@ class Settings(BaseSettings):
             pass
         return self.DEV_REPO_URL
 
+    def gate3_mode_for(self, issue_key: str = None) -> str:
+        """โหมดของ gate 3 สำหรับการ์ดใบนั้น — `THEMIS_<PREFIX>_GATE3_MODE` ทับค่ารวมได้
+
+        ทำไมต้องแยกต่อโปรเจกต์ (21 ต.ค. 2026): `THEMIS_GATE3_MODE` เป็นค่าเดียวทั้งระบบ
+        แต่กติกาการ merge ของแต่ละโปรเจกต์ไม่เหมือนกัน — SOB2 เจ้าของสงวนปุ่ม merge ไว้กับ
+        เซสชันของตัวเอง (`auto` จึงใช้ไม่ได้เลย เพราะมันสั่งให้ Themis กด merge เอง) ส่วน PLRS
+        ไม่ได้ผูกเงื่อนไขนั้น การบังคับให้ทุกโปรเจกต์ใช้โหมดเดียวกันแปลว่าต้องเลือกระหว่าง
+        "ปล่อยให้ SOB2 หลวม" กับ "ไปเปลี่ยนพฤติกรรมของ PLRS ทั้งที่ไม่มีใครขอ"
+
+        รูปแบบเดียวกับ `DEV_REPO_URL_<PREFIX>` และ `HERMES_<PREFIX>_QA_*` ที่มีอยู่แล้ว
+        ไม่รู้ prefix = คืนค่ารวมเดิม พฤติกรรมของทุกโปรเจกต์ที่ไม่ได้ตั้งค่าเฉพาะจึงไม่เปลี่ยน
+        ค่าที่ไม่รู้จักถือว่าไม่ได้ตั้ง (ตกไปใช้ค่ารวม) ดีกว่าปิดด่านเงียบๆ เพราะพิมพ์ผิด
+        """
+        key = str(issue_key or "")
+        if not key:
+            try:
+                from core.agent_context import get_issue_key
+                key = str(get_issue_key() or "")
+            except Exception:
+                key = ""
+        prefix = key.split("-")[0].upper() if "-" in key else ""
+        if prefix:
+            override = (env_value(f"THEMIS_{prefix}_GATE3_MODE") or "").strip().lower()
+            if override in ("off", "advisory", "blocking", "auto"):
+                return override
+        return self.THEMIS_GATE3_MODE
+
     @property
     def DATABASE_URI(self) -> str:
         """ประกอบร่าง Connection String สำหรับ SQLAlchemy"""
