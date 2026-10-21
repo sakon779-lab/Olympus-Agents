@@ -49,17 +49,39 @@ _DEPLOY_TARGETS = {
 _DEFAULT_TARGET = {"project": "payment_qa", "url": "http://localhost:8001"}
 
 
-def _deploy_config(issue_key: str) -> dict:
-    """Resolve the QA deploy target (project name, base URL, compose file, health path) from the
-    ticket's project prefix, with env overrides. Keeps Hermes multi-project instead of payment-only."""
+def _deploy_config(issue_key: str, workspace: str = None) -> dict:
+    """Resolve the QA deploy target (project name, base URL, compose file, health path).
+
+    ลำดับความสำคัญ: **env override > .olympus/project.json ของรีโป > ตาราง _DEPLOY_TARGETS**
+
+    ตารางที่ hardcode ไว้ข้างบนแปลว่าเพิ่มโปรเจกต์ใหม่ต้องมาแก้โค้ดของ Olympus ซึ่งผิดทิศ —
+    รีโปเป็นฝ่ายรู้ว่าตัวเอง build ยังไง ฟัง port ไหน health check ที่ path อะไร (21 ต.ค. 2026)
+    ตารางจึงเหลือไว้เป็นค่าสุดท้ายเท่านั้น เพื่อให้ payment/PLRS ที่ยังไม่มี manifest
+    ได้ผลลัพธ์เหมือนเดิมทุกประการ · env ยังชนะทุกอย่าง เพราะคนคุมเครื่องต้องสั่งทับได้
+    โดยไม่ต้องไปแก้รีโปของคนอื่น
+    """
+    from core.tools.project_manifest import deploy_overrides
     prefix = (issue_key or "").split("-")[0].upper()
     t = _DEPLOY_TARGETS.get(prefix, _DEFAULT_TARGET)
+    try:
+        m = deploy_overrides(workspace or settings.AGENT_WORKSPACE)
+    except ValueError as e:
+        # manifest อ่านไม่ออก = ดังทันที ห้ามเงียบแล้วตกไปใช้ค่าเดิม เพราะคนเขียนไฟล์นั้น
+        # ตั้งใจเปลี่ยนปลายทาง deploy — การ deploy ไปที่เดิมเงียบๆ คือสิ่งที่อันตรายกว่า error
+        raise RuntimeError(f"Hermes: {e}") from e
+
+    def pick(env_suffix, manifest_key, fallback):
+        v = os.getenv(f"HERMES_{prefix}_QA_{env_suffix}")
+        if v is not None:
+            return v
+        return m.get(manifest_key, fallback)
+
     return {
-        "project": os.getenv(f"HERMES_{prefix}_QA_PROJECT", t["project"]),
-        "url": os.getenv(f"HERMES_{prefix}_QA_URL", t["url"]).rstrip("/"),
-        "compose": os.getenv(f"HERMES_{prefix}_QA_COMPOSE", QA_COMPOSE_DEFAULT),
-        "health_path": QA_HEALTH_PATH,
-        "mock_url": (os.getenv(f"HERMES_{prefix}_QA_MOCK_URL", t.get("mock_url", "")) or "").rstrip("/"),
+        "project": pick("PROJECT", "project", t["project"]),
+        "url": pick("URL", "url", t["url"]).rstrip("/"),
+        "compose": pick("COMPOSE", "compose", QA_COMPOSE_DEFAULT),
+        "health_path": pick("HEALTH_PATH", "health_path", QA_HEALTH_PATH),
+        "mock_url": (pick("MOCK_URL", "mock_url", t.get("mock_url", "")) or "").rstrip("/"),
     }
 
 
