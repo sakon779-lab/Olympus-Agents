@@ -4,10 +4,7 @@
       "Bash(Remove-Item \"d:\\\\Project\\\\Olympus-Agents\\\\agents\\\\hephaestus\\\\agent_backup.py\" -Force)",
       "Bash(dir \"d:\\\\Project\\\\Olympus-Agents\" /b)",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)",
-      "Bash(python -m py_compile core/llm_client.py agents/apollo/agent.py knowledge_base/vector_store.py)",
-      "Bash(python -m py_compile core/tools/git_ops.py)",
-      "Bash(python -m py_compile core/tools/git_ops.py agents/athena/agent.py agents/artemis/agent.py agents/hephaestus/agent.py)"
+      "Bash(git commit -m ' *)"
     ]
   }
 }
