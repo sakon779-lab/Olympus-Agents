@@ -1803,9 +1803,14 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
         cmd = ["git", "-C", repo_path, "log", f"--since={hours} hours ago", "--name-only", "--pretty=format:"]
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
 
-        # .md อยู่ในลิสต์เพราะ SCRUM-39 ให้เอกสารเข้ากราฟด้วย; นามสกุลที่ยังอ่านไม่ออก (.ts ฯลฯ)
-        # คงไว้เพื่อให้ per-file sync ตอบ "ยังไม่รองรับ" ตรงๆ แทนที่จะเงียบหาย
-        valid_extensions = ('.py', '.js', '.mjs', '.md', '.ts', '.jsx', '.tsx', '.java', '.cpp', '.cs', '.go')
+        # ⚠️ ใช้รายการเดียวกับ SUPPORTED_EXTENSIONS เสมอ ห้ามถือรายการของตัวเอง
+        # เดิมตรงนี้ hardcode ไว้ 11 นามสกุลและไม่ได้ตามเมื่อ SUPPORTED_EXTENSIONS โตขึ้น
+        # ผลที่วัดได้ 21 ต.ค. 2026: `.gd` (Godot, เข้ามาตอน b7b5241) และ `.sql` หายไปทั้งคู่
+        # ⇒ sync อัตโนมัติมองไม่เห็นไฟล์ GDScript กับ migration ของทั้งโปรเจกต์ SOB2 เลย
+        # และไม่มีใครรู้ เพราะมันไม่ error มันแค่ "ไม่เจอไฟล์ที่เปลี่ยน"
+        # ตระกูลเดียวกับ _INDENT_SCOPED_SUFFIXES: รายการที่สองที่ไม่ได้อัปเดตพร้อมรายการหลัก
+        # .md อยู่ในลิสต์หลักอยู่แล้วเพราะ SCRUM-39 ให้เอกสารเข้ากราฟด้วย
+        valid_extensions = tuple(sorted(SUPPORTED_EXTENSIONS))
         exclude_patterns = ['venv/', '.venv/', '__pycache__/', 'node_modules/', '.git/']
         
         changed_files = list(set([

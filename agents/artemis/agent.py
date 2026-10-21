@@ -240,6 +240,36 @@ def _check_retired_fields(robot_path: str, workspace: str) -> list:
     return problems
 
 
+def run_project_checks() -> str:
+    """รันด่านที่ repo ปลายทางประกาศไว้เองใน .olympus/gates.json
+
+    ทำไมต้องมี (21 ต.ค. 2026): `run_robot_test` เป็นตัวรันเทสต์ตัวเดียวที่ Artemis มี
+    มันจึงทำงานได้เฉพาะโปรเจกต์ที่เทสต์เป็น Robot Framework — โปรเจกต์อย่าง
+    secret_of_babylon_II ที่เทสต์เป็น `node --test` กับ Godot headless นั้น Artemis
+    แตะไม่ได้เลย ต่อให้ deploy ให้มันก็ยังรันอะไรไม่ได้ ผลคือครึ่งขวาของท่อ
+    (Hermes -> Artemis) มืดสนิทสำหรับโปรเจกต์ที่ไม่ใช่ Python/Robot
+
+    ทำไมไม่เปิด run_command ดิบให้ LLM: shell ที่ไม่มีขอบเขตในมือ agent คือสิ่งที่
+    ด่านทั้งหมดในระบบนี้พยายามกันอยู่ `.olympus/gates.json` (afa88c5) แก้ปัญหานี้ไปแล้ว
+    ด้วยหลักที่ถูก — **repo เป็นคนบอกว่าจะรันอะไร ไม่ใช่ agent เป็นคนเลือก** ตัวนี้จึงเป็น
+    แค่ปากทางให้ Artemis เรียกกลไกเดิม ไม่ได้สร้างช่องทางใหม่ และใช้ด่านชุดเดียวกับที่
+    บล็อก create_pr ของ Hephaestus และที่ Claude รันก่อน merge — ผลจึงเทียบกันได้ตรงๆ
+
+    คืนรายงานเดียวกับ `python -m core.tools.repo_gates` · repo ที่ไม่ประกาศด่าน
+    จะได้คำตอบว่า "ไม่ประกาศ" ตรงๆ ไม่ใช่คำว่าผ่าน
+    """
+    from core.tools.repo_gates import run_repo_gates, format_gate_report
+    workspace = settings.AGENT_WORKSPACE
+    try:
+        res = run_repo_gates(workspace)
+    except ValueError as e:                      # gates.json อ่านไม่ออก = ดังไว้ก่อน
+        return f"❌ {e}"
+    if not res.get("declared"):
+        return (f"⚠️ repo นี้ไม่ได้ประกาศด่านไว้ใน .olympus/gates.json — "
+                f"ไม่มีอะไรให้รัน (นี่ไม่ใช่ 'ผ่าน') ใช้ run_robot_test ถ้าเป็นโปรเจกต์ Robot")
+    return format_gate_report(res)
+
+
 def run_robot_test(file_path: str) -> str:
     """Executes Robot Framework tests."""
     workspace = settings.AGENT_WORKSPACE
@@ -364,6 +394,7 @@ TOOLS = {
     "git_refresh_auth": git_refresh_auth,
     "create_pr": create_pr,
     "run_robot_test": run_robot_test,
+    "run_project_checks": run_project_checks,
     "install_package": install_package_wrapper,
     "search_robot_syntax": search_robot_syntax_wrapper
 }
@@ -457,6 +488,11 @@ You MUST use these exact argument names — any other argument name FAILS:
 2. `git_setup_workspace(issue_key)`
 3. `list_files(directory)` / `read_file(file_path)` / `write_file(file_path)` / `append_file(file_path)`
 4. `run_robot_test(file_path)`
+4b. `run_project_checks()` — NO arguments. Runs the gates the TARGET REPO declares in
+    `.olympus/gates.json` (its own spec runners, protected-path checks, whatever it uses).
+    Use this when the repo's tests are NOT Robot Framework — a Node, Godot or Go repo has
+    no .robot file for you to run, and inventing one proves nothing. A repo that declares
+    no gates says so; that answer is NOT a pass.
 5. `search_robot_syntax(query)` / `install_package(package_name)`
 6. `git_commit(message)` — fallback only (auto-delivery failed)
 7. `git_push()` — fallback only; call with NO arguments (auto-detects the CURRENT branch). NEVER pass a branch name.
