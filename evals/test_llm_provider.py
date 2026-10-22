@@ -91,12 +91,64 @@ print("returned  :", err[:90])
 assert err.startswith("Error:") and "API key" in err
 print("PASS\n")
 
-print("=== 3. ollama path unchanged (config resolves to ollama) ===")
+print("=== 3. ollama path unchanged (an agent with no override follows the global) ===")
+# เดิมข้อนี้ถาม config ของ Hephaestus ซึ่ง .env ตั้ง HEPHAESTUS_PROVIDER=openai ทับไว้
+# ⇒ eval แดงมาตั้งแต่ย้ายทุก agent ไป DeepSeek ทั้งที่เส้นทาง ollama ไม่ได้พังเลย
+# มันทดสอบ "ค่า global ยังเป็น ollama อยู่มั้ย" ซึ่งไม่ใช่สิ่งที่หัวข้อนี้ตั้งใจจะคุ้ม
+# ใช้ agent สมมติที่ไม่มี <AGENT>_PROVIDER / _MODEL / _BASE_URL ใน .env แทน — ทดสอบ
+# ตัวเส้นทางเอง และไม่พังอีกเมื่อค่า global เปลี่ยนในอนาคต (22 ต.ค. 2026)
 os.environ["LLM_PROVIDER"] = "ollama"
 settings.LLM_PROVIDER = "ollama"
-cfg = settings.get_llm_config("Hephaestus")
+cfg = settings.get_llm_config("ZZNoOverrideAgent")
 print("provider=%s base_url=%s model=%s" % (cfg["provider"], cfg["base_url"], cfg["model"]))
 assert cfg["provider"] == "ollama"
 assert cfg["base_url"].startswith("http")
+
+# และยืนยันว่า override ต่อ agent ยังชนะ global จริง — เป็นกลไกที่ทำให้ข้อบนเคยแดง
+cfg_h = settings.get_llm_config("Hephaestus")
+assert cfg_h["provider"] == "openai", f"คาดว่า Hephaestus ถูก .env ทับเป็น openai ได้ {cfg_h['provider']}"
+print("   per-agent override ยังชนะ global: Hephaestus -> %s" % cfg_h["provider"])
 print("PASS")
 srv.shutdown()
+
+print("\n=== 4. provider กับ base_url ที่เป็นคนละโลกกัน ต้องเตือน ===")
+# เจอตอนซ่อมข้อ 3: config คืน provider='ollama' + base_url=api.deepseek.com ได้ และ eval ก็ผ่าน
+# เพราะมันเช็คแค่ base_url.startswith('http') — ของพังอยู่ตรงนั้นโดยไม่มีใครเห็น
+import logging as _lg  # noqa: E402
+from core.config import _WARNED_PROVIDER_URL  # noqa: E402
+
+
+class _Catch(_lg.Handler):
+    def __init__(self):
+        super().__init__(); self.msgs = []
+
+    def emit(self, r):
+        self.msgs.append(r.getMessage())
+
+
+_h = _Catch(); _h.setLevel(_lg.WARNING)
+_log = _lg.getLogger("Config"); _log.addHandler(_h)
+try:
+    _WARNED_PROVIDER_URL.clear()
+    os.environ["LLM_PROVIDER"] = "ollama"
+    settings.LLM_PROVIDER = "ollama"
+    settings.get_llm_config("ZZMismatchAgent")
+    assert any("provider='ollama'" in m for m in _h.msgs), "ollama + hosted URL ต้องเตือน"
+    print("   ollama + api.deepseek.com -> เตือนแล้ว")
+
+    n = len(_h.msgs)
+    settings.get_llm_config("ZZMismatchAgent")
+    assert len(_h.msgs) == n, "คู่เดิมต้องเตือนครั้งเดียว ไม่สแปมทุก LLM call"
+    print("   คู่เดิมไม่เตือนซ้ำ")
+
+    _WARNED_PROVIDER_URL.clear()
+    _h.msgs.clear()
+    os.environ["LLM_PROVIDER"] = "openai"
+    settings.LLM_PROVIDER = "openai"
+    settings.get_llm_config("Apollo")
+    assert not _h.msgs, f"คู่ที่เข้ากันต้องเงียบ ได้: {_h.msgs}"
+    print("   openai + api.deepseek.com -> เงียบถูกต้อง")
+finally:
+    _log.removeHandler(_h)
+    _WARNED_PROVIDER_URL.clear()
+print("PASS")

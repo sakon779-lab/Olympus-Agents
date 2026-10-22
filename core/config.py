@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import List
 from pydantic_settings import BaseSettings
@@ -18,6 +19,44 @@ def env_value(key: str, default=None):
     <AGENT>_<PARAM>) live in _ENV_VALUES, which os.getenv can't see."""
     v = os.getenv(key)
     return v if v is not None else _ENV_VALUES.get(key, default)
+
+
+_WARNED_PROVIDER_URL = set()
+
+# เจ้าของ base_url ที่รู้จัก — ใช้ตัดสินว่า provider กับปลายทางเข้ากันมั้ย
+_HOSTED_HOSTS = ("api.deepseek.com", "api.openai.com", "openrouter.ai",
+                 "api.anthropic.com", "generativelanguage.googleapis.com")
+
+
+def _warn_provider_url_mismatch(agent, provider, base_url):
+    """เตือนเมื่อ provider กับ base_url เป็นคนละโลกกัน — เตือนครั้งเดียวต่อคู่
+
+    ทำไม (22 ต.ค. 2026): `provider` กับ `base_url` ถูกตัดสินแยกกันคนละบรรทัด และ base_url
+    ตกไปที่ `LLM_BASE_URL or OLLAMA_BASE_URL` ⇒ ตั้ง `LLM_PROVIDER=ollama` เฉยๆ โดยไม่แก้
+    `LLM_BASE_URL` จะได้ **provider=ollama ยิงไปที่ api.deepseek.com** คือส่ง request รูปแบบ
+    Ollama ไปที่ endpoint แบบ OpenAI แล้วได้ error ที่อ่านไม่ออกกลางทาง
+    เจอตอนซ่อม evals/test_llm_provider.py ซึ่ง "ผ่าน" ทั้งที่ config ที่มันพิมพ์ออกมาเป็นแบบนี้
+
+    เตือนอย่างเดียว ไม่บล็อก — มีคนตั้ง proxy ที่พูดภาษา Ollama บนโดเมนอื่นได้จริง
+    """
+    if not provider or not base_url:
+        return
+    key = (provider, base_url)
+    if key in _WARNED_PROVIDER_URL:
+        return
+    low = base_url.lower()
+    hosted = any(h in low for h in _HOSTED_HOSTS)
+    if provider == "ollama" and hosted:
+        _WARNED_PROVIDER_URL.add(key)
+        logging.getLogger("Config").warning(
+            f"⚠️ {agent or 'global'}: provider='ollama' แต่ base_url ชี้ไป {base_url} ซึ่งเป็น API "
+            f"แบบ OpenAI — request จะถูกส่งในรูปแบบ Ollama ไปที่ปลายทางที่ไม่เข้าใจมัน "
+            f"ตั้ง LLM_BASE_URL/<AGENT>_BASE_URL ให้ตรงกับ provider (หรือเปลี่ยน provider)")
+    elif provider in ("openai", "deepseek") and ":11434" in low:
+        _WARNED_PROVIDER_URL.add(key)
+        logging.getLogger("Config").warning(
+            f"⚠️ {agent or 'global'}: provider='{provider}' แต่ base_url ชี้ไปพอร์ตของ Ollama "
+            f"({base_url}) — ปลายทางน่าจะไม่รองรับรูปแบบ OpenAI")
 
 
 class Settings(BaseSettings):
@@ -264,12 +303,16 @@ class Settings(BaseSettings):
             except (ValueError, TypeError):
                 return default
 
+        cfg_provider = pick("PROVIDER", self.LLM_PROVIDER, str).strip().lower()
+        cfg_base_url = pick("BASE_URL", self.LLM_BASE_URL or self.OLLAMA_BASE_URL, str)
+        _warn_provider_url_mismatch(agent, cfg_provider, cfg_base_url)
+
         return {
             "agent": agent,
             "model": self.get_model_for(agent),
-            "provider": pick("PROVIDER", self.LLM_PROVIDER, str).strip().lower(),
+            "provider": cfg_provider,
             "api_key": pick("API_KEY", self.LLM_API_KEY, str),
-            "base_url": pick("BASE_URL", self.LLM_BASE_URL or self.OLLAMA_BASE_URL, str),
+            "base_url": cfg_base_url,
             "temperature": pick("TEMPERATURE", self.TEMPERATURE, float),
             # For a hosted provider num_ctx is NOT sent (the server owns its context window) —
             # it stays the budget core.history_trim trims against, so the same knob keeps working.
