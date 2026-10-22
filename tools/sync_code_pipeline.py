@@ -1028,12 +1028,14 @@ def parse_markdown_file(file_path, epic_key):
     return extracted
 
 
-SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
+# .cjs เพิ่ม 21 ต.ค. 2026: Hephaestus นับมันเป็นซอร์ส (_SOURCE_EXTS) มาตลอด แต่ ingester ไม่รองรับ
+# ⇒ ไฟล์ CommonJS ที่ agent เขียนจะไม่เคยเข้ากราฟเลย และไม่มี error เพราะ scan_codebase กรองทิ้งเงียบๆ
+SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".md", ".sql",
                         ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini", ".gd"}
 
 # นามสกุลที่อ่านด้วย grammar จริง (tree-sitter) — Python ใช้ ast ของภาษาเองอยู่แล้ว
 # SQL วัดแล้วว่า sqlglot แพ้ regex บนคอร์ปัสนี้ (192 statement ตกเป็น Command รวม CREATE POLICY)
-_AST_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".gd"}
+_AST_SUFFIXES = {".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".gd"}
 
 # ── ด่านไฟล์ข้อมูล (เกิดจาก DecoLens 18 ส.ค.) ──────────────────────────────
 # model_demo.js (6.2MB base64 หนึ่งบรรทัด) + data.js/rooms.js (JSON dump จากสคริปต์) หลุดเข้า
@@ -1086,7 +1088,7 @@ def parse_file(file_path, epic_key):
         if nodes is not None:
             return _attach_constant_references(nodes)
 
-    if suffix in (".js", ".jsx", ".mjs"):
+    if suffix in (".js", ".jsx", ".cjs", ".mjs"):
         return parse_js_file(file_path, epic_key)
     if suffix in (".ts", ".tsx"):
         return parse_ts_file(file_path, epic_key)
@@ -1098,6 +1100,23 @@ def parse_file(file_path, epic_key):
         return parse_ini_file(file_path, epic_key)
     if suffix == ".md":
         return parse_markdown_file(file_path, epic_key)
+
+    # มาถึงบรรทัดนี้ = ไม่มีตัวแยกไหนรับไฟล์นี้ไว้ สองกรณีนี้ต่างกันคนละเรื่อง:
+    #   • นามสกุลที่เราไม่ได้ประกาศว่ารองรับ — เงียบถูกแล้ว scan_codebase กรองออกตั้งแต่ต้นทาง
+    #   • นามสกุลที่ประกาศว่ารองรับ แต่ไม่มีใครแยกได้จริง — **ต้องดัง**
+    # เคสที่สองเกิดจริงกับ .gd (21 ต.ค. 2026): มันอยู่ใน _AST_SUFFIXES แต่ไม่มีสาขา regex รองรับ
+    # ข้างล่างเหมือนภาษาอื่น ⇒ วันไหน tree-sitter ใช้ไม่ได้ (ยังไม่ได้ลง / grammar พัง / เครื่องใหม่)
+    # ไฟล์ Godot ทุกไฟล์จะคืน [] เงียบๆ แล้ว sync รายงานว่าสำเร็จ
+    # วัดแล้ว: skilltest.gd ได้ 10 โหนดตอนปกติ และ 0 โหนดตอน extract คืน None
+    # ส่วน .mjs/.sql ได้ 18/2 เพราะมี regex รับช่วง
+    #
+    # ด่านนี้จับที่ "อาการ" ไม่ใช่ที่ .gd — ภาษาถัดไปที่ถูกเพิ่มเข้า SUPPORTED_EXTENSIONS
+    # โดยลืมต่อตัวแยก จะโดนจับทันทีโดยไม่ต้องมีใครรู้จักมันล่วงหน้า
+    if suffix in SUPPORTED_EXTENSIONS:
+        why = ("tree-sitter อ่านไม่สำเร็จและไม่มีทางถอยแบบ regex"
+               if suffix in _AST_SUFFIXES else "ไม่มีสาขารองรับใน parse_file")
+        logger.error(f"❌ {file_path}: นามสกุล {suffix} อยู่ใน SUPPORTED_EXTENSIONS "
+                     f"แต่ไม่มีตัวแยกไหนรับไว้ ({why}) — ไฟล์นี้จะเข้ากราฟเป็นศูนย์โหนดโดยไม่มีใครรู้")
     return []
 
 

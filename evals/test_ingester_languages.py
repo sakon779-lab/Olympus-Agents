@@ -188,8 +188,8 @@ check("unsupported answer lists what IS supported",
       all(ext in msg for ext in sorted(SUPPORTED_EXTENSIONS)))
 os.unlink(java_path)
 
-check("supported set covers py/js(x)/mjs/ts(x)/md/sql/c(pp)/ini/gd",
-      SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".md", ".sql",
+check("supported set covers py/js(x)/cjs/mjs/ts(x)/md/sql/c(pp)/ini/gd",
+      SUPPORTED_EXTENSIONS == {".py", ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".md", ".sql",
                                ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".ini", ".gd"})
 
 # ── GDScript (SOB2, Godot) ────────────────────────────────────────────────────
@@ -684,3 +684,44 @@ if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed: {FAILURES}")
     sys.exit(1)
 print("✅ all checks passed")
+
+
+# ── ไฟล์ที่ประกาศว่ารองรับ แต่ไม่มีตัวแยกรับไว้ ต้องดัง (21 ต.ค. 2026) ──────────
+# .gd อยู่ใน _AST_SUFFIXES แต่ไม่มีสาขา regex รองรับเหมือนภาษาอื่น วันไหน tree-sitter ใช้ไม่ได้
+# ไฟล์ Godot ทุกไฟล์จะคืน [] เงียบๆ แล้ว sync รายงานว่าสำเร็จ — วัดแล้ว 10 โหนด -> 0 โหนด
+print("\n== นามสกุลที่รองรับแต่ไม่มีตัวแยก ต้องไม่เงียบ ==")
+import logging as _lg  # noqa: E402
+from tools import ast_extract as _ax  # noqa: E402
+from tools.sync_code_pipeline import SUPPORTED_EXTENSIONS, _AST_SUFFIXES  # noqa: E402
+
+_gd = write_tmp(".gd", "extends Node\n\nfunc _ready() -> void:\n\tprint(\"hi\")\n")
+_got = parse_file(_gd, "ZZEVAL-1")
+check(".gd อ่านได้ปกติเมื่อ tree-sitter พร้อม", len(_got) > 0)
+
+class _Catch(_lg.Handler):
+    def __init__(self):
+        super().__init__(); self.msgs = []
+    def emit(self, r):
+        self.msgs.append(r.getMessage())
+
+_h = _Catch(); _h.setLevel(_lg.ERROR)
+_root = _lg.getLogger(); _root.addHandler(_h)
+_orig = _ax.extract
+try:
+    _ax.extract = lambda *a, **k: None          # จำลอง tree-sitter ใช้ไม่ได้
+    _silent = parse_file(_gd, "ZZEVAL-1")
+    check(".gd ไม่มี tree-sitter -> ยังคืน [] (ยังไม่มี regex fallback — รู้ตัว)", _silent == [])
+    check("...แต่ต้อง log ระดับ ERROR ไม่ใช่เงียบ",
+          any("SUPPORTED_EXTENSIONS" in m for m in _h.msgs))
+    check("...และบอกเหตุผลว่าเป็นเพราะ tree-sitter ไม่มีทางถอย",
+          any("tree-sitter" in m for m in _h.msgs))
+finally:
+    _ax.extract = _orig
+    _root.removeHandler(_h)
+    os.unlink(_gd)
+
+check("นามสกุลที่ไม่ได้ประกาศรองรับ ต้องเงียบตามเดิม (ไม่ใช่ error)",
+      parse_file(write_tmp(".zzz", "whatever"), "ZZEVAL-1") == [])
+
+check(".cjs ถูกประกาศว่ารองรับแล้ว (Hephaestus นับเป็นซอร์สมาตลอด)",
+      ".cjs" in SUPPORTED_EXTENSIONS and ".cjs" in _AST_SUFFIXES)
