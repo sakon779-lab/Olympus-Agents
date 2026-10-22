@@ -171,7 +171,18 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # This ensures push/pull work even if token was rotated
         run_git_cmd(f'git remote set-url origin "{auth_url}"', cwd=agent_workspace)
 
-        # Remove any stale http.extraheader (old auth approach) — now using token-in-URL
+        # Remove any stale http.extraheader (the pre-d4870ca approach) — auth is token-in-URL now.
+        #
+        # ⚠️ อย่า "แก้กลับ" ไปใช้ -c http.extraheader เพราะดูปลอดภัยกว่า — มันเคยถูกใช้แล้วและพัง:
+        # บน Windows การส่ง -c http.extraheader ผ่าน subprocess ที่ shell=True ล้มเงียบเพราะ quoting
+        # (d4870ca, 20 พ.ค. 2026) ของที่เปลี่ยนมาใช้คือวิธีที่พิสูจน์แล้วว่าทำงานจริงบนเครื่องนี้
+        #
+        # ราคาที่จ่ายและรู้ตัว (ตรวจ 22 ต.ค. 2026): token อยู่เป็น plaintext ใน .git/config ของทุก
+        # workspace และโผล่ใน `git remote -v` กับข้อความ error ของ git — ชั้น log ปิดด้วย _redact()
+        # ซึ่งทดสอบกับ token จริงแล้วครอบทั้ง URL, ข้อความ 403 และ output ของ remote -v
+        # ไฟล์เหล่านั้นเป็น local ไม่เคยถูก commit · ถ้าวันหน้าจะเข้มกว่านี้ ทางที่ไม่ย้อนรอยเดิมคือ
+        # เขียน extraheader ลง .git/config ถาวรด้วย `git config --local` (ไม่ใช่ -c ต่อคำสั่ง)
+        # หรือใช้ credential helper ของ OS — ทั้งสองทางต้องทดสอบบน Windows ก่อน
         run_git_cmd("git config --unset-all http.extraheader", cwd=agent_workspace, check=False)
         logger.info("   [Config] http.extraheader cleared (or not set — OK)")
 
