@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Olympus-Agents is a multi-agent AI system where LLM agents (Qwen3-coder:30b via Ollama/RunPod) automate software development workflows end-to-end: from Jira ticket ingestion through code implementation, test case design, and Robot Framework test execution.
+Olympus-Agents is a multi-agent AI system where LLM agents automate software development workflows end-to-end: from Jira ticket ingestion through code implementation, test case design, and test execution.
+
+**Models (checked 22 Oct 2026 — verify against `.env` before trusting this paragraph).** Every agent now talks to the **DeepSeek API**, not Ollama: `deepseek-v4-flash` for Themis/Apollo/Hephaestus/Athena/Artemis, `deepseek-reasoner` for Prometheus. The RunPod endpoint this file used to name is gone — it answers 404. Ollama remains on localhost for **embeddings only**. Hephaestus ran on `deepseek-reasoner` until 20 Oct, when it turned out to emit its own tool-call markup instead of the action JSON the loop parses, and a whole round produced nothing; `tools/check_agent_protocol.py` exists because of that, with its limits written into it.
 
 ## Running Agents
 
@@ -80,7 +82,7 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 
 - **Neo4j** — the single store for BOTH graph (requirements/code relationships) AND vectors. Semantic search runs on node embeddings via `db.index.vector.queryNodes` (Ticket chunks, code chunks) or `vector.similarity.cosine` (test cases, Robot Framework keywords). ChromaDB was fully removed (2026-07-22) — one vector store, no second embedding path to keep in sync.
 - **PostgreSQL** — relational store (payment domain data), managed via docker-compose
-- Embeddings: `nomic-embed-text` running on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`
+- Embeddings: **`bge-m3`** (1024 dims, multilingual Thai/English) on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`. SCRUM-44 moved the whole graph off `nomic-embed-text` (768 dims) after an A/B on real questions scored nomic 1/5 top-1 against bge-m3's 4/5, improving in **both** languages. Two things to know before changing it: every stored vector is 1024 dims, so a different model silently queries an index it does not match; and ollama truncates `/api/embed` input at **2048 tokens** no matter what `num_ctx` says — measured 18 Sep 2026 against per-request options, a Modelfile PARAMETER and `OLLAMA_CONTEXT_LENGTH`, all ignored (ollama #7741, #9519). `"truncate": false` turns that silent cut into a 400.
 - Robot Framework keyword search (Artemis): `knowledge_base/vector_store.py` stores `:RobotKeyword` nodes in Neo4j; re-populate with `python tools/robot_ingestor.py`
 
 ## Critical Patterns
@@ -129,10 +131,17 @@ Global defaults + per-agent overrides use the pattern `<AGENT>_<PARAM>` (agent n
 
 ```env
 # --- globals (fallback for every agent) ---
-MODEL_NAME=qwen3-coder:30b               # default model
-OLLAMA_BASE_URL=https://...runpod.net    # default inference endpoint
+MODEL_NAME=deepseek-v4-flash             # default model (was qwen3-coder:30b on Ollama)
+OLLAMA_BASE_URL=https://...runpod.net    # LEGACY: the pod is gone, this 404s. Agents use
+                                         # <AGENT>_BASE_URL=https://api.deepseek.com/v1 instead
 TEMPERATURE=0.2                          # NUM_CTX / NUM_PREDICT / LLM_TIMEOUT also global
 OLLAMA_LOCAL_URL=http://localhost:11434  # local embeddings only (separate)
+EMBEDDING_MODEL=bge-m3                   # must match the graph's 1024-dim vectors
+EMBEDDING_NUM_GPU=99                     # GPU for embeddings: 2.355s -> 0.109s, ~0.85GB VRAM.
+                                         # Set 0 if a VLM needs the card to itself
+HF_HUB_OFFLINE=1                         # the reranker's 2.2GB model is cached locally;
+                                         # without this the hub is asked on every load and
+                                         # retries on a stumble — apollo startup 28-56s -> 10s
 
 # --- per-agent overrides (any subset; empty/absent = use global) ---
 ATHENA_MODEL=qwen2.5:14b
