@@ -64,7 +64,8 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 - **`agent_context.py`** — `threading.local` storage for agent name. Set via `settings.CURRENT_AGENT_NAME = "X"`.
 - **`parser.py`** — `extract_all_jsons(text)` scans LLM output for `{"action": ...}` objects. `sanitize_json_input(raw)` strips markdown fences and fixes Python-dict-style JSON.
 - **`utils.py`** — `DualLogger`: writes stdout to terminal + log file simultaneously.
-- **`tools/git_ops.py`** — Auth via `git config http.extraheader` (token never embedded in URL). `_redact()` strips token from all logs.
+- **`core/tools/git_ops.py`** — Auth embeds the token **in the remote URL** (`_get_auth_url`), and `git_setup_workspace` actively clears any leftover `http.extraheader` (git_ops.py:174). `_redact()` replaces the configured token with `***` in log and error output — verified 22 Oct 2026 against real `git remote -v` output and a real git 403 message.
+  ⚠️ **The token therefore sits in plaintext in every agent workspace's `.git/config`** (7 of 7 on this machine). Those files are local and never committed, and the log path is covered, but anything that reads `.git/config` directly sees it. This entry used to claim the opposite — "Auth via `git config http.extraheader` (token never embedded in URL)" — which was true of an older approach the code abandoned without updating this line. Documentation that is wrong about where a secret lives is worse than silence: a reader protects the wrong thing.
 
 ### MCP Servers (`mcp_servers/`)
 
