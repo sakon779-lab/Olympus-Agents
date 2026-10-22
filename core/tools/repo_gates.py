@@ -71,17 +71,63 @@ def run_repo_gates(workspace: str, timeout: int = 300) -> dict:
         except OSError as e:
             out, status = str(e), "failed"
         results.append({"name": name, "status": status, "output": out[-_TAIL:]})
+    results.extend(_commit_claim_results(workspace))
     return {"ok": all(r["status"] != "failed" for r in results), "declared": bool(gates),
             "results": results}
 
 
+def _commit_claim_results(workspace: str) -> list:
+    """ด่านฝั่ง Olympus: ข้อความ commit ของ branch นี้ตรงกับ diff มั้ย (core.tools.commit_claim)
+
+    ต่อไว้ตรงนี้เพราะ run_repo_gates เป็นจุดเดียวที่ทั้งสามเส้นทางผ่าน — ก่อน create_pr และ
+    task_complete ของ Hephaestus, gate 3 ใน choreography, และ run_project_checks() ของ Artemis
+    ต่อที่เดียวจึงครอบทุกทางที่การ์ดเดินได้ ไม่ต้องไล่แก้สามที่แล้วลืมที่สี่
+
+    **สถานะ "warned" ไม่ทำให้ ok เป็น False โดยตั้งใจ** — ด่านนี้เป็นคำเตือนที่ตีความได้
+    ("เปิดทางให้ X ด้วยการลบตัวขวาง" ติดลบอย่างถูกต้องก็มี) และมันเพิ่งวัดกับ 60 commit จริง
+    ได้ false positive 0 แต่หนึ่งชุดข้อมูลยังไม่พอจะให้มันบล็อกงานคนอื่น
+    อยากให้บล็อกเมื่อไหร่ เปลี่ยน "warned" เป็น "failed" บรรทัดเดียว
+
+    ไม่ใช่ gate ที่ประกาศใน gates.json เพราะรีโปปลายทางไม่มี python ของ Olympus ให้เรียก
+    """
+    try:
+        from core.tools.commit_claim import check_range
+        # เฉพาะ commit ที่ branch นี้เพิ่มเข้ามา ไม่ใช่ทั้งประวัติ
+        rev = "origin/main..HEAD"
+        try:
+            subprocess.run(["git", "-C", workspace, "rev-parse", "--verify", "origin/main"],
+                           capture_output=True, check=True)
+        except (subprocess.CalledProcessError, OSError):
+            rev = "HEAD"
+        flagged = [r for r in check_range(workspace, rev) if r["findings"]]
+    except Exception as e:
+        # ด่านเสริมพังต้องไม่ทำให้ด่านของรีโปพังตาม — แต่ต้องเห็นว่ามันไม่ได้ทำงาน
+        return [{"name": "commit-claim", "status": "skipped", "output": f"ตรวจไม่ได้: {str(e)[:200]}"}]
+    if not flagged:
+        return [{"name": "commit-claim", "status": "passed", "output": ""}]
+    lines = []
+    for r in flagged:
+        lines.append(f"{r['sha']} +{r['insertions']}/-{r['deletions']}  {r['subject']}")
+        lines += [f"    → {f}" for f in r["findings"]]
+    return [{"name": "commit-claim", "status": "warned", "output": "\n".join(lines)[-_TAIL:]}]
+
+
 def format_gate_report(res: dict) -> str:
+    warned = [r for r in res["results"] if r["status"] == "warned"]
     if not res["declared"]:
-        return f"(no {GATES_FILE} in this repo — no repo gates declared)"
-    lines = [f"Repo gates: {'PASSED' if res['ok'] else 'FAILED'}"]
+        head = f"(no {GATES_FILE} in this repo — no repo gates declared)"
+        if not warned:
+            return head
+        # รีโปที่ไม่ประกาศด่านเลย ก็ยังต้องเห็นคำเตือนฝั่ง Olympus ไม่ใช่หายไปกับประโยคเดียว
+        lines = [head]
+    else:
+        lines = [f"Repo gates: {'PASSED' if res['ok'] else 'FAILED'}"
+                 + (f" (มีคำเตือน {len(warned)} ข้อ ไม่บล็อก)" if warned else "")]
     for r in res["results"]:
+        if not res["declared"] and r["status"] not in ("warned", "failed"):
+            continue
         lines.append(f"- {r['name']}: {r['status']}")
-        if r["status"] == "failed":
+        if r["status"] in ("failed", "warned"):
             lines.append("  " + r["output"].replace("\n", "\n  "))
     return "\n".join(lines)
 

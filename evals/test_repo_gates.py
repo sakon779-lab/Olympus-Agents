@@ -63,5 +63,49 @@ check("an unreadable gates file FAILS loudly instead of being skipped", not res[
 res = run_repo_gates(repo(gates=[{"name": "no-run"}]))
 check("a gate without a 'run' command fails the file", not res["ok"])
 
+# ── commit-claim ต่อเข้า repo_gates แล้ว (22 ต.ค. 2026) ───────────────────────
+# ต่อที่ run_repo_gates เพราะเป็นจุดเดียวที่ทั้งสามเส้นทางผ่าน: create_pr/task_complete ของ
+# Hephaestus, gate 3, และ run_project_checks() ของ Artemis
+print("\n== commit-claim ใน repo_gates ==")
+import subprocess as _sp  # noqa: E402
+import tempfile as _tf, shutil as _sh, os as _os  # noqa: E402
+from core.tools.repo_gates import run_repo_gates, format_gate_report  # noqa: E402
+
+
+def _mk(msg, lines):
+    with open(_os.path.join(_r, "f.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    _sp.run(["git", "-C", _r, "add", "f.txt"], capture_output=True)
+    _sp.run(["git", "-C", _r, "commit", "-m", msg], capture_output=True)
+
+
+_r = _tf.mkdtemp()
+try:
+    _sp.run(["git", "-C", _r, "init", "-q"], capture_output=True)
+    _sp.run(["git", "-C", _r, "config", "user.email", "t@t"], capture_output=True)
+    _sp.run(["git", "-C", _r, "config", "user.name", "t"], capture_output=True)
+    _mk("seed", ["a", "b", "c", "d"])
+
+    res = run_repo_gates(_r)
+    names = [x["name"] for x in res["results"]]
+    check("commit-claim ถูกเรียกแม้รีโปไม่ประกาศ gate เลย", "commit-claim" in names)
+    check("รีโปที่ไม่ประกาศ gate ยังนับว่า declared=False", res["declared"] is False)
+
+    _mk("Chore: allow the new thing", ["a"])          # อ้างว่าเพิ่ม แต่ลบ
+    res = run_repo_gates(_r)
+    cc = [x for x in res["results"] if x["name"] == "commit-claim"][0]
+    check("ข้อความไม่ตรง diff -> status 'warned'", cc["status"] == "warned")
+    check("**warned ต้องไม่ทำให้ ok เป็น False** (เป็นคำเตือน ไม่ใช่คำพิพากษา)", res["ok"] is True)
+    check("รายงานแสดงคำเตือนออกมาให้เห็น", "commit-claim" in format_gate_report(res))
+    check("...พร้อมเหตุผล ไม่ใช่แค่ชื่อด่าน", "ติดลบ" in format_gate_report(res))
+
+    _mk("Feat: add three lines", ["a", "x", "y", "z"])  # อ้างว่าเพิ่ม และเพิ่มจริง
+    res2 = run_repo_gates(_r)
+    cc2 = [x for x in res2["results"] if x["name"] == "commit-claim"][0]
+    check("commit ที่ข้อความตรงกับ diff -> passed", cc2["status"] == "passed")
+finally:
+    _sh.rmtree(_r, ignore_errors=True)
+
+
 print("\n✅ all checks passed" if not failures else f"\n❌ {len(failures)} failed")
 sys.exit(1 if failures else 0)
