@@ -1888,7 +1888,10 @@ def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32", extra_
 
 if __name__ == "__main__":
     import sys
-    
+
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     if len(sys.argv) < 2:
         print("⚠️ Usage:")
         print("  1. Single File : python -m tools.sync_code_pipeline <file_path> [epic_key]")

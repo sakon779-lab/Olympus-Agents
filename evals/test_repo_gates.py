@@ -9,6 +9,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.tools.repo_gates import format_gate_report, run_repo_gates  # noqa: E402
+from core.utils import force_utf8_output  # noqa: E402
+
+force_utf8_output()
 
 PY = f'"{sys.executable}"'
 failures = []

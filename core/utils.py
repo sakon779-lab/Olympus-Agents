@@ -35,6 +35,25 @@ def agent_log_path(agent: str, issue_key: str = None, job_id: str = None,
     return os.path.join(directory, "_".join(parts) + ".log")
 
 
+def force_utf8_output() -> None:
+    """บังคับ stdout/stderr ของกระบวนการนี้เป็น utf-8 — เรียกเป็นบรรทัดแรกของ CLI ที่พิมพ์ไทย/emoji
+
+    console ของ Windows ดีฟอลต์เป็น cp1252 ซึ่งเขียนตัวอักษรไทย ✅ ❌ ⚠️ ไม่ได้เลย `print()` จึงโยน
+    UnicodeEncodeError แล้ว interpreter ออกด้วย **exit 1** — ซึ่งสำหรับเครื่องมือตรวจแยกไม่ออกจาก
+    "ตรวจแล้วเจอของผิด" (23 ต.ค. 2026 `commit_claim` ตายที่ตัว ⚠️ เอง บรรทัดที่โดนจับจึงไม่เคย
+    ถูกพิมพ์ เหลือแต่บรรทัดของ commit ที่ผ่าน + exit 1 ที่บอกว่าเจอ อ่านผิดไปหนึ่งรอบเต็ม)
+
+    `errors="replace"` เพราะเป้าหมายคือ**ได้อ่าน** ไม่ใช่ได้ครบทุกตัวอักษร · ทำที่ CLI ไม่ใช่ตอน
+    import module เพราะไลบรารีไม่ควรไปแก้ stdout ของกระบวนการที่เรียกมัน (DualLogger มี
+    `reconfigure` ส่งต่อให้ terminal อยู่แล้ว จึงเรียกทับกันได้ไม่พัง)
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 class DualLogger:
     """Thread-aware stdout tee — routes output to per-thread log files + terminal.
 

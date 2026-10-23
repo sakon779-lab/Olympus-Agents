@@ -119,4 +119,6 @@ def main():
 
 
 if __name__ == "__main__":
+    from core.utils import force_utf8_output
+    force_utf8_output()
     main()

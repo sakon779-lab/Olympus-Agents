@@ -508,7 +508,10 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
 
 if __name__ == "__main__":
     import sys
-    
+
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     # 1.  Validate and parse command line arguments
     if len(sys.argv) > 1:
         try:

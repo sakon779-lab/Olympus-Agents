@@ -204,6 +204,9 @@ def create_dashboard_from_request(request: str, dashboard_uid=None) -> dict:
 
 # --- สำหรับเทสระบบ ---
 if __name__ == "__main__":
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     # 1. จำลองการทำงานครั้งแรก (สร้าง Dashboard ใหม่)
     print("--- 🚀 First Run (Create) ---")
     test_sql_1 = "SELECT issue_key, story_point FROM jira_knowledge WHERE story_point IS NOT NULL;"

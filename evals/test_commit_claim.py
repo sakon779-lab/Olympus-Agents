@@ -10,6 +10,10 @@ import tempfile
 
 sys.path.insert(0, os.getcwd())
 
+from core.utils import force_utf8_output  # noqa: E402
+
+force_utf8_output()
+
 _fail = []
 
 
@@ -70,6 +74,30 @@ try:
     r = check_commit(repo, sha)
     check("นับ insertions/deletions ได้", r["insertions"] >= 3 and isinstance(r["deletions"], int))
     check("บอกไฟล์ที่แตะ", r["files"] == ["f.txt"])
+
+    print("\n== CLI ต้องพิมพ์ออกได้บน console ที่เขียนไทยไม่ได้ ==")
+    # จำลอง console ของ Windows: PYTHONIOENCODING=cp1252 เขียน ⚠️ และตัวไทยไม่ได้
+    # ถ้า main() ไม่ reconfigure stdout คำสั่งจะตายด้วย UnicodeEncodeError ตั้งแต่บรรทัดสรุป
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    bad = commit(repo, "Feat: allow the new path", ["a"])
+    p = subprocess.run([sys.executable, "-m", "core.tools.commit_claim", repo, bad],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       cwd=os.getcwd(), env=env)
+    check("ไม่ตายด้วย UnicodeEncodeError", "UnicodeEncodeError" not in (p.stdout + p.stderr))
+    check("ตัวที่โดนจับ ขึ้นต้นบรรทัดด้วย ⚠️", any(ln.startswith("⚠️") for ln in p.stdout.splitlines()))
+    check("exit code บอกว่าเจอ", p.returncode == 1)
+
+    print("\n== บรรทัดที่ผ่าน ต้องไม่หน้าตาเหมือนบรรทัดที่โดนจับ ==")
+    # 23 ต.ค. 2026 อ่านผลผิดมาแล้ว: นึกว่าบรรทัดที่พิมพ์คือตัวที่โดนจับ ทั้งที่ CLI พิมพ์ทุก commit
+    ok_sha = commit(repo, "Feat: add one line back", ["a", "z"])
+    p = subprocess.run([sys.executable, "-m", "core.tools.commit_claim", repo, ok_sha],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       cwd=os.getcwd(), env=env)
+    body = [ln for ln in p.stdout.splitlines() if ok_sha[:9] in ln]
+    check("commit ที่ผ่านก็ยังถูกพิมพ์", len(body) == 1)
+    check("แต่ไม่มี ⚠️ นำหน้า", bool(body) and not body[0].startswith("⚠️"))
+    check("exit code บอกว่าไม่เจอ", p.returncode == 0)
+    check("สรุปท้ายผลบอกจำนวนจริง", "น่าสงสัย 0" in p.stdout)
 finally:
     shutil.rmtree(repo, ignore_errors=True)
 

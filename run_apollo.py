@@ -18,6 +18,10 @@ except ImportError as e:
     def run_apollo_task(task): print("❌ Apollo agent file not found or has errors.")
 
 if __name__ == "__main__":
+    # console ที่ไม่ใช่ utf-8 (cp1252) เขียน emoji/ไทยไม่ได้ แล้ว print() จะฆ่าคำสั่งทั้งก้อน
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     print(f"🏛️ Agent Identity: {settings.CURRENT_AGENT_NAME}")
     print(f"📂 Target Workspace: {settings.AGENT_WORKSPACE}")
     print("-" * 50)

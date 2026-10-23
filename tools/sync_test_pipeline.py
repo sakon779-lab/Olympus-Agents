@@ -279,7 +279,10 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
 if __name__ == "__main__":
     import sys
     import os
-    
+
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     # เช็คว่ามีการส่ง Path ของไฟล์มาให้หรือไม่
     if len(sys.argv) < 2:
         print("⚠️ Usage: python -m core.tools.sync_test_pipeline <file_path>")
