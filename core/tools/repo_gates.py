@@ -83,10 +83,14 @@ def _commit_claim_results(workspace: str) -> list:
     task_complete ของ Hephaestus, gate 3 ใน choreography, และ run_project_checks() ของ Artemis
     ต่อที่เดียวจึงครอบทุกทางที่การ์ดเดินได้ ไม่ต้องไล่แก้สามที่แล้วลืมที่สี่
 
-    **สถานะ "warned" ไม่ทำให้ ok เป็น False โดยตั้งใจ** — ด่านนี้เป็นคำเตือนที่ตีความได้
-    ("เปิดทางให้ X ด้วยการลบตัวขวาง" ติดลบอย่างถูกต้องก็มี) และมันเพิ่งวัดกับ 60 commit จริง
-    ได้ false positive 0 แต่หนึ่งชุดข้อมูลยังไม่พอจะให้มันบล็อกงานคนอื่น
-    อยากให้บล็อกเมื่อไหร่ เปลี่ยน "warned" เป็น "failed" บรรทัดเดียว
+    **สถานะ "failed" — บล็อกจริงตั้งแต่ 23 ต.ค. 2026** (เดิมเป็น "warned" ที่ไม่บล็อก)
+
+    ที่ยอมให้บล็อกได้เพราะ **สิ่งที่มันบล็อกคือข้อความ ไม่ใช่โค้ด** — ทางออกคือเขียนข้อความใหม่
+    ให้ตรงกับสิ่งที่ diff ทำจริง ซึ่งเป็นงานไม่กี่วินาทีและเป็นสิ่งที่ควรทำอยู่แล้ว ต่างจากด่านที่
+    บล็อกเพราะเทสต์แดง ซึ่งอาจต้องรื้องานทั้งรอบ · และ commit ที่ "เปิดทางให้ X ด้วยการลบตัวขวาง"
+    ก็ผ่านได้ด้วยการพูดถึงการลบนั้นในข้อความ ไม่ต้องมีช่องยกเว้นให้ agent กดข้าม
+
+    วัดก่อนเปิด: 60 commit จริงของรีโปนี้ จับ 1 ตัว (eb84ff3 ซึ่งเป็นของจริง) false positive 0
 
     ไม่ใช่ gate ที่ประกาศใน gates.json เพราะรีโปปลายทางไม่มี python ของ Olympus ให้เรียก
     """
@@ -109,18 +113,25 @@ def _commit_claim_results(workspace: str) -> list:
     for r in flagged:
         lines.append(f"{r['sha']} +{r['insertions']}/-{r['deletions']}  {r['subject']}")
         lines += [f"    → {f}" for f in r["findings"]]
-    return [{"name": "commit-claim", "status": "warned", "output": "\n".join(lines)[-_TAIL:]}]
+    lines.append("")
+    lines.append("วิธีผ่านด่านนี้: แก้ข้อความ commit ให้ตรงกับสิ่งที่ diff ทำจริง "
+                 "(`git commit --amend` ถ้ายังไม่ push) — ถ้าตั้งใจลบของเพื่อเปิดทางให้สิ่งใหม่ "
+                 "ก็เขียนการลบนั้นลงไปในข้อความด้วย ด่านนี้ไม่ได้ห้ามลบ มันห้ามข้อความที่ไม่ตรงกับการลบ")
+    return [{"name": "commit-claim", "status": "failed", "output": "\n".join(lines)[-_TAIL:]}]
 
 
 def format_gate_report(res: dict) -> str:
-    warned = [r for r in res["results"] if r["status"] == "warned"]
+    # ⚠️ เช็คทุกสถานะที่ "มีอะไรจะบอก" ไม่ใช่ไล่ชื่อสถานะทีละตัว — เคยพลาดมาแล้วสองรอบ:
+    # รอบแรกรายงานกลืนคำเตือนของ Olympus เมื่อรีโปไม่ประกาศ gate (เห็นแค่ประโยคเดียว)
+    # รอบสองพอเปลี่ยน commit-claim จาก warned เป็น failed มันก็กลืนอีก เพราะเงื่อนไขเช็คแต่ warned
+    notable = [r for r in res["results"] if r["status"] in ("failed", "warned")]
     if not res["declared"]:
         head = f"(no {GATES_FILE} in this repo — no repo gates declared)"
-        if not warned:
+        if not notable:
             return head
-        # รีโปที่ไม่ประกาศด่านเลย ก็ยังต้องเห็นคำเตือนฝั่ง Olympus ไม่ใช่หายไปกับประโยคเดียว
         lines = [head]
     else:
+        warned = [r for r in notable if r["status"] == "warned"]
         lines = [f"Repo gates: {'PASSED' if res['ok'] else 'FAILED'}"
                  + (f" (มีคำเตือน {len(warned)} ข้อ ไม่บล็อก)" if warned else "")]
     for r in res["results"]:

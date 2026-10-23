@@ -94,8 +94,13 @@ try:
     _mk("Chore: allow the new thing", ["a"])          # อ้างว่าเพิ่ม แต่ลบ
     res = run_repo_gates(_r)
     cc = [x for x in res["results"] if x["name"] == "commit-claim"][0]
-    check("ข้อความไม่ตรง diff -> status 'warned'", cc["status"] == "warned")
-    check("**warned ต้องไม่ทำให้ ok เป็น False** (เป็นคำเตือน ไม่ใช่คำพิพากษา)", res["ok"] is True)
+    # 23 ต.ค. 2026: เปลี่ยนจาก warned เป็น failed — บล็อกจริง
+    # ที่ยอมให้บล็อกเพราะสิ่งที่มันบล็อกคือ "ข้อความ" ซึ่งแก้ได้ใน git commit --amend
+    # ไม่ใช่โค้ดที่ต้องรื้อทั้งรอบ
+    check("ข้อความไม่ตรง diff -> status 'failed'", cc["status"] == "failed")
+    check("**failed ต้องทำให้ ok เป็น False** (บล็อกจริง ไม่ใช่แค่เตือน)", res["ok"] is False)
+    check("บอกวิธีผ่านด่าน ไม่ใช่แค่บอกว่าผิด", "amend" in cc["output"])
+    check("บอกชัดว่าไม่ได้ห้ามลบ ห้ามข้อความที่ไม่ตรง", "ไม่ได้ห้ามลบ" in cc["output"])
     check("รายงานแสดงคำเตือนออกมาให้เห็น", "commit-claim" in format_gate_report(res))
     check("...พร้อมเหตุผล ไม่ใช่แค่ชื่อด่าน", "ติดลบ" in format_gate_report(res))
 
