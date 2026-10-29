@@ -99,6 +99,11 @@ def _bearer_middleware(token: str):
 if __name__ == "__main__":
     import secrets
 
+    # console cp1252 ตายที่ตัว emoji เอง และ exit code ของการตายนั้นคือ 1 — ไฟล์นี้พิมพ์
+    # 🔎/❌ ออก stdout จึงต้องมีด่าน ไม่ฝากไว้กับผลข้างเคียงของการ import llm_client
+    from core.utils import force_utf8_output
+    force_utf8_output()
+
     host = os.environ.get("APOLLO_REMOTE_HOST", "127.0.0.1")
     port = int(os.environ.get("APOLLO_REMOTE_PORT", "8200"))
     path_secret = os.environ.get("APOLLO_REMOTE_PATH_SECRET", "").strip("/ ")

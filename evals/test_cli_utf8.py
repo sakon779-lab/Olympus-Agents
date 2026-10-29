@@ -63,15 +63,31 @@ def check(name, ok, detail=""):
 
 
 def stdout_prints(text):
-    """บรรทัด print() ที่มีตัวอักษรนอก cp1252 และไม่ได้ส่งออก stderr"""
+    """บรรทัดที่ขึ้นต้น print() ซึ่งมีตัวอักษรนอก cp1252 และไม่ได้ส่งออก stderr
+
+    อ่านเป็น **คำสั่ง** ไม่ใช่บรรทัด — เก็บต่อไปจนวงเล็บปิดครบ เพราะ `file=sys.stderr` มักอยู่
+    บรรทัดท้ายของ print ที่ยาวหลายบรรทัด ของเดิมดูบรรทัดเดียวจึงชี้ผิดที่: มันฟ้อง print ที่ออก
+    stderr (บรรทัดแรก) แทนตัวที่ออก stdout จริง (อีกบรรทัด) — ไฟล์นั้นขาดด่านจริงก็จริง แต่
+    คนอ่านถูกส่งไปผิดบรรทัด ซึ่งเป็นตระกูลเดียวกับ [[feedback-detector-must-outsee-parser]]:
+    ตัวตรวจที่อ่านโค้ดคนละหน่วยกับที่โค้ดเขียน จะตาบอดและชี้ผิดในจุดเดียวกัน
+    """
+    lines = text.splitlines()
     hits = []
-    for i, line in enumerate(text.splitlines(), 1):
-        if not re.match(r"\s*print\(", line):
+    i = 0
+    while i < len(lines):
+        if not re.match(r"\s*print\(", lines[i]):
+            i += 1
             continue
-        if "stderr" in line:
-            continue
-        if unencodable(line):
-            hits.append(i)
+        start, depth, stmt = i, 0, []
+        while i < len(lines):
+            stmt.append(lines[i])
+            depth += lines[i].count("(") - lines[i].count(")")
+            i += 1
+            if depth <= 0:
+                break
+        whole = "\n".join(stmt)
+        if "stderr" not in whole and unencodable(whole):
+            hits.append(start + 1)
     return hits
 
 
