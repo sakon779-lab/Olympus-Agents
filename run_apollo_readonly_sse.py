@@ -78,10 +78,61 @@ ro = FastMCP(
 for _fn in READ_ONLY_TOOLS:
     ro.tool()(_fn)
 
+def _bearer_middleware(token: str):
+    """ASGI middleware ตรวจ `Authorization: Bearer <token>` — ใช้เมื่อ dialog ของ connector
+    มีช่อง Request headers (beta) ถ้าไม่มีช่องนั้น ให้พึ่ง path secret แทน"""
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import PlainTextResponse
+
+    class _Bearer(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            sent = request.headers.get("authorization", "")
+            # เทียบแบบ constant-time กันเดาทีละตัวอักษรจากเวลาที่ตอบ
+            import hmac
+            if not hmac.compare_digest(sent.strip(), f"Bearer {token}"):
+                return PlainTextResponse("unauthorized", status_code=401)
+            return await call_next(request)
+
+    return _Bearer
+
+
 if __name__ == "__main__":
-    ro.settings.host = "127.0.0.1"
-    ro.settings.port = 8200
-    # streamable-http (endpoint /mcp) tunnels far more reliably through cloudflare quick-tunnels than
-    # SSE (which 421s on the edge). mcp-remote bridges either for Claude Desktop.
-    print(f"🔎 Apollo READ-ONLY MCP (streamable-http) on http://127.0.0.1:8200/mcp — {len(READ_ONLY_TOOLS)} query tools", flush=True)
-    ro.run(transport="streamable-http")
+    import secrets
+
+    host = os.environ.get("APOLLO_REMOTE_HOST", "127.0.0.1")
+    port = int(os.environ.get("APOLLO_REMOTE_PORT", "8200"))
+    path_secret = os.environ.get("APOLLO_REMOTE_PATH_SECRET", "").strip("/ ")
+    bearer = os.environ.get("APOLLO_REMOTE_BEARER", "").strip()
+    insecure = "--insecure" in sys.argv
+
+    # **ปิดเป็นค่าตั้งต้น** — ของเดิมสตาร์ตแล้วเปิดโล่ง ใครถือ URL ก็เรียกได้ ซึ่งไม่เป็นไรตอน
+    # ยิงเล่นใน localhost แต่จุดประสงค์ของไฟล์นี้คือเอาไปต่อ tunnel ค่าตั้งต้นจึงต้องไม่ใช่ "ไม่มีด่าน"
+    # ต้องเลือกอย่างน้อยหนึ่งอย่าง หรือพูดออกมาตรงๆ ว่าจะเปิดโล่ง (--insecure) สำหรับเทสในเครื่อง
+    if not path_secret and not bearer and not insecure:
+        print("❌ ไม่มีด่านเลย — ตั้งอย่างน้อยหนึ่งอย่างก่อนรัน:\n"
+              "   APOLLO_REMOTE_PATH_SECRET=<สุ่ม>   ความลับใน URL (ใช้ได้ทุกแพลน)\n"
+              f"      เช่น  APOLLO_REMOTE_PATH_SECRET={secrets.token_hex(16)}\n"
+              "   APOLLO_REMOTE_BEARER=<สุ่ม>        ต้องมีช่อง Request headers ใน connector (beta)\n"
+              "   หรือ --insecure                     เปิดโล่ง เฉพาะเทสใน localhost ห้ามต่อ tunnel",
+              file=sys.stderr)
+        sys.exit(2)
+
+    if path_secret:
+        ro.settings.streamable_http_path = f"/{path_secret}/mcp"
+
+    ro.settings.host = host
+    ro.settings.port = port
+    shown = ro.settings.streamable_http_path if not path_secret else f"/<PATH_SECRET>/mcp"
+    guards = [g for g in ("path-secret" if path_secret else "", "bearer" if bearer else "") if g]
+    print(f"🔎 Apollo READ-ONLY MCP บน http://{host}:{port}{shown} — "
+          f"{len(READ_ONLY_TOOLS)} tool อ่าน · ด่าน: {', '.join(guards) or 'ไม่มี (--insecure)'}",
+          flush=True)
+
+    # streamable-http (endpoint /mcp) ลอดผ่าน cloudflare quick-tunnel ได้ดีกว่า SSE มาก (SSE 421 ที่ edge)
+    if bearer:
+        import uvicorn
+        app = ro.streamable_http_app()
+        app.add_middleware(_bearer_middleware(bearer))
+        uvicorn.run(app, host=host, port=port, log_level="info")
+    else:
+        ro.run(transport="streamable-http")

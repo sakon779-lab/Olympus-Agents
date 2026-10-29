@@ -117,6 +117,21 @@ check("ด่านอยู่ก่อนบรรทัดที่รัน 
       bool(run_lines) and bool(guard_lines) and guard_lines[0] < run_lines[0],
       f"guard บรรทัด {guard_lines} · run บรรทัด {run_lines}")
 
+print("\n== runner ต้องปิดเป็นค่าตั้งต้น ==")
+# ไฟล์นี้มีอยู่เพื่อเอาไปต่อ tunnel ค่าตั้งต้นจึงต้องไม่ใช่ "เปิดโล่ง" · ยิง subprocess จริง
+# เพราะการอ่านซอร์สบอกได้แค่ว่ามีเงื่อนไขเขียนไว้ ไม่ได้บอกว่ามันทำงาน
+import subprocess  # noqa: E402
+
+env = {k: v for k, v in os.environ.items()
+       if k not in ("APOLLO_REMOTE_PATH_SECRET", "APOLLO_REMOTE_BEARER")}
+env["PYTHONIOENCODING"] = "utf-8"
+p = subprocess.run([sys.executable, os.path.join(ROOT, "run_apollo_readonly_sse.py")],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   cwd=ROOT, env=env, timeout=300)
+check("ไม่ตั้งด่าน = ไม่ยอมสตาร์ต", p.returncode == 2, f"rc={p.returncode}")
+check("และบอกวิธีตั้งด่านมาด้วย",
+      "APOLLO_REMOTE_PATH_SECRET" in (p.stdout + p.stderr), (p.stdout + p.stderr)[-300:])
+
 print("\n== grafana_ops ใช้ด่านตัวเดียวกัน ไม่ถือสำเนาของตัวเอง ==")
 graf_src = open(os.path.join(ROOT, "core", "tools", "grafana_ops.py"), encoding="utf-8").read()
 check("ไม่มีรายการคำต้องห้ามสำเนาที่สองในไฟล์นั้น", "_SQL_FORBIDDEN" not in graf_src)
