@@ -6,9 +6,10 @@ copy ไปรันเองแล้วได้เลขเดียวกั
 
 ไม่แตะ LLM/DB จริง: stub ทั้ง query_qwen_with_retry และ SQLDatabase
 """
+import os
 import sys
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 

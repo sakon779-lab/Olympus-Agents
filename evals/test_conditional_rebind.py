@@ -5,6 +5,7 @@
 guard เดิมนับเฉพาะ top-level ตรงๆ จึงมองไม่เห็น แล้วปล่อยผ่านจน gate 3 ต้องมาจับปลายทาง
 แต่ try/except import ทางเลือก (ujson→json) ต้องไม่โดนจับผิด — คนละ branch = ทำงานอันเดียว
 """
+import os
 import sys
 import tempfile
 
@@ -13,7 +14,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 
@@ -31,7 +32,6 @@ def check(name, condition):
 
 
 tmp = tempfile.mkdtemp(prefix="rebind_")
-import os
 
 path = os.path.join(tmp, "main.py")
 

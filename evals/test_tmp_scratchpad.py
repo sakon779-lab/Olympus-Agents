@@ -15,7 +15,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FAILURES = []
 
@@ -66,7 +67,7 @@ print("== tmp/ ยังอยู่ให้ใช้งานต่อ ==")
 check("tmp dir still exists", os.path.isdir(os.path.join(ws, "tmp")))
 
 print("== โค้ดจริงเลิกใช้ rmtree กับ tmp แล้ว ==")
-src = open(r"D:\Project\Olympus-Agents\core\tools\git_ops.py", encoding="utf-8").read()
+src = open(os.path.join(ROOT, "core", "tools", "git_ops.py"), encoding="utf-8").read()
 check("git_setup_workspace no longer rmtree's tmp", "shutil.rmtree(tmp_dir)" not in src)
 check("...it cleans untracked only", "git clean -fdx tmp" in src)
 

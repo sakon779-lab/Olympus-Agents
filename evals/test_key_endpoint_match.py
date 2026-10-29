@@ -5,6 +5,7 @@
 แต่ลืม PROMETHEUS_API_KEY (sk-or-…) ⇒ ยิง DeepSeek ด้วย key ผิดเจ้า, 401 x3, full chain
 18 นาทีตายโดย log ชี้ไปที่ Prometheus ทั้งที่ต้นเหตุอยู่ใน .env
 """
+import os
 import sys
 
 try:
@@ -12,7 +13,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 

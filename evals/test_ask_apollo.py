@@ -5,6 +5,7 @@
 reranker (ส่ง question_text) — และ kwargs เพี้ยนๆ ที่ LLM ชอบส่ง ต้องไม่ทำ key หล่นเงียบ
 (เคยเกิดจริง: PLRS-13 ถามแล้วได้ WM-23 เพราะ key หล่นแล้ว degrade เป็น semantic search)
 """
+import os
 import sys
 
 try:
@@ -12,7 +13,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from core.config import settings
 
@@ -97,7 +99,7 @@ for agent_name, mod_name, skill in (
     settings.CURRENT_AGENT_NAME = agent_name
     mod = importlib.import_module(mod_name)
     check(f"{agent_name}: ask_apollo in TOOLS", "ask_apollo" in getattr(mod, "TOOLS", {}))
-    text = " ".join(open(rf"D:\Project\Olympus-Agents\{skill}", encoding="utf-8").read().split())
+    text = " ".join(open(os.path.join(ROOT, skill), encoding="utf-8").read().split())
     check(f"{agent_name}: skill carries ASK, DON'T GUESS", "ASK, DON'T GUESS" in text)
     check(f"{agent_name}: skill caps the budget (no per-step chatter)", "a couple of calls" in text)
 

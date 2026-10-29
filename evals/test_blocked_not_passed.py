@@ -15,7 +15,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["A2A_CHOREOGRAPHY"] = "off"
 
 from core.config import settings
@@ -69,7 +70,7 @@ out = run_with("❌ Tests Failed:\n3 of 12 cases failed")
 check("real red run -> tests.failed", out[0]["type"] == "tests.failed")
 
 print("== ต้นทาง: Artemis ติดเครื่องหมายให้ summary ที่ถูกบล็อกเอง ==")
-src = open(r"D:\Project\Olympus-Agents\agents\artemis\agent.py", encoding="utf-8").read()
+src = open(os.path.join(ROOT, "agents", "artemis", "agent.py"), encoding="utf-8").read()
 check("artemis marks a blocked completion", 'BLOCKED\\b", str(result_summary)' in src
       or "BLOCKED" in src.split("if action == \"task_complete\"")[1][:900])
 check("...so every reader sees a failure marker, not just the chain",

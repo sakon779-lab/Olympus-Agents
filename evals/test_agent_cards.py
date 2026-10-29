@@ -14,7 +14,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 os.environ["A2A_CHOREOGRAPHY"] = "off"  # import gateway โดยไม่ปลุก handler จริง
 
@@ -34,7 +35,7 @@ def check(name, condition):
         FAILURES.append(name)
 
 
-SRC = open(r"D:\Project\Olympus-Agents\a2a\choreography.py", encoding="utf-8").read()
+SRC = open(os.path.join(ROOT, "a2a", "choreography.py"), encoding="utf-8").read()
 # ทุก event literal ในโค้ด (รวมที่ประกอบผ่านตัวแปร เช่น "tests.passed")
 EMITTED = set(re.findall(r'"((?:design|testcsv|code|deploy|tests)\.[a-z]+)"', SRC))
 KEYS = set(CHOREOGRAPHY.keys())

@@ -13,7 +13,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["A2A_CHOREOGRAPHY"] = "off"
 
 from core.config import settings
@@ -92,7 +93,7 @@ finally:
         sys.modules.pop("agents.hephaestus.agent", None)
 
 print("== skill: อ้างได้เฉพาะสิ่งที่สัญญาระบุ + gaps ใส่เฉพาะข้อบกพร่อง ==")
-skill = open(r"D:\Project\Olympus-Agents\agents\themis\skills\40-code-review.md", encoding="utf-8").read()
+skill = open(os.path.join(ROOT, "agents", "themis", "skills", "40-code-review.md"), encoding="utf-8").read()
 check("skill demands the cited value comes from the contract", "Cite only what the contract says" in skill)
 check("...counts edge_cases as contract material", "edge_cases" in skill)
 check("...and points the walkthrough at notes instead", "not a checklist — `notes` is" in skill)

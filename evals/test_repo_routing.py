@@ -8,7 +8,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ["DEV_REPO_URL_SCRUM"] = "https://example.com/payment.git"
 os.environ["DEV_REPO_URL_PLRS"] = "https://example.com/parking.git"

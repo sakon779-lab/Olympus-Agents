@@ -4,6 +4,7 @@
 หลัก: infra-fail (env ตายก่อนถึงตัวเทส) ห้ามเป็น latest verdict — แต่ regression แดงยกกระดานจริง
 ก็ห้ามโดนซ่อนใต้ธง infra (แดงทั้งกระดานคือ verdict ที่ต้องเห็น ไม่ใช่ noise)
 """
+import os
 import sys
 
 try:
@@ -11,7 +12,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tools.sync_test_results import _classify_infra_failure
 

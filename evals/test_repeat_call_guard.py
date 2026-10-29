@@ -5,6 +5,7 @@
 ข้อความนั้นบอกเองว่า "This is NORMAL and is not an error to retry. Carry on with the actual work."
 คำแนะนำที่อยู่ในผลลัพธ์หยุดโมเดลที่ไม่ได้อ่านผลลัพธ์ไม่ได้ ต้องเป็นกลไก
 """
+import os
 import sys
 
 try:
@@ -12,8 +13,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
-import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["A2A_CHOREOGRAPHY"] = "off"
 from core.config import settings
 settings.CURRENT_AGENT_NAME = "Apollo"
@@ -66,13 +67,13 @@ check("identical prefixes count as the same answer",
       g3.record("git_pull", {}, long_a).startswith("🔁"))
 
 print("== ต่อสายเข้า Athena จริง ==")
-src = open(r"D:\Project\Olympus-Agents\agents\athena\agent.py", encoding="utf-8").read()
+src = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()
 check("Athena builds a guard per round", "repeat_guard = RepeatedCallGuard()" in src)
 check("...skips a call whose answer is known", "repeat_guard.would_repeat(action, args)" in src)
 check("...and attaches the directive to the tool output", "repeat_note" in src)
 
 print("== ทางออกที่ซื่อสัตย์: ไม่มีอะไรให้ส่งมอบ ก็ต้องจบได้ ==")
-src_a = open(r"D:\Project\Olympus-Agents\agents\athena\agent.py", encoding="utf-8").read()
+src_a = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()
 check("Athena tracks an already-delivered refusal", "_already_delivered = True" in src_a)
 check("...and may finish without a PR in that case",
       "not pr_created and _already_delivered" in src_a)

@@ -4,6 +4,7 @@ Thresholds here are not taste. They were measured over every round in logs/hepha
 STOP at 8 ends no round that went on to succeed, and WARN at 4 lands while there is still
 budget left to use the warning. If someone lowers them, this test says what it costs.
 """
+import os
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

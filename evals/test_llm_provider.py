@@ -8,13 +8,14 @@ Checks the things that actually break a provider port:
   4. a missing API key fails loudly instead of silently 401-ing mid-chain
   5. the Ollama path still behaves exactly as before
 """
+import os
 import json
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 CHUNKS = [
     {"choices": [{"delta": {"reasoning_content": "let me think... {\"action\": \"trap\"}"}}]},

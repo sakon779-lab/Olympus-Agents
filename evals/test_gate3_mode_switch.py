@@ -4,6 +4,7 @@
 โหมดนี้คือสวิตช์แรงที่สุดบนหน้า (auto = Themis merge เอง) การเขียน .env พลาดหนึ่งบรรทัด
 = config ทั้งระบบเพี้ยน จึงแยกตรรกะเป็นฟังก์ชันบริสุทธิ์แล้วเทสก่อนแตะไฟล์จริง
 """
+import os
 import sys
 
 try:
@@ -11,7 +12,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from run_engine import GATE3_MODES, set_gate3_mode_text
 
@@ -53,7 +55,7 @@ check("the four modes are the documented ones",
       set(GATE3_MODES) == {"off", "advisory", "blocking", "auto"})
 
 print("== หน้า monitor มีปุ่มและถามยืนยันก่อนเข้า auto ==")
-html = open(r"D:\Project\Olympus-Agents\a2a\monitor.html", encoding="utf-8").read()
+html = open(os.path.join(ROOT, "a2a", "monitor.html"), encoding="utf-8").read()
 check("chip has a change link", "cycleGate3(" in html)
 check("cycles through all four", "GATE3_ORDER=['off','advisory','blocking','auto']" in html)
 check("asks before switching to auto", "next==='auto'&&!confirm(" in html)

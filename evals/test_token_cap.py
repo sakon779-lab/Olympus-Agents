@@ -4,6 +4,7 @@
 หลัก: เกิน cap = query_qwen คืน error string ทันทีโดยไม่แตะโมเดล/network; ใต้ cap หรือปิด cap
 หรือไม่มี run_id = ผ่านไปตามปกติ; อ่านยอดไม่ได้ = fail-open (0)
 """
+import os
 import sys
 
 try:
@@ -11,7 +12,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 

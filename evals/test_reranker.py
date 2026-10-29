@@ -4,6 +4,7 @@
 หลัก: reranker เป็นของเสริม — โหลดพัง/ปิดอยู่/พังกลางทาง ต้องได้ลำดับ vector เดิมกลับมาเสมอ
 ห้ามทำ retrieval ล่มหรือผลหด
 """
+import os
 import sys
 
 # eval อื่นได้ utf-8 ฟรีจาก side effect ของ llm_client — ไฟล์นี้ไม่ได้ import มัน จึงตั้งเอง
@@ -12,13 +13,12 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 
 settings.CURRENT_AGENT_NAME = "Apollo"
 
-import os
 
 import core.reranker as rr
 

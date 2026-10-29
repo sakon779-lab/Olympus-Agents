@@ -4,6 +4,7 @@
 หลัก: ไม่มี action ⇒ ไม่มี tool result ใหม่ + hint เดิม ⇒ input เท่าเดิม ⇒ ตอบเดิม
 ทางแก้ต้องเปลี่ยน "ของที่ส่งเข้าไป" ไม่ใช่ย้ำกฎเดิม: detector จับซ้ำ + prune rejection ซ้ำ
 """
+import os
 import sys
 
 try:
@@ -11,7 +12,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config import settings
 

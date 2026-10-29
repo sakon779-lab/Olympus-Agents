@@ -3,6 +3,7 @@
 
 หลัก: _decide เป็น pure function — ตัดสินจาก (PR list, state, gate) โดยไม่แตะ network
 """
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -11,7 +12,7 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from run_merge_watcher import _decide, _extract_key, _repo_slug
 
