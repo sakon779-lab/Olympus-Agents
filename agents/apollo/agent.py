@@ -371,11 +371,10 @@ def ask_tech_lead(question: str, epic_key: str = None) -> str:
 # ==============================================================================
 # 🧩 TOOLS REGISTRY
 # ==============================================================================
-def sync_codebase_to_graph(epic_key: str, target_directory: str) -> str:
-    """Wrapper ให้ signature ตรงกับที่ system prompt โฆษณาไว้ (case 6)"""
-    run_full_sync_pipeline(target_directory, epic_key)
-    return f"✅ Codebase sync completed for {target_directory} (Epic: {epic_key})"
-
+# sync_codebase_to_graph นิยามไว้ข้างบน (บรรทัด ~28) — ตรงนี้เคยมี wrapper ใบที่สองซ้อนทับมันไว้
+# ใบที่สองไม่มี default, ไม่มี fallback ไป AGENT_WORKSPACE และไม่มี try/except ผลคือ tool ที่
+# โฆษณาว่า "ไม่ส่ง target_directory ก็ได้" ได้ "" ส่งต่อเข้า scan_codebase ซึ่ง log
+# "❌ Path not found" แล้วคืน 0 โหนด แล้ว pipeline ปิดท้ายว่า SUCCESS — sync ที่ไม่ได้ sync อะไร
 
 # หมายเหตุ: sync_ticket/sync_recent_tickets เคยหลุดจาก registry ตอน refactor (4c62082)
 # ทำให้ prompt โฆษณา tool ที่ loop เรียกไม่ได้ — ห้ามลบออกโดยไม่แก้ prompt ให้ตรงกัน

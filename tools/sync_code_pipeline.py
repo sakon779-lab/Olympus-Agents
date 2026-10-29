@@ -1868,6 +1868,11 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
 
 def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32", extra_excludes=None):
     epic_key = validate_epic_key(epic_key)  # raises — a full sync is too expensive to run and discard
+    # เหตุผลเดียวกันใช้กับ path: scan_codebase log "Path not found" แล้วคืน 0 โหนด
+    # ส่วน pipeline เดินต่อจนปิดท้ายว่า SUCCESS — ผู้เรียกได้ "สำเร็จ" ที่ไม่ได้ sync อะไรเลย
+    if not project_root or not os.path.isdir(project_root):
+        raise ValueError(
+            f"project_root ไม่ใช่โฟลเดอร์ที่มีอยู่: {project_root!r} — หยุดก่อนรายงานผลสำเร็จปลอม")
     logger.info(f"🚀 เริ่มต้นการรัน Sync Pipeline สำหรับ Epic: {epic_key}")
 
     logger.info("\n" + "=" * 50 + "\n🛠️ STEP 1: AST Code Extraction\n" + "=" * 50)
