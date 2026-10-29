@@ -7,9 +7,50 @@ from dotenv import dotenv_values
 # หา Path ของ Project Root ให้ชัวร์
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+def _resolve_env_file(base: str) -> str:
+    """หา .env ที่ "ของจริง" — ใน git worktree ให้ชี้กลับไปที่ checkout หลัก
+
+    worktree แต่ละอันเป็นสำเนาของรีโป แต่ `.env` เป็น gitignore จึงไม่ถูก track ไปด้วย
+    ผลที่เจอจริง (29 ต.ค. 2026): worktree นี้ถือ `.env` ของ **21 ก.ค.** (1.8KB — ชี้ RunPod pod
+    ที่ตายแล้ว, MODEL_NAME=qwen2.5:72b, ไม่มี DeepSeek key เลย) ขณะที่ checkout หลักเป็นของ
+    21 ต.ค. (18KB) อะไรที่รันจาก worktree จึงอ่าน config เก่าสามเดือนโดยไม่มีใครรู้
+    ความจริงชนิดเดียวกันอยู่สองที่ แล้วที่สองไม่ตาม — ดู [[feedback-second-list-drift]]
+
+    ใน checkout ปกติ `.git` เป็นโฟลเดอร์ ฟังก์ชันนี้จึงคืนค่าเดิมเป๊ะ ไม่เปลี่ยนพฤติกรรมอะไร
+    ใน worktree `.git` เป็น **ไฟล์** ที่เขียนว่า `gitdir: <main>/.git/worktrees/<name>`
+    ถอยสามชั้นจากตรงนั้นได้รากของ checkout หลัก (ไม่ต้องเรียก git — import time ห้ามช้า)
+
+    ตั้ง `OLYMPUS_ENV_FILE` ทับได้ เผื่อกรณีที่ **ตั้งใจ** ให้ worktree ใช้ config ของตัวเอง
+    """
+    override = os.getenv("OLYMPUS_ENV_FILE")
+    if override:
+        return override
+    local = os.path.join(base, ".env")
+    dotgit = os.path.join(base, ".git")
+    if not os.path.isfile(dotgit):
+        return local
+    try:
+        head = open(dotgit, encoding="utf-8").read().strip()
+    except OSError:
+        return local
+    if not head.startswith("gitdir:"):
+        return local
+    gitdir = head.split(":", 1)[1].strip()
+    if not os.path.isabs(gitdir):
+        gitdir = os.path.join(base, gitdir)
+    # <main>/.git/worktrees/<name>  ->  <main>
+    main_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(gitdir))))
+    shared = os.path.join(main_root, ".env")
+    return shared if os.path.isfile(shared) else local
+
+
+# ที่เดียวที่รู้ว่า .env อยู่ไหน — ที่อื่นต้อง import ตัวนี้ ห้ามคำนวณเอง
+# (`evals/test_env_file_single_source.py` แดงถ้ามีใครคำนวณเอง — เคยมี 10 ที่ต่างคนต่างคิด)
+ENV_FILE = _resolve_env_file(BASE_DIR)
+
 # โหลดค่าใน .env ไว้เผื่ออ่าน per-agent override แบบ dynamic (<AGENT>_<PARAM>) ที่ไม่ได้ประกาศเป็น field
 # pydantic โหลด .env เฉพาะ field ที่ประกาศไว้ — key อย่าง HEPHAESTUS_BASE_URL จึงต้องอ่านเองจากตรงนี้
-_ENV_FILE = os.path.join(BASE_DIR, ".env")
+_ENV_FILE = ENV_FILE
 _ENV_VALUES = dotenv_values(_ENV_FILE) if os.path.exists(_ENV_FILE) else {}
 
 
@@ -404,7 +445,7 @@ class Settings(BaseSettings):
 
     # --- ⚙️ Pydantic Config ---
     class Config:
-        env_file = os.path.join(BASE_DIR, ".env")
+        env_file = ENV_FILE
         env_file_encoding = 'utf-8'
         extra = "ignore"
 

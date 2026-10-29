@@ -19,7 +19,8 @@ current_file_path = os.path.abspath(__file__)
 project_root = os.path.dirname(os.path.dirname(current_file_path))
 sys.path.append(project_root)
 
-load_dotenv(os.path.join(project_root, ".env"))
+from core.config import ENV_FILE  # ที่เดียวที่รู้ว่า .env อยู่ไหน (worktree ต้องอ่านของ checkout หลัก)
+load_dotenv(ENV_FILE)
 
 # ✅ Force identity BEFORE importing agent (Prometheus resolves its own model/paths)
 from core.config import settings

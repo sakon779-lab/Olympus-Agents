@@ -431,9 +431,16 @@ def _env_value(name: str, default: str = "") -> str:
     val = os.getenv(name)
     if val:
         return val
-    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+    try:   # ใน slim image ไม่มี core/ — import พลาดแล้วถอยไปใช้ของเดิม ไม่ก๊อปตรรกะมาไว้ที่นี่
+        from core.config import ENV_FILE as _shared
+        candidates = (_shared,)
+    except Exception:
+        candidates = ("/app/.env",
+                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   ".env"))
+    for env_path in candidates:
         try:
-            with open(os.path.join(base, ".env"), encoding="utf-8") as f:
+            with open(env_path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line.startswith(f"{name}="):
@@ -454,7 +461,14 @@ def ops_status():
     # merge watcher — state file ถูกเขียนทุกรอบ poll ⇒ mtime = last poll
     interval = int(_env_value("MERGE_WATCH_INTERVAL_S", "120") or 120)
     watcher = {"alive": False}
-    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+    try:   # ใน slim image ไม่มี core/ — import พลาดแล้วถอยไปใช้ของเดิม ไม่ก๊อปตรรกะมาไว้ที่นี่
+        from core.config import ENV_FILE as _shared
+        candidates = (_shared,)
+    except Exception:
+        candidates = ("/app/.env",
+                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   ".env"))
+    for env_path in candidates:
         path = os.path.join(base, "logs", "merge_watcher_state.json")
         if os.path.exists(path):
             try:
@@ -474,7 +488,14 @@ def ops_status():
     # KB sync daemon (SCRUM-62) — state file ต่อรอบ; mtime = last round
     kb_interval = int(_env_value("KB_SYNC_INTERVAL_S", "1800") or 1800)
     kb = {"alive": False}
-    for base in ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+    try:   # ใน slim image ไม่มี core/ — import พลาดแล้วถอยไปใช้ของเดิม ไม่ก๊อปตรรกะมาไว้ที่นี่
+        from core.config import ENV_FILE as _shared
+        candidates = (_shared,)
+    except Exception:
+        candidates = ("/app/.env",
+                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   ".env"))
+    for env_path in candidates:
         path = os.path.join(base, "logs", "kb_sync_state.json")
         if os.path.exists(path):
             try:

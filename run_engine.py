@@ -240,7 +240,8 @@ async def set_gate3(request: Request):
     if mode not in GATE3_MODES:
         return JSONResponse({"ok": False, "error": f"mode must be one of {list(GATE3_MODES)}"},
                             status_code=400)
-    env_path = os.path.join(ROOT, ".env")
+    from core.config import ENV_FILE
+    env_path = ENV_FILE   # เส้นนี้ **เขียน** .env — เขียนผิดไฟล์คือสลับโหมดลม
     try:
         with open(env_path, encoding="utf-8") as f:
             text = f.read()

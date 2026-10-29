@@ -1,6 +1,8 @@
 import os
 from pydantic_settings import BaseSettings
 
+from core.config import ENV_FILE  # ที่เดียวที่รู้ว่า .env อยู่ไหน (worktree ต้องอ่านของ checkout หลัก)
+
 # หา Path ของ Root Project
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -33,7 +35,7 @@ class Settings(BaseSettings):
             return f"postgresql://{self.DB_USER}:{self.DB_PASSWORD}@{host}:{port}/{self.DB_NAME}"
 
     class Config:
-        env_file = os.path.join(BASE_DIR, ".env")
+        env_file = ENV_FILE
         env_file_encoding = 'utf-8'
         # เพิ่มบรรทัดนี้: บอกให้เมินตัวแปรอื่นๆ ใน .env ที่เราไม่ได้ประกาศ (เช่น JIRA_*)
         extra = "ignore" 
