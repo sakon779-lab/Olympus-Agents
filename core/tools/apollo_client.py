@@ -112,6 +112,48 @@ def publish_design_contract(issue_key: str) -> str:
     return msg
 
 
+def contract_copies(issue_key: str) -> tuple:
+    """คืน (on_disk, published, changed_sections) ของ contract ใบหนึ่ง — ที่เดียวที่รู้วิธีเทียบสองสำเนา
+
+    `changed_sections` ว่าง = สองสำเนาตรงกัน **หรือมีสำเนาเดียว** (เทียบไม่ได้ คนละเรื่องกับเทียบแล้วผ่าน)
+    ผู้เรียกจึงต้องตัดสินเองจาก on_disk/published ว่าหายไปข้างไหน
+
+    แยกออกมาเพราะมีสองคนที่ต้องเทียบ: `get_design_contract` ตอน agent อ่านทีละใบ และ
+    `tools/check_contract_drift.py` ที่กวาดทุกใบตามรอบ — เขียนวิธีเทียบไว้สองที่เมื่อไหร่
+    มันจะตอบไม่เหมือนกันเงียบๆ ซึ่งเป็นตระกูลบั๊กเดียวกับที่ตัวมันเองมีไว้จับ
+    ดู [[feedback-second-list-drift]]
+    """
+    key = issue_key.strip().upper().replace("-DESIGN", "")
+    from knowledge_base.database import SessionLocal
+    from knowledge_base.models import JiraKnowledge
+
+    on_disk = None
+    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{key}.json")
+    if os.path.exists(json_path):
+        try:
+            with open(json_path, encoding="utf-8") as f:
+                on_disk = json.load(f)
+        except (OSError, ValueError):
+            on_disk = None                      # unreadable file → the KB copy is all there is
+
+    session = SessionLocal()
+    try:
+        rec = session.query(JiraKnowledge).filter(
+            JiraKnowledge.issue_key == f"{key}-DESIGN").first()
+        published = json.loads(rec.technical_spec) if rec and rec.technical_spec else None
+    except (ValueError, Exception):
+        logger.warning(f"contract_copies({key}) failed to parse the published copy")
+        published = None
+    finally:
+        session.close()
+
+    changed = []
+    if on_disk is not None and published is not None and on_disk != published:
+        changed = (sorted(set(on_disk) ^ set(published))
+                   or sorted(k for k in on_disk if on_disk.get(k) != published.get(k)))
+    return on_disk, published, changed
+
+
 def get_design_contract(issue_key: str) -> dict:
     """Fetch the parsed Design Contract dict for a ticket, or None.
 
@@ -127,37 +169,13 @@ def get_design_contract(issue_key: str) -> dict:
     written. The file is the source and the KB row is a cache, so when they disagree the file
     wins and the staleness is reported rather than absorbed.
     """
-    issue_key = issue_key.strip().upper().replace("-DESIGN", "")
-    from knowledge_base.database import SessionLocal
-    from knowledge_base.models import JiraKnowledge
-
-    on_disk = None
-    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{issue_key}.json")
-    if os.path.exists(json_path):
-        try:
-            with open(json_path, encoding="utf-8") as f:
-                on_disk = json.load(f)
-        except (OSError, ValueError):
-            on_disk = None                      # unreadable file → the KB copy is all there is
-
-    session = SessionLocal()
-    try:
-        rec = session.query(JiraKnowledge).filter(
-            JiraKnowledge.issue_key == f"{issue_key}-DESIGN").first()
-        published = json.loads(rec.technical_spec) if rec and rec.technical_spec else None
-    except (ValueError, Exception):
-        logger.warning(f"get_design_contract({issue_key}) failed to parse the published copy")
-        published = None
-    finally:
-        session.close()
-
-    if on_disk is not None and published is not None and on_disk != published:
-        changed = sorted(set(on_disk) ^ set(published)) or \
-            sorted(k for k in on_disk if on_disk.get(k) != published.get(k))
+    key = issue_key.strip().upper().replace("-DESIGN", "")
+    on_disk, published, changed = contract_copies(key)
+    if changed:
         logger.warning(
-            f"⚠️ {issue_key}: design_contracts/{issue_key}.json differs from the published "
-            f"{issue_key}-DESIGN record (sections: {changed[:6]}). Serving the FILE — run "
-            f"publish_design_contract('{issue_key}') so the KB stops answering with the old one.")
+            f"⚠️ {key}: design_contracts/{key}.json differs from the published "
+            f"{key}-DESIGN record (sections: {changed[:6]}). Serving the FILE — run "
+            f"publish_design_contract('{key}') so the KB stops answering with the old one.")
         return on_disk
     return published if published is not None else on_disk
 

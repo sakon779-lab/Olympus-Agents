@@ -12,7 +12,9 @@
   1. sync_recent_tickets(lookback)   — การ์ดที่แก้ใน Jira ช่วงหลังเข้า KB (LLM ผ่าน Apollo/DeepSeek
                                        — ไม่ต้องรอ RunPod แล้ว จุดที่เคยทำให้เลื่อนตลอดหายไป)
   2. sync_ticket_status (fix)        — status ทุกใบตามความจริง Jira (ไม่ใช้ LLM, idempotent)
-  3. drift check (--check ทั้งคู่)    — sync_ticket_status + reconcile_retired_cases รายงานอย่างเดียว
+  3. drift check (รายงานอย่างเดียว)   — sync_ticket_status + reconcile_retired_cases (--check)
+                                       + check_contract_drift: design contract ไฟล์↔KB ทุกใบ
+                                       (ด่านตอนอ่านจับได้เฉพาะใบที่มีคนหยิบ ใบที่ยังไม่ถูกหยิบเงียบ)
 
 state เขียนลง logs/kb_sync_state.json ทุกรอบ → gateway /ops/status อ่านไปโชว์ chip บน monitor
 (mtime = last run, drift flag = เขียว/แดง)
@@ -97,6 +99,14 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     rc, out = runner(["tools.reconcile_retired_cases", QA_REPO, "--check"])
     clean = rc == 0 and "nothing to retire" in out
     report["drift"]["retired"] = {"clean": clean, "tail": out[-400:]}
+
+    # spec ของการ์ดอยู่สองที่ (ไฟล์ design_contracts/ กับ row <TICKET>-DESIGN ที่ agent อ่าน)
+    # ถ้อยคำที่ตัดสินว่าเขียว import มาจาก tool เองโดยตั้งใจ — ถ้าก๊อปสตริงมาวางไว้ที่นี่ด้วย
+    # ตัวที่สองก็จะกลายเป็นลิสต์ที่ไม่ตามอีกใบ ซึ่งเป็นบั๊กชนิดเดียวกับที่ด่านนี้มีไว้จับ
+    from tools.check_contract_drift import CLEAN_PHRASE as _CONTRACT_CLEAN
+    rc, out = runner(["tools.check_contract_drift"])
+    clean = rc == 0 and _CONTRACT_CLEAN in out
+    report["drift"]["contract"] = {"clean": clean, "tail": out[-400:]}
 
     if with_probe:
         try:

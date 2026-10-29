@@ -13,11 +13,16 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, r"D:\Project\Olympus-Agents")
+# รากของ "ต้นที่ไฟล์นี้อยู่" ไม่ใช่ path ตายตัว — ของเดิมชี้ D:\Project\Olympus-Agents ตรงๆ
+# ซึ่งเวลารันจาก worktree มันไป import โค้ดของ main checkout แปลว่า eval ผ่าน/ไม่ผ่าน
+# โดยไม่เกี่ยวกับโค้ดที่เพิ่งแก้เลย ([[feedback-guard-evaluated-too-late]] คนละจังหวะ ที่นี่คือคนละต้น)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import tempfile
 
 import run_kb_sync as kb
+# ถ้อยคำเขียวของ tool เป็นของ tool — eval ต้องยืมของจริงมาใช้ ไม่ใช่พิมพ์สตริงใหม่ให้ตัวเองผ่าน
+from tools.check_contract_drift import CLEAN_PHRASE as CONTRACT_CLEAN
 
 # eval ห้ามเขียนทับ state จริง — monitor chip อ่านไฟล์นั้นอยู่ (เผลอทำมาแล้วหนึ่งรอบ)
 kb.STATE_PATH = os.path.join(tempfile.mkdtemp(prefix="kb_sync_eval_"), "state.json")
@@ -42,6 +47,8 @@ def runner_clean(args):
         return 0, "✅ status refreshed — postgres 2, neo4j 2"
     if args == ["tools.sync_ticket_status", "--check"]:
         return 0, "CHECK ONLY — postgres 0 stale, neo4j 0 stale (nothing written)"
+    if args == ["tools.check_contract_drift"]:
+        return 0, f"CHECK — ตรวจ 49 ใบ · {CONTRACT_CLEAN}"
     return 0, "✅ nothing to retire — every case in the KB still exists in a suite"
 
 
@@ -51,6 +58,9 @@ check("jira sync first, with lookback hours", CALLS[0][0] == "tools.sync_jira_pi
 check("status fix second (write mode)", CALLS[1] == ["tools.sync_ticket_status"])
 check("both drift checks run in --check (report-only)",
       CALLS[2] == ["tools.sync_ticket_status", "--check"] and CALLS[3][-1] == "--check")
+check("contract drift sweep runs too (ไฟล์ design_contracts ↔ row -DESIGN)",
+      ["tools.check_contract_drift"] in CALLS)
+check("contract drift clean", rep["drift"]["contract"]["clean"])
 check("steps all ok", rep["ok"])
 check("drift clean", rep["drift_clean"])
 check("state file written", os.path.exists(kb.STATE_PATH))
@@ -67,6 +77,28 @@ def runner_drift(args):
         return 0, "CHECK ONLY — 34 case(s), nothing written"
     return runner_clean(args)
 
+
+def runner_contract_drift(args):
+    if args == ["tools.check_contract_drift"]:
+        # tool ออก 1 เมื่อเจอใบที่ไม่ตรง — PLRS-50 เจอจริง 29 ต.ค. 2026
+        return 1, ("  ⚠️ PLRS-50: ไฟล์ไม่ตรงกับ KB — sections: error_contract, rules_code | "
+                   "CHECK — ตรวจ 49 ใบ · contract 1 drift, 0 unpublished, 0 orphan")
+    return runner_clean(args)
+
+
+def runner_contract_crash(args):
+    if args == ["tools.check_contract_drift"]:
+        # ตรวจไม่ได้ (KB ล่ม) — ออก 2 และไม่มีถ้อยคำเขียว ต้องไม่ถูกนับเป็นเขียว
+        return 2, "⛔ ตรวจไม่ได้: OperationalError: could not connect to server"
+    return runner_clean(args)
+
+
+rep = kb.run_round(runner=runner_contract_drift)
+check("contract ไฟล์≠KB -> drift NOT clean", not rep["drift"]["contract"]["clean"])
+check("...และรอบรวมไม่เขียว", not rep["drift_clean"])
+rep = kb.run_round(runner=runner_contract_crash)
+check("ตรวจ contract ไม่ได้ -> ไม่นับเป็นเขียว (ไม่ใช่ fail-open)",
+      not rep["drift"]["contract"]["clean"])
 
 CALLS.clear()
 rep = kb.run_round(runner=runner_drift)
