@@ -1277,6 +1277,10 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                         print("🚫 Blocked: create_pr while repo gates fail.")
                         break
 
+                    if gate_res["ok"] and not gate_res["declared"]:
+                        # ผ่านเพราะไม่มีด่าน ไม่ใช่ผ่านเพราะตรวจแล้ว — ต้องเห็นใน log ของรอบ
+                        print("⚠️ " + format_gate_report(gate_res))
+
                 # =========================================================
                 # 🚀 8. EXECUTE
                 # =========================================================

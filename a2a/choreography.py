@@ -256,6 +256,12 @@ def on_code_ready_review(event):
         approved = False
         res["gaps"] = [format_gate_report(gate_res)] + list(res.get("gaps") or [])
         res["summary"] = "repo gates FAILED (hard reject) — " + (res.get("summary") or "")
+    elif not gate_res["declared"]:
+        # "ผ่าน" ของด่านที่ไม่มีด่านให้รัน ไม่ใช่หลักฐานว่าอะไรถูกตรวจ — คนอ่าน verdict บน PR
+        # ต้องเห็นความต่างนี้ (รีโปที่ประกาศแล้วผ่าน vs รีโปที่ไม่ได้ประกาศอะไรเลย เช่น PLRS)
+        # ยังไม่บล็อก — จะให้ "ไม่ประกาศ = reject" มั้ยเป็นนโยบาย ไม่ใช่ของที่เงียบไว้ได้
+        res["gaps"] = list(res.get("gaps") or []) + [format_gate_report(gate_res)]
+        logger.warning("gate3: %s — %s" % (key, format_gate_report(gate_res)))
 
     if mode == "auto":
         if approved and _merge_hephaestus_pr(key):
