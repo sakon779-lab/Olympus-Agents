@@ -115,15 +115,10 @@ _SCHEMA_DOC = """Analytics tables (PostgreSQL, read-only):
     one row per LLM call. agent like 'Prometheus'/'Athena'/'Themis'. Use for token-spend dashboards
     (SUM(output_tokens) per agent, tokens/sec = output_tokens/eval_duration_s, cost estimates)."""
 
-_SQL_FORBIDDEN = ("insert", "update", "delete", "drop", "alter", "truncate",
-                  "grant", "create", "--", ";--", "/*")
-
-
-def _is_readonly_sql(sql: str) -> bool:
-    s = sql.strip().lower().rstrip(";")
-    if not s.startswith("select") and not s.startswith("with"):
-        return False
-    return not any(bad in s for bad in _SQL_FORBIDDEN)
+# ด่าน "อ่านได้เท่านั้น" ย้ายไป core/tools/sql_guard.py แล้ว เพราะมีเส้นที่รัน SQL สองเส้น
+# (เส้นนี้ + ask_database_analyst ของ Apollo) และเส้นที่สองไม่มีด่านเลย · ของเดิมที่อยู่ตรงนี้
+# เทียบแบบ substring จึงปฏิเสธ created_at/updated_at/deleted_at ทิ้งทั้งที่เป็น SELECT ปกติ
+from core.tools.sql_guard import is_readonly_sql as _is_readonly_sql  # noqa: E402
 
 
 def _validate_sql(sql: str) -> tuple:

@@ -107,6 +107,7 @@ def ask_database_analyst(question: str) -> str:
     """
     from langchain_community.utilities import SQLDatabase
     from core.llm_client import query_qwen_with_retry
+    from core.tools import sql_guard
     import re
 
     logger.info(f" Analyst querying: {question}")
@@ -199,11 +200,19 @@ def ask_database_analyst(question: str) -> str:
                 sql_query = sql_query.replace("```sql", "").replace("```", "").strip()
             sql_query = sql_query.split(";")[0]
 
-            logger.info(f" Executing SQL: {sql_query}")
-            try:
-                result_str = str(app_db.run(sql_query))
-            except Exception as sql_err:
-                result_str = f"SQL Execution Error: {sql_err}"
+            # ด่านอ่านได้เท่านั้น — เส้นนี้เคยเรียก app_db.run() กับ SQL ที่โมเดลแต่งสดๆ โดยไม่มีด่าน
+            # อะไรเลย ขณะที่เส้น dashboard มีด่านอยู่แล้ว (29 ต.ค. 2026) ไม่หยุด ReAct loop แต่ส่ง
+            # เหตุกลับไปเป็น Observation ให้โมเดลแก้เป็น SELECT เองในรอบถัดไป
+            _why_not = sql_guard.reject_reason(sql_query)
+            if _why_not:
+                logger.warning(f" ปฏิเสธ SQL: {_why_not} | {sql_query[:200]}")
+                result_str = f"SQL Rejected (read-only tool): {_why_not}"
+            else:
+                logger.info(f" Executing SQL: {sql_query}")
+                try:
+                    result_str = str(app_db.run(sql_query))
+                except Exception as sql_err:
+                    result_str = f"SQL Execution Error: {sql_err}"
 
             # ตัด Observation ไม่ให้บวม (กัน SELECT * ทั้งตาราง)
             if len(result_str) > 3000:
