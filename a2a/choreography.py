@@ -245,7 +245,7 @@ def on_code_ready_review(event):
     # the repo's own declared gates (.olympus/gates.json) are a machine verdict: failing them is a
     # REJECT in every mode, whatever the LLM reviewer thinks of the diff
     settings.CURRENT_AGENT_NAME = "Hephaestus"
-    from core.tools.repo_gates import run_repo_gates, format_gate_report
+    from core.tools.repo_gates import run_repo_gates, format_gate_report, GATES_FILE
     gate_res = run_repo_gates(settings.AGENT_WORKSPACE)
 
     settings.CURRENT_AGENT_NAME = "Themis"
@@ -257,10 +257,21 @@ def on_code_ready_review(event):
         res["gaps"] = [format_gate_report(gate_res)] + list(res.get("gaps") or [])
         res["summary"] = "repo gates FAILED (hard reject) — " + (res.get("summary") or "")
     elif not gate_res["declared"]:
-        # "ผ่าน" ของด่านที่ไม่มีด่านให้รัน ไม่ใช่หลักฐานว่าอะไรถูกตรวจ — คนอ่าน verdict บน PR
-        # ต้องเห็นความต่างนี้ (รีโปที่ประกาศแล้วผ่าน vs รีโปที่ไม่ได้ประกาศอะไรเลย เช่น PLRS)
-        # ยังไม่บล็อก — จะให้ "ไม่ประกาศ = reject" มั้ยเป็นนโยบาย ไม่ใช่ของที่เงียบไว้ได้
-        res["gaps"] = list(res.get("gaps") or []) + [format_gate_report(gate_res)]
+        # รีโปที่ไม่ประกาศด่าน = REJECT (นโยบายผู้ใช้ 30 ต.ค. 2026) ไม่ใช่แค่หมายเหตุ
+        #
+        # "ผ่าน" ของด่านที่ไม่มีด่านให้รัน ไม่ใช่หลักฐานว่าอะไรถูกตรวจ และ verdict ของ gate3 คือ
+        # **machine** verdict — ปล่อยให้มันพูดว่า approve โดยที่ไม่มีอะไรถูกตรวจ คือทำให้คำว่า
+        # approve ของด่านนี้ไม่มีความหมายกับทุกรีโป ไม่ใช่แค่รีโปนี้ · ตอนนี้ gate3 เป็น advisory
+        # (โพสต์ verdict ลง PR ไม่ merge เอง) reject จึงเป็น "ด่านไม่รับรองงานนี้" ไม่ใช่การหยุดสายพาน
+        # — คนตัดสิน merge ยังเป็นคนเดิม
+        approved = False
+        res["gaps"] = list(res.get("gaps") or []) + [
+            format_gate_report(gate_res),
+            f"วิธีแก้: สร้าง {GATES_FILE} ใน repo นี้ ประกาศคำสั่งที่ต้อง exit 0 ก่อนปิดงาน "
+            f'เช่น {{"gates": [{{"name": "pytest", "run": "python -m pytest tests -q"}}]}} '
+            f"— repo เท่านั้นที่รู้ว่าอะไรคือด่านของตัวเอง Olympus เดาแทนไม่ได้",
+        ]
+        res["summary"] = ("repo ไม่ประกาศด่านของตัวเอง (reject) — " + (res.get("summary") or ""))
         logger.warning("gate3: %s — %s" % (key, format_gate_report(gate_res)))
 
     if mode == "auto":

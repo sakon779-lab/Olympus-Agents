@@ -29,9 +29,12 @@ def check(name, condition):
 
 # contract dir ปลอม — ไม่พึ่งไฟล์จริง
 tmp = tempfile.mkdtemp(prefix="early_blast_")
-os.makedirs(os.path.join(tmp, "design_contracts"))
 orig_base = settings.BASE_WORKSPACE_DIR
 settings.BASE_WORKSPACE_DIR = tmp
+# ถามที่เดียวกับที่โค้ดจริงถามว่า contract อยู่ไหน — ไม่ประกอบ path เอง ไม่งั้นวันที่ย้ายที่อยู่
+# fixture จะยังสร้างโฟลเดอร์เก่าต่อไป แล้วเทสก็ยังเขียวทั้งที่ทดสอบ layout ที่ไม่มีอยู่แล้ว
+from core.contract_store import contract_dir, contract_path  # noqa: E402
+os.makedirs(contract_dir())
 
 CALLS = []
 orig_blast = br.blast_radius
@@ -45,7 +48,7 @@ def blast_spy(key, paths):
 br.blast_radius = blast_spy
 try:
     print("== contract มี files_to_touch -> advisory พร้อมหัว design-time ==")
-    with open(os.path.join(tmp, "design_contracts", "TEST-1.json"), "w", encoding="utf-8") as f:
+    with open(contract_path("TEST-1"), "w", encoding="utf-8") as f:
         json.dump({"files_to_touch": ["src/a.py", "templates/b.html", "", 42]}, f)
     out = br.early_advisory("TEST-1")
     check("blast walked from the declared files (junk entries dropped)",
@@ -56,7 +59,7 @@ try:
 
     print("== ไม่มีอะไรให้พูด -> คืนว่าง (ไม่โพสต์ comment เปล่า) ==")
     CALLS.clear()
-    with open(os.path.join(tmp, "design_contracts", "TEST-2.json"), "w", encoding="utf-8") as f:
+    with open(contract_path("TEST-2"), "w", encoding="utf-8") as f:
         json.dump({"summary": "no files field"}, f)
     check("no files_to_touch -> empty", br.early_advisory("TEST-2") == "" and CALLS == [])
     check("no contract at all -> empty", br.early_advisory("TEST-404") == "")

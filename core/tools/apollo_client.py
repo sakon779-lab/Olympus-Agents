@@ -20,7 +20,8 @@ from core.config import settings
 logger = logging.getLogger("ApolloClient")
 
 # path เดียวกับที่ Prometheus เขียน contract (คำนวณอิสระ เลี่ยง circular import)
-DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
+from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
+DESIGN_CONTRACT_DIR = contract_dir()
 
 _TICKET_RE = re.compile(rf"{TICKET_KEY}(?:-(?:DESIGN|DEPLOY))?")
 

@@ -113,7 +113,8 @@ def early_advisory(issue_key: str) -> str:
     import json
     import os
     from core.config import settings as _st
-    path = os.path.join(_st.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    from core.contract_store import contract_path
+    path = contract_path(issue_key)
     try:
         with open(path, encoding="utf-8") as f:
             files = json.load(f).get("files_to_touch") or []

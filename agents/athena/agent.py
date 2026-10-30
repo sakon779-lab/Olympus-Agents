@@ -851,8 +851,8 @@ def _validate_row_schema(filename: str, rows: list) -> list:
 def _declared_amend_cases(ticket: str) -> list:
     """`modifies.cases` from the ticket's design contract — the cases this card may rewrite."""
     # Athena's workspace is the QA repo; the contracts sit beside it — same layout Artemis uses.
-    path = os.path.join(os.path.dirname(settings.AGENT_WORKSPACE),
-                        "design_contracts", f"{ticket}.json")
+    from core.contract_store import contract_path_for
+    path = contract_path_for(settings.AGENT_WORKSPACE, ticket)
     if not os.path.isfile(path):
         return []
     try:

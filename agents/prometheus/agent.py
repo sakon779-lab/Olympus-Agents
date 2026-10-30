@@ -24,7 +24,8 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [P
 logger = logging.getLogger("Prometheus")
 
 # Prometheus ไม่มี git repo (upstream ของ Hephaestus/Athena) — เก็บ contract ไว้ที่ folder กลาง
-DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
+from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
+DESIGN_CONTRACT_DIR = contract_dir()
 
 JSON_BLOCK_START = "```json"
 JSON_BLOCK_END = "```"

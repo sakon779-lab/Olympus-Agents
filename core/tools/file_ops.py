@@ -549,7 +549,8 @@ def _retired_messages() -> list:
             issue_key = None
     if not issue_key:
         return []
-    path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    from core.contract_store import contract_path
+    path = contract_path(issue_key)
     try:
         with open(path, encoding="utf-8") as f:
             declared = json.load(f).get("retired_messages") or []

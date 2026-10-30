@@ -206,8 +206,8 @@ def _check_retired_fields(robot_path: str, workspace: str) -> list:
     suite contradicting its own design and the fidelity gate would refuse the next delivery.
     """
     ticket = os.path.splitext(os.path.basename(robot_path))[0]
-    contract_dir = os.path.join(os.path.dirname(workspace), "design_contracts")
-    contract_path = os.path.join(contract_dir, f"{ticket}.json")
+    from core.contract_store import contract_path_for
+    contract_path = contract_path_for(workspace, ticket)
     if not os.path.exists(contract_path):
         return []
     try:

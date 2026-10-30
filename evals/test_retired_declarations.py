@@ -34,7 +34,9 @@ def build_workspace(contract: dict, suites: dict, csvs: dict) -> tuple:
     workspace = os.path.join(root, "qa-automation-repo")
     for sub in ("tests/parking_service", "test_designs"):
         os.makedirs(os.path.join(workspace, sub), exist_ok=True)
-    contracts = os.path.join(root, "design_contracts")
+    # ถามสูตรเดียวกับที่ Artemis ใช้ (พี่น้องของ workspace) ไม่ประกอบเอง
+    from core.contract_store import contract_dir_for
+    contracts = contract_dir_for(workspace)
     os.makedirs(contracts, exist_ok=True)
 
     with open(os.path.join(contracts, "PLRS-103.json"), "w", encoding="utf-8") as f:
@@ -131,7 +133,8 @@ shutil.rmtree(root, ignore_errors=True)
 
 root, ws, robot = build_workspace(
     {"retired_ui_text": ["สมัคร Owner"]}, {"PLRS-103.robot": OWN_SUITE}, {})
-os.remove(os.path.join(os.path.dirname(ws), "design_contracts", "PLRS-103.json"))
+from core.contract_store import contract_path_for  # noqa: E402
+os.remove(contract_path_for(ws, "PLRS-103"))
 check("a missing contract is skipped, not crashed on", _check_retired_fields(robot, ws) == [])
 shutil.rmtree(root, ignore_errors=True)
 

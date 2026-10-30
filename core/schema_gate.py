@@ -518,7 +518,8 @@ def schema_changes_for(issue_key: str) -> list:
     import json
     import os
     from core.config import settings
-    path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{issue_key}.json")
+    from core.contract_store import contract_path
+    path = contract_path(issue_key)
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f).get("schema_changes") or []

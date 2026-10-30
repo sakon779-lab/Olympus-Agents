@@ -30,7 +30,8 @@ from core.tools.jira_ops import _jira_api, create_or_update_design_subtask
 
 logger = logging.getLogger("CheckContractMirror")
 
-DESIGN_CONTRACT_DIR = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts")
+from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
+DESIGN_CONTRACT_DIR = contract_dir()
 JIRA_SUMMARY_MAX = 255
 
 
