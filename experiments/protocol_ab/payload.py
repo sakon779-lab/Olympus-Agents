@@ -67,10 +67,25 @@ NATIVE_TASK = (
     "----- BEGIN CONTENT -----\n{body}\n----- END CONTENT -----")
 
 
-def collect_payloads(log_glob):
-    """[(ขนาด, path ที่อ้างใน action, เนื้อโค้ดจริง)] จาก log ทุกไฟล์"""
+def looks_like_action_json(code):
+    """ก้อนนี้เป็น action JSON ไม่ใช่เนื้อไฟล์ มั้ย
+
+    **ต้องกรองออก** `last_code_block()` เอา fence ตัวสุดท้าย และบางคำตอบห่อ action JSON ไว้ใน
+    ```json fence``` ⇒ สิ่งที่ได้คือคำสั่ง ไม่ใช่ของที่คำสั่งจะเขียน · วัดได้ 31 ต.ค.:
+    76 จาก 874 ก้อน (9%) เป็นแบบนี้ และ **75 ก้อนอยู่ในถัง small ทั้งหมด** = 34% ของถังนั้น
+    ผลที่ออกมาก่อนกรองจึงดูเหมือน "native แย่กับไฟล์เล็ก" (17/25) ซึ่งไม่ได้วัดไฟล์เลย
+    มันวัดเศษ JSON — artifact ของวิธีเก็บข้อมูลของผมเอง ไม่ใช่พฤติกรรมของโมเดล
+    """
+    c = (code or "").strip()
+    if "LAST_CODE_BLOCK" in c:
+        return True
+    return c.startswith("{") and '"action"' in c[:200]
+
+
+def collect_payloads(log_glob, with_stats=False):
+    """[(ขนาด, path ที่อ้างใน action, เนื้อโค้ดจริง)] จาก log ทุกไฟล์ — กรองเศษ action JSON ออก"""
     import re
-    out = []
+    out, dropped = [], 0
     for p in sorted(glob.glob(log_glob)):
         for t in parse_log(p):
             if not t.carries_code:
@@ -78,9 +93,12 @@ def collect_payloads(log_glob):
             code = last_code_block(t.assistant_text)
             if not code.strip():
                 continue
+            if looks_like_action_json(code):
+                dropped += 1
+                continue
             m = re.search(r'"file_path"\s*:\s*"([^"]+)"', t.assistant_text)
             out.append((len(code), m.group(1) if m else "src/out.py", code))
-    return out
+    return (out, dropped) if with_stats else out
 
 
 def bucket_of(n):
@@ -128,7 +146,9 @@ def main():
                                                   "results_payload.jsonl"))
     a = ap.parse_args()
 
-    payloads = collect_payloads(LOG_GLOB)
+    payloads, dropped = collect_payloads(LOG_GLOB, with_stats=True)
+    print("กรองเศษ action JSON ออก  : %d ก้อน (ไม่ใช่เนื้อไฟล์ ดู looks_like_action_json)"
+          % dropped)
     if not payloads:
         print("ไม่เจอ payload — ตรวจ LOG_GLOB", file=sys.stderr)
         return 1

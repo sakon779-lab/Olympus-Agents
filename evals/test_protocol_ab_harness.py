@@ -156,6 +156,35 @@ check("carries_code มาจาก sentinel ในคำตอบ", not t1.carr
 t2.assistant_text += ' {"content": "LAST_CODE_BLOCK"}'
 check("...และจับได้เมื่อมี", t2.carries_code)
 
+print("\n== payload pool: ต้องเป็นเนื้อไฟล์ ไม่ใช่เศษ action JSON ==")
+# วัดได้ 31 ต.ค.: 76 จาก 874 ก้อนที่เก็บมาเป็น action JSON เพราะบางคำตอบห่อ action ไว้ใน
+# ```json fence``` แล้ว last_code_block() หยิบ fence ตัวสุดท้าย · 75 ก้อนอยู่ในถัง small
+# ทั้งหมด (34% ของถัง) ผลก่อนกรองจึงดูเหมือน "native แย่กับไฟล์เล็ก" ซึ่งไม่ได้วัดไฟล์เลย
+from experiments.protocol_ab.payload import (collect_payloads,  # noqa: E402
+                                             looks_like_action_json)
+from experiments.protocol_ab.run import LOG_GLOB  # noqa: E402
+
+NL = chr(10)
+for s_ in ['{"action": "write_file", "args": {"file_path": "a.py"}}',
+           '{' + NL + '  "action": "edit_file",' + NL + '  "args": {}' + NL + '}',
+           "x = 1  # content: LAST_CODE_BLOCK"]:
+    check("กรองออก: %r" % s_[:40], looks_like_action_json(s_))
+for s_ in ["def f():" + NL + "    return 1", "<html><body>hi</body></html>",
+           "SELECT 1 FROM t", '{"name": "pkg", "version": "1.0"}']:
+    check("เก็บไว้: %r" % s_[:40], not looks_like_action_json(s_))
+
+pool, dropped = collect_payloads(LOG_GLOB, with_stats=True)
+if pool:
+    check("pool ไม่ว่างและกรองจริง (รายงานจำนวนที่ทิ้ง ไม่ทิ้งเงียบ)",
+          len(pool) > 100 and dropped > 0, "pool=%d dropped=%d" % (len(pool), dropped))
+    leaked = [p for p in pool if looks_like_action_json(p[2])]
+    check("ไม่มีเศษ action JSON เหลือใน pool", not leaked,
+          "เหลือ %d ก้อน" % len(leaked))
+    check("ยังมีไฟล์ใหญ่ให้วัด (>10k chars)", any(p[0] > 10000 for p in pool),
+          "ใหญ่สุด %d" % max(p[0] for p in pool))
+else:
+    print("  SKIP  ไม่มี log บนเครื่องนี้")
+
 print()
 if failures:
     print("❌ %d ข้อไม่ผ่าน: %s" % (len(failures), failures))
