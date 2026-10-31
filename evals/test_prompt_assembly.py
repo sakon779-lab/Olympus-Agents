@@ -224,6 +224,32 @@ check("<action> wrapper keeps its args",
 check("prose without a tool call yields nothing",
       not extract_all_jsons("I will now read the ticket and think about the design."))
 
+# A translated call whose ARGS are themselves an {"action", "args"} envelope. The model answers
+# in DSML but fills the PARAMETERS with our own field names, so the translator nested twice and
+# the tool rejected it: `[ERROR] Invalid arguments: ['action', 'args']. Allowed: ['issue_key']`
+# Measured on logs/history 31 Oct 2026: 3 of 18 recorded DSML responses, and the only ones that
+# cost a turn — the other 15 translated correctly and the loop advanced. Bytes below are the
+# recorded shape, not an invented one.
+_D = chr(65340) + chr(65372)          # the DSML delimiter as the model actually emits it
+_NESTED = ("<" + _D + "DSML" + _D + "invoke name=\"get_jira_issue\">\n"
+           "<" + _D + "DSML" + _D + "parameter name=\"action\" string=\"true\">"
+           "get_jira_issue</" + _D + "DSML" + _D + "parameter>\n"
+           "<" + _D + "DSML" + _D + "parameter name=\"args\" string=\"true\">"
+           '{"issue_key": "SCRUM-37"}</' + _D + "DSML" + _D + "parameter>\n"
+           "</" + _D + "DSML" + _D + "invoke>")
+_got = extract_all_jsons(_NESTED)
+check("double-nested DSML envelope still parses to an action",
+      bool(_got) and _got[0].get("action") == "get_jira_issue")
+check("...and its args are the REAL tool params, not {'action','args'}",
+      bool(_got) and _got[0].get("args") == {"issue_key": "SCRUM-37"})
+
+# must not over-unwrap: a tool genuinely taking an `args` parameter keeps it
+_LEGIT = ('<tool_name>run_command</tool_name>'
+          '<args>{"cmd": "pytest", "args": {"q": true}}</args>')
+_got = extract_all_jsons(_LEGIT)
+check("a real `args` parameter alongside others is left alone",
+      bool(_got) and _got[0].get("args") == {"cmd": "pytest", "args": {"q": True}})
+
 print("\n=== ATHENA ENV-GATED ERROR GATE ===")
 from agents.athena.agent import _validate_env_gated, _validate_error_coverage  # noqa: E402
 

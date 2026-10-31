@@ -117,7 +117,7 @@ def compiles(code, path_hint=""):
 
 def _blank():
     return {"readable": False, "tool": None, "failure": None, "carried_code": False,
-            "code_chars": None, "code_ok": None, "code_note": ""}
+            "code_chars": None, "code_ok": None, "code_note": "", "own_markup": False}
 
 
 def score_text_arm(resp_text, code_tool_names):
@@ -128,13 +128,20 @@ def score_text_arm(resp_text, code_tool_names):
     (โมเดลตอบ read_file ที่ถูกต้อง แต่ถูกนับ FAIL เพราะรอบจริงเขียนไฟล์ในเทิร์นนั้น)
     """
     r = _blank()
-    if own_markup(resp_text or ""):
-        r["failure"] = "own_markup"          # ลายเซ็น SOB2-29
-        return r
+    # own_markup เป็น **อาการ** ไม่ใช่คำตัดสิน — ตัวตัดสินคือ parser ตัวจริงของ production
+    #
+    # ⚠️ เดิมบรรทัดนี้ `return` ทันทีเมื่อเจอ markup โดยไม่เรียก extract_all_jsons เลย ซึ่งผิด:
+    # `core/parser.py::_dsml_to_action_json` **แปล DSML เป็น action JSON มาตั้งแต่ 1 ส.ค. 2026**
+    # (6ab4895) และ extract_all_jsons เรียกมันในตัว ⇒ คำตอบที่พ่น DSML ส่วนใหญ่ loop อ่านออก
+    # วัดบน corpus จริง 31 ต.ค. 2026: พ่น markup 21 จาก 87 call และ parser แปลออก **21/21**
+    # เสียเปล่าจริง 0 · การให้คะแนนแบบเดิมจึงรายงาน "ความพัง" ที่ loop ไม่ได้เจอ ซึ่งเป็น
+    # ความผิดพลาดชนิดเดียวกับ 16f60ce (ให้คะแนนด้วยกฎที่ไม่ใช่ของ loop จริง) ซ้ำรอบที่สอง
+    r["own_markup"] = own_markup(resp_text or "")
     actions = [a for a in (extract_all_jsons(resp_text or "") or [])
                if isinstance(a, dict) and a.get("action")]
     if not actions:
-        r["failure"] = "no_action"
+        # markup ที่ parser แปลไม่ออก = เสียเปล่าจริง แยกชื่อไว้ให้เห็นว่าคนละเรื่องกับ no_action
+        r["failure"] = "own_markup_unparsed" if r["own_markup"] else "no_action"
         return r
     if len(actions) > 1:
         r["failure"] = "multi_action"

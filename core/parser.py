@@ -25,6 +25,26 @@ _DSML_PARAM = re.compile(r'<[^>]*DSML[^>]*parameter\s+name="([^"]+)"[^>]*>(.*?)<
                          re.DOTALL)
 
 
+def _unwrap_action_envelope(tool, args):
+    """A translated call whose `args` are themselves an {"action", "args"} envelope, flattened.
+
+    The model sometimes answers in a tool-call syntax of its own while filling the PARAMETERS
+    with this pipeline's field names, so a translator produces:
+        {"action": "get_jira_issue", "args": {"action": "get_jira_issue", "args": {...}}}
+    and the tool rejects it — `[ERROR] Invalid arguments: ['action', 'args']`. Measured on
+    logs/history 31 Oct 2026: 3 of 18 recorded DSML responses, and the only ones that cost a
+    turn (the other 15 translated correctly and the loop advanced).
+
+    Unwrapping is faithful rather than lenient, for the same reason the translators themselves
+    are: the tool name and the argument names inside are already the pipeline's own. Both
+    translators call this, so the rule exists once.
+    """
+    inner = args.get("args") if isinstance(args, dict) else None
+    if isinstance(inner, dict) and set(args) <= {"action", "args"}:
+        return (args.get("action") or tool), inner
+    return tool, args
+
+
 def _dsml_to_action_json(text: str) -> str:
     """Rewrite any DeepSeek DSML tool-call block into this pipeline's {"action", "args"} JSON."""
     def one(match):
@@ -36,6 +56,7 @@ def _dsml_to_action_json(text: str) -> str:
                 args[name] = json.loads(raw)
             except (ValueError, TypeError):
                 args[name] = raw
+        tool, args = _unwrap_action_envelope(tool, args)
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 
     return _DSML_INVOKE.sub(one, text)
@@ -91,6 +112,7 @@ def _xml_tool_to_action_json(text: str) -> str:
                         args[name] = json.loads(value)
                     except (ValueError, TypeError):
                         args[name] = value
+        tool, args = _unwrap_action_envelope(tool, args)
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 
     return _XML_TOOL.sub(one, text)

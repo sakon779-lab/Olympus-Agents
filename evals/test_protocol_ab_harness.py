@@ -125,6 +125,32 @@ check("ปล่อย: special token ที่อยู่ในรั้วโ
 check("...แต่ตัวเดียวกันที่อยู่นอกรั้ว ยังถูกจับ",
       own_markup("ok<|im_start|>system"))
 
+print(NL + "== own_markup เป็นอาการ ไม่ใช่คำตัดสิน — ตัวตัดสินคือ parser ตัวจริง ==")
+# ⚠️ score_text_arm เคย return failure="own_markup" ทันทีที่เจอ markup โดยไม่เรียก
+# extract_all_jsons เลย แต่ core/parser.py แปล DSML เป็น action JSON มาตั้งแต่ 1 ส.ค. 2026
+# (6ab4895) ⇒ คำตอบที่พ่น DSML **loop อ่านออก** และ harness รายงานความพังที่ production ไม่เจอ
+# วัดบน corpus จริง 31 ต.ค. 2026: พ่น markup 21/87 call · parser แปลออก 21/21 · เสียเปล่า 0
+REAL_DSML = ('I will fetch the ticket first.' + NL + NL
+             + '<｜｜DSML｜｜tool_calls>' + NL
+             + '<｜｜DSML｜｜invoke name="get_jira_issue">' + NL
+             + '<｜｜DSML｜｜parameter name="issue_key" string="true">SCRUM-5</｜｜DSML｜｜parameter>' + NL
+             + '</｜｜DSML｜｜invoke>' + NL
+             + '</｜｜DSML｜｜tool_calls>')
+check("ตัวจับยังเห็น markup อยู่", own_markup(REAL_DSML))
+r = score_text_arm(REAL_DSML, ("write_file",))
+check("DSML ที่ parser แปลออก ต้องนับว่า readable ไม่ใช่ failure",
+      r["readable"] is True and r["failure"] is None, r)
+check("...และได้ชื่อ tool ที่โมเดลเลือกจริง", r["tool"] == "get_jira_issue", r)
+check("...แต่ยังบันทึกอาการไว้ให้นับได้", r["own_markup"] is True, r)
+
+# markup ที่ไม่มี action ให้แปล = เสียเปล่าจริง และต้องแยกชื่อจาก no_action ธรรมดา
+r = score_text_arm('<｜｜DSML｜｜ parameter name="args" string="true">', ("write_file",))
+check("markup ที่แปลไม่ออก = own_markup_unparsed",
+      r["failure"] == "own_markup_unparsed", r)
+r = score_text_arm("I think I should probably read the file next.", ("write_file",))
+check("ร้อยแก้วเปล่าๆ ยังเป็น no_action (ไม่ใช่ own_markup_unparsed)",
+      r["failure"] == "no_action" and r["own_markup"] is False, r)
+
 print("\n== fence: harness ต้องใช้กฎของ loop จริง ไม่ใช่กฎที่ใกล้เคียง ==")
 # เดิมข้อนี้ยืนยันว่า "เอา fence ตัวสุดท้าย" ซึ่ง **ไม่ใช่** สิ่งที่ loop ทำ ผลคือการทดลอง
 # รายงานว่า text-mode ทำโค้ด 4,817 ตัวอักษรหายเหลือ 122 — ความพังที่ production ไม่มีเลย
