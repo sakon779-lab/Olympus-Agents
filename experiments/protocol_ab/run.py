@@ -53,9 +53,32 @@ from core.config import ENV_FILE  # noqa: E402
 MAIN_CHECKOUT = os.path.dirname(ENV_FILE)
 LOG_GLOB = os.path.join(MAIN_CHECKOUT, "logs", "hephaestus", "*.log")
 
-# ลายเซ็นของ "โมเดลใช้ไวยากรณ์เรียกเครื่องมือของตัวเอง" — อาการของ SOB2-29
-OWN_MARKUP = re.compile(r"tool[_▁]calls?[_▁]begin|<\|tool|<｜tool|<function[ =]", re.I)
 FENCE_RE = re.compile(r"```[a-zA-Z0-9_+-]*\n(.*?)```", re.DOTALL)
+
+# ลายเซ็นของ "โมเดลใช้ไวยากรณ์เรียกเครื่องมือของตัวเอง" — อาการของ SOB2-29
+#
+# ⚠️ ตัวนี้เคยเป็นรายชื่อ: `tool_calls_begin|<\|tool|<｜tool|<function[ =]` ซึ่ง **ตาบอดกับ
+# markup ที่เพิ่งโผล่จริง** — รอบ Hephaestus 31 ต.ค. 2026 deepseek-v4-flash พ่น
+# `<｜｜DSML｜｜ invoke name="create_pr">` ออกมา 2,711 ตัวอักษร และ regex ชุดนั้นไม่แมตช์แม้แต่
+# ตัวเดียว ถ้าเอาไปกวาด corpus จะรายงาน "ไม่มีการละเมิดโปรโตคอล" ทั้งที่มันอยู่ในประวัติ
+# (ด่านที่ใช้รายชื่อของสิ่งที่มันตรวจ จะตาบอดจุดเดียวกันแล้วบอกว่าปกติ)
+#
+# กฎใหม่จับ **รูปร่าง** ไม่ใช่ชื่อ: special token ของตระกูล DeepSeek/Qwen ขึ้นต้น `<|`/`<｜`
+# เสมอ และ markup เรียกเครื่องมือมี `invoke name=` / `parameter name=` / `tool_call`
+# และกวาดเฉพาะ **นอก code fence** เพราะ reference pattern วางโค้ดไว้ในรั้ว — `<|im_start|>`
+# ที่อยู่ในรั้วคือเนื้อหาที่ agent กำลังเขียน (รีโปนี้มี prompt template จริงๆ) ส่วนที่อยู่
+# นอกรั้วคือโมเดลกำลังพูด ตำแหน่งเป็นตัวแยก ไม่ใช่คำ
+_OWN_MARKUP_SHAPES = re.compile(
+    r"<[\|｜]"                       # special-token delimiter ทุกแบบ (<|tool…, <｜｜DSML｜｜…)
+    r"|tool[_▁]calls?[_▁]begin"
+    r"|</?(?:function|invoke|antml:invoke)[ =>]"
+    r"|(?:invoke|parameter)\s+name\s*=",
+    re.I)
+
+
+def own_markup(text):
+    """โมเดลใช้ไวยากรณ์ tool-call ของตัวเองแทน action JSON — ดูนอก code fence เท่านั้น"""
+    return bool(_OWN_MARKUP_SHAPES.search(FENCE_RE.sub("\n", text or "")))
 CODE_ARGS = ("content", "replacement_text", "new_code", "code")
 SENTINEL = "LAST_CODE_BLOCK"
 
@@ -105,7 +128,7 @@ def score_text_arm(resp_text, code_tool_names):
     (โมเดลตอบ read_file ที่ถูกต้อง แต่ถูกนับ FAIL เพราะรอบจริงเขียนไฟล์ในเทิร์นนั้น)
     """
     r = _blank()
-    if OWN_MARKUP.search(resp_text or ""):
+    if own_markup(resp_text or ""):
         r["failure"] = "own_markup"          # ลายเซ็น SOB2-29
         return r
     actions = [a for a in (extract_all_jsons(resp_text or "") or [])

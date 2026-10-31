@@ -26,7 +26,7 @@ from core.utils import force_utf8_output  # noqa: E402
 from experiments.protocol_ab.prompts import (assert_business_rules_intact,  # noqa: E402
                                              native_prompt, split_sections)
 from experiments.protocol_ab.replay import Turn, build_history, history_chars  # noqa: E402
-from experiments.protocol_ab.run import (OWN_MARKUP, last_code_block,  # noqa: E402
+from experiments.protocol_ab.run import (own_markup, last_code_block,  # noqa: E402
                                          score_native_arm, score_text_arm)
 from experiments.protocol_ab.schemas import code_tools, native_tools  # noqa: E402
 
@@ -96,10 +96,34 @@ check("สอง tool call ในเทิร์นเดียว -> multi_acti
 print("\n== ตัวจับ own_markup (อาการ SOB2-29) ต้องจับของจริง ไม่จับของปกติ ==")
 for s in ["<｜tool▁calls▁begin｜>", "tool_calls_begin", "<|tool_call|>",
           "<function="]:
-    check("จับ: %r" % s[:30], bool(OWN_MARKUP.search(s)))
+    check("จับ: %r" % s[:30], own_markup(s))
 for s in ['{"action": "write_file"}', "the tool call protocol is simple",
           "call the write_file tool", "# tool: read_file"]:
-    check("ปล่อย: %r" % s[:34], not OWN_MARKUP.search(s))
+    check("ปล่อย: %r" % s[:34], not own_markup(s))
+
+NL = chr(10)
+# ⚠️ ตัวจับเดิมเป็น **รายชื่อ** ของ markup ที่เคยเห็น แล้วตาบอดกับทรงที่เพิ่งโผล่จริง:
+# รอบ Hephaestus 31 ต.ค. 2026 deepseek-v4-flash พ่น DSML ออกมา 10 ครั้งจาก 44 call และ
+# regex ชุดเดิมจับได้ **0** — ถ้าเอาไปกวาด corpus จะรายงานว่า "โปรโตคอลไม่มีปัญหา"
+# สี่บรรทัดนี้คือของจริงจาก logs/history ตัดมาตรงๆ ไม่ใช่ของที่ผมแต่ง
+for s in ['I will start.' + NL + NL + '<｜｜DSML｜｜ calls>' + NL
+          + '<｜｜DSML｜｜ invoke name="get_jira_issue">',
+          '<｜｜DSML｜｜ invoke name="create_pr">' + NL
+          + '<｜｜DSML｜｜ parameter name="title" string="true">SCRUM-37',
+          '<｜｜DSML｜｜ parameter name="args" string="true">',
+          '<｜｜DSML｜｜ invoke name="ask_apollo">']:
+    check("จับ DSML ของจริง: %r" % s[-46:], own_markup(s))
+
+# ตำแหน่งเป็นตัวแยก ไม่ใช่คำ — รีโปนี้เขียน prompt template จริงๆ ดังนั้น special token
+# ที่อยู่ **ในรั้วโค้ด** คือเนื้อหาที่ agent กำลังส่งมอบ ไม่ใช่โมเดลกำลังเรียกเครื่องมือ
+# ถ้าไม่แยกสองอย่างนี้ ตัวจับจะตี agent ที่ทำงานถูกว่าละเมิดโปรโตคอล
+FENCED_TEMPLATE = ("เขียน template ให้แล้ว:" + NL + NL + "```python" + NL
+                   + 'PROMPT = "<|im_start|>system' + NL + 'you are x<|im_end|>"' + NL
+                   + "```" + NL + '{"action": "write_file", "args": {"file_path": "p.py"}}')
+check("ปล่อย: special token ที่อยู่ในรั้วโค้ด (เนื้อหา ไม่ใช่การเรียกเครื่องมือ)",
+      not own_markup(FENCED_TEMPLATE))
+check("...แต่ตัวเดียวกันที่อยู่นอกรั้ว ยังถูกจับ",
+      own_markup("ok<|im_start|>system"))
 
 print("\n== fence: harness ต้องใช้กฎของ loop จริง ไม่ใช่กฎที่ใกล้เคียง ==")
 # เดิมข้อนี้ยืนยันว่า "เอา fence ตัวสุดท้าย" ซึ่ง **ไม่ใช่** สิ่งที่ loop ทำ ผลคือการทดลอง

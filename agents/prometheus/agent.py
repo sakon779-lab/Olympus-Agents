@@ -926,18 +926,11 @@ def _oracle_hints(contract: dict) -> str:
 
 def save_design_contract(filename: str, content) -> str:
     """Validate the design contract JSON and persist it (JSON + rendered Markdown)."""
-    if isinstance(content, str):
-        try:
-            contract = json.loads(content)
-        except json.JSONDecodeError:
-            try:
-                contract = ast.literal_eval(content)
-            except (ValueError, SyntaxError) as e:
-                return (f"❌ Contract Validation Failed (1 error(s)). Fix and call save_design_contract "
-                        f"again:\n  - could not parse the JSON block: {e}"
-                        f"{_parse_error_hint(content, e)}")
-    else:
-        contract = content
+    contract, parse_error = _parse_contract_arg(content)
+    if parse_error is not None:
+        return (f"❌ Contract Validation Failed (1 error(s)). Fix and call save_design_contract "
+                f"again:\n  - could not parse the JSON block: {parse_error}"
+                f"{_parse_error_hint(content, parse_error)}")
 
     # ── ALL FOUR GATES RUN, THEN REPORT ONCE ──────────────────────────────────────────────────
     # These used to early-return one at a time, so a contract with a structural slip AND a bad
@@ -1340,6 +1333,105 @@ def _check_card_literals(contract: dict, description: str) -> list:
             f"business rule that names the string. Do not silently deliver less than the card asks."]
 
 
+_REQUEST_BODY_HEADING = re.compile(r"request\s+(?:body|payload)", re.I)
+
+
+def _parse_contract_arg(content):
+    """The contract argument as a dict, or (None, error) — ONE parse for the save path and the gates.
+
+    save_design_contract used to own this inline; the request-surface gate below needs the same
+    dict, and a second copy of "try json then ast" is exactly the two-lists-of-the-same-truth
+    that drifts (constitution 1). Both callers share this one.
+    """
+    if not isinstance(content, str):
+        return content, None
+    try:
+        return json.loads(content), None
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(content), None
+        except (ValueError, SyntaxError) as e:
+            return None, str(e)
+
+
+def _card_request_fields(description: str) -> set:
+    """Field names the CARD declares in a request body — empty set if it declares none.
+
+    Reads the JSON object following a "Request Body"/"Request Payload" heading. An empty set
+    means the gate below does not apply: a card that never declared a body cannot be
+    contradicted by one. The skip is PRINTED at the call site, because a guard that silently
+    never fires is indistinguishable from a guard that passes.
+    """
+    out = set()
+    for m in _REQUEST_BODY_HEADING.finditer(description):
+        start = description.find("{", m.end(), m.end() + 200)
+        if start == -1:
+            continue
+        depth, end = 0, -1
+        for i in range(start, len(description)):
+            if description[i] == "{":
+                depth += 1
+            elif description[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        if end == -1:
+            continue
+        block = description[start:end]
+        parsed, _err = _parse_contract_arg(block)
+        if isinstance(parsed, dict):
+            out |= {str(k) for k in parsed}
+            continue
+        # Unparsable block: take every quoted key in it. A WIDER card set can only make this
+        # gate quieter — never produce a false rejection.
+        out |= set(re.findall(r'"([A-Za-z_][\w.]*)"\s*:', block))
+    return out
+
+
+def _check_request_surface(contract, description: str) -> list:
+    """The contract must not add a request field the card never declared.
+
+    SCRUM-5's card declared exactly five request fields and said the rate comes from the
+    exchange API ("must fetch the current price from the Exchange API"). The contract added a
+    sixth, `exchange_rate`, as REQUIRED — so the CALLER would set the price it pays — and then
+    added two 400 rows to defend it. Every structural gate passed: the field had a type, a
+    constraint and error rows, and the oracle consumed it. Athena and Artemis would then have
+    written tests that POST the field, and the whole chain would have gone green on a hole in
+    the pricing — agents shipping green and wrong.
+    The motive is always the same: rules_code may not do I/O, so a value the handler was
+    supposed to FETCH gets pulled into the request to keep the oracle pure. It never had to
+    be: rules-as-code (B) already says the oracle's input is not the HTTP body (the
+    user_id -> DB -> total_spend lookup is upstream of the rule and out of its scope).
+    This is the INVERSE of _check_card_literals — that one catches a contract delivering LESS
+    than the card, this one a contract quietly widening the card's API surface.
+
+    MEASURED REACH (31 Oct 2026, swept over all 50 saved contracts against their live cards):
+    only 2 cards declare a parseable request body — SCRUM-5, caught, and SCRUM-29, passed.
+    Zero false positives, and 48 cards out of scope. That is not a weakness of the gate: a
+    card that never wrote down its request shape leaves NOTHING to compare a contract
+    against, so no machine can tell a widened surface from an intended one. The 48 are a gap
+    in how cards are written, not in how they are checked.
+    """
+    card_fields = _card_request_fields(description or "")
+    if not card_fields or not isinstance(contract, dict):
+        return []
+    bodies = [contract.get("request")]
+    bodies += [ep.get("request") for ep in (contract.get("endpoints") or [])
+               if isinstance(ep, dict)]
+    extra = sorted({str(k) for b in bodies if isinstance(b, dict) for k in b} - card_fields)
+    if not extra:
+        return []
+    return [f"your request shape adds {len(extra)} field(s) the card never declared: {extra}. "
+            f"The card's own Request Body lists exactly {sorted(card_fields)}. A field the card "
+            f"does not list is a value the CALLER would control — if it is something the handler "
+            f"must FETCH (a rate, a clock, a balance), keep it out of `request` AND out of "
+            f"`error_contract`, and let `rules_code` take it as an input key instead: "
+            f"rules-as-code (B) allows the oracle's input to differ from the HTTP body. If the "
+            f"field genuinely belongs in the API, the CARD has to say so first — amend the Jira "
+            f"description; do not widen the contract alone."]
+
+
 def _read_guard(action: str, args: dict, step_no: int, max_steps: int,
                 contract_saved: bool, seen_reads: dict) -> str | None:
     """Refusal text for a read that should not run, or None to let it through.
@@ -1583,6 +1675,19 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
             if action == "save_design_contract" and res.get("success"):
                 literal_problems = _guarded(_check_card_literals,
                                             args.get("content"), card_description)
+                # Opposite direction: a contract that ADDS a request field the card never
+                # declared. Printed either way — a guard nobody can see fire is a guard
+                # nobody notices has stopped firing.
+                _parsed, _ = _parse_contract_arg(args.get("content"))
+                _card_fields = _guarded(_card_request_fields, card_description or "")
+                if not _card_fields:
+                    print("ℹ️ request-surface gate: card declares no request body "
+                          "— not applicable")
+                else:
+                    surface_problems = _guarded(_check_request_surface, _parsed, card_description)
+                    print(f"{'🚫' if surface_problems else '✅'} request-surface "
+                          f"gate: card declares {len(_card_fields)} field(s)")
+                    literal_problems = (literal_problems or []) + (surface_problems or [])
                 if literal_problems:
                     result_for_ai = ("❌ REJECTED — the contract is structurally valid but does "
                                      "not carry what the card asks for:\n"
