@@ -77,9 +77,11 @@ def looks_like_action_json(code):
     มันวัดเศษ JSON — artifact ของวิธีเก็บข้อมูลของผมเอง ไม่ใช่พฤติกรรมของโมเดล
     """
     c = (code or "").strip()
-    if "LAST_CODE_BLOCK" in c:
+    # เกณฑ์หลักคือเกณฑ์เดียวกับที่ loop จริงใช้ตัดบล็อกทิ้ง ('"action":' อยู่ในบล็อก)
+    # ไม่คิดเกณฑ์ใหม่ขึ้นมาเอง — ตอนแรกผมเขียนเกณฑ์ของตัวเองขึ้นมาทั้งที่ production มีอยู่แล้ว
+    if '"action":' in c:
         return True
-    return c.startswith("{") and '"action"' in c[:200]
+    return "LAST_CODE_BLOCK" in c
 
 
 def collect_payloads(log_glob, with_stats=False):

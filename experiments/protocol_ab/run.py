@@ -60,9 +60,23 @@ CODE_ARGS = ("content", "replacement_text", "new_code", "code")
 SENTINEL = "LAST_CODE_BLOCK"
 
 
-def last_code_block(text):
-    blocks = FENCE_RE.findall(text or "")
-    return blocks[-1] if blocks else ""
+def last_code_block(text, tool_calls=None, is_markdown=False):
+    """เลือก code block ด้วย **กฎเดียวกับ loop จริง** ไม่ใช่กฎที่ใกล้เคียง
+
+    ชื่อฟังก์ชันยังเป็น last_* ตามเดิมเพื่อไม่แตะผู้เรียก แต่พฤติกรรมเปลี่ยนแล้ว: เดิมเอา
+    fence **ตัวสุดท้าย** ซึ่งไม่ใช่ที่ production ทำ ผลคือการทดลองรอบแรกรายงานว่า text-mode
+    ทำโค้ด 4,817 ตัวอักษรหายเหลือ 122 — ความพังที่ไม่มีอยู่จริง เพราะกฎจริงกรองบล็อกที่มี
+    '"action":' ออกก่อน แล้วเอาบล็อกใหญ่สุด · ตัววัดที่ไม่ตรงกับของจริงรายงานความพังปลอม
+    (และผมยัง "แก้" ด้วยการเขียนตัวกรองใบที่สองขึ้นมาใหม่ ทั้งที่ production มีอยู่แล้ว)
+
+    ambiguous ของ production คือการ **ส่งกลับให้โมเดลแก้** ไม่ใช่เขียนไฟล์ผิด จึงคืน "" แล้ว
+    ให้ผู้เรียกนับเป็น "ยังไม่ได้โค้ด" ซึ่งตรงกับผลที่รอบงานจริงได้
+    """
+    from agents.hephaestus.agent import extract_code_block
+    block, ambiguous = extract_code_block(text or "", tool_calls or [], is_markdown)
+    if ambiguous or not block:
+        return ""
+    return block
 
 
 def compiles(code, path_hint=""):
@@ -114,14 +128,14 @@ def score_text_arm(resp_text, code_tool_names):
     inline = next((str(args[k]) for k in CODE_ARGS
                    if args.get(k) and str(args[k]) != SENTINEL), "")
     if sentinel_used:
-        code = last_code_block(resp_text)
+        code = last_code_block(resp_text, actions)
     elif len(inline) > 200:
         # ใส่โค้ดลงใน JSON ตรงๆ ทั้งที่โปรโตคอลสั่งใช้ sentinel — คือความพังที่ reference
         # pattern มีไว้กัน บันทึกแยก ไม่ใช่นับเป็นปกติ
         code = inline
         r["failure"] = "inline_code_in_json"
     else:
-        code = last_code_block(resp_text)     # ไม่ประกาศ sentinel แต่มี fence ก็ยังรับ
+        code = last_code_block(resp_text, actions)  # ไม่ประกาศ sentinel แต่มี fence ก็ยังรับ
     r["code_chars"] = len(code)
     if not code:
         r["failure"] = "code_missing"

@@ -101,10 +101,50 @@ for s in ['{"action": "write_file"}', "the tool call protocol is simple",
           "call the write_file tool", "# tool: read_file"]:
     check("ปล่อย: %r" % s[:34], not OWN_MARKUP.search(s))
 
-print("\n== fence: เอาบล็อกสุดท้าย เหมือนที่ loop จริงทำ ==")
-check("หลาย fence -> เอาอันสุดท้าย",
-      last_code_block("```python\na\n```\ntext\n```python\nb\n```").strip() == "b")
+print("\n== fence: harness ต้องใช้กฎของ loop จริง ไม่ใช่กฎที่ใกล้เคียง ==")
+# เดิมข้อนี้ยืนยันว่า "เอา fence ตัวสุดท้าย" ซึ่ง **ไม่ใช่** สิ่งที่ loop ทำ ผลคือการทดลอง
+# รายงานว่า text-mode ทำโค้ด 4,817 ตัวอักษรหายเหลือ 122 — ความพังที่ production ไม่มีเลย
+# เพราะกฎจริงกรองบล็อกที่มี action ออกก่อน แล้วเอาก้อน **ใหญ่สุด** · ดู extract_code_block()
+FENCE = chr(96) * 3
+NL_ = chr(10)
+
+
+def fenced(body, lang="python"):
+    return FENCE + lang + NL_ + body + NL_ + FENCE
+
+
+ACTION_JSON = '{"action": "write_file", "args": {"file_path": "a.py"}}'
+
+check("สอง fence ขนาดต่างกันมาก -> เอาก้อนใหญ่สุด ไม่ใช่ก้อนสุดท้าย",
+      last_code_block(fenced("y" * 5000) + NL_ + fenced("z" * 100),
+                      [{"action": "write_file"}]).startswith("y"))
+check("fence ที่เป็น action JSON ถูกตัดออก เหลือเนื้อจริง",
+      last_code_block(fenced("x = 1") + NL_ + fenced(ACTION_JSON, "json"),
+                      [{"action": "write_file"}]).strip() == "x = 1")
 check("ไม่มี fence -> ว่าง", last_code_block("no code here") == "")
+check("สองก้อนใหญ่ใกล้กัน -> ambiguous ของ production = ยังไม่ได้โค้ด (คืนว่าง)",
+      last_code_block(fenced("a" * 1000) + NL_ + fenced("b" * 900),
+                      [{"action": "write_file"}]) == "")
+
+print("\n== extract_code_block: กฎของ production เอง ==")
+from agents.hephaestus.agent import extract_code_block  # noqa: E402
+
+b, amb = extract_code_block(fenced("x = 1") + NL_ + fenced(ACTION_JSON, "json"),
+                            [{"action": "write_file"}])
+check("ตัดบล็อก action ออก", b is not None and b.strip() == "x = 1" and not amb, (b, amb))
+b, amb = extract_code_block(fenced("a" * 1000) + NL_ + fenced("b" * 900),
+                            [{"action": "write_file"}])
+check("กฎ 20%: สองก้อนใหญ่ใกล้กัน -> ambiguous ไม่เดาเอาก้อนใดก้อนหนึ่ง", amb and b is None,
+      (b, amb))
+b, amb = extract_code_block(fenced("a" * 1000) + NL_ + fenced("b" * 900),
+                            [{"action": "write_file"}], True)
+check("โหมด .md -> หลายก้อนเป็นเรื่องปกติ ไม่ ambiguous", (not amb) and b is not None, (b, amb))
+check("ไม่มี fence -> (None, False)", extract_code_block("just prose", []) == (None, False))
+check("มีแต่บล็อก action -> ไม่มีเนื้อให้เขียน",
+      extract_code_block(fenced(ACTION_JSON, "json"), []) == (None, False))
+run_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "experiments", "protocol_ab", "run.py"), encoding="utf-8").read()
+check("harness เรียกตัวของ production ไม่ถือสำเนาของกฎ", "extract_code_block" in run_src)
 
 print("\n== ความยุติธรรม: prompt ของสองแขน ==")
 from agents.hephaestus.agent import SYSTEM_PROMPT, TOOL_SCHEMAS  # noqa: E402

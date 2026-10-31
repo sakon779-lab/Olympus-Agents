@@ -332,6 +332,39 @@ def install_package(package_name: str) -> str:
 # ==============================================================================
 from core.tools.apollo_client import ask_apollo
 
+# --- การเลือก code block จากคำตอบของโมเดล (reference pattern) ---
+# แยกออกมาเป็นฟังก์ชันเพื่อให้ **มีที่เดียว** การทดลอง experiments/protocol_ab/ ต้องให้คะแนน
+# ด้วยกฎเดียวกับ loop จริง ไม่ใช่กฎที่ใกล้เคียง · รอบแรกการทดลองใช้ "fence ตัวสุดท้าย" แล้ว
+# รายงานว่า text-mode ส่งโค้ด 4,817 ตัวอักษรหายไปเหลือ 122 ซึ่งไม่เคยเกิดใน production เลย
+# เพราะกฎจริงกรองบล็อกที่มี '"action":' ออกก่อน แล้วเอาบล็อก **ใหญ่สุด** ไม่ใช่ตัวสุดท้าย
+# ⇒ ตัววัดที่ไม่ตรงกับของจริง รายงานความพังที่ไม่มีอยู่ ดู [[feedback-detector-must-outsee-parser]]
+_FENCE_RE = re.compile("```(?:" + chr(92) + "w+)?" + chr(92) + "n(.*?)```", re.DOTALL)
+
+
+def extract_code_block(content: str, tool_calls: list, is_markdown_mode: bool = False) -> tuple:
+    """คืน (code block ที่เลือก, ambiguous)
+
+    กฎ (พฤติกรรมเดิมเป๊ะ ย้ายที่อยู่เท่านั้น):
+      1. เก็บทุก fence แล้ว **ตัดบล็อกที่มี '"action":' ออก** — action JSON ที่โมเดลห่อ fence
+         ไว้ไม่ใช่เนื้อไฟล์ · วัดจาก log จริง 874 เทิร์นที่ส่งโค้ด มี 76 เทิร์น (9%) ที่ fence
+         ตัวสุดท้ายเป็น action JSON ตัวกรองนี้คือเหตุที่ production ไม่เคยเขียน action ลงไฟล์
+      2. เอาบล็อก **ใหญ่สุด** ไม่ใช่ตัวสุดท้าย
+      3. ถ้าบล็อกที่ใหญ่รองลงมา > 20% ของตัวใหญ่สุด และมี tool call <= 1 => ambiguous
+         (ยกเว้นโหมด .md ที่บล็อกหลายก้อนเป็นเรื่องปกติ) ผู้เรียกต้องส่งกลับให้โมเดลแก้
+         ไม่ใช่เดาเอาก้อนใดก้อนหนึ่ง
+    """
+    blocks = _FENCE_RE.findall(content or "")
+    valid = [b for b in blocks if '"action":' not in b]
+    if not valid:
+        return None, False
+    sorted_blocks = sorted(valid, key=len, reverse=True)
+    big = sorted_blocks[0]
+    if len(sorted_blocks) > 1 and not is_markdown_mode:
+        if len(sorted_blocks[1]) > len(big) * 0.2 and len(tool_calls or []) <= 1:
+            return None, True
+    return big, False
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
     "edit_file": edit_file, "replace_function": replace_function,
@@ -763,29 +796,19 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75):
                     if target_path.endswith(".md"):
                         is_markdown_mode = True
 
-                # 1.2 Extract Code Blocks
-                all_code_blocks = re.findall(r"```(?:\w+)?\n(.*?)```", content, re.DOTALL)
-                valid_code_blocks = [b for b in all_code_blocks if '"action":' not in b]
-
-                if valid_code_blocks:
-                    sorted_blocks = sorted(valid_code_blocks, key=len, reverse=True)
-                    big_block = sorted_blocks[0]
-
-                    # Check Ambiguity (กฎ 20%)
-                    if len(sorted_blocks) > 1 and not is_markdown_mode:
-                        second_block = sorted_blocks[1]
-                        if len(second_block) > len(big_block) * 0.2 and len(tool_calls) <= 1:
-                            print(f"🚫 BLOCKED: Ambiguous! Found 2 significant code blocks.")
-                            error_msg = (
-                                "🛑 SYSTEM ERROR: Multiple Files Detected!\n"
-                                "I found two large code blocks but I'm not in Markdown mode.\n"
-                                "👉 RULE: Send ONE file per message."
-                            )
-                            history.append({"role": "assistant", "content": content})
-                            history.append({"role": "user", "content": error_msg})
-                            continue
-
-                    new_code_block = big_block
+                # 1.2 Extract Code Blocks — ตรรกะอยู่ใน extract_code_block() ข้างล่างไฟล์นี้
+                new_code_block, ambiguous = extract_code_block(content, tool_calls,
+                                                               is_markdown_mode)
+                if ambiguous:
+                    print(f"🚫 BLOCKED: Ambiguous! Found 2 significant code blocks.")
+                    error_msg = (
+                        "🛑 SYSTEM ERROR: Multiple Files Detected!\n"
+                        "I found two large code blocks but I'm not in Markdown mode.\n"
+                        "👉 RULE: Send ONE file per message."
+                    )
+                    history.append({"role": "assistant", "content": content})
+                    history.append({"role": "user", "content": error_msg})
+                    continue
 
             # An EMPTY fenced block is how a deletion is expressed: "replace this anchor with
             # nothing". It is not a missing block. PLRS-82 round 2 died on this — the agent sent
