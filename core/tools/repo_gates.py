@@ -54,6 +54,13 @@ def run_repo_gates(workspace: str, timeout: int = 300) -> dict:
         return {"ok": False, "declared": True,
                 "results": [{"name": GATES_FILE, "status": "failed", "output": str(e)}]}
     env = dict(os.environ, PR_TITLE="")   # agents never get the human override
+    # `python` ใน shell subprocess = **system python** ไม่ใช่ interpreter ที่ Olympus รันอยู่
+    # (เรียก .venv/Scripts/python.exe ตรงๆ ไม่ได้ใส่ venv ลง PATH เหมือน activate) ผลคือด่านที่
+    # ต้องใช้ dependency ของโปรเจกต์ตอบ ModuleNotFoundError แล้ว ok=False ซึ่ง**อ่านเหมือนเทสแดง**
+    # วัดแล้ว 31 ต.ค. 2026: ด่าน pytest ของ PLRS-scaffold แดงด้วยสาเหตุนี้ ไม่ใช่เพราะเทสผิด
+    # แดงที่มาจากสภาพแวดล้อมไม่ใช่หลักฐานว่าเจอของผิด — repo บอกว่า "รันอะไร" Olympus ต้องให้
+    # สภาพแวดล้อมที่รันได้
+    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
     results = []
     for i, g in enumerate(gates):
         name = g.get("name") or f"gate-{i + 1}"
