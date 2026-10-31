@@ -16,3 +16,7 @@ evals/output/
 # เจอ 19 ก.ย. 2026 — สำรอง .env ก่อนแก้ค่าแล้วไฟล์ไปโผล่ใน git status พร้อมคีย์ครบ
 .env.*
 !.env.example
+
+# ผลดิบของการทดลอง protocol A/B — รันใหม่ได้ ไม่ต้องเก็บใน git (raw/ มีคำตอบดิบก้อนใหญ่)
+experiments/*/results*.jsonl
+experiments/*/raw/
