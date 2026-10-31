@@ -20,3 +20,6 @@ evals/output/
 # ผลดิบของการทดลอง protocol A/B — รันใหม่ได้ ไม่ต้องเก็บใน git (raw/ มีคำตอบดิบก้อนใหญ่)
 experiments/*/results*.jsonl
 experiments/*/raw/
+
+# บทสนทนาเต็มที่บันทึกไว้เพื่อ replay — ก้อนใหญ่ และมีเนื้อโค้ดของ repo ปลายทาง
+logs/history/

@@ -140,3 +140,32 @@ if __name__ == "__main__":
         code = [t for t in ts if t.carries_code]
         print("%-56s turns=%-4d code-turns=%-4d tools=%d" % (
             os.path.basename(p), len(ts), len(code), len({t.tool for t in ts if t.tool})))
+
+
+# ---------------------------------------------------------------------------
+# ประวัติที่ "บันทึกไว้ตอนรันจริง" — ดีกว่าการประกอบจาก log ทุกทาง
+# ---------------------------------------------------------------------------
+def recorded_runs(history_dir=None):
+    """ไฟล์ JSONL ที่ core/history_recorder.py เขียนไว้ เรียงใหม่ก่อน
+
+    ต่างจาก parse_log() คนละชั้น: อันนั้นเดาประวัติจาก stdout ที่ **ผลเครื่องมือถูกตัด 73%**
+    อันนี้คือ messages ที่ส่งออกไปจริงครบทุกตัวอักษร ⇒ ข้อจำกัดข้อ 1 ใน README หมดไปสำหรับ
+    รอบที่ถูกบันทึก · ถ้ามีไฟล์ของรอบที่พังอยู่ ให้ใช้ทางนี้ ไม่ใช่ทาง parse_log
+    """
+    import glob
+    if history_dir is None:
+        from core.config import ENV_FILE
+        history_dir = os.path.join(os.path.dirname(ENV_FILE), "logs", "history")
+    files = glob.glob(os.path.join(history_dir, "*.jsonl"))
+    return sorted(files, key=lambda p: os.path.getmtime(p), reverse=True)
+
+
+def turns_from_recorded(path):
+    """ไฟล์ที่บันทึกไว้ -> [(messages ที่ส่งจริง, คำตอบที่ได้)] พร้อม replay ตรงๆ
+
+    ไม่ต้อง build_history() เพราะ messages คือของจริงอยู่แล้ว — การประกอบใหม่คือที่มาของ
+    ความคลาดเคลื่อนทั้งหมดในวิธีเก่า
+    """
+    from core.history_recorder import load
+    meta, calls = load(path)
+    return meta, [(c["messages"], c.get("response") or "") for c in calls]

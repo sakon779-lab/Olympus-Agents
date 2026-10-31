@@ -264,6 +264,32 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
 def query_qwen(messages: list, agent: str = None, temperature: float = None, model: str = None,
                timeout: int = None, think: bool = None, base_url: str = None,
                num_ctx: int = None, num_predict: int = None) -> str:
+    """ห่อ _query_qwen_impl ไว้ชั้นเดียวเพื่อบันทึกบทสนทนาเต็มลง JSONL
+
+    ที่เดียวที่บันทึก จึงครอบทุก provider ทุก agent และ **ทุกเส้น return รวมเส้นที่
+    คืน "Error: ..."** ซึ่งสำคัญเพราะข้อความ error คือสิ่งที่ loop เห็นจริง · ตัว impl
+    มี 5 เส้น return แล้วเส้นที่หกจะไม่ตามถ้าไปแทรกตามจุด ดู [[feedback-second-list-drift]]
+    เหตุผลที่ต้องบันทึก: log ของ DualLogger ตัดผลเครื่องมือทิ้ง 73% ทำให้รอบที่พัง
+    เล่นซ้ำไม่ได้ และ SOB2-29 ยังจำลองไม่ได้จนถึงวันนี้ — ดู core/history_recorder.py
+    """
+    resp = _query_qwen_impl(messages, agent=agent, temperature=temperature,
+                            model=model, timeout=timeout, think=think,
+                            base_url=base_url, num_ctx=num_ctx,
+                            num_predict=num_predict)
+    try:
+        from core.history_recorder import record_call
+        cfg = settings.get_llm_config(agent)
+        record_call(messages, resp, agent=cfg.get('agent') or agent,
+                    model=model or cfg.get('model'))
+    except Exception:
+        pass                     # การบันทึกพังต้องไม่ทำให้รอบงานพัง
+    return resp
+
+
+def _query_qwen_impl(messages: list, agent: str = None, temperature: float = None,
+                     model: str = None, timeout: int = None, think: bool = None,
+                     base_url: str = None, num_ctx: int = None,
+                     num_predict: int = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
