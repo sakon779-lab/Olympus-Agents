@@ -1,0 +1,98 @@
+# AGENTS.md
+
+จุดเข้าสำหรับ AI coding agent ที่มาทำงานในรีโปนี้ (Claude Code, Copilot, Codex, Cursor หรือตัวอื่น)
+ไฟล์นี้บอกสิ่งที่ต้องรู้**ก่อนแก้อะไร** · กฎที่อธิบายว่า "ทำไม" อยู่ใน [constitution.md](constitution.md)
+· รายละเอียดสถาปัตยกรรมอยู่ใน [CLAUDE.md](CLAUDE.md)
+
+Olympus-Agents เป็นระบบ multi-agent ที่ทำงานพัฒนาซอฟต์แวร์ตั้งแต่ Jira ticket → โค้ด → เทส → รัน
+**ตัวรีโปนี้คือตัวระบบ ไม่ใช่ตัวแอปที่ถูกพัฒนา** โค้ดของแอปอยู่ในรีโปปลายทาง (payment, PLRS,
+qa-automation-repo, SOB2) ที่ agent ไป clone เป็น workspace ของตัวเอง
+
+## เริ่มงานต้องทำตามลำดับนี้
+
+```bash
+# 1. ต้องใช้ venv ของโปรเจกต์ — python/py เปล่าไม่มี sqlalchemy/psycopg2
+D:/Project/Olympus-Agents/.venv/Scripts/python.exe
+
+# 2. เอาต์พุตมีไทยและ emoji — console cp1252 จะฆ่าคำสั่งทั้งก้อน
+PYTHONIOENCODING=utf-8
+
+# 3. ด่านทั้งหมด (ไม่เรียก LLM ไม่กี่วินาที) — ต้องเขียวก่อนและหลังแก้
+for t in evals/test_*.py; do python "$t"; done
+
+# 4. แก้ skill file หรือ prompt แล้วต้องรันเพิ่ม
+python evals/test_prompt_assembly.py
+```
+
+## สิ่งที่ห้ามทำ
+
+| ห้าม | เพราะ |
+|---|---|
+| แก้ไฟล์ใน `~/WorkSpace/*_<Agent>` ขณะ agent นั้นรัน | Hephaestus เคย commit ทับงานที่แก้พร้อมกัน |
+| hardcode กฎธุรกิจใน `agent.py` | กฎธุรกิจอยู่ `agents/<agent>/skills/*.md` — ความยืดหยุ่นคือข้อเด่นเดียวที่ agent มีเหนือสคริปต์ |
+| ใส่โค้ดเป็นสตริงใน JSON action | พัง parser · ใช้ reference pattern (ดูล่าง) |
+| ส่งหลาย `{"action": ...}` ในคำตอบเดียว | loop รับครั้งละหนึ่ง แล้วรอผลก่อนเรียกรอบถัดไป |
+| commit `.env` | gitignored และมีคีย์จริง · อ้างผ่าน `core.config.ENV_FILE` เท่านั้น |
+| เขียนค่าหรือตรรกะที่มีอยู่แล้วเป็นใบที่สอง | ดู constitution ข้อ 1 — นับได้ 5 ครั้งใน 7 วันและเงียบทุกครั้ง |
+| `git stash` เปล่าใน worktree | stack แชร์กับ checkout อื่น อาจ pop งานของ session อื่น |
+
+## สามโปรโตคอลที่ผูกกับ parser — ห้ามเลี่ยง
+
+**1. Reference Pattern (content detachment)** LLM ใส่โค้ดใน JSON ไม่ได้ จึง:
+เขียนโค้ดใน markdown block → ส่ง JSON ที่ `"content": "LAST_CODE_BLOCK"` → loop แทนค่าให้
+· การเลือกบล็อกอยู่ที่ `agents/hephaestus/agent.py::extract_code_block` **ที่เดียว**
+(ตัดบล็อกที่มี `"action":` ออก → เอาก้อนใหญ่สุด → ถ้าก้อนรองลงมา >20% ส่งกลับให้แก้)
+⚠️ สมมติฐานของ pattern นี้กำลังถูกวัดซ้ำ ดู `experiments/protocol_ab/`
+
+**2. Strict Atomicity** หนึ่ง action ต่อหนึ่งเทิร์น loop รอผลก่อนเรียก LLM รอบถัดไป
+
+**3. Agent identity ต้องตั้งก่อน import**
+```python
+settings.CURRENT_AGENT_NAME = "Hephaestus"   # ก่อน import agent เท่านั้น
+from agents.hephaestus.agent import run_hephaestus_task
+```
+ค่านี้กำหนด `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_llm_config()` และ `is_qa_agent`
+
+## ทีม agent
+
+| agent | หน้าที่ | max_steps |
+|---|---|---|
+| Apollo | sync Jira → Neo4j (graph + vector) · ตอบคำถามจาก KB | 15 |
+| Prometheus | ออกแบบ design contract จากการ์ด | — |
+| Themis | gate 1 (ตรวจ contract) · gate 3 (รีวิวโค้ดบน PR, advisory) | — |
+| Hephaestus | เขียนโค้ด → commit → push → PR | 75 |
+| Athena | ออกแบบ test case → CSV | 25 |
+| Artemis | รัน Robot Framework | 50 |
+| Hermes | deploy QA + smoke | — |
+
+รันตัวเดียว: `python run_<agent>.py "<task>"` · ทั้งเส้น: `python run_fullchain.py`
+· MCP server (`mcp_servers/server_*.py`) ถูกเรียกโดย MCP host ไม่รันมือ **และต้อง restart
+host หลังแก้ `.env` หรือโค้ดที่มันโหลด**
+
+## การเปลี่ยนที่ต้องมาพร้อมด่าน
+
+รีโปนี้มีด่าน **58 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
+
+- แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
+  เพื่อให้ไฟล์ใหม่ติดเองโดยไม่ต้องมีใครเติมชื่อ
+- เขียนด่านใหม่ → ต้องมีทั้ง **ตัวอย่างที่ต้องจับและตัวอย่างที่ต้องปล่อย** และตัวที่เทสต้องเป็น
+  ตัวเดียวกับที่ใช้กวาดจริง ไม่ใช่สำเนาของเงื่อนไข
+- ด่านที่ตรวจพฤติกรรมของโค้ดอื่น → **เรียกโค้ดนั้น** ห้ามเขียนกฎของมันขึ้นมาใหม่
+  (เคยทำแล้วรายงานความพังที่ไม่มีอยู่ — constitution ข้อ 2)
+
+## การตั้งค่า
+
+ทุกอย่างมาจาก `.env` ผ่าน `settings.get_llm_config(agent)` ตามแบบแผน `<AGENT>_<PARAM>`
+(`MODEL`, `BASE_URL`, `TEMPERATURE`, `NUM_CTX`, `NUM_PREDICT`, `TIMEOUT`) · ลำดับ:
+**override ต่อ agent → ค่ากลาง** · ปัจจุบันทุกตัวยิง DeepSeek API ส่วน Ollama เหลือไว้ทำ
+embedding เท่านั้น (`bge-m3`, 1024 มิติ — เปลี่ยนโมเดลคือต้อง re-embed ทั้งกราฟ)
+
+`logs/history/*.jsonl` เก็บบทสนทนาเต็มของทุก LLM call เพื่อให้รอบที่พังเล่นซ้ำได้
+(`core/history_recorder.py` · ปิดด้วย `RECORD_HISTORY=0`)
+
+## รีโปปลายทางประกาศตัวเอง
+
+Olympus ไม่เดาว่ารีโปปลายทางตรวจอะไร — รีโปประกาศเองใน `.olympus/gates.json`
+ทุกคำสั่งต้อง exit 0 ก่อนงานจะนับว่าจบ **รีโปที่ไม่ประกาศ = gate 3 ไม่รับรองงาน** (reject)
+เพราะ "ผ่าน" ของด่านที่ไม่มีด่านให้รัน ไม่ใช่หลักฐานว่าอะไรถูกตรวจ
