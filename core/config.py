@@ -299,6 +299,17 @@ class Settings(BaseSettings):
     RUN_TOKEN_CAP: int = int(os.getenv("RUN_TOKEN_CAP", "4000000"))
 
     # =========================================================
+    # 🔗 LLM CLIENT (1 พ.ย. 2026) — ชั้นที่ยิง provider หลัง query_qwen
+    # =========================================================
+    # native    = requests ตรงๆ แบบเดิม (core/llm_client.py)
+    # langchain = ผ่าน LangChain ChatOpenAI/ChatOllama (core/llm_langchain.py) — ขั้น 1 ของ
+    #             "ไป LangChain": protocol ข้อความ, parser, cap, recorder ไม่เปลี่ยน
+    # ทับต่อ agent ได้ด้วย <AGENT>_LLM_CLIENT · ค่าเริ่มต้น = langchain ตั้งแต่ 1 พ.ย. 2026 หลัง A/B สด
+    # (tools/ab_llm_client.py: Apollo/DeepSeek 2 รอบ คำตอบและ token 40/19 เท่ากันทุกรอบ)
+    # LLM_CLIENT=native คือทางถอยถ้าทางใหม่มีปัญหา (เช่น httpx ไม่ได้ IPv4 จาก network_fix)
+    LLM_CLIENT: str = os.getenv("LLM_CLIENT", "langchain")
+
+    # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)
     # =========================================================
 

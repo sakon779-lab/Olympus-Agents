@@ -50,6 +50,9 @@ srv = HTTPServer(("127.0.0.1", 8791), Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 import os  # noqa: E402
+# ด่านนี้ตรวจ transport แบบ requests ของ core/llm_client.py โดยเฉพาะ (SSE framing, header, payload)
+# ทาง LangChain (ค่าเริ่มต้นตั้งแต่ 1 พ.ย. 2026) มีด่านของตัวเอง: evals/test_llm_langchain_client.py
+os.environ["LLM_CLIENT"] = "native"
 os.environ["LLM_PROVIDER"] = "openai"
 os.environ["LLM_API_KEY"] = "sk-test-key"
 os.environ["TESTAGENT_BASE_URL"] = "http://127.0.0.1:8791/v1"

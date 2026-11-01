@@ -130,6 +130,28 @@ def _record_usage(cfg, model_name, provider, in_tokens, out_tokens,
         pass
 
 
+def api_key_problem(cfg, base_url) -> str:
+    """'Error: …' when the key is missing or does not match the endpoint, else ''. ONE helper for
+    the native and the LangChain path — a second copy of this check would drift (and this check
+    exists because a key/endpoint mix-up once cost an 18-minute full chain)."""
+    api_key = cfg.get("api_key") or ""
+    if not api_key:
+        return (f"Error: provider '{cfg['provider']}' needs an API key — set LLM_API_KEY "
+                f"(or {(cfg['agent'] or 'AGENT').upper()}_API_KEY) in .env")
+    _mismatch = None
+    if "openrouter.ai" in base_url and not api_key.startswith("sk-or-"):
+        _mismatch = "OpenRouter keys start with 'sk-or-'"
+    elif "api.deepseek.com" in base_url and api_key.startswith("sk-or-"):
+        _mismatch = "this is an OpenRouter key ('sk-or-…'), DeepSeek will reject it"
+    if _mismatch:
+        agent_env = (cfg["agent"] or "AGENT").upper()
+        return (f"Error: API key does not match {base_url} — {_mismatch}. Fix "
+                f"{agent_env}_API_KEY (or LLM_API_KEY) in .env; a per-agent key must be "
+                f"commented out together with that agent's BASE_URL/MODEL when you switch "
+                f"providers.")
+    return ""
+
+
 def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_predict,
                  think=None) -> str:
     """Stream from any OpenAI-compatible /chat/completions (DeepSeek, OpenRouter, …).
@@ -155,26 +177,14 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
       default alone.
     """
     api_url = f"{base_url.rstrip('/')}/chat/completions"
-    api_key = cfg.get("api_key") or ""
-    if not api_key:
-        return (f"Error: provider '{cfg['provider']}' needs an API key — set LLM_API_KEY "
-                f"(or {(cfg['agent'] or 'AGENT').upper()}_API_KEY) in .env")
-
     # key ที่ไม่เข้าคู่กับ endpoint = 401 สามครั้งแล้ว chain ตายทั้งเส้น โดย log ชี้ไปที่ agent
     # ไม่ใช่ที่ .env (25 ส.ค.: สลับ Prometheus จาก OpenRouter กลับ DeepSeek แต่ลืม comment
     # PROMETHEUS_API_KEY ⇒ ยิง DeepSeek ด้วย sk-or-… เสีย full chain 18 นาที). บอกให้ชัดตรงนี้
-    # ก่อนยิงเน็ต — ตรวจจาก prefix ที่แต่ละเจ้าออกให้ ไม่ใช่การเดา
-    _mismatch = None
-    if "openrouter.ai" in base_url and not api_key.startswith("sk-or-"):
-        _mismatch = "OpenRouter keys start with 'sk-or-'"
-    elif "api.deepseek.com" in base_url and api_key.startswith("sk-or-"):
-        _mismatch = "this is an OpenRouter key ('sk-or-…'), DeepSeek will reject it"
-    if _mismatch:
-        agent_env = (cfg["agent"] or "AGENT").upper()
-        return (f"Error: API key does not match {base_url} — {_mismatch}. Fix "
-                f"{agent_env}_API_KEY (or LLM_API_KEY) in .env; a per-agent key must be "
-                f"commented out together with that agent's BASE_URL/MODEL when you switch "
-                f"providers.")
+    # ก่อนยิงเน็ต — ตรวจจาก prefix ที่แต่ละเจ้าออกให้ ไม่ใช่การเดา (helper เดียวกับ langchain)
+    problem = api_key_problem(cfg, base_url)
+    if problem:
+        return problem
+    api_key = cfg["api_key"]
 
     payload = {
         "model": model_name,
@@ -334,6 +344,16 @@ def _query_qwen_impl(messages: list, agent: str = None, temperature: float = Non
     est_tokens = char_count // 4
 
     logger.debug(f"📦 Outgoing Request Size: {char_count:,} chars (~{est_tokens:,} tokens)")
+
+    # LLM_CLIENT / <AGENT>_LLM_CLIENT = langchain → core/llm_langchain.py (same contract: text
+    # in, text or "Error: …" out, usage through _record_usage). Default native.
+    from core.config import env_value as _env_value
+    _client = (_env_value(f"{(cfg['agent'] or '').upper()}_LLM_CLIENT") or settings.LLM_CLIENT
+               or "native").strip().lower()
+    if _client == "langchain":
+        from core.llm_langchain import chat as _langchain_chat
+        return _langchain_chat(messages, cfg, model_name, base_url, temperature, timeout,
+                               num_ctx, num_predict, think)
 
     if cfg["provider"] != "ollama":
         try:
