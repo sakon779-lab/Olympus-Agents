@@ -1,0 +1,12 @@
+label: Robot Framework
+tools: [run_robot_test, search_robot_syntax, install_package]
+vars:
+  suite_path: tests/<service>/<KEY>.robot
+routing: |-
+  
+  
+  *** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{svc}' project) ***
+  - Write the Robot suite to: tests/{svc}/{ik}.robot
+  - Import config with EXACTLY this line: Resource    ../../resources/projects/{svc}/config.robot
+    (gives the correct API/DB for this project + the shared keywords). Do NOT import ../resources/config.robot.
+  - Read the test design CSV from: test_designs/{ik}.csv

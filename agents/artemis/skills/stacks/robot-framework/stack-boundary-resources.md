@@ -1,0 +1,2 @@
+4. **GLOBAL RESOURCES**: Always import `../resources/config.robot`. Do NOT hardcode `http://127.0.0.1` or database passwords in your `.robot` files. Use the variables `${BASE_API_URL}`, `${DB_HOST}`, etc.
+5. **DYNAMIC VARIABLES**: When the CSV mentions `<dynamic_id>`, generate it using Robot Framework's built-in evaluation (e.g., `${dynamic_id}=    Evaluate    random.randint(1000, 9999)    modules=random`) before using it in DB or JSON payloads.

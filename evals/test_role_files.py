@@ -21,6 +21,7 @@ role file คือที่เดียวที่บอกว่า agent เ
 """
 import ast
 import importlib
+import re
 import importlib.util
 import inspect
 import os
@@ -40,7 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASS = FAIL = 0
 ENTRY_EVENTS = {"design.requested", "code.merged"}          # started by a human / watcher / webhook
 TERMINAL_EVENTS = {"tests.passed", "tests.failed"}
-TERMINAL_ARTIFACTS = {"test_results", "knowledge", "robot_suite"}   # delivered to people / Jenkins
+TERMINAL_ARTIFACTS = {"test_results", "knowledge", "test_suite"}   # delivered to people / Jenkins
 
 
 def check(name, cond, extra=""):
@@ -127,10 +128,62 @@ for name, role in roles.items():
         if name == "Themis":
             check("Themis: principles == role.md body", modules[name]._PRINCIPLES == role.body)
         continue
-    check(f"{name}: prompt opens with the role identity", prompt.lstrip("\n").startswith(role.identity))
+    default = (role.stack or {}).get("default")
+    ident = R.identity_for(name, default)
+    check(f"{name}: prompt opens with the role identity", prompt.lstrip("\n").startswith(ident))
     check(f"{name}: role card in the prompt", R.render_role_card(role) in prompt)
     check(f"{name}: card sits right under the identity",
-          (role.identity + "\n\n" + R.render_role_card(role)) in prompt)
+          (ident + "\n\n" + R.render_role_card(role)) in prompt)
+    for t in R.shared_skill_texts(name):
+        check(f"{name}: shared skill right under the card", (R.render_role_card(role) + "\n\n" + t) in prompt)
+    check(f"{name}: no unresolved {{stack:…}} token", "{stack:" not in prompt)
+
+print("\n== 5b. stacks: declared, complete, and the only place stack-bound text lives ==")
+for f in sorted(os.listdir(R.SHARED_SKILLS_DIR)):
+    users = [n for n, r in roles.items() if f in r.shared_skills]
+    check(f"shared skill {f} is used by at least one role", bool(users), users)
+for name, role in roles.items():
+    for f in role.shared_skills:
+        check(f"{name}: shared skill {f} exists", os.path.isfile(os.path.join(R.SHARED_SKILLS_DIR, f)))
+    stacks = R.list_stacks(name)
+    if not role.stack:
+        check(f"{name}: no stack axis, no stacks folder", stacks == [], stacks)
+        continue
+    check(f"{name}: default stack '{role.stack['default']}' exists", role.stack["default"] in stacks, stacks)
+    slot_sets = {s: set(R.load_stack(name, s).files) for s in stacks}
+    base = slot_sets[role.stack["default"]]
+    for s, slots in slot_sets.items():
+        st = R.load_stack(name, s)
+        check(f"{name}/{s}: fills the same slots as the default stack", slots == base,
+              {"missing": sorted(base - slots), "extra": sorted(slots - base)})
+        check(f"{name}/{s}: stack tools are tools of the role", set(st.tools) <= set(role.tools),
+              sorted(set(st.tools) - set(role.tools)))
+        build = getattr(modules[name], "build_system_prompt", None)
+        if build:
+            p = build(s)
+            check(f"{name}/{s}: prompt builds, every slot inserted",
+                  all(t.splitlines()[0] in p for t in st.files.values() if t), s)
+            check(f"{name}/{s}: no unresolved token or placeholder", "{stack:" not in p and "_SKILLS[" not in p)
+            for other in stacks:
+                if other == s:
+                    continue
+                own = {t for t in st.files.values()}
+                leaked = [fn for fn, t in R.load_stack(name, other).files.items()
+                          if t and t not in own and t in p]   # whole text: stacks share headers
+                check(f"{name}/{s}: nothing from stack '{other}' leaks in", not leaked, leaked)
+    src = inspect.getsource(modules[name])
+    referenced = set(re.findall(r'_SKILLS\["([^"]+)"\]', src))
+    avail = set(role.skills) | base
+    check(f"{name}: every positional slot in agent.py is provided", referenced <= avail,
+          sorted(referenced - avail))
+check("NEVER_GRANT is granted nowhere",
+      not any(t in R.NEVER_GRANT for r in roles.values() for t in r.tools)
+      and not any(t in R.NEVER_GRANT for n in roles for s in R.list_stacks(n) for t in R.load_stack(n, s).tools))
+known_stacks = {s for n in roles for s in R.list_stacks(n)}
+for g in REGISTRY.values():
+    for s in g.stacks:
+        check(f"guardrail {g.id}: stack '{s}' exists for an agent it names",
+              any(s in R.list_stacks(a) for a in g.sites), (s, list(g.sites)))
 
 print("\n== 6. collaboration == the choreography ==")
 from a2a.choreography import CHOREOGRAPHY  # noqa: E402
@@ -220,6 +273,34 @@ check("the tool did not run", ran == [])
 res = heph.execute_tool_dynamic("list_files", {"directory": "."})
 heph.TOOLS["list_files"] = orig_tool
 check("with the real role the same call runs", ran == [1], res)
+
+print("\n== 9b. the active stack decides which stack tools run ==")
+os.environ["ARTEMIS_STACK"] = "playwright"
+check("playwright: run_robot_test refused, naming the stack",
+      "belongs to another stack" in R.refuse_undeclared_tool("Artemis", "run_robot_test"))
+check("playwright: run_project_checks allowed", R.refuse_undeclared_tool("Artemis", "run_project_checks") == "")
+check("playwright card shows the playwright guard, not the robot one",
+      "playwright test --list" in R.render_role_card(R.load_role("Artemis"), "playwright")
+      and "robot --dryrun" not in R.render_role_card(R.load_role("Artemis"), "playwright"))
+os.environ["ARTEMIS_STACK"] = "robot-framework"
+check("robot: run_robot_test allowed", R.refuse_undeclared_tool("Artemis", "run_robot_test") == "")
+os.environ.pop("ARTEMIS_STACK")
+check("browser_run_code_unsafe refused for everyone",
+      all("never granted" in R.refuse_undeclared_tool(n, "browser_run_code_unsafe") for n in roles))
+orig_decl = R._declared_stacks
+R._declared_stacks = lambda key: {"e2e": "playwright", "app": "godot-node"} if key == "SOB2-7" else {}
+try:
+    check("stack_for reads the repo's declaration", R.stack_for("Artemis", "SOB2-7") == "playwright")
+    check("undeclared project keeps the role default", R.stack_for("Artemis", "PLRS-7") == "robot-framework")
+    check("a declared stack with no skills is returned (neutral layers only)",
+          R.stack_for("Hephaestus", "SOB2-7") == "godot-node")
+    p = modules["Hephaestus"].build_system_prompt("godot-node")
+    check("…and its prompt carries no python-fastapi slot",
+          not any(t.splitlines()[0] in p for t in R.load_stack("Hephaestus", "python-fastapi").files.values() if t))
+    check("…but keeps the neutral protocol and principles",
+          "SAFE CONTENT WRITING PROTOCOL" in p and "ENGINEERING PRINCIPLES" in p)
+finally:
+    R._declared_stacks = orig_decl
 
 print("\n== 10. Apollo: prose with no action ends at the cap, answer attached ==")
 apollo = modules["Apollo"]

@@ -43,32 +43,21 @@ logger = logging.getLogger("Hephaestus")
 MD_QUOTE = "```"
 
 
-def _load_skills() -> dict:
-    """Business rules (coding standards, Docker conventions, troubleshooting recipes)
-    อยู่ที่ agents/hephaestus/skills/*.md — แก้กฎได้โดยไม่แตะโค้ด ตามมาตรฐาน Athena V3
-    แต่ละไฟล์ถูกแทรกกลับตำแหน่งเดิมใน SYSTEM_PROMPT (key = ชื่อไฟล์) เพื่อคงลำดับ prompt เดิม
-    Protocol sections (Reference Pattern, atomicity, workflow, output format) ยังอยู่ในโค้ด
-    เพราะผูกกับ parser และ tool registry"""
-    skills_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
-    skills = {}
-    if os.path.isdir(skills_dir):
-        for fname in os.listdir(skills_dir):
-            if fname.endswith(".md"):
-                with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
-                    # normalize CRLF — git autocrlf บน Windows อาจแปลงไฟล์ตอน checkout
-                    skills[fname] = f.read().replace("\r\n", "\n").strip()
-    if not skills:
-        raise RuntimeError(f"No skill files found in {skills_dir} — Hephaestus cannot build its system prompt.")
-    return skills
+# skills = neutral files + the active stack's slots (agents/hephaestus/role.md,
+# skills/stacks/<stack>/) — see core/roles.py. _SKILLS is the default stack's set.
+from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  # noqa: E402
+                        skill_texts as _skill_texts, stack_for_task as _stack_for_task)
+_SKILLS = _skill_texts("Hephaestus", _load_role("Hephaestus").stack.get("default"))
 
 
-_SKILLS = _load_skills()
-
-# identity (agents/hephaestus/role.md body) + the generated role card — see core/roles.py
-from core.roles import prompt_head as _prompt_head  # noqa: E402
-_ROLE_HEAD = _prompt_head("Hephaestus")
-
-SYSTEM_PROMPT = f"""
+def build_system_prompt(stack: str = None) -> str:
+    """The system prompt for one stack — role head, neutral protocol, and the stack's
+    slots (core/roles.py). Default stack = the prompt this agent always had."""
+    if stack is None:
+        stack = _load_role("Hephaestus").stack.get("default")
+    _SKILLS = _skill_texts("Hephaestus", stack)
+    _ROLE_HEAD = _prompt_head("Hephaestus", stack)
+    return f"""
 {_ROLE_HEAD}
 
 *** 🛡️ SAFE CONTENT WRITING PROTOCOL (CRITICAL) ***
@@ -130,32 +119,7 @@ def main():
 
 {_SKILLS["30-architecture-testing.md"]}
 
-*** 🔄 WORKFLOW (STRICT ORDER) ***
-1. **PHASE 1: INIT & SPEC (MUST DO THIS FIRST)**:
-   - You MUST call `git_setup_workspace(issue_key)`. DO NOT skip this step.
-   - You MUST call `get_jira_issue(issue_key)` to read the exact requirements.
-   - Retrieve the published Design Contract (`ask_apollo`) — it IS the spec (endpoints, error
-     strings verbatim, worked examples as your oracle). Do NOT write a separate spec file.
-2. **PHASE 2: EXPLORE**: `read_file` legacy `src/` and `tests/` — ALWAYS read `src/models.py`
-   before touching any entity: every scaffold table (owners, lots, spots, drivers, reservations,
-   sessions, penalties, payments) ALREADY has a model class. REUSE it — never define a new model
-   for an existing table.
-3. **PHASE 3: TDD CYCLE**: 
-   - Write failing test in `tests/`. Run `pytest` (Expect Fail).
-   - Write/Update code in `src/`. Run `pytest` (Expect Pass).
-   - 🛑 **CRITICAL GATE**: If `pytest` fails, YOU MUST STAY IN THIS PHASE. YOU ARE STRICTLY FORBIDDEN from moving to PHASE 4.
-4. **PHASE 4: (RETIRED — DO NOT CONTAINERIZE)**:
-   - 🚫 **You do NOT build images, and you do NOT start containers.** Deploying is HERMES's job:
-     it brings up the QA stack from `docker-compose.qa.yml` and smoke-tests it. Your `pytest` runs
-     LOCALLY against SQLite, so a running container proves nothing you have not already proven.
-   - `Dockerfile` and `docker-compose.yml` already exist in the repo. Touch them ONLY when the
-     card explicitly asks (a new service, a new dependency) — then edit and STOP; do not run them.
-   - This phase used to say "create a Dockerfile, run docker-compose up -d --build". It cost real
-     steps every round (PLRS-46 spent 4 on it and then ran out before it could commit its finished
-     work) and left a duplicate app+db+mockserver stack running beside Hermes's QA one forever.
-5. **PHASE 5: DELIVERY**:
-   - Final test: YOU MUST run `run_command("pytest")` to execute ALL tests in the directory.
-   - `git_commit` -> `git_push` -> `create_pr` -> `task_complete`.
+{_SKILLS["stack-workflow.md"]}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
 - **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
@@ -176,22 +140,12 @@ def main():
      - Your message may contain **only ONE** ```code``` block — the COMPLETE, FINAL content of the ONE file you are writing. That block is what `LAST_CODE_BLOCK` captures.
      - 🚫 NEVER add a SECOND code block: no "# Corrected line" snippet, no "before/after", no diff, no partial patch shown next to the full file, no second file. TWO significant blocks → the message is REJECTED (`🚫 Ambiguous! Found 2 significant code blocks`) and the whole step is WASTED.
      - ✅ Spotted a bug in your own code? FIX IT INSIDE the single full-file block and resend the ENTIRE file — do NOT append a small "fixed" snippet as a second block. One file, one block, every time.
-   - ✅ **append_file is the PREFERRED way to ADD a new endpoint/function/class to an existing .py** (send ONLY the new code — the write tool validates syntax and blocks deletions, so appending is always safe). Use `edit_file` for small in-place changes; full `write_file` rewrites are a last resort. NEVER append a second copy of imports or a `router = APIRouter(...)` line — appended code continues the SAME module.
-   - ✂️ **SPLITTING AN OVERSIZED MODULE / RELOCATING LEGACY INLINE MODELS → `move_functions`**: name the functions or classes, not their line numbers — `{{ "action": "move_functions", "args": {{ "file_path": "src/web/pages.py", "target_file": "src/web/lots.py", "function_names": "lots_page, lot_availability_fragment" }} }}`. Nothing is retyped, so nothing can be lost in transcription, and it is the ONLY write that may remove code: an ordinary write dropping those functions is refused by the additive rule. Do NOT hunt for line numbers with `run_command` — a whole round has been spent dumping the AST one line at a time to plan a move that needs no line numbers at all. Move a group, add the imports the new file needs, run the tests, repeat.
-   - 🔁 **CHANGING AN EXISTING FUNCTION → `replace_function`, never `edit_file`**: `edit_file` anchors on ONE short line, so it cannot express "this function now reads like this". Anchoring on a docstring or a decorator and pasting a whole function over it leaves the ORIGINAL body dangling underneath — the function then runs its query twice and the next attempt trips the duplicate-definition guard. Send the COMPLETE new function (decorators included) in the ```python block, then `{{ "action": "replace_function", "args": {{ "file_path": "<path>", "function_name": "<name>" }} }}`. Boundaries are found from the syntax tree, so you never describe where the function ends.
-   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based; the error lists the line numbers) — do NOT lengthen the anchor into multiple lines, which puts newlines in the JSON and truncates the action.
-   - 📦 **DEPENDENCY MANAGEMENT (requirements.txt)**:
-     - 🚫 NEVER use `write_file` to rewrite `requirements.txt`.
-     - ✅ ALWAYS use `run_command` to append missing packages. (e.g., `run_command("echo psycopg2-binary >> requirements.txt")`)
-     - ⚠️ WINDOWS CMD WARNING: Do NOT put quotes around the package name!
+   {_SKILLS["stack-editing.md"]}
 
 **B. EDITING RULES (Smart Editing)**
 - **Safety**: `read_file` before `edit_file`. Target text MUST exist exactly.
 - **Escalation**: If `edit_file` fails twice, STOP. Use `write_file` to rewrite the whole file.
-- **Syntax errors → rewrite, don't patch**: If pytest reports a `SyntaxError` / `IndentationError` /
-  "error during collection", the file no longer parses — almost always a bad `edit_file` patch (a
-  stray or unmatched bracket/paren). Do NOT try to fix it with more `edit_file` patches (that usually
-  makes it worse). `read_file` the whole file, then `write_file` the ENTIRE corrected file in one shot.
+{_SKILLS["stack-syntax-errors.md"]}
 
 {_SKILLS["40-troubleshooting.md"]}
 
@@ -244,6 +198,10 @@ print("Hello World")
 
 MANDATORY FIRST STEP: Your VERY FIRST output MUST be the JSON for `git_setup_workspace`. DO NOT wrap it in Markdown. DO NOT write Python pseudo-code. JUST THE JSON.
 """
+
+
+SYSTEM_PROMPT = build_system_prompt()
+
 
 def truncate_middle(text: str, limit: int = 2500) -> str:
     """ช่วยตัดข้อความตรงกลางออกเพื่อให้เห็นทั้งจุดเริ่มต้นและจุดจบของ Log"""
@@ -710,7 +668,8 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     # ทำงานหลาย repo — ตรงไหนที่ตัวอย่างใน skill ขัดกับของจริง ให้ของจริงชนะ (SCRUM-64)
     facts = conftest_facts(settings.AGENT_WORKSPACE)
     history = [
-        {"role": "system", "content": SYSTEM_PROMPT + (f"\n\n{facts}" if facts else "")},
+        {"role": "system", "content": build_system_prompt(_stack_for_task("Hephaestus", task))
+         + (f"\n\n{facts}" if facts else "")},
         {"role": "user", "content": task}
     ]
 

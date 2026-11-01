@@ -15,13 +15,12 @@ entry: agents.hephaestus.agent:run_hephaestus_task
 budget:
   max_steps: 75
 skills:
-- 10-coding-rules.md
 - 20-core-philosophy.md
-- 30-architecture-testing.md
-- 40-troubleshooting.md
-- 50-technical-constraints.md
-- 60-docker-rules.md
-- 70-database-testing-fix.md
+stack:
+  axis: app
+  default: python-fastapi
+shared_skills:
+- engineering-principles.md
 tools:
 - get_jira_issue
 - ask_apollo

@@ -275,6 +275,14 @@ def run_project_checks() -> str:
     return format_gate_report(res)
 
 
+_TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
+
+
+def _is_test_file(path) -> bool:
+    """A suite file of any supported stack — writing one invalidates the last green run."""
+    return bool(_TEST_FILE.search(str(path or "")))
+
+
 def run_robot_test(file_path: str) -> str:
     """Executes Robot Framework tests."""
     workspace = settings.AGENT_WORKSPACE
@@ -429,84 +437,51 @@ ROBOT_BLOCK_START = "```" + "robot"
 ROBOT_BLOCK_END = "```"
 
 
-def _load_skills() -> dict:
-    """Business rules (4-phase methodology, coding standards, anti-patterns, robot example)
-    อยู่ที่ agents/artemis/skills/*.md — แก้กฎได้โดยไม่แตะโค้ด ตามมาตรฐาน Athena V3
-    แต่ละไฟล์ถูกแทรกกลับตำแหน่งเดิมใน SYSTEM_PROMPT (key = ชื่อไฟล์) เพื่อคงลำดับ prompt เดิม
-    Protocol sections (action protocol, boundaries, workflow, delivery format) ยังอยู่ในโค้ด"""
-    skills_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
-    skills = {}
-    if os.path.isdir(skills_dir):
-        for fname in os.listdir(skills_dir):
-            if fname.endswith(".md"):
-                with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
-                    # normalize CRLF — git autocrlf บน Windows อาจแปลงไฟล์ตอน checkout
-                    skills[fname] = f.read().replace("\r\n", "\n").strip()
-    if not skills:
-        raise RuntimeError(f"No skill files found in {skills_dir} — Artemis cannot build its system prompt.")
-    return skills
+# skills = neutral files + the active stack's slots (agents/artemis/role.md,
+# skills/stacks/<stack>/) — see core/roles.py. _SKILLS is the default stack's set.
+from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  # noqa: E402
+                        skill_texts as _skill_texts, stack_for_task as _stack_for_task)
+_SKILLS = _skill_texts("Artemis", _load_role("Artemis").stack.get("default"))
 
 
-_SKILLS = _load_skills()
-
-# identity (agents/artemis/role.md body) + the generated role card — see core/roles.py
-from core.roles import prompt_head as _prompt_head  # noqa: E402
-_ROLE_HEAD = _prompt_head("Artemis")
-
-SYSTEM_PROMPT = f"""
+def build_system_prompt(stack: str = None) -> str:
+    """The system prompt for one stack — role head, neutral protocol, and the stack's
+    slots (core/roles.py). Default stack = the prompt this agent always had."""
+    if stack is None:
+        stack = _load_role("Artemis").stack.get("default")
+    _SKILLS = _skill_texts("Artemis", stack)
+    _ROLE_HEAD = _prompt_head("Artemis", stack)
+    return f"""
 {_ROLE_HEAD}
 
-*** 🚦 IMMEDIATE ACTION PROTOCOL (MUST FOLLOW) ***
-1. **START**: You have NO files. You MUST call `git_setup_workspace(issue_key)` FIRST.
-2. **READ**: You DO NOT know the requirements. You MUST call `read_file("test_designs/{{issue_key}}.csv")`.
-3. **SEARCH SYNTAX (NEW & CRITICAL)**: If you need to use HTTP Requests (like POST) or JSON validations, you MUST call `search_robot_syntax` with queries like "POST request with JSON" BEFORE writing the code.
-4. **WAIT**: Do NOT generate any Robot code until you have read the CSV AND searched for syntax if unsure.
+{_SKILLS["stack-start-protocol.md"]}
 
 *** 🛑 EXECUTION BOUNDARIES (CRITICAL TO PREVENT HALLUCINATION) ***
-1. **YOUR ROLE**: You are the Executor (Artemis). Your ONLY job is to translate the provided CSV Test Design into valid Robot Framework code.
+{_SKILLS["stack-boundary-role.md"]}
 2. **THE BOUNDARY**: 
    - You MUST ONLY automate the `CaseID`s present in the CSV. Do NOT invent, assume, or create new test cases based on the Jira Ticket.
    - The CSV is your COMMAND. The Jira Ticket is only your REFERENCE (Dictionary).
 3. **HOW TO USE JIRA**: Use `get_jira_issue` ONLY to understand the exact JSON schema shapes, API paths, or SQL table names mentioned abstractly in the CSV. 
-4. **GLOBAL RESOURCES**: Always import `../resources/config.robot`. Do NOT hardcode `http://127.0.0.1` or database passwords in your `.robot` files. Use the variables `${{BASE_API_URL}}`, `${{DB_HOST}}`, etc.
-5. **DYNAMIC VARIABLES**: When the CSV mentions `<dynamic_id>`, generate it using Robot Framework's built-in evaluation (e.g., `${{dynamic_id}}=    Evaluate    random.randint(1000, 9999)    modules=random`) before using it in DB or JSON payloads.
+{_SKILLS["stack-boundary-resources.md"]}
 
 *** 🛑 CRITICAL RULES ***
-1. **ZERO HALLUCINATION**: DO NOT invent Robot Framework keywords. Only use keywords from your cheatsheet or from the results of `search_robot_syntax`.
-2. **SEQUENCE**: `git_setup_workspace` -> `read_file` -> `search_robot_syntax` (optional) -> `write_file` -> `run_robot_test`.
+{_SKILLS["stack-critical-rules.md"]}
 3. **⛔ FIX ON FAIL**: If "❌ Tests Failed", DO NOT COMMIT. Read the error, fix the code, and run again.
 
 {_SKILLS["10-holistic-4-phases.md"]}
 
 {_SKILLS["20-anti-patterns.md"]}
 
-*** 📍 FILE LOCATIONS (DO NOT HALLUCINATE) ***
-- **Input CSV**: `test_designs/{{issue_key}}.csv` (Look here!)
-- **Output Robot**: `tests/<service>/{{issue_key}}.robot` — the EXACT folder + the config `Resource` import
-  for this ticket's project are given in the **PROJECT ROUTING** note in your task. Follow it verbatim
-  (the QA repo is multi-project; there is no bare `tests/{{issue_key}}.robot` or `../resources/config.robot`).
+{_SKILLS["stack-file-locations.md"]}
 
-*** 🧠 WORKFLOW ***
-1. **SETUP**: `git_setup_workspace`.
-2. **SPECS**: `read_file("test_designs/{{issue_key}}.csv")`.
-3. **KNOWLEDGE**: `search_robot_syntax` (To find correct keywords).
-4. **CYCLE**: `write_file` -> `run_robot_test` (Loop until Pass).
-5. **DELIVER**: automatic — when `run_robot_test` comes back all-green it ALSO commits, pushes
-   and opens the PR for you. If its result shows a PR URL, your NEXT action is `task_complete`.
-   Call git tools yourself ONLY if the result says auto-delivery failed.
+{_SKILLS["stack-workflow.md"]}
 
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 You MUST use these exact argument names — any other argument name FAILS:
 1. `get_jira_issue(issue_key)`
 2. `git_setup_workspace(issue_key)`
 3. `list_files(directory)` / `read_file(file_path)` / `write_file(file_path)` / `append_file(file_path)`
-4. `run_robot_test(file_path)`
-4b. `run_project_checks()` — NO arguments. Runs the gates the TARGET REPO declares in
-    `.olympus/gates.json` (its own spec runners, protected-path checks, whatever it uses).
-    Use this when the repo's tests are NOT Robot Framework — a Node, Godot or Go repo has
-    no .robot file for you to run, and inventing one proves nothing. A repo that declares
-    no gates says so; that answer is NOT a pass.
-5. `search_robot_syntax(query)` / `install_package(package_name)`
+{_SKILLS["stack-tool-signatures.md"]}
 6. `git_commit(message)` — fallback only (auto-delivery failed)
 7. `git_push()` — fallback only; call with NO arguments (auto-detects the CURRENT branch). NEVER pass a branch name.
 8. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
@@ -514,17 +489,7 @@ You MUST use these exact argument names — any other argument name FAILS:
 
 {_SKILLS["30-coding-standards.md"]}
 
-*** ⚡ CONTENT DELIVERY ***
-⚠️ **NEVER put file content inside the JSON.** A .robot suite is thousands of characters; inlined
-into `"content"` it exceeds the output limit, your reply is cut off mid-string, the JSON never
-closes, and NOTHING is executed. Write the COMPLETE file in a ```robot fenced block FIRST, then a
-short JSON action with only the file_path — the system substitutes the code block automatically.
-**CORRECT FORMAT:**
-```robot
-*** Settings ***
-...the whole suite...
-```
-{{ "action": "write_file", "args": {{ "file_path": "tests/SCRUM-26.robot" }} }}
+{_SKILLS["stack-content-delivery.md"]}
 
 *** 🛡️ ERROR HANDLING STRATEGIES (GIT) ***
 - **IF `git_push` or `git_pull` FAILS with "invalid credentials" / "Authentication failed"**:
@@ -535,11 +500,15 @@ short JSON action with only the file_path — the system substitutes the code bl
 
 {_SKILLS["40-debugging-rules.md"]}
 
-{_SKILLS["50-robot-example.md"]}
+{_SKILLS["50-example.md"]}
 
 RESPONSE FORMAT (JSON ONLY + CODE BLOCK):
 {{ "action": "tool_name", "args": {{ ... }} }}
 """
+
+
+SYSTEM_PROMPT = build_system_prompt()
+
 
 
 # ==============================================================================
@@ -592,15 +561,15 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     _m = re.search(TICKET_KEY, task or "")
     _ik = _m.group(0) if _m else ""
     _svc = _service_for(_ik)
-    _routing = (
-        f"\n\n*** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{_svc}' project) ***\n"
-        f"- Write the Robot suite to: tests/{_svc}/{_ik}.robot\n"
-        f"- Import config with EXACTLY this line: Resource    ../../resources/projects/{_svc}/config.robot\n"
-        f"  (gives the correct API/DB for this project + the shared keywords). Do NOT import ../resources/config.robot.\n"
-        f"- Read the test design CSV from: test_designs/{_ik}.csv"
-    )
+    # the routing note is the stack's (skills/stacks/<stack>/stack.yaml `routing`): where the suite
+    # goes and what it imports differ per framework — Robot imports a config.robot, Playwright
+    # does not
+    _stack = _stack_for_task("Artemis", task)
+    from core.roles import load_stack as _load_stack
+    _st = _load_stack("Artemis", _stack) if _stack else None
+    _routing = (_st.routing.format(svc=_svc, ik=_ik) if _st and _st.routing else "")
     history = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": build_system_prompt(_stack)},
         {"role": "user", "content": task + _routing}
     ]
 
@@ -814,10 +783,11 @@ def _turn(st: dict) -> dict:
             # Block every publish action until the LATEST run_robot_test reported a pass.
             if action in ("git_commit", "git_push", "create_pr") and not tests_passed:
                 block = (
-                    f"❌ BLOCKED: '{action}' is not allowed — robot tests have NOT passed yet. "
+                    f"❌ BLOCKED: '{action}' is not allowed — the tests have NOT passed yet. "
                     f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
-                    f"→ If the test/setup is fixable: fix it and re-run run_robot_test until it "
-                    f"returns '✅ Tests Passed', THEN commit.\n"
+                    f"→ If the test/setup is fixable: fix it and re-run your stack's test runner "
+                    f"(run_robot_test → '✅ Tests Passed', or run_project_checks → 'Repo gates: "
+                    f"PASSED') until it passes, THEN commit.\n"
                     f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
                     f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
                     f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
@@ -849,10 +819,13 @@ def _turn(st: dict) -> dict:
             # "✅ Tests Passed" / "❌ Tests Failed".
             if action == "run_robot_test":
                 tests_passed = "✅ Tests Passed" in result
-            elif action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+            elif action == "run_project_checks":
+                # a stack whose runner is the repo's declared gates (Playwright: npx playwright test)
+                tests_passed = str(result).lstrip().startswith("Repo gates: PASSED")
+            elif action in ("write_file", "append_file") and _is_test_file(args.get("file_path", "")):
                 tests_passed = False
 
-            if action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+            if action in ("write_file", "append_file") and _is_test_file(args.get("file_path", "")):
                 if "REJECTED" in str(result):
                     consecutive_write_rejects += 1
                     if consecutive_write_rejects >= max_interventions:

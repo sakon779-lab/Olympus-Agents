@@ -16,8 +16,12 @@ budget:
   max_steps: 25
 skills:
 - 10-role-and-contract.md
+- 17-domain-and-extending.md
 - 20-precision-rules.md
 - 30-rules-as-code.md
+stack:
+  axis: app
+  default: python-fastapi
 tools:
 - get_jira_issue
 - get_design_contract

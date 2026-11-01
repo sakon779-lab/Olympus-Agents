@@ -1,0 +1,14 @@
+label: Playwright Test
+# no stack-only tools: the suite is a file (write_file / append_file) and the run of record is the
+# repo's declared gates (run_project_checks -> `npx playwright test`). A browser-driving MCP tool,
+# when one is granted, is for AUTHORING (reading the real page) only — never the run that counts.
+tools: []
+vars:
+  suite_path: tests/<service>/<KEY>.spec.ts
+routing: |-
+  
+  
+  *** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{svc}' project) ***
+  - Write the Playwright spec to: tests/{svc}/{ik}.spec.ts
+  - It runs under the playwright.config of that project folder; import only from '@playwright/test' and the project's own fixtures.
+  - Read the test design CSV from: test_designs/{ik}.csv

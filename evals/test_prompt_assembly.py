@@ -28,18 +28,24 @@ AGENTS = {
                ["DECISION TREE", "TOOLS AVAILABLE", "RESPONSE FORMAT"]),
     "Artemis": ("agents.artemis.agent",
                 ["10-holistic-4-phases.md", "20-anti-patterns.md", "30-coding-standards.md",
-                 "40-debugging-rules.md", "50-robot-example.md"],
+                 "40-debugging-rules.md", "50-example.md", "stack-start-protocol.md",
+                 "stack-boundary-role.md", "stack-boundary-resources.md", "stack-critical-rules.md",
+                 "stack-file-locations.md", "stack-workflow.md", "stack-tool-signatures.md",
+                 "stack-content-delivery.md"],
                 ["IMMEDIATE ACTION PROTOCOL", "HOLISTIC TEST IMPLEMENTATION", "ANTI-PATTERNS",
                  "PROJECT CODING STANDARDS", "WORKFLOW", "RESPONSE FORMAT"]),
     "Hephaestus": ("agents.hephaestus.agent",
                    ["10-coding-rules.md", "20-core-philosophy.md", "30-architecture-testing.md",
                     "40-troubleshooting.md", "50-technical-constraints.md", "60-docker-rules.md",
-                    "70-database-testing-fix.md"],
+                    "70-database-testing-fix.md", "stack-workflow.md", "stack-editing.md",
+                    "stack-syntax-errors.md"],
                    ["SAFE CONTENT WRITING PROTOCOL", "SPECIALIZED CODING RULES", "CORE PHILOSOPHY",
                     "ARCHITECTURE & TESTING STANDARDS", "WORKFLOW", "DOCKER — NOT YOURS TO RUN",
                     "FINAL INSTRUCTIONS"]),
 }
 
+# Since 1 Nov 2026 a file may live in skills/ (neutral) or skills/stacks/<default>/ (the default
+# stack) — the names above are the DEFAULT stack's full set, wherever each file now lives.
 for agent_name, (mod_path, skill_files, headers) in AGENTS.items():
     print(f"== {agent_name} ==")
     settings.CURRENT_AGENT_NAME = agent_name

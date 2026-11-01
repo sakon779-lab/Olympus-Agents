@@ -20,6 +20,8 @@ skills:
 - 30-coverage-checklist.md
 - 40-derivation-worksheet.md
 - 50-rules-as-code.md
+shared_skills:
+- engineering-principles.md
 tools:
 - get_jira_issue
 - ask_apollo

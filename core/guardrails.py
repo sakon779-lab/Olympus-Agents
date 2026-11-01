@@ -38,16 +38,23 @@ class Guardrail:
     why: str                       # the incident that made it necessary
     sites: Dict[str, Tuple[str, tuple]] = field(default_factory=dict)
     # agent -> ("module:qualname", (marker, ...)) — every marker must appear in that source
+    stacks: tuple = ()
+    # stacks it applies to — empty = every stack. A Robot dry-run means nothing to a Playwright
+    # suite, so a stack-bound guard is only on the card (and only fires) under its own stack.
 
 
-def _g(id, kind, rule, why, sites):
+def applies(g: "Guardrail", stack: Optional[str]) -> bool:
+    return not g.stacks or stack in g.stacks
+
+
+def _g(id, kind, rule, why, sites, stacks=()):
     norm = {}
     for agent, site in sites.items():
         target, markers = site if isinstance(site, tuple) else (site, ())
         if isinstance(markers, str):
             markers = (markers,)
         norm[agent] = (target, tuple(markers))
-    return Guardrail(id, kind, rule, why, norm)
+    return Guardrail(id, kind, rule, why, norm, tuple(stacks))
 
 
 def _all(target, markers=(), agents=LOOP_AGENTS):
@@ -144,7 +151,7 @@ _REG = [
        {"Hephaestus": _turn("Hephaestus", "the repo's own gates fail on your branch"),
         "Themis": ("a2a.choreography:on_code_ready_review", "run_repo_gates")}),
     _g("completion.tests_must_pass", "completion",
-       "git_commit / git_push / create_pr are refused until the latest robot run passed.",
+       "git_commit / git_push / create_pr are refused until the latest test run passed.",
        "Artemis opened a PR with a red suite after unfixable failures",
        {"Artemis": _turn("Artemis", "TESTS-MUST-PASS GATE")}),
     _g("completion.blocked_is_not_pass", "completion",
@@ -174,19 +181,23 @@ _REG = [
     _g("tool.pytest_collect", "tool",
        "A test file pytest cannot collect is refused at write time.",
        "collection errors read as test failures and sent rounds chasing the wrong thing",
-       {"Hephaestus": ("core.tools.file_ops:_pytest_collect_guard", ())}),
+       {"Hephaestus": ("core.tools.file_ops:_pytest_collect_guard", ())}, stacks=("python-fastapi",)),
     _g("tool.robot_dryrun", "tool",
        "A .robot suite that fails `robot --dryrun` (bad keyword, duplicate, syntax) is refused.",
        "PLRS-14: three full live rounds to discover one invented keyword",
-       {"Artemis": ("core.tools.file_ops:_robot_write_guard", "--dryrun")}),
+       {"Artemis": ("core.tools.file_ops:_robot_write_guard", "--dryrun")}, stacks=("robot-framework",)),
+    _g("tool.playwright_list", "tool",
+       "A Playwright spec that `npx playwright test --list` cannot collect is refused at write time.",
+       "the Playwright twin of the Robot dry-run: a suite that does not compile proves nothing",
+       {"Artemis": ("core.tools.file_ops:_playwright_write_guard", "--list")}, stacks=("playwright",)),
     _g("tool.template_write", "tool",
        "A template write that breaks the page structure is refused.",
        "[WEB] cards: templates rewritten into a different page",
-       {"Hephaestus": ("core.tools.file_ops:_template_write_guard", ())}),
+       {"Hephaestus": ("core.tools.file_ops:_template_write_guard", ())}, stacks=("python-fastapi",)),
     _g("tool.infra_files", "tool",
        "Infrastructure files the scaffold owns cannot be rewritten by the agent.",
        "agents edited requirements/compose and broke every other card",
-       {"Hephaestus": ("core.tools.file_ops:_infra_write_guard", ())}),
+       {"Hephaestus": ("core.tools.file_ops:_infra_write_guard", ())}, stacks=("python-fastapi",)),
     _g("tool.no_push_protected", "tool",
        "Pushing to main/master/production is refused; work goes through a PR.",
        "PLRS-15: a CSV pushed straight to main skipped review",
@@ -216,15 +227,18 @@ _REG = [
     _g("tool.preexisting_tests_are_spec", "tool",
        "Tests that already exist on origin/main are the spec: fix the code, not those tests.",
        "RULE #7: agents 'fixed' delivered tests to make their code pass",
-       {"Hephaestus": ("agents.hephaestus.agent:_preexisting_failing_tests", ())}),
+       {"Hephaestus": ("agents.hephaestus.agent:_preexisting_failing_tests", ())},
+       stacks=("python-fastapi",)),
     _g("tool.csv_fidelity", "tool",
        "A green suite that does not assert what the CSV says is not delivered.",
        "Artemis once edited the expectations to match the app",
-       {"Artemis": ("agents.artemis.agent:run_robot_test", "do NOT assert what the CSV says")}),
+       {"Artemis": ("agents.artemis.agent:run_robot_test", "do NOT assert what the CSV says")},
+       stacks=("robot-framework",)),
     _g("tool.retired_declarations", "tool",
        "A suite is refused while other suites still use fields/text this card retires.",
        "Jenkins #57 / #66: renamed fields broke five older suites in another repo",
-       {"Artemis": ("agents.artemis.agent:run_robot_test", "the card retires things")}),
+       {"Artemis": ("agents.artemis.agent:run_robot_test", "the card retires things")},
+       stacks=("robot-framework",)),
     _g("tool.amend_scope", "tool",
        "Rewriting delivered test cases is refused unless the contract declares modifies.cases.",
        "SCRUM-37: delivered cases silently rewritten",

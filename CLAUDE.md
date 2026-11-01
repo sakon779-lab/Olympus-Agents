@@ -130,6 +130,20 @@ One file per agent declares the whole chain the agent follows: **who it is → m
 - `python -m tools.aidlc_map` renders the team and the event flow from the role files and reports findings. Its first run found that `testcsv.rejected` led nowhere (Athena was never asked to revise); that loop now exists (`MAX_TEST_REVISIONS`, `evals/test_testcsv_revision.py`). `--agent <Name>` prints one role card exactly as the model sees it.
 - Adding an agent = a folder with `agent.py` + `role.md`; adding a guardrail = an entry in `core/guardrails.py` plus the id in the role(s) it names. The eval refuses either half alone.
 
+### Stack-neutral prompts — three layers (since 1 Nov 2026)
+
+Every system prompt is **role → shared engineering principles → the project's stack**, so no role hardcodes a language or a test framework.
+
+1. **Role** — role.md body + generated role card (above). Role strings may carry `{stack:<var>}` tokens (`label`, `suite_path`, …) filled from the active stack.
+2. **Shared principles** — `skills/shared/engineering-principles.md`, declared per role in `shared_skills:` (Hephaestus, Athena, Artemis): delivery = test case → test script → result; atomic tests; mock what you do not own; delivered tests are the spec; green is not proof by itself; the repo's declared checks decide. Waived only when the card says so.
+3. **Stack** — `agents/<agent>/skills/stacks/<stack>/`: `stack.yaml` (`label`, stack-only `tools`, `vars`, Artemis's `routing` note) plus slot files. A prompt section that is stack-bound is a slot (`{_SKILLS["stack-workflow.md"]}`); every stack fills the same slots. Neutral skills stay in `skills/` and are listed in role.md `skills:`.
+
+- **Which stack:** `core/roles.stack_for(agent, key)` = `<AGENT>_STACK` env → the card's project repo `.olympus/project.json` `"stack": {"app": "...", "e2e": "..."}` (read through `git show origin/main:` of an existing dev clone — no fetch, no clone) → the role default. Hephaestus/Prometheus use `app` (default `python-fastapi`), Artemis `e2e` (default `robot-framework`; `playwright` available). A declared stack with no folder gives the neutral layers only, never another project's rules.
+- **Prompts are built per run:** `build_system_prompt(stack)` in Hephaestus/Artemis/Prometheus; `SYSTEM_PROMPT` = the default stack. With `ROLE_CARD=0` the default-stack prompts are byte-identical to before the split (proven on 1 Nov for all five).
+- **Tools and guards follow the stack:** a tool a stack's `stack.yaml` claims runs only under that stack (`effective_tools`); guardrails carry `stacks=` (Robot dry-run, CSV-fidelity on Robot; pytest collect, templates, infra for python-fastapi; `tool.playwright_list` = `npx playwright test --list` on every spec write, fail-open without node). Artemis's tests-must-pass gate now also clears on `run_project_checks` → `Repo gates: PASSED`. `browser_run_code_unsafe` is in `NEVER_GRANT` — refused for every agent whatever a file says.
+- **Playwright:** the run of record is `npx playwright test` through the repo's `.olympus/gates.json` (`run_project_checks`); a browser-driving MCP tool, once granted, is for authoring/selectors only. MCP client wiring itself is not built yet.
+- Evals: `evals/test_role_files.py` (stacks fill the same slots, nothing leaks between stacks, stack tools ⊆ role tools, every positional slot provided, NEVER_GRANT nowhere, stack_for resolution, refusal by stack), `evals/test_stacks.py` (Playwright guard with the CLI stubbed; Artemis under playwright: routing, blocked commit until gates pass, re-write invalidates).
+
 ### Skill Files (ALL agents)
 
 - **Every agent's business rules live in `agents/<agent>/skills/*.md`** — edit rules there, not in `agent.py`. The code keeps only protocol sections (tool signatures, content delivery format, output format) because they are coupled to the parser and TOOLS registry.

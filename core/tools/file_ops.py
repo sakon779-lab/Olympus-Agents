@@ -982,6 +982,70 @@ def _template_write_guard(full_path: str, new_content: str) -> str:
     return None
 
 
+_PLAYWRIGHT_SPEC = re.compile(r"\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
+_PLAYWRIGHT_CONFIGS = ("playwright.config.ts", "playwright.config.js", "playwright.config.mjs",
+                       "playwright.config.cjs")
+
+
+def _find_playwright_root(start_dir: str, stop_at: str = None):
+    """Nearest ancestor of `start_dir` holding a playwright.config.* (None when there is none)."""
+    d = os.path.abspath(start_dir)
+    stop = os.path.abspath(stop_at) if stop_at else None
+    for _ in range(12):
+        if any(os.path.isfile(os.path.join(d, c)) for c in _PLAYWRIGHT_CONFIGS):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d or (stop and d == stop):
+            return None
+        d = parent
+    return None
+
+
+def _playwright_list_runner(cmd: list, cwd: str):
+    """subprocess seam — evals stub this; a machine without node raises FileNotFoundError."""
+    import subprocess
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=180, cwd=cwd, shell=(os.name == "nt"))
+
+
+def _playwright_write_guard(full_path: str, new_content: str) -> str:
+    """Pre-write gate for Playwright specs: `npx playwright test --list` on the NEW content.
+
+    The Playwright twin of the Robot dry-run (stack playwright, 1 Nov 2026). `--list` loads and
+    compiles the file and collects its tests without opening a browser, so a syntax error, a bad
+    import or a spec with zero tests is caught at write time instead of costing a live round.
+    Only files that look like specs AND sit under a playwright.config.* are checked. Fails OPEN
+    when node/npx is missing or times out — a guard must never block work on its own absence."""
+    import subprocess
+    if not _PLAYWRIGHT_SPEC.search(full_path or ""):
+        return None
+    root = _find_playwright_root(os.path.dirname(full_path))
+    if not root:
+        return None
+    base, ext = re.match(r"(.*?)(\.(?:spec|test)\.[a-z]+)$", os.path.basename(full_path), re.I).groups()
+    tmp = os.path.join(os.path.dirname(full_path), f"{base}.olympus-check{ext}")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        rel = os.path.relpath(tmp, root).replace("\\", "/")
+        proc = _playwright_list_runner(["npx", "playwright", "test", "--list", rel], root)
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        if proc.returncode != 0 or re.search(r"\bTotal: 0 tests\b|No tests found", out):
+            return ("❌ REJECTED — `npx playwright test --list` cannot collect this spec, so a real "
+                    "run would fail the same way. The file was NOT changed. Playwright says:\n"
+                    + out[-1800:] +
+                    "\nFix the compile/import error (or add at least one `test(...)`), then resend "
+                    "the FULL corrected file.")
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None  # node/npx unavailable — never block writes on the guard itself
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return None
+
+
 def _write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
     """All pre-write gates: infra files (J), .py (guards A-I), pytest collect (test files),
     .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
@@ -989,6 +1053,7 @@ def _write_guard(full_path: str, new_content: str, old_content, relocating=False
             or _python_write_guard(full_path, new_content, old_content, relocating)
             or _pytest_collect_guard(full_path, new_content)
             or _robot_write_guard(full_path, new_content)
+            or _playwright_write_guard(full_path, new_content)
             or _template_write_guard(full_path, new_content))
 
 

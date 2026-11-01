@@ -1,0 +1,2 @@
+1. **ZERO HALLUCINATION**: Use only `@playwright/test` APIs and the project's own fixtures. Prefer user-facing locators — `getByRole`, `getByLabel`, `getByText`, `getByTestId` — over CSS/XPath chains, and web-first assertions (`await expect(locator).toHaveText(...)`, `toBeVisible()`, `toHaveURL()`) over manual checks.
+2. **SEQUENCE**: `git_setup_workspace` -> `read_file` (CSV, config) -> `write_file` (spec) -> `run_project_checks`.

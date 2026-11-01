@@ -1231,29 +1231,19 @@ def _parse_contract_str(s: str):
 # ==============================================================================
 # 🧠 SYSTEM PROMPT
 # ==============================================================================
-def _load_skill_files() -> str:
-    """ประกอบ business-rule sections จาก skills/*.md (เรียงตามชื่อไฟล์)"""
-    skills_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
-    sections = []
-    if os.path.isdir(skills_dir):
-        for fname in sorted(os.listdir(skills_dir)):
-            if fname.endswith(".md"):
-                with open(os.path.join(skills_dir, fname), encoding="utf-8") as f:
-                    text = f.read().replace("\r\n", "\n").strip()
-                    if text:
-                        sections.append(text)
-    if not sections:
-        raise RuntimeError(f"No skill files found in {skills_dir} — Prometheus cannot build its system prompt.")
-    return "\n\n".join(sections)
+# skills = neutral files + the active stack's files, joined in filename order
+# (agents/prometheus/role.md, skills/stacks/<stack>/) — see core/roles.py
+from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  # noqa: E402
+                        joined_skills as _joined_skills, stack_for_task as _stack_for_task)
 
 
-_SKILLS = _load_skill_files()
-
-# identity (agents/prometheus/role.md body) + the generated role card — see core/roles.py
-from core.roles import prompt_head as _prompt_head  # noqa: E402
-_ROLE_HEAD = _prompt_head("Prometheus")
-
-SYSTEM_PROMPT = f"""
+def build_system_prompt(stack: str = None) -> str:
+    """The system prompt for one stack (core/roles.py). Default stack = the old prompt."""
+    if stack is None:
+        stack = _load_role("Prometheus").stack.get("default")
+    _SKILLS = _joined_skills("Prometheus", stack)
+    _ROLE_HEAD = _prompt_head("Prometheus", stack)
+    return f"""
 {_ROLE_HEAD}
 
 {_SKILLS}
@@ -1304,6 +1294,10 @@ The `worked_examples` above must AGREE with what `rules_code` computes — the s
 
 RESPONSE FORMAT: ONE JSON action per turn. Wait for the tool result before the next action.
 """
+
+
+SYSTEM_PROMPT = build_system_prompt()
+
 
 
 # ==============================================================================
@@ -1560,7 +1554,7 @@ def checkpoint_state(job_id: str) -> dict:
 
 def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     history = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": build_system_prompt(_stack_for_task("Prometheus", task))},
         {"role": "user", "content": task},
     ]
     contract_saved = False

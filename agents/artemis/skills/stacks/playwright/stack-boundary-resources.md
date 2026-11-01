@@ -1,0 +1,2 @@
+4. **CONFIGURATION**: Hosts, ports and credentials come from `playwright.config` (`use.baseURL`) and the project's fixtures / environment. Never hardcode `http://127.0.0.1`, a port or a password in the spec — navigate with relative paths (`page.goto('/lots')`) and use the `request` fixture for API calls.
+5. **DYNAMIC VALUES**: When the CSV mentions `<dynamic_id>`, generate it inside the test (`const id = Date.now() % 100000` or `crypto.randomUUID()`) before using it in a payload or a seed.
