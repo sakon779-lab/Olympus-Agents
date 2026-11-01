@@ -88,6 +88,12 @@ git(seed, "push", "-q", "origin", "feature/RSM-1-hephaestus-manual_empty")
 os.environ["DEV_REPO_URL_RSM"] = bare
 from core.config import settings  # noqa: E402
 from core.agent_context import set_issue_key  # noqa: E402
+import core.tools.git_ops as _go  # noqa: E402
+
+# the simulated origin is not on GitHub: answer "cannot ask" like a machine without gh would,
+# unless a case below sets PR states explicitly
+PR_STATES = {}
+_go._pr_states = lambda ws, branch: PR_STATES.get(branch)
 from core.tools.git_ops import git_setup_workspace  # noqa: E402
 
 settings.CURRENT_AGENT_NAME = "Hephaestus"
@@ -153,6 +159,22 @@ check("resume old0 แทน (ตัวเดียวที่เหลือ�
 check("brief ของ old0", "Add zero.py (old0)" in r4 and "manual_old1" not in r4)
 
 # ---------------------------------------------------------------- 7: การ์ดที่ไม่มีรอบก่อน
+print("\n== 6b. branch ที่ PR merge หรือปิดไปแล้ว ไม่ถูก resume (PLRS-50, 1 พ.ย.) ==")
+# squash merge ทิ้ง branch ไว้ "นำหน้า 1" ตลอดไป — PLRS-50 จะ resume PR #52 ที่ merge ไป 3 เดือนก่อน
+PR_STATES["feature/RSM-1-hephaestus-manual_old0"] = {"MERGED"}
+r6 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new4")
+check("PR merged → ไม่ resume เริ่มจาก main", current_branch() == "feature/RSM-1-hephaestus-manual_new4"
+      and "RESUMED" not in r6 and "Based on origin/main" in r6, r6[:200])
+PR_STATES["feature/RSM-1-hephaestus-manual_old0"] = {"CLOSED"}
+r7 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new5")
+check("PR ปิดทิ้ง (reject) → ไม่ resume", current_branch() == "feature/RSM-1-hephaestus-manual_new5"
+      and "RESUMED" not in r7, r7[:200])
+PR_STATES["feature/RSM-1-hephaestus-manual_old0"] = {"CLOSED", "OPEN"}
+r8 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new6")
+check("มี PR เปิดอยู่ (เปิดใหม่หลังปิด) → resume ตามเดิม",
+      current_branch() == "feature/RSM-1-hephaestus-manual_old0" and "RESUMED" in r8, r8[:200])
+PR_STATES.clear()
+
 print("\n== 7. การ์ดใหม่ พฤติกรรมเดิม ==")
 set_issue_key("RSM-2")
 r5 = git_setup_workspace("RSM-2", agent_name="hephaestus", job_id="manual_x")

@@ -37,6 +37,22 @@ def _strip_auth_from_url(url: str) -> str:
     return re.sub(r"https://[^@]+@", "https://", url)
 
 
+def _pr_states(workspace: str, branch: str):
+    """{"OPEN","MERGED","CLOSED"} of the PRs whose head is `branch`; None when GitHub can't be asked.
+
+    A seam on purpose: evals stub it, and a repo that is not on GitHub (a local bare origin, a
+    machine without `gh`) answers None — the caller then keeps the ahead-of-base rule alone."""
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "all",
+                            "--json", "state", "--jq", ".[].state"],
+                           cwd=workspace, capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if r.returncode != 0:
+        return None
+    return {s.strip().upper() for s in r.stdout.splitlines() if s.strip()}
+
+
 def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_branch: str):
     """The previous round's branch for this card when it still holds work to continue, else None.
 
@@ -45,8 +61,12 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
     its three 'REVISION … on the SAME branch' rounds each started from origin/main without the
     code the reviewer had just accepted. The newest prior branch that is still ahead of the base
     is the one to continue; a branch at 0 ahead (merged, or never pushed anything) is left alone.
-    Known limit: a squash-merged branch that was not deleted still reads as ahead — delete merged
-    branches, or set OLYMPUS_FRESH_START=1 for that run.
+
+    A branch whose PR was MERGED or CLOSED is finished business too, whatever `ahead` says. A
+    squash merge leaves the branch reading "1 ahead" forever: PLRS-50 (1 Nov 2026) would have
+    resumed PR #52 — merged three months earlier, 73 commits behind main — and its sibling was
+    PR #51, closed as rejected. An OPEN PR, or no PR yet, is work in progress and is resumed.
+    When GitHub cannot be asked, the ahead-of-base rule decides alone.
     """
     pattern = f"feature/{issue_key}-{agent_name}-*"
     # --prune is scoped to this refspec: a branch deleted on origin stops being a candidate.
@@ -57,8 +77,14 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
     for ref in [r.strip() for r in str(refs).splitlines() if r.strip()]:
         ahead = run_git_cmd(f"git rev-list --count origin/{base_branch}..{ref}",
                             cwd=workspace, check=False).strip()
-        if ahead.isdigit() and int(ahead) > 0:
-            return ref[len("origin/"):] if ref.startswith("origin/") else ref
+        if not (ahead.isdigit() and int(ahead) > 0):
+            continue
+        branch = ref[len("origin/"):] if ref.startswith("origin/") else ref
+        states = _pr_states(workspace, branch)
+        if states and "OPEN" not in states and states & {"MERGED", "CLOSED"}:
+            logger.info(f"⏭️ not resuming {branch}: its PR is {'/'.join(sorted(states))}")
+            continue
+        return branch
     return None
 
 
