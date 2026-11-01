@@ -162,6 +162,26 @@ Params overridable per agent: `MODEL`, `BASE_URL`, `TEMPERATURE`, `NUM_CTX`, `NU
 Note: Athena/Prometheus pin `temperature=0.0` in code (structured-output correctness) — that
 explicit value wins over any `*_TEMPERATURE` env for those two.
 
+### Design Contracts live in the project repo (since 1 Nov 2026)
+
+`.olympus/contracts/<KEY>.json` (+ `<KEY>.md` for people) **inside the repo the card belongs to**, next to
+`gates.json` / `project.json`. Not Olympus's job to hold them, and the spec diff lands in the same PR as
+the code. `core/contract_store.py` is the only place that knows the path — never build it yourself.
+
+- **Prometheus** writes into its own clone, checked out on the branch Hephaestus will resume
+  (`feature/<KEY>-hephaestus-*`, newest still ahead of main, else `…-hephaestus-design` from main).
+  `save_design_contract` = file only; `publish_design_contract` = **commit + push first**, then KB row
+  `<KEY>-DESIGN` + Jira subtask. A revision after Hephaestus pushed is rebased onto his code, never forced.
+- **Hephaestus** resumes that branch, so the file is in his workspace (`contract_path(key)`).
+- **Themis / Apollo / `run_kb_sync` / Athena / Artemis** have no dev clone (or live in the QA repo): they read
+  through `contract_from_git(key)` (newest copy: the card's branch, else main) and `delivered_contracts(scope)`
+  (everything on origin/main = what already ships) — `git fetch` + `git show` on Prometheus's clone, no
+  working tree touched. Athena/Artemis/Hermes gates read the KB copy, which `contract_copies` keeps honest
+  against git (git wins). Read paths never clone: a missing clone returns None/[] with a warning.
+- The 50 pre-move contracts were copied into each repo on branch `olympus/contracts-in-repo`
+  (PLRS #89, payment #66, SOB2 #6). Until a PR is merged, that project's "delivered" set is empty.
+  `D:\WorkSpace\design_contracts` is an archive with a MOVED.md; nothing reads it.
+
 ## Roadmap (from PLAN.md)
 
 - **Deploy Agent** — GitHub webhook on PR merge → build → deploy QA → signal Artemis

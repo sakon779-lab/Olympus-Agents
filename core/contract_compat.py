@@ -106,8 +106,32 @@ def _declared_breaks(contract: dict) -> set:
     return declared
 
 
-def load_prior_contracts(contract_dir: str, ticket: str) -> List[dict]:
+def _iter_contracts(source):
+    """(key, contract) pairs from either a {key: contract} mapping — what
+    `core.contract_store.delivered_contracts` yields, i.e. the project's origin/main — or a
+    directory of <KEY>.json files. Both callers of the compat gate (Prometheus's save, Themis's
+    review) must see the SAME priors; the mapping form is what lets a process with no clone
+    ask the identical question."""
+    if isinstance(source, dict):
+        for key, data in source.items():
+            yield str(key), data
+        return
+    if not source or not os.path.isdir(source):
+        return
+    for fname in os.listdir(source):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(source, fname), encoding="utf-8") as f:
+                yield fname[:-5], json.load(f)
+        except (OSError, ValueError):
+            continue
+
+
+def load_prior_contracts(contract_dir, ticket: str) -> List[dict]:
     """Contracts from the same project that came BEFORE this ticket, newest-first.
+
+    `contract_dir` is a {key: contract} mapping (delivered_contracts) or a directory path.
 
     Same project only: a PLRS card must not be measured against SCRUM's `/check-password`.
     EARLIER only: a card that extends an endpoint always carries a higher number than the card
@@ -118,7 +142,7 @@ def load_prior_contracts(contract_dir: str, ticket: str) -> List[dict]:
     """
     ticket = (ticket or "").strip().upper()
     project = ticket.split("-")[0] if "-" in ticket else ticket
-    if not project or not os.path.isdir(contract_dir):
+    if not project:
         return []
     try:
         my_number = int(ticket.rsplit("-", 1)[1])
@@ -126,16 +150,9 @@ def load_prior_contracts(contract_dir: str, ticket: str) -> List[dict]:
         return []
 
     loaded = []
-    for fname in os.listdir(contract_dir):
-        if not fname.endswith(".json"):
-            continue
-        key = fname[:-5].strip().upper()
+    for key, data in _iter_contracts(contract_dir):
+        key = key.strip().upper()
         if key == ticket or not key.startswith(project + "-"):
-            continue
-        try:
-            with open(os.path.join(contract_dir, fname), encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
             continue
@@ -150,7 +167,7 @@ def load_prior_contracts(contract_dir: str, ticket: str) -> List[dict]:
     return [d for _, d in sorted(loaded, key=lambda t: -t[0])]
 
 
-def check_endpoint_compat(contract: dict, contract_dir: str) -> List[str]:
+def check_endpoint_compat(contract: dict, contract_dir) -> List[str]:
     """Compare each reused endpoint against the contract that already defined it.
 
     Returns a list of error strings (empty = pass). Every message quotes the prior definition

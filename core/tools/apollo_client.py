@@ -19,9 +19,8 @@ from core.config import settings
 
 logger = logging.getLogger("ApolloClient")
 
-# path เดียวกับที่ Prometheus เขียน contract (คำนวณอิสระ เลี่ยง circular import)
-from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
-DESIGN_CONTRACT_DIR = contract_dir()
+# contract อยู่ใน repo ของโปรเจกต์ (.olympus/contracts/) — core/contract_store.py บอกว่าใครเห็นสำเนาไหน
+from core.contract_store import contract_from_git, contract_md_path, contract_path  # noqa: E402
 
 _TICKET_RE = re.compile(rf"{TICKET_KEY}(?:-(?:DESIGN|DEPLOY))?")
 
@@ -35,23 +34,19 @@ _ASK_CACHE_MAX = 40
 def publish_design_contract(issue_key: str) -> str:
     """Store Prometheus's saved Design Contract into Apollo's knowledge base.
 
-    Reads design_contracts/<issue_key>.json and upserts it as "<issue_key>-DESIGN"
-    (parent = <issue_key>) so Hephaestus and Athena can retrieve it via ask_apollo.
+    In the writer's process (Prometheus) the contract is first COMMITTED AND PUSHED on the
+    card's branch in the project repo (.olympus/contracts/<KEY>.json) — the KB is a cache of what
+    the repo holds, so nothing reaches the KB that is not in git — then upserted as
+    "<issue_key>-DESIGN" (parent = <issue_key>) so Hephaestus and Athena can retrieve it via
+    ask_apollo. Any other process (check_contract_drift --fix) publishes the copy on git.
 
     Args:
         issue_key: the PARENT Jira ticket the contract was designed for (e.g. SCRUM-29)
     """
     issue_key = issue_key.strip().upper().replace("-DESIGN", "")
-    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{issue_key}.json")
-    if not os.path.exists(json_path):
-        return (f"❌ No design contract found at {json_path}. "
-                f"Call save_design_contract for {issue_key} first.")
-
-    try:
-        with open(json_path, encoding="utf-8") as f:
-            contract = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
-        return f"❌ Could not read design contract: {e}"
+    contract, git_line = _contract_to_publish(issue_key)
+    if contract is None:
+        return git_line
 
     from core.tools.knowledge_ops import save_knowledge
 
@@ -95,7 +90,7 @@ def publish_design_contract(issue_key: str) -> str:
 
     msg = (f"✅ Design Contract published to Apollo KB as '{design_key}' (linked to {issue_key}).\n"
            f"   Hephaestus & Athena can now retrieve it via ask_apollo(\"{design_key}\") "
-           f"or ask_apollo(\"design contract for {issue_key}\").")
+           f"or ask_apollo(\"design contract for {issue_key}\").\n   {git_line}")
 
     # mirror to a linked Jira Subtask (idempotent — updates existing, best-effort so KB never blocks on Jira)
     from core.tools.jira_ops import create_or_update_design_subtask
@@ -113,6 +108,38 @@ def publish_design_contract(issue_key: str) -> str:
     return msg
 
 
+def _contract_to_publish(issue_key: str) -> tuple:
+    """(contract, note) — the copy that goes to the KB and how it got there; (None, error text).
+
+    Writer's process: the file in this agent's own clone, committed + pushed first (see
+    publish_design_contract). No local file: the copy the project's git already holds."""
+    json_path = contract_path(issue_key)
+    if os.path.exists(json_path):
+        try:
+            with open(json_path, encoding="utf-8") as f:
+                contract = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            return None, f"❌ Could not read design contract: {e}"
+        workspace = settings.AGENT_WORKSPACE
+        rels = [os.path.relpath(json_path, workspace).replace("\\", "/")]
+        md_path = contract_md_path(issue_key)
+        if os.path.exists(md_path):
+            rels.append(os.path.relpath(md_path, workspace).replace("\\", "/"))
+        from core.tools.git_ops import commit_and_push_paths
+        summary = str(contract.get("summary") or issue_key).strip()[:72]
+        note = commit_and_push_paths(workspace, rels, f"Design({issue_key}): {summary}")
+        if note.startswith("❌"):
+            return None, (f"{note}\n   The contract is saved locally but NOT on the project's git, "
+                          f"so Hephaestus cannot see it. Fix the push, then publish again.")
+        return contract, note
+    contract = contract_from_git(issue_key)
+    if contract is None:
+        return None, (f"❌ No design contract for {issue_key}: not in this workspace ({json_path}) "
+                      f"and not on the project's git. Call save_design_contract for {issue_key} "
+                      f"first.")
+    return contract, "ℹ️ published from the copy on the project's git (no local file in this process)"
+
+
 def contract_copies(issue_key: str) -> tuple:
     """คืน (on_disk, published, changed_sections) ของ contract ใบหนึ่ง — ที่เดียวที่รู้วิธีเทียบสองสำเนา
 
@@ -128,14 +155,19 @@ def contract_copies(issue_key: str) -> tuple:
     from knowledge_base.database import SessionLocal
     from knowledge_base.models import JiraKnowledge
 
+    # "on disk" = the source copy: this process's own clone when it holds the file (Prometheus),
+    # otherwise what the project's git holds (fetch + show out of the writer's clone — no working
+    # tree is touched, so this is safe while Prometheus is running)
     on_disk = None
-    json_path = os.path.join(DESIGN_CONTRACT_DIR, f"{key}.json")
+    json_path = contract_path(key)
     if os.path.exists(json_path):
         try:
             with open(json_path, encoding="utf-8") as f:
                 on_disk = json.load(f)
         except (OSError, ValueError):
             on_disk = None                      # unreadable file → the KB copy is all there is
+    else:
+        on_disk = contract_from_git(key)
 
     session = SessionLocal()
     try:
@@ -158,8 +190,8 @@ def contract_copies(issue_key: str) -> tuple:
 def get_design_contract(issue_key: str) -> dict:
     """Fetch the parsed Design Contract dict for a ticket, or None.
 
-    A contract lives in TWO places: `design_contracts/<TICKET>.json`, which is what
-    save_design_contract writes and what a person edits, and the KB row `<TICKET>-DESIGN`,
+    A contract lives in TWO places: `.olympus/contracts/<TICKET>.json` in the project's own
+    repo, which is what save_design_contract writes (and publish commits), and the KB row `<TICKET>-DESIGN`,
     which publish_design_contract copies it into. Every reader — Themis, Athena, Hermes —
     reads the KB row, so an edited file that was never published changes nothing for anyone
     and says nothing about it.
@@ -174,7 +206,7 @@ def get_design_contract(issue_key: str) -> dict:
     on_disk, published, changed = contract_copies(key)
     if changed:
         logger.warning(
-            f"⚠️ {key}: design_contracts/{key}.json differs from the published "
+            f"⚠️ {key}: .olympus/contracts/{key}.json (project git) differs from the published "
             f"{key}-DESIGN record (sections: {changed[:6]}). Serving the FILE — run "
             f"publish_design_contract('{key}') so the KB stops answering with the old one.")
         return on_disk

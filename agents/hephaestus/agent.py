@@ -1808,6 +1808,20 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75,
 
         final = graph.invoke(start, cfg)
         if final.get("done"):
+            # A finished round refuses resume anyway, and its checkpoints are the whole history
+            # at every turn: SOB2-12's first live round left 28 of them, 11.7 MB, for 26 turns.
+            # Halted rounds keep theirs — that is what resume reads.
+            # The thread is replaced by one small tombstone (done + verdict) so a later
+            # resume=True is still refused with the original verdict instead of silently
+            # starting over.
+            if checkpointer is not None:
+                try:
+                    checkpointer.delete_thread(job_id)
+                    graph.update_state(cfg, {"done": True, "result": final.get("result"),
+                                             "step": final.get("step"), "halted": None,
+                                             "max_steps": max_steps}, as_node="turn")
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠️ checkpoint cleanup skipped: {e}")
             return final.get("result")
         if final.get("halted"):
             print(f"⏸️ HALTED at step {final['step']}: {final['halted']}\n"

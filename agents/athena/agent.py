@@ -848,16 +848,21 @@ def _validate_row_schema(filename: str, rows: list) -> list:
         return []   # never block a save on gate infrastructure
 
 
+def _load_contract(ticket: str):
+    """The card's design contract as the KB serves it (None when unpublished or unreachable).
+    Athena's workspace is the QA repo; the contract lives in the DEV repo (.olympus/contracts/)
+    and reaches her through the KB — the same door ask_apollo uses (core/contract_store.py)."""
+    from core.tools.apollo_client import get_design_contract
+    return get_design_contract(ticket)
+
+
 def _declared_amend_cases(ticket: str) -> list:
     """`modifies.cases` from the ticket's design contract — the cases this card may rewrite."""
-    # Athena's workspace is the QA repo; the contracts sit beside it — same layout Artemis uses.
-    from core.contract_store import contract_path_for
-    path = contract_path_for(settings.AGENT_WORKSPACE, ticket)
-    if not os.path.isfile(path):
-        return []
     try:
-        with open(path, encoding="utf-8") as f:
-            modifies = json.load(f).get("modifies") or {}
+        contract = _load_contract(ticket)
+        if not isinstance(contract, dict):
+            return []
+        modifies = contract.get("modifies") or {}
         return list(modifies.get("cases") or [])
     except Exception as e:  # noqa: BLE001
         logger.warning(f"could not read `modifies` for {ticket}: {e}")

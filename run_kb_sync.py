@@ -100,7 +100,7 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     clean = rc == 0 and "nothing to retire" in out
     report["drift"]["retired"] = {"clean": clean, "tail": out[-400:]}
 
-    # spec ของการ์ดอยู่สองที่ (ไฟล์ design_contracts/ กับ row <TICKET>-DESIGN ที่ agent อ่าน)
+    # spec ของการ์ดอยู่สองที่ (.olympus/contracts/ บน git ของโปรเจกต์ กับ row <TICKET>-DESIGN ที่ agent อ่าน)
     # ถ้อยคำที่ตัดสินว่าเขียว import มาจาก tool เองโดยตั้งใจ — ถ้าก๊อปสตริงมาวางไว้ที่นี่ด้วย
     # ตัวที่สองก็จะกลายเป็นลิสต์ที่ไม่ตามอีกใบ ซึ่งเป็นบั๊กชนิดเดียวกับที่ด่านนี้มีไว้จับ
     from tools.check_contract_drift import CLEAN_PHRASE as _CONTRACT_CLEAN

@@ -71,7 +71,7 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **62 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **63 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
@@ -99,6 +99,12 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
   `run_hephaestus_task(task, job_id=..., resume=True)` ต่อจาก checkpoint · รอบที่จบเพราะ
   คำตัดสินของตัวเอง (stalled/determined) **ห้าม resume** เพราะบริบทเดิมพาไปทางตันเดิม
   (`agents/hephaestus/agent.py` · `evals/test_hephaestus_checkpoint_resume.py`)
+- design contract **อยู่ใน repo ของโปรเจกต์** ที่ `.olympus/contracts/<KEY>.json` (ย้าย 1 พ.ย. 2026 —
+  ไม่ใช่หน้าที่ของ repo นี้ และ diff ของ spec ต้องอยู่ใน PR เดียวกับโค้ด) Prometheus เขียนลง clone
+  ของตัวเองบน branch ที่ Hephaestus จะ resume (`feature/<KEY>-hephaestus-*`) แล้ว publish
+  commit+push **ก่อน** ลง KB · ใครไม่มี clone (Themis/Apollo/daemon/ฝั่ง QA) อ่านผ่าน `git fetch`+`show`
+  จาก clone ของ Prometheus ไม่แตะ working tree · ห้ามประกอบ path เอง — ถาม `core/contract_store.py`
+  (`evals/test_contract_in_repo.py` จำลอง origin ครบวง save→publish→Hephaestus resume→revision rebase)
 
 ## การตั้งค่า
 
@@ -112,6 +118,7 @@ embedding เท่านั้น (`bge-m3`, 1024 มิติ — เปลี
 
 ## รีโปปลายทางประกาศตัวเอง
 
-Olympus ไม่เดาว่ารีโปปลายทางตรวจอะไร — รีโปประกาศเองใน `.olympus/gates.json`
+Olympus ไม่เดาว่ารีโปปลายทางตรวจอะไร — รีโปประกาศเองใน `.olympus/gates.json` (และถือ design
+contract ของตัวเองใน `.olympus/contracts/`)
 ทุกคำสั่งต้อง exit 0 ก่อนงานจะนับว่าจบ **รีโปที่ไม่ประกาศ = gate 3 ไม่รับรองงาน** (reject)
 เพราะ "ผ่าน" ของด่านที่ไม่มีด่านให้รัน ไม่ใช่หลักฐานว่าอะไรถูกตรวจ

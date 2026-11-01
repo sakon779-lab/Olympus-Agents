@@ -29,18 +29,16 @@ def check(name, condition):
 
 
 def build_workspace(contract: dict, suites: dict, csvs: dict) -> tuple:
-    """A workspace laid out like the QA repo, with design_contracts as its sibling."""
+    """A workspace laid out like the QA repo; the contract arrives the way it does for real —
+    through the KB door (`_load_contract`), since it lives in the DEV repo Artemis has no clone of."""
     root = tempfile.mkdtemp(prefix="retired_eval_")
     workspace = os.path.join(root, "qa-automation-repo")
     for sub in ("tests/parking_service", "test_designs"):
         os.makedirs(os.path.join(workspace, sub), exist_ok=True)
-    # ถามสูตรเดียวกับที่ Artemis ใช้ (พี่น้องของ workspace) ไม่ประกอบเอง
-    from core.contract_store import contract_dir_for
-    contracts = contract_dir_for(workspace)
-    os.makedirs(contracts, exist_ok=True)
-
-    with open(os.path.join(contracts, "PLRS-103.json"), "w", encoding="utf-8") as f:
-        json.dump(contract, f, ensure_ascii=False)
+    # ป้อนคำตอบของ KB ผ่านทางเข้าเดียวกับที่โค้ดจริงใช้ — ไม่เขียนไฟล์ไว้ที่ไหน (ไฟล์อยู่ใน dev repo)
+    import agents.artemis.agent as _art
+    _art._load_contract = lambda ticket, _c=json.loads(json.dumps(contract)): (
+        _c if ticket == "PLRS-103" else None)
     for name, body in suites.items():
         with open(os.path.join(workspace, "tests/parking_service", name), "w",
                   encoding="utf-8") as f:
@@ -133,8 +131,8 @@ shutil.rmtree(root, ignore_errors=True)
 
 root, ws, robot = build_workspace(
     {"retired_ui_text": ["สมัคร Owner"]}, {"PLRS-103.robot": OWN_SUITE}, {})
-from core.contract_store import contract_path_for  # noqa: E402
-os.remove(contract_path_for(ws, "PLRS-103"))
+import agents.artemis.agent as _art  # noqa: E402
+_art._load_contract = lambda ticket: None     # KB ไม่มี row ของใบนี้
 check("a missing contract is skipped, not crashed on", _check_retired_fields(robot, ws) == [])
 shutil.rmtree(root, ignore_errors=True)
 

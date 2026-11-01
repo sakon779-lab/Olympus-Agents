@@ -21,7 +21,7 @@
 | ด่าน "SQL อ่านได้เท่านั้น" | 2 | เส้น dashboard มีด่าน เส้น `consult_database_stats` ไม่มีเลย |
 
 **กฎ** ก่อนเขียนค่าหรือตรรกะใบที่สอง ให้หาตัวแรกแล้ว import มา · ถ้าผู้เรียกมี input ต่างกันจริง
-(เช่น `contract_dir()` อ่าน settings vs `contract_dir_for(workspace)` รับพารามิเตอร์) ให้แยกเป็น
+(เช่น `contract_dir()` อ่าน settings vs `contract_dir_in(workspace)` รับพารามิเตอร์) ให้แยกเป็น
 สองฟังก์ชันที่เขียนเหตุผลไว้ **ห้ามยุบเป็นสูตรเดียวเพราะวันนี้ได้คำตอบเหมือนกัน**
 
 **บังคับด้วย** `evals/test_env_file_single_source.py` · `evals/test_contract_path_single_source.py` ·

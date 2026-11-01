@@ -184,6 +184,14 @@ def _iter_repo_artifacts(workspace: str, ticket: str, include_csv: bool):
                     continue
 
 
+def _load_contract(ticket: str):
+    """The card's design contract as the KB serves it (None when unpublished or unreachable).
+    Artemis works in the QA repo; the contract lives in the DEV repo (.olympus/contracts/) and
+    reaches her through the KB (core/contract_store.py)."""
+    from core.tools.apollo_client import get_design_contract
+    return get_design_contract(ticket)
+
+
 def _check_retired_fields(robot_path: str, workspace: str) -> list:
     """A card that RETIRES something leaves every older artifact still using it red.
 
@@ -206,13 +214,10 @@ def _check_retired_fields(robot_path: str, workspace: str) -> list:
     suite contradicting its own design and the fidelity gate would refuse the next delivery.
     """
     ticket = os.path.splitext(os.path.basename(robot_path))[0]
-    from core.contract_store import contract_path_for
-    contract_path = contract_path_for(workspace, ticket)
-    if not os.path.exists(contract_path):
-        return []
     try:
-        with open(contract_path, encoding="utf-8") as f:
-            contract = json.load(f)
+        contract = _load_contract(ticket)
+        if not isinstance(contract, dict):
+            return []
         retired_fields = contract.get("retired_request_fields") or []
         retired_text = contract.get("retired_ui_text") or []
     except Exception as e:

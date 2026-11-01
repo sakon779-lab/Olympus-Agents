@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""กวาด design contract ทุกใบ: ไฟล์ (ของจริง) ต้องตรงกับ row `<TICKET>-DESIGN` ใน KB (สำเนาที่ agent อ่าน)
+"""กวาด design contract ทุกใบ: สำเนาบน git ของโปรเจกต์ (ของจริง — `.olympus/contracts/<KEY>.json`)
+ต้องตรงกับ row `<TICKET>-DESIGN` ใน KB (สำเนาที่ agent อ่าน)
 
 **ทำไมต้องมีตัวกวาด ทั้งที่มีด่านตอนอ่านอยู่แล้ว (29 ต.ค. 2026)**
 `get_design_contract` รายงานความไม่ตรงแล้วเสิร์ฟไฟล์ให้ — แต่มันรายงาน **เฉพาะตอนมีคนหยิบ
@@ -20,7 +21,6 @@ exit code แยกสามทาง เพราะ "ตรวจไม่ไ�
   0 = ทุกใบตรง · 1 = เจอใบที่ไม่ตรง · 2 = ตรวจไม่ได้ (KB ล่ม / ไม่มีโฟลเดอร์ contract)
 """
 import argparse
-import glob
 import os
 import sys
 
@@ -40,31 +40,23 @@ CLEAN_PHRASE = "contract 0 drift, 0 unpublished, 0 orphan"
 
 def scan(keys=None) -> dict:
     """เทียบทุกใบ คืน {"checked": n, "drift": [...], "unpublished": [...], "orphan": [...]}"""
-    from core.tools.apollo_client import DESIGN_CONTRACT_DIR, contract_copies
+    from core.contract_store import delivered_contracts, project_prefixes, writer_workspace
+    from core.tools.apollo_client import contract_copies
 
-    if not os.path.isdir(DESIGN_CONTRACT_DIR):
-        raise RuntimeError(f"ไม่มีโฟลเดอร์ contract: {DESIGN_CONTRACT_DIR}")
-
-    on_file = sorted(os.path.basename(p)[:-5]
-                     for p in glob.glob(os.path.join(DESIGN_CONTRACT_DIR, "*.json")))
-    targets = [k.strip().upper().replace("-DESIGN", "") for k in keys] if keys else on_file
-
-    res = {"checked": 0, "drift": [], "unpublished": [], "orphan": []}
-    for key in targets:
-        on_disk, published, changed = contract_copies(key)
-        res["checked"] += 1
-        if on_disk is None and published is None:
-            res["orphan"].append((key, "ไม่มีทั้งไฟล์และ row ใน KB"))
-        elif published is None:
-            res["unpublished"].append((key, "มีไฟล์ แต่ไม่เคย publish — agent จะอ่านไม่เจอ"))
-        elif on_disk is None:
-            # ไฟล์หายแต่ KB ยังมี: ของที่ agent อ่านอยู่ไม่มีต้นฉบับให้ตรวจแล้ว
-            res["orphan"].append((key, "มี row ใน KB แต่ไฟล์หาย"))
-        elif changed:
-            res["drift"].append((key, ", ".join(changed[:6])))
-
-    # row ใน KB ที่ไม่มีไฟล์เลย (ไม่อยู่ในลิสต์ที่กวาดจากดิสก์) — หาได้เฉพาะรอบที่กวาดทั้งชุด
-    if not keys:
+    # "ไฟล์" = ใบที่อยู่บน origin/main ของทุกโปรเจกต์ที่ .env ประกาศ (DEV_REPO_URL_<PREFIX> + ค่า
+    # default) อ่านผ่าน git ของ clone ฝั่ง Prometheus โดยไม่แตะ working tree · ใบที่ยังอยู่บน
+    # branch ของการ์ด (ยัง merge ไม่เข้า) contract_copies หา branch นั้นให้เองตอนเทียบรายใบ
+    on_file, seen_repo = set(), set()
+    for prefix in project_prefixes():
+        repo = writer_workspace(f"{prefix}-0" if prefix else "")
+        if repo in seen_repo:
+            continue
+        seen_repo.add(repo)
+        on_file.update(k for k, _c, _t in delivered_contracts(f"{prefix}-0" if prefix else ""))
+    if keys:
+        targets = [k.strip().upper().replace("-DESIGN", "") for k in keys]
+    else:
+        # row ใน KB ที่ไม่มีไฟล์บน git เลย — หาได้เฉพาะรอบที่กวาดทั้งชุด
         from knowledge_base.database import SessionLocal
         from knowledge_base.models import JiraKnowledge
         session = SessionLocal()
@@ -73,16 +65,30 @@ def scan(keys=None) -> dict:
                 JiraKnowledge.issue_key.like("%-DESIGN")).all()]
         finally:
             session.close()
-        seen = set(on_file)
-        for key in sorted(set(rows) - seen):
-            res["orphan"].append((key, "มี row ใน KB แต่ไม่มีไฟล์ใน design_contracts/"))
+        targets = sorted(on_file | set(rows))
+        if not targets:
+            raise RuntimeError("ไม่มี contract ให้กวาด — ไม่มีทั้งบน git ของโปรเจกต์ที่ .env ประกาศ และใน KB")
+
+    res = {"checked": 0, "drift": [], "unpublished": [], "orphan": []}
+    for key in targets:
+        on_disk, published, changed = contract_copies(key)
+        res["checked"] += 1
+        if on_disk is None and published is None:
+            res["orphan"].append((key, "ไม่มีทั้งบน git ของโปรเจกต์และ row ใน KB"))
+        elif published is None:
+            res["unpublished"].append((key, "อยู่บน git แต่ไม่เคย publish — agent จะอ่านไม่เจอ"))
+        elif on_disk is None:
+            # KB มีแต่ git ไม่มี: ของที่ agent อ่านอยู่ไม่มีต้นฉบับให้ตรวจแล้ว
+            res["orphan"].append((key, "มี row ใน KB แต่ไม่มีบน git ของโปรเจกต์ (.olympus/contracts/)"))
+        elif changed:
+            res["drift"].append((key, ", ".join(changed[:6])))
     return res
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("keys", nargs="*", help="issue key; ไม่ใส่ = ทุกใบใน design_contracts/")
+    ap.add_argument("keys", nargs="*", help="issue key; ไม่ใส่ = ทุกใบบน git ของทุกโปรเจกต์ + ทุก row ใน KB")
     ap.add_argument("--fix", action="store_true",
                     help="publish ใบที่ drift/ยังไม่ publish (ไฟล์ชนะ) — orphan แก้เองไม่ได้")
     args = ap.parse_args()

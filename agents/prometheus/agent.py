@@ -23,9 +23,52 @@ from core.tools.jira_ops import get_jira_issue
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Prometheus] %(message)s')
 logger = logging.getLogger("Prometheus")
 
-# Prometheus ไม่มี git repo (upstream ของ Hephaestus/Athena) — เก็บ contract ไว้ที่ folder กลาง
-from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
-DESIGN_CONTRACT_DIR = contract_dir()
+# contract อยู่ใน repo ของโปรเจกต์ (.olympus/contracts/) บน branch ที่ Hephaestus จะ resume —
+# Prometheus เขียนลง clone ของตัวเอง แล้ว publish commit+push ก่อนลง KB (core/contract_store.py)
+from core.contract_store import (DESIGN_BRANCH_AGENT, DESIGN_JOB_ID, contract_dir,  # noqa: E402
+                                 delivered_contracts)
+
+_DESIGN_WORKSPACE_KEY = None   # การ์ดที่ clone ถูก checkout ไว้บน branch ของมันแล้วในโปรเซสนี้
+
+
+def _ensure_design_workspace(issue_key: str) -> str:
+    """Check the writer's clone out on the card's branch — the SAME branch Hephaestus will resume
+    (feature/<KEY>-hephaestus-*): the newest one still ahead of main, else a fresh
+    feature/<KEY>-hephaestus-design from origin/main. So the contract commit lands where the
+    code will be written, and a revision lands on top of the code that already exists.
+    Once per card per process: a second save (validation round-trip) must not re-run the
+    checkout under the file it just wrote."""
+    global _DESIGN_WORKSPACE_KEY, _SOURCE_FETCHED
+    key = (issue_key or "").strip().upper().replace("-DESIGN", "")
+    if not key:
+        raise ValueError("the contract needs a ticket key before it can be placed in a repo")
+    if _DESIGN_WORKSPACE_KEY == key:
+        return settings.AGENT_WORKSPACE
+    from core.tools.git_ops import git_setup_workspace
+    out = str(git_setup_workspace(key, agent_name=DESIGN_BRANCH_AGENT, job_id=DESIGN_JOB_ID))
+    if out.startswith("❌"):
+        raise RuntimeError(out)
+    print(out[:400])
+    _DESIGN_WORKSPACE_KEY = key
+    _SOURCE_FETCHED = True
+    return settings.AGENT_WORKSPACE
+
+
+def _delivered(issue_key: str) -> dict:
+    """{KEY: contract} on the project's origin/main — what already ships (empty when no key)."""
+    key = (issue_key or "").strip().upper()
+    if not key:
+        return {}
+    return {k: c for k, c, _t in delivered_contracts(key)}
+
+
+def _current_branch() -> str:
+    from core.tools.git_ops import run_git_cmd
+    try:
+        return run_git_cmd("git branch --show-current", cwd=settings.AGENT_WORKSPACE,
+                           check=False).strip() or "?"
+    except Exception:  # noqa: BLE001
+        return "?"
 
 JSON_BLOCK_START = "```json"
 JSON_BLOCK_END = "```"
@@ -214,11 +257,10 @@ def _check_delegated_errors(contract: dict) -> list:
     # line hides half the work. Declaring it once satisfies this gate, but the author has to SEE
     # that two forms produce it, because each form needs its own Negative case downstream.
     missing = {}   # (detail, "TICKET via METHOD /path") -> None
+    delivered = _delivered(me)
     for owner, eps in sorted(sources.items()):
-        try:
-            with open(os.path.join(DESIGN_CONTRACT_DIR, f"{owner}.json"), encoding="utf-8") as f:
-                src = json.load(f)
-        except (OSError, ValueError):
+        src = delivered.get(owner)
+        if not isinstance(src, dict):
             continue                                   # unknown target is the compat gate's job
         for e in src.get("error_contract") or []:
             if not isinstance(e, dict) or not isinstance(e.get("body"), dict):
@@ -812,7 +854,7 @@ def _check_endpoint_compat(contract: dict) -> list:
     """A contract that reuses a delivered endpoint may not silently redefine it.
     Implementation is shared with Themis's design review — see core.contract_compat."""
     from core.contract_compat import check_endpoint_compat
-    return check_endpoint_compat(contract, DESIGN_CONTRACT_DIR)
+    return check_endpoint_compat(contract, _delivered(contract.get("ticket") or ""))
 
 
 def _check_schema(contract: dict) -> list:
@@ -1012,21 +1054,39 @@ def save_design_contract(filename: str, content) -> str:
     except Exception as de:  # noqa: BLE001 — reporting must never fail a valid save
         logger.warning(f"contract diff report unavailable: {de}")
 
-    os.makedirs(DESIGN_CONTRACT_DIR, exist_ok=True)
-    json_path = os.path.join(DESIGN_CONTRACT_DIR, filename)
-    md_path = json_path[:-5] + ".md"
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(contract, f, indent=2, ensure_ascii=False)
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write(_render_markdown(contract))
+    try:
+        json_path, md_path = _persist_contract(contract, filename)
+    except Exception as e:  # noqa: BLE001 — a clone/checkout failure is a config problem, not a contract one
+        return (f"❌ The contract is valid but could not be placed in the project's repo: {e}\n"
+                f"   This is an environment problem (repo URL, token, network), not something to "
+                f"fix in the contract. Do not retry blindly — report it.")
 
-    return (f"✅ Design Contract saved: {json_path}\n"
+    return (f"✅ Design Contract saved: {json_path} (branch {_current_branch()})\n"
             f"   ({len(contract.get('error_contract', []))} error cases, "
             f"{len(contract.get('worked_examples', []))} worked examples, "
             f"{len(contract.get('edge_cases', []))} edge cases)\n"
             + (diff_line + "\n" if diff_line else "")
             + f"   Rendered: {md_path}\n"
-            f"   Next: publish to Apollo (KB + linked Jira sub-ticket) — then Hephaestus & Athena consume it.")
+            f"   Next: publish_design_contract — commits + pushes it on this branch, then KB + "
+            f"Jira sub-ticket; Hephaestus resumes this very branch, Athena reads the KB.")
+
+
+def _persist_contract(contract: dict, filename: str) -> tuple:
+    """Write <KEY>.json + <KEY>.md into the writer's clone on the card's branch; (json, md).
+
+    Separate from the validators so the placement can be exercised against a simulated origin
+    without the LLM-grade gates (evals/test_contract_in_repo.py)."""
+    key = str(contract.get("ticket") or "").strip() or (
+        filename[:-5] if filename.endswith(".json") else filename)
+    _ensure_design_workspace(key)
+    os.makedirs(contract_dir(), exist_ok=True)
+    json_path = os.path.join(contract_dir(), filename)
+    md_path = json_path[:-5] + ".md"
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(contract, f, indent=2, ensure_ascii=False)
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(_render_markdown(contract))
+    return json_path, md_path
 
 
 def _endpoint_index() -> dict:
@@ -1035,29 +1095,18 @@ def _endpoint_index() -> dict:
     Several cards can touch one endpoint — POST /bookings was created by PLRS-5, extended by
     PLRS-55, then re-frozen by PLRS-12 — and the caller wants the CURRENT surface, so the most
     recently DESIGNED contract wins. Ticket number is not that order: PLRS-12 is a backlog card
-    designed after PLRS-55 despite the lower number, and filename sort is pure string luck. File
-    mtime is the one signal that tracks when the contract was actually written.
+    designed after PLRS-55 despite the lower number, and filename sort is pure string luck. The
+    commit date of the file on the project's origin/main is the signal that tracks when the
+    design actually landed (file mtime did that job while contracts lived in a loose folder).
 
     Returns {signature: [ticket, …]} with the freshest first, so a caller can name the others
     instead of silently hiding them.
     """
     from core.contract_compat import endpoint_keys
     index = {}
-    try:
-        names = [f for f in os.listdir(DESIGN_CONTRACT_DIR) if f.endswith(".json")]
-    except OSError:
-        return index
-    entries = []
-    for name in names:
-        full = os.path.join(DESIGN_CONTRACT_DIR, name)
-        try:
-            with open(full, encoding="utf-8") as f:
-                contract = json.load(f)
-            mtime = os.path.getmtime(full)
-        except (OSError, ValueError):
-            continue
-        entries.append((mtime, name[:-5], contract))
-    for _mtime, ticket, contract in sorted(entries, key=lambda e: -e[0]):
+    from core.agent_context import get_issue_key
+    for ticket, contract, _committed_at in delivered_contracts(get_issue_key() or ""):
+        # delivered_contracts is newest-first by commit date
         for method, path in endpoint_keys(contract):
             index.setdefault(f"{method} {path}", []).append(ticket)
     return index
@@ -1097,17 +1146,12 @@ def get_design_contract(issue_key: str) -> str:
         tickets = [t for group in hits for t in group]
         key, also_defined_by = tickets[0], tickets[1:]
 
-    path = os.path.join(DESIGN_CONTRACT_DIR, f"{key}.json")
-    if not os.path.exists(path):
+    contract = _delivered(key).get(key)
+    if not isinstance(contract, dict):
         listing = "\n".join(f"  {sig}  ->  {t}" for sig, t in sorted(_endpoint_index().items()))
         return (f"❌ No design contract for '{key}'. Do NOT guess ticket numbers — look the "
                 f"ENDPOINT up instead, e.g. get_design_contract(\"/sessions/checkin\"). "
                 f"Everything on file:\n{listing}")
-    try:
-        with open(path, encoding="utf-8") as f:
-            contract = json.load(f)
-    except (OSError, ValueError) as e:
-        return f"❌ Could not read the contract for {key}: {e}"
 
     view = {k: contract[k] for k in
             ("ticket", "summary", "endpoints", "request", "success", "error_contract",

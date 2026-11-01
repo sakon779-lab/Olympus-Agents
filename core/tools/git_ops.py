@@ -463,6 +463,45 @@ def git_push(branch_name: str = None) -> str:
         return f"❌ Push Error: {e}"
 
 
+def commit_and_push_paths(workspace: str, rel_paths, message: str) -> str:
+    """Stage ONLY `rel_paths`, commit when anything changed, push the current branch.
+
+    Written for Prometheus publishing a design contract into the project repo: `git_commit`
+    stages everything (`git add .`), which on a clone that a prior round left dirty would ship
+    whatever was lying around next to the contract. A non-fast-forward push is rebased, never
+    forced — the branch is shared with Hephaestus, whose commits must survive a design revision.
+    Protected branches are refused for the same reason git_push refuses them."""
+    try:
+        branch = run_git_cmd("git branch --show-current", cwd=workspace, check=False).strip()
+        if not branch:
+            return "❌ Push Aborted: workspace is not on a branch (detached HEAD)."
+        if branch in ("main", "master", "production"):
+            return (f"❌ Push Aborted: direct push to '{branch}' is NOT allowed — "
+                    f"git_setup_workspace(<ticket>) first so the contract rides a feature branch.")
+        rels = [str(p).replace("\\", "/") for p in rel_paths if str(p).strip()]
+        if not rels:
+            return "❌ Nothing to stage."
+        run_git_cmd("git add -- " + " ".join(f'"{p}"' for p in rels), cwd=workspace)
+        staged = run_git_cmd("git diff --cached --name-only", cwd=workspace, check=False).strip()
+        committed = False
+        if staged:
+            run_git_cmd(f'git commit -m "{message.replace(chr(34), chr(39))}"', cwd=workspace)
+            committed = True
+        try:
+            run_git_cmd(f"git push -u origin {branch}", cwd=workspace, timeout=120)
+        except subprocess.CalledProcessError as e:
+            err = (str(e.stderr or "") + " " + str(e.output or "")).lower()
+            if not any(s in err for s in ("non-fast-forward", "fetch first", "rejected")):
+                raise
+            logger.warning(f"⚠️ origin/{branch} moved (someone pushed) — rebasing, never forcing")
+            run_git_cmd(f"git pull --rebase origin {branch}", cwd=workspace, timeout=120)
+            run_git_cmd(f"git push -u origin {branch}", cwd=workspace, timeout=120)
+        what = "committed and pushed" if committed else "already committed; pushed"
+        return f"✅ {what} to origin/{branch}: {', '.join(rels)}"
+    except Exception as e:  # noqa: BLE001
+        return f"❌ Commit/Push Failed: {_redact(str(e))}"
+
+
 def git_pull(branch_name: str = None) -> str:
     workspace = settings.AGENT_WORKSPACE
     try:

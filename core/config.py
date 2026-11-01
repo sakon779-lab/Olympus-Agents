@@ -375,19 +375,42 @@ class Settings(BaseSettings):
         เจอจริง 2026-08-24: DEV_REPO_URL เป็นค่าเดียวทั้งระบบและชี้ PLRS ค้างจาก pilot ทำให้
         full-chain ของ SCRUM-37 (payment) เขียน loyalty ลง repo ที่จอดรถ — gate 3 REJECT ทัน
         ก่อน merge. ไม่รู้ prefix (ไม่มี issue key ใน context) = ค่า default เดิม พฤติกรรมไม่เปลี่ยน."""
-        if self.is_qa_agent:
-            return self.QA_REPO_URL
+        key = ""
         try:
             from core.agent_context import get_issue_key
             key = str(get_issue_key() or "")
-            prefix = key.split("-")[0].upper() if "-" in key else ""
-            if prefix:
-                override = env_value(f"DEV_REPO_URL_{prefix}")
-                if override:
-                    return override
         except Exception:
             pass
+        return self.repo_url_for(key)
+
+    def repo_url_for(self, issue_key=None, agent_name: str = None) -> str:
+        """The git URL an agent works in for a card — ONE rule for every caller.
+
+        `TARGET_REPO_URL` asks it for the current agent and the card in context; anything that
+        must name ANOTHER agent's clone asks it explicitly (`core/contract_store.py` reads design
+        contracts out of Prometheus's clone of the card's project). Two copies of this rule would
+        be the second-list bug all over again."""
+        agent = agent_name or self.CURRENT_AGENT_NAME
+        if agent in self.QA_AGENT_NAMES:
+            return self.QA_REPO_URL
+        key = str(issue_key or "")
+        prefix = key.split("-")[0].upper() if "-" in key else ""
+        if prefix:
+            override = env_value(f"DEV_REPO_URL_{prefix}")
+            if override:
+                return override
         return self.DEV_REPO_URL
+
+    @staticmethod
+    def _repo_name(url: str) -> str:
+        clean_url = str(url or "").split("@")[-1]
+        return clean_url.split("/")[-1].replace(".git", "")
+
+    def workspace_for(self, agent_name: str, issue_key=None) -> str:
+        """`<BASE_WORKSPACE_DIR>/<RepoName>_<Agent>` for ANY agent and card, same layout as
+        AGENT_WORKSPACE (which is this for the current agent)."""
+        repo = self._repo_name(self.repo_url_for(issue_key, agent_name))
+        return os.path.join(self.BASE_WORKSPACE_DIR, f"{repo}_{agent_name}")
 
     def gate3_mode_for(self, issue_key: str = None) -> str:
         """โหมดของ gate 3 สำหรับการ์ดใบนั้น — `THEMIS_<PREFIX>_GATE3_MODE` ทับค่ารวมได้
@@ -425,8 +448,7 @@ class Settings(BaseSettings):
     def PROJECT_NAME(self) -> str:
         """ดึงชื่อ Project จาก URL (เช่น payment หรือ qa-automation-repo)"""
         # เอา Token ออกก่อนหาชื่อ (เผื่อ URL มี Token แปะมา)
-        clean_url = self.TARGET_REPO_URL.split("@")[-1]
-        return clean_url.split("/")[-1].replace(".git", "")
+        return self._repo_name(self.TARGET_REPO_URL)
 
     @property
     def AGENT_WORKSPACE(self) -> str:

@@ -58,7 +58,7 @@ check("jira sync first, with lookback hours", CALLS[0][0] == "tools.sync_jira_pi
 check("status fix second (write mode)", CALLS[1] == ["tools.sync_ticket_status"])
 check("both drift checks run in --check (report-only)",
       CALLS[2] == ["tools.sync_ticket_status", "--check"] and CALLS[3][-1] == "--check")
-check("contract drift sweep runs too (ไฟล์ design_contracts ↔ row -DESIGN)",
+check("contract drift sweep runs too (.olympus/contracts/ บน git ↔ row -DESIGN)",
       ["tools.check_contract_drift"] in CALLS)
 check("contract drift clean", rep["drift"]["contract"]["clean"])
 check("steps all ok", rep["ok"])

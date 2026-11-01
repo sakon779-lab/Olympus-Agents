@@ -12,7 +12,6 @@ reasonably concluded Prometheus had never run.
 Silent failures need a sweep, because the whole point is that no one was told.
 """
 import argparse
-import glob
 import json
 import logging
 import os
@@ -30,20 +29,22 @@ from core.tools.jira_ops import _jira_api, create_or_update_design_subtask
 
 logger = logging.getLogger("CheckContractMirror")
 
-from core.contract_store import contract_dir  # ที่เดียวที่รู้ว่า contract อยู่ไหน
-DESIGN_CONTRACT_DIR = contract_dir()
+from core.contract_store import delivered_contracts, project_prefixes  # ที่เดียวที่รู้ว่า contract อยู่ไหน
 JIRA_SUMMARY_MAX = 255
 
 
 def _contracts(prefix: str):
-    pattern = os.path.join(DESIGN_CONTRACT_DIR, f"{prefix}-*.json" if prefix else "*.json")
-    for path in sorted(glob.glob(pattern)):
-        ticket = os.path.basename(path)[:-5]
-        try:
-            with open(path, encoding="utf-8") as f:
-                yield ticket, json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning(f"{ticket}: unreadable ({e})")
+    """(ticket, contract) for every contract on a project's origin/main (.olympus/contracts/);
+    empty prefix = every project .env registers."""
+    scopes = [prefix] if prefix else project_prefixes()
+    seen = set()
+    for scope in scopes:
+        for ticket, contract, _t in sorted(delivered_contracts(f"{scope}-0" if scope else ""),
+                                           key=lambda e: e[0]):
+            if ticket in seen or (prefix and not ticket.startswith(prefix.upper() + "-")):
+                continue
+            seen.add(ticket)
+            yield ticket, contract
 
 
 def _has_design_subtask(ticket: str):

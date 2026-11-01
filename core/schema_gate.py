@@ -515,14 +515,12 @@ def augment_schema(schema, stmts):
 def schema_changes_for(issue_key: str) -> list:
     """The declared schema_changes of `issue_key`'s saved design contract (empty when none) —
     lets Athena's CSV validator accept columns the ritual will create at deploy time."""
-    import json
-    import os
-    from core.config import settings
-    from core.contract_store import contract_path
-    path = contract_path(issue_key)
+    # the contract lives in the dev repo (.olympus/contracts/); Athena (QA repo) and Hermes read
+    # the KB copy, which apollo_client keeps honest against the project's git (contract_store)
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f).get("schema_changes") or []
+        from core.tools.apollo_client import get_design_contract
+        contract = get_design_contract(issue_key)
+        return (contract or {}).get("schema_changes") or []
     except Exception:
         return []
 

@@ -1,42 +1,79 @@
-"""ที่เดียวที่รู้ว่า design contract ของการ์ดใบหนึ่งอยู่ไฟล์ไหน
+"""ที่เดียวที่รู้ว่า design contract ของการ์ดใบหนึ่งอยู่ที่ไหน
 
-**ทำไมต้องรวมมาไว้ที่เดียว (30 ต.ค. 2026)**
-วัดได้ 7 ที่ที่คำนวณ path นี้เองแยกกัน — `agents/prometheus`, `agents/athena`, `agents/artemis`,
-`core/schema_gate.py`, `core/tools/apollo_client.py`, `core/tools/file_ops.py`, `tools/blast_radius.py`
-และหกในเจ็ดเขียน `os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", ...)` ซ้ำคำต่อคำ
-ส่วน artemis คำนวณจาก `dirname(workspace)` ซึ่งเป็นสูตรคนละสูตรที่บังเอิญได้คำตอบเดียวกัน
-**ตอนนี้** เท่านั้น — ความจริงชนิดเดียวกันอยู่เจ็ดที่ แล้วที่เจ็ดจะไม่ตาม ดู [[feedback-second-list-drift]]
-(เพิ่งเสียเวลาไปกับตระกูลเดียวกันนี้ตอน `.env` มี 10 คนหา และ worktree อ่านของเก่าสามเดือนเงียบๆ)
+**ย้ายแล้ว 1 พ.ย. 2026 — contract อยู่ใน repo ของโปรเจกต์** ที่ `.olympus/contracts/<KEY>.json`
+(+ `<KEY>.md` ให้คนอ่าน) ข้างๆ `gates.json` / `project.json` ที่ repo ใช้ประกาศตัวเองอยู่แล้ว
+คำตัดสินของ user: "ไม่ใช่หน้าที่ของ repo Olympus" — spec ของโค้ดเดินไปกับโค้ด และ diff ของ spec
+โผล่ใน PR เดียวกับโค้ด (ทิศที่จดไว้ที่นี่ตั้งแต่ 30 ต.ค.) ก่อนหน้านี้ 50 ใบอยู่ใน
+`D:\\WorkSpace\\design_contracts` (มี git ของตัวเอง) — ย้ายเข้า repo แต่ละโปรเจกต์แล้ว โฟลเดอร์เดิม
+เหลือเป็นบันทึก ไม่มีใครอ่านอีก
 
-**ยังไม่ได้ย้ายที่อยู่** ฟังก์ชันพวกนี้คืน path เดิมเป๊ะ ไฟล์นี้มีไว้เพื่อให้การย้ายเป็นการแก้
-ที่เดียว ไม่ใช่เจ็ดที่ · ปลายทางที่คุยกันไว้คือ contract ควรเดินไปกับโค้ดที่มันอธิบาย (ใน repo
-ปลายทาง diff ของ spec จะโผล่ใน PR เดียวกับโค้ด) แต่ยังไม่ตัดสินว่าเป็น `.olympus/contracts/<KEY>.json`
-หรือ layout ของ GitHub Spec Kit (`specs/<NNN-slug>/spec.md`) — เลือกผิดคือย้ายสองรอบ
-ประวัติของไฟล์เริ่มนับแล้ว (git ใน `design_contracts` เอง 30 ต.ค.) จึงไม่ต้องรอผลการตัดสินนั้น
+**ใครเห็นสำเนาไหน** (ไม่ใช่ทุกคนมี clone ของ dev repo)
+- **Prometheus (ผู้เขียน)** — working tree ของ clone ตัวเอง checkout บน branch ที่ Hephaestus จะ
+  resume: `feature/<KEY>-hephaestus-*` ที่ใหม่สุดและยังนำหน้า main, ไม่มีก็ `feature/<KEY>-hephaestus-design`
+  จาก origin/main (`git_setup_workspace` ตัวเดียวกับ Hephaestus) → `save` เขียนไฟล์, `publish`
+  commit+push **ก่อน** ลง KB — ไม่มีอะไรถึง KB โดยไม่อยู่บน git
+- **Hephaestus** — branch เดียวกัน (resume หยิบให้เอง) ไฟล์จึงอยู่ใน workspace ของมัน
+  `contract_path(key)` = `<AGENT_WORKSPACE>/.olympus/contracts/<KEY>.json` สำหรับสองตัวนี้
+- **Themis / Apollo / daemon / Athena / Artemis** (ไม่มี clone หรืออยู่ repo QA) — อ่านผ่าน git ของ clone
+  ฝั่ง Prometheus ด้วย `git fetch` + `git show` เท่านั้น **ไม่แตะ working tree** (ปลอดภัยแม้ Prometheus
+  กำลังรัน): `contract_from_git(key)` = สำเนาล่าสุด (branch ของการ์ด ไม่มีก็ main) ·
+  `delivered_contracts(scope)` = ทุกใบบน origin/main (= ส่งมอบแล้ว) ซึ่งด่าน compat ทั้งสองฝั่ง
+  (Prometheus save / Themis review) ใช้ชุดเดียวกันโดยสร้าง
+- **KB row `<KEY>-DESIGN`** ยังเป็นสำเนาที่ agent ถามผ่าน ask_apollo — `apollo_client.contract_copies`
+  เทียบ git ↔ KB และ `tools/check_contract_drift.py` กวาดทุกใบ; git ชนะเสมอ
+
+ทางอ่านในไฟล์นี้**ไม่ clone ให้** — read path ที่ clone คือ write path แอบแฝง — clone ของ Prometheus
+ไม่มี = คืน None/[] พร้อม warning แล้วด่านปลายทาง fail-open ตามแบบของมันเอง
+
+ที่อยู่ของ clone ถามจาก `settings.workspace_for(agent, key)` ซึ่งเป็นกฎเดียวกับ `AGENT_WORKSPACE`
+ไม่ได้ประกอบ path เอง ดู [[feedback-second-list-drift]]
 """
+import json
+import logging
 import os
+import re
+import time
 
 from core.config import settings
 
-# ชื่อโฟลเดอร์เดิม เก็บเป็นค่าคงที่เพื่อให้การย้ายแก้ที่บรรทัดนี้
-_LEGACY_DIRNAME = "design_contracts"
+logger = logging.getLogger("ContractStore")
+
+WRITER_AGENT = "Prometheus"           # clone ของใครที่คนอื่นอ่านผ่าน git
+DESIGN_BRANCH_AGENT = "hephaestus"    # ชื่อ agent ในชื่อ branch — Hephaestus resume branch นี้ได้
+DESIGN_JOB_ID = "design"
+_SUBDIR = (".olympus", "contracts")
+_CACHE_TTL = 60   # วินาที — ภายในรอบเดียวของ agent ไม่มีอะไรใหม่ให้ fetch ซ้ำ
+
+_FROM_GIT_CACHE = {}    # (workspace, key) -> (ts, contract-or-None)
+_DELIVERED_CACHE = {}   # (workspace, base) -> (ts, sha, list)
+_LAST_FETCH = {}        # (workspace, base) -> ts
+
+
+def _key(issue_key) -> str:
+    return (issue_key or "").strip().upper().replace("-DESIGN", "")
+
+
+def _scope_key(scope) -> str:
+    """'PLRS' / 'PLRS-50' / '' → a key the repo router understands ('' = the default repo)."""
+    s = _key(scope)
+    return s if ("-" in s or not s) else s + "-0"
+
+
+# ─────────────────────────────────────────────────────────────── paths inside a checkout
+def contract_dir_in(workspace: str) -> str:
+    """`<workspace>/.olympus/contracts` — the folder inside ANY checkout of a project repo."""
+    return os.path.join(workspace, *_SUBDIR)
 
 
 def contract_dir() -> str:
-    """โฟลเดอร์ที่เก็บ contract ทุกใบ
-
-    อ่าน `settings.BASE_WORKSPACE_DIR` ตอนเรียก ไม่ใช่ตอน import — เทสหลายตัวสลับ
-    BASE_WORKSPACE_DIR เป็น tmpdir แล้วคาดว่า path จะตามไปด้วย (`evals/test_early_blast.py`,
-    `evals/test_retired_declarations.py`) ค่าคงที่ระดับโมดูลจะค้างค่าตอน import แล้วเทสจะ
-    อ่านโฟลเดอร์จริงของเครื่องโดยไม่มีใครรู้
-    """
-    return os.path.join(settings.BASE_WORKSPACE_DIR, _LEGACY_DIRNAME)
+    """The folder inside the CURRENT agent's own checkout (Prometheus writing, Hephaestus
+    reading its branch). Read at call time, not import time — evals swap the workspace."""
+    return contract_dir_in(settings.AGENT_WORKSPACE)
 
 
 def contract_path(issue_key: str) -> str:
-    """path ของ contract ใบหนึ่ง — รับ 'PLRS-50' หรือ 'plrs-50-design' ก็ได้"""
-    key = (issue_key or "").strip().upper().replace("-DESIGN", "")
-    return os.path.join(contract_dir(), f"{key}.json")
+    """path ของ contract ใบหนึ่งใน checkout ของ agent ปัจจุบัน — รับ 'PLRS-50' หรือ 'plrs-50-design' ก็ได้"""
+    return os.path.join(contract_dir(), f"{_key(issue_key)}.json")
 
 
 def contract_md_path(issue_key: str) -> str:
@@ -44,19 +81,126 @@ def contract_md_path(issue_key: str) -> str:
     return contract_path(issue_key)[:-len(".json")] + ".md"
 
 
-def contract_dir_for(workspace: str) -> str:
-    """โฟลเดอร์ contract ที่เป็น "พี่น้อง" ของ workspace ที่ส่งมา
-
-    **นี่ไม่ใช่สำเนาของ `contract_dir()`** — มันรับ input คนละตัว Artemis กับ Athena รู้แค่
-    workspace ที่ถูกสั่งให้ทำงาน (ของ Artemis เป็น **พารามิเตอร์** ไม่ใช่ค่าใน settings) แล้ว
-    contract วางเป็นพี่น้องของ workspace นั้น · วันนี้สองสูตรได้คำตอบเดียวกันเพราะ
-    AGENT_WORKSPACE = <BASE_WORKSPACE_DIR>/<Repo>_<Agent> พอดี แต่ `evals/test_retired_declarations.py`
-    สร้าง layout นี้ใน tmpdir โดยไม่แตะ BASE_WORKSPACE_DIR เลย — ถ้าบังคับให้ใช้สูตรเดียว
-    เทสนั้นจะไปอ่านโฟลเดอร์จริงของเครื่องเงียบๆ แล้วยังเขียวอยู่
-    """
-    return os.path.join(os.path.dirname(workspace), _LEGACY_DIRNAME)
+def contract_path_in(workspace: str, issue_key: str) -> str:
+    return os.path.join(contract_dir_in(workspace), f"{_key(issue_key)}.json")
 
 
-def contract_path_for(workspace: str, issue_key: str) -> str:
-    key = (issue_key or "").strip().upper().replace("-DESIGN", "")
-    return os.path.join(contract_dir_for(workspace), f"{key}.json")
+def contract_rel(issue_key: str) -> str:
+    """repo-relative posix path — the form `git show <ref>:<path>` wants."""
+    return "/".join((*_SUBDIR, f"{_key(issue_key)}.json"))
+
+
+def design_branch(issue_key: str) -> str:
+    """The branch a fresh design lands on. Named with Hephaestus's agent tag ON PURPOSE: his
+    git_setup_workspace resumes the newest `feature/<KEY>-hephaestus-*` still ahead of main, so
+    the contract commit is already on the branch his code will be written on."""
+    return f"feature/{_key(issue_key)}-{DESIGN_BRANCH_AGENT}-{DESIGN_JOB_ID}"
+
+
+# ─────────────────────────────────────────────────────────────── the writer's clone
+def writer_workspace(scope) -> str:
+    """Prometheus's clone of the project that `scope` (a key, a prefix or '') routes to."""
+    return settings.workspace_for(WRITER_AGENT, _scope_key(scope))
+
+
+def project_prefixes() -> list:
+    """Every project .env registers (DEV_REPO_URL_<PREFIX>) plus '' for the default repo
+    (DEV_REPO_URL) — the default has no prefix of its own, so a sweep must name it explicitly."""
+    from core.config import ENV_FILE
+    names = {k for k in os.environ if k.startswith("DEV_REPO_URL_")}
+    try:
+        with open(ENV_FILE, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\s*(DEV_REPO_URL_[A-Z0-9]+)\s*=", line)
+                if m:
+                    names.add(m.group(1))
+    except OSError:
+        pass
+    return sorted(n[len("DEV_REPO_URL_"):] for n in names) + [""]
+
+
+def _git(workspace: str, cmd: str, timeout: int = 120) -> str:
+    from core.tools.git_ops import run_git_cmd
+    return str(run_git_cmd(cmd, cwd=workspace, timeout=timeout, check=False) or "")
+
+
+def _has_clone(workspace: str, what: str) -> bool:
+    if os.path.isdir(os.path.join(workspace, ".git")):
+        return True
+    logger.warning(f"{what}: no clone of the project at {workspace} — nothing to read "
+                   f"(run Prometheus once for that project, or git clone it there)")
+    return False
+
+
+def _fetch_base(workspace: str, base_branch: str) -> None:
+    now = time.time()
+    if now - _LAST_FETCH.get((workspace, base_branch), 0) < _CACHE_TTL:
+        return
+    _git(workspace, f"git fetch --quiet origin {base_branch}")
+    _LAST_FETCH[(workspace, base_branch)] = now
+
+
+def _load(text: str, what: str):
+    if not text.strip():
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        logger.warning(f"{what}: not valid JSON ({e})")
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# ─────────────────────────────────────────────────────────────── reads through git
+def contract_from_git(issue_key: str, base_branch: str = "main"):
+    """dict or None — the NEWEST copy on the project's git: the card's in-flight branch
+    (feature/<KEY>-hephaestus-*, ahead of main) when there is one, else origin/main.
+
+    fetch + show only. Cached for a minute per key: an agent round that asks the same question
+    five times in a row does not need five network round trips."""
+    key = _key(issue_key)
+    if not key:
+        return None
+    ws = writer_workspace(key)
+    hit = _FROM_GIT_CACHE.get((ws, key))
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    if not _has_clone(ws, f"contract_from_git({key})"):
+        return None
+    from core.tools.git_ops import _resumable_branch
+    _fetch_base(ws, base_branch)
+    branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
+    ref = f"origin/{branch}" if branch else f"origin/{base_branch}"
+    data = _load(_git(ws, f'git show "{ref}:{contract_rel(key)}"'), f"{ref}:{contract_rel(key)}")
+    _FROM_GIT_CACHE[(ws, key)] = (time.time(), data)
+    return data
+
+
+def delivered_contracts(scope, base_branch: str = "main") -> list:
+    """[(KEY, contract, committed_at), …] newest-first — every contract on the project's
+    origin/main, i.e. the designs that already SHIP. `scope` is a key, a prefix or '' (default
+    repo). Cached per origin/main sha, so repeated calls in one process cost one fetch."""
+    ws = writer_workspace(scope)
+    if not _has_clone(ws, f"delivered_contracts({scope!r})"):
+        return []
+    _fetch_base(ws, base_branch)
+    sha = _git(ws, f"git rev-parse origin/{base_branch}").strip()
+    hit = _DELIVERED_CACHE.get((ws, base_branch))
+    if hit and hit[1] == sha and time.time() - hit[0] < 3600:
+        return list(hit[2])
+    folder = "/".join(_SUBDIR) + "/"
+    listing = _git(ws, f'git ls-tree --name-only "origin/{base_branch}" "{folder}"')
+    out = []
+    for line in listing.splitlines():
+        rel = line.strip()
+        if not rel.endswith(".json"):
+            continue
+        key = os.path.basename(rel)[:-5].upper()
+        data = _load(_git(ws, f'git show "origin/{base_branch}:{rel}"'), f"origin/{base_branch}:{rel}")
+        if data is None:
+            continue
+        ts = _git(ws, f'git log -1 --format=%ct "origin/{base_branch}" -- "{rel}"').strip()
+        out.append((key, data, int(ts) if ts.isdigit() else 0))
+    out.sort(key=lambda e: (-e[2], e[0]))
+    _DELIVERED_CACHE[(ws, base_branch)] = (time.time(), sha, out)
+    return list(out)

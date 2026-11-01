@@ -475,8 +475,9 @@ def review_design(issue_key: str) -> dict:
     # passes them all — PLRS-55 renamed every field of POST /bookings and flipped its status from
     # SOFT_LOCKED to CONFIRMED, and this reviewer APPROVED it. The earlier contract is the oracle.
     from core.contract_compat import check_endpoint_compat
-    from core.tools.apollo_client import DESIGN_CONTRACT_DIR
-    incompat = check_endpoint_compat(contract, DESIGN_CONTRACT_DIR)
+    from core.contract_store import delivered_contracts
+    # priors = what the project's origin/main holds — the SAME set Prometheus's save gate reads
+    incompat = check_endpoint_compat(contract, {k: c for k, c, _t in delivered_contracts(issue_key)})
     if incompat:
         return _result("design", {"verdict": "REJECT", "gaps": incompat,
                                   "summary": "breaks an endpoint that already ships — the contract "

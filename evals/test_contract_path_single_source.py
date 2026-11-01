@@ -17,11 +17,16 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.contract_store import (contract_dir, contract_dir_for,  # noqa: E402
-                                 contract_md_path, contract_path, contract_path_for)
+from core.contract_store import (contract_dir, contract_dir_in, contract_md_path,  # noqa: E402
+                                 contract_path, contract_path_in, design_branch)
+from core.config import settings  # noqa: E402
 from core.utils import force_utf8_output  # noqa: E402
 
 force_utf8_output()
+
+
+def settings_ws():
+    return settings.AGENT_WORKSPACE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 Q = chr(34) + chr(39)          # ไม่พิมพ์ quote ตรงๆ — ชั้น escape กินมันหายมาแล้วหลายรอบ
@@ -29,7 +34,8 @@ STORE = os.path.join("core", "contract_store.py")
 SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", ".claude", "logs"}
 
 # บรรทัดที่ "ประกอบ path ของ contract เอง" = เอาชื่อโฟลเดอร์ไปต่อกับอะไรใน os.path.join
-_BUILDS = re.compile(r"os[.]path[.]join[^#\n]*[" + Q + r"]design_contracts[" + Q + r"]")
+# ทั้งชื่อโฟลเดอร์เก่า (design_contracts) และใหม่ (".olympus", "contracts") — ย้ายที่อยู่ 1 พ.ย. 2026
+_BUILDS = re.compile(r"os[.]path[.]join[^#\n]*[" + Q + r"](?:design_contracts|contracts)[" + Q + r"]")
 
 failures = []
 
@@ -53,7 +59,8 @@ def builds_path(line):
 print("== ตัวจับเอง: ของที่ต้องจับ และของที่ต้องปล่อย ==")
 for s in ['path = os.path.join(settings.BASE_WORKSPACE_DIR, "design_contracts", f"{k}.json")',
           "d = os.path.join(os.path.dirname(workspace), 'design_contracts')",
-          'os.path.join(root, "design_contracts", name)']:
+          'os.path.join(root, "design_contracts", name)',
+          'p = os.path.join(workspace, ".olympus", "contracts", f"{k}.json")']:
     check("จับ: " + s[:62], builds_path(s))
 for s in ['# contracts sit in design_contracts beside the workspace',
           '    """Reads design_contracts/<issue_key>.json and upserts it"""',
@@ -91,21 +98,24 @@ check("contract_path ตัด -DESIGN และ upper ให้", contract_path
 check("ลงท้าย .json", contract_path("PLRS-50").endswith("PLRS-50.json"))
 check("คู่ .md ชื่อเดียวกัน", contract_md_path("PLRS-50").endswith("PLRS-50.md"))
 check("contract_path อยู่ใน contract_dir", os.path.dirname(contract_path("X-1")) == contract_dir())
-check("contract_dir_for ใช้ workspace ที่ส่งมา ไม่ใช่ค่าใน settings",
-      contract_dir_for(os.path.join("Z:", "nowhere", "repo_Agent"))
-      == os.path.join("Z:", "nowhere", "design_contracts"))
-check("contract_path_for ก็ตัด -DESIGN เหมือนกัน",
-      contract_path_for("Z:/x/repo", "plrs-50-DESIGN").endswith("PLRS-50.json"))
+check("contract_dir_in อยู่ใน workspace ที่ส่งมา (.olympus/contracts) ไม่ใช่ค่าใน settings",
+      contract_dir_in(os.path.join("Z:", "nowhere", "repo_Agent"))
+      == os.path.join("Z:", "nowhere", "repo_Agent", ".olympus", "contracts"))
+check("contract_path_in ก็ตัด -DESIGN เหมือนกัน",
+      contract_path_in("Z:/x/repo", "plrs-50-DESIGN").endswith("PLRS-50.json"))
+check("contract_dir ของ agent ปัจจุบันอยู่ใน workspace ของมันเอง",
+      contract_dir() == contract_dir_in(settings_ws()))
+check("design_branch คือ branch ที่ Hephaestus resume ได้ (feature/<KEY>-hephaestus-*)",
+      design_branch("plrs-50-design") == "feature/PLRS-50-hephaestus-design")
 
 print("\n== contract_dir อ่าน settings ตอนเรียก ไม่ใช่ตอน import ==")
 # ถ้าค้างค่าตอน import เทสที่สลับ BASE_WORKSPACE_DIR เป็น tmpdir จะไปอ่านโฟลเดอร์จริงเงียบๆ
-from core.config import settings  # noqa: E402
-
 orig = settings.BASE_WORKSPACE_DIR
 try:
     settings.BASE_WORKSPACE_DIR = os.path.join("Q:", "faked")
     check("เปลี่ยน BASE_WORKSPACE_DIR แล้ว contract_dir ตามไปด้วย",
-          contract_dir() == os.path.join("Q:", "faked", "design_contracts"), contract_dir())
+          contract_dir().startswith(os.path.join("Q:", "faked"))
+          and contract_dir().endswith(os.path.join(".olympus", "contracts")), contract_dir())
 finally:
     settings.BASE_WORKSPACE_DIR = orig
 check("คืนค่าเดิมแล้ว", contract_dir().startswith(orig))
