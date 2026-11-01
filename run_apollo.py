@@ -36,4 +36,8 @@ if __name__ == "__main__":
         task = sys.argv[1]
         from core.agent_context import tag_run_from_task
         tag_run_from_task(task)
-        run_apollo_task(task)
+        # --resume <job_id>: continue a HALTED job from its checkpoint (core/loop_graph.py)
+        if "--resume" in sys.argv[2:]:
+            run_apollo_task(task, job_id=sys.argv[sys.argv.index("--resume") + 1], resume=True)
+        else:
+            run_apollo_task(task)

@@ -3,6 +3,7 @@ import re
 from core.ticket_key import TICKET_KEY
 import os
 import sys
+import uuid
 import time
 import threading
 from typing import Dict, Any, List
@@ -493,19 +494,48 @@ def extract_code_block(text: str) -> str:
 # ==============================================================================
 # 🚀 MAIN LOOP
 # ==============================================================================
-def run_apollo_task(task: str, max_steps: int = 15):
-    if settings.CURRENT_AGENT_NAME != "Apollo":
-        settings.CURRENT_AGENT_NAME = "Apollo"
+# =============================================================================
+# 🧭 THE LOOP AS A GRAPH — shared runtime in core/loop_graph.py (every agent, 1 Nov 2026)
+# =============================================================================
+# The `for step in range(max_steps):` body below was lifted VERBATIM into _turn(); its exits
+# became exceptions (Done / Halt / Next) and the state is packed back from locals in one place.
+# A round halted by an external cause (LLM outage, token cap, crash, kill) resumes at the same
+# turn: run_apollo_task(task, job_id=<old>, resume=True). See core/loop_graph.py.
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-    print(f"🏛️ Launching Apollo (Knowledge Guru)...")
-    print(f"📋 Question/Task: {task}")
+_STATE_KEYS = ('history',)
+_EXTRA_KEYS = ()
 
+
+def checkpoint_state(job_id: str) -> dict:
+    """The saved state of a job (empty dict if none) — for tooling and evals."""
+    return _checkpoint_state("apollo", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     history = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task}
     ]
 
-    for step in range(max_steps):
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    """One turn of the loop — the body of the old `for step in range(max_steps):`."""
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    job_id = st["job_id"]
+
+    _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
+    try:
         print(f"\n🔄 Thinking (Step {step + 1})...")
         # loop สั้น (15 steps) แต่ผล SQL/KB dump ต่อ step โตได้มาก — งบ 0.7×ctx กันหัวโดนตัด
         from core.history_trim import compact_history
@@ -514,7 +544,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
             content = query_qwen_with_retry(history, agent="Apollo", think=False)
         except LLMQueryError as e:
             print(f"❌ LLM query failed after retries: {e}")
-            return f"Error: LLM Query Failed - {e}"
+            raise Halt(f"LLM query failed after retries: {e}")
 
         print(f"🤖 Apollo: {content[:100]}...")
         content_cleaned = sanitize_json_input(content)
@@ -526,7 +556,7 @@ def run_apollo_task(task: str, max_steps: int = 15):
                 history.append({"role": "assistant", "content": content})
             else:
                 history.append({"role": "assistant", "content": content})
-            continue
+            raise Next()
 
         step_outputs = []
         task_finished = False
@@ -554,11 +584,45 @@ def run_apollo_task(task: str, max_steps: int = 15):
 
         if task_finished:
             print(f"\n✅ APOLLO RESPONSE: {result}")
-            return result
+            raise Done(result)
 
         history.append({"role": "assistant", "content": content})
         history.append({"role": "user", "content": "\n".join(step_outputs)})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
 
+    return st
+
+
+def run_apollo_task(task: str, max_steps: int = 15, job_id: str = None,
+                    resume: bool = False):
+    if settings.CURRENT_AGENT_NAME != "Apollo":
+        settings.CURRENT_AGENT_NAME = "Apollo"
+
+    if not job_id:
+        job_id = f"apollo_{uuid.uuid4().hex[:8]}"
+    print(f"🏛️ Launching Apollo (Knowledge Guru)...")
+    print(f"📋 Question/Task: {task}")
+
+    # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
+    final = _run_loop(agent="apollo", job_id=job_id, max_steps=max_steps, task=task,
+                      state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      resume_hint=f"run_apollo_task(task, job_id={job_id!r}, resume=True)")
+    if "refused" in final:
+        return final["refused"]
+    if final.get("done"):
+        return final.get("result")
+    if final.get("halted"):
+        return None
     print("❌ FAILED: Max steps reached.")
     return "❌ Apollo failed to complete the task within the maximum number of steps."
 

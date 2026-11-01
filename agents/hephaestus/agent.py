@@ -663,84 +663,20 @@ def _drop_duplicate_rejections(history: list) -> int:
 # object; the state is packed back from the function's locals in one place (finally:).
 # The artifact side of resume (the git branch) is git_setup_workspace's job — see core/tools/
 # git_ops.py; this is the conversation side.
+# The graph / checkpointer / resume driver live in core/loop_graph.py since every agent runs
+# this way (1 Nov 2026) — this file keeps only what is Hephaestus's: the state keys and the turn.
 _STATE_KEYS = ('history', 'agent_action_history', 'consecutive_test_failures', 'persistent_code_block', 'intervention_count', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'last_assistant_content', 'wrote_anything', 'budget_warned', 'read_only_streak', '_edit_budget_chars', 'seen_reads', 'same_read_repeats', 'cache_serves_since_write', 'step', 'max_steps', 'job_id')
 
 
-class _Done(BaseException):
-    """The round finished or is determined; `value` is what run_hephaestus_task returns."""
-    def __init__(self, value):
-        self.value = value
+from core.loop_graph import Done as _Done, Halt as _Halt, Next as _Next  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-
-class _Halt(BaseException):
-    """The round stopped for an external reason — resumable."""
-
-
-class _Next(BaseException):
-    """Outer-loop `continue`: nothing to execute this turn, go to the next."""
-
-
-def _checkpoint_path() -> str:
-    d = os.getenv("CHECKPOINT_DIR") or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "logs", "checkpoints")
-    os.makedirs(d, exist_ok=True)
-    return os.path.join(d, "hephaestus.sqlite")
-
-
-def _make_checkpointer():
-    """SqliteSaver on logs/checkpoints/hephaestus.sqlite — LOOP_CHECKPOINT=0 turns it off.
-    Fail-open: if the saver cannot be created the round still runs, just without resume."""
-    if str(os.getenv("LOOP_CHECKPOINT", "1")).strip().lower() in ("0", "false", "no", ""):
-        return None
-    try:
-        import sqlite3
-        from langgraph.checkpoint.sqlite import SqliteSaver
-        saver = SqliteSaver(sqlite3.connect(_checkpoint_path(), check_same_thread=False))
-        saver.setup()
-        return saver
-    except Exception as e:  # noqa: BLE001
-        print(f"⚠️ checkpointer unavailable ({e}) — running without resume support")
-        return None
-
-
-def _build_graph(checkpointer=None):
-    from typing import TypedDict
-    from langgraph.graph import StateGraph, START, END
-
-    class HState(TypedDict, total=False):
-        history: list; agent_action_history: list; consecutive_test_failures: int
-        persistent_code_block: object; intervention_count: int; consecutive_write_rejects: int
-        max_interventions: int; no_action_turns: int; max_no_action: int
-        last_assistant_content: str; wrote_anything: bool; budget_warned: bool
-        read_only_streak: int; _edit_budget_chars: int; seen_reads: dict
-        same_read_repeats: dict; cache_serves_since_write: int; step: int; max_steps: int
-        job_id: str; progress: dict; done: bool; result: object; halted: object
-
-    def route(st):
-        if st.get("done") or st.get("halted") or st["step"] >= st["max_steps"]:
-            return END
-        return "turn"
-
-    g = StateGraph(HState)
-    g.add_node("turn", _turn)
-    g.add_edge(START, "turn")
-    g.add_conditional_edges("turn", route, {END: END, "turn": "turn"})
-    return g.compile(checkpointer=checkpointer)
-
-
-def _graph_config(job_id: str, max_steps: int) -> dict:
-    return {"configurable": {"thread_id": job_id}, "recursion_limit": max_steps + 50}
+_EXTRA_KEYS = ("progress",)
 
 
 def checkpoint_state(job_id: str) -> dict:
     """The saved state of a job (empty dict if none) — for tooling and evals."""
-    cp = _make_checkpointer()
-    if cp is None:
-        return {}
-    graph = _build_graph(cp)
-    snap = graph.get_state(_graph_config(job_id, 0))
-    return dict(snap.values or {})
+    return _checkpoint_state("hephaestus", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
 
 
 def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
@@ -1780,53 +1716,17 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75,
         print(f"📁 Log File: {os.path.abspath(log_filename)}")
         print(f"==================================================\n")
 
-        # --- the loop, as a graph: see "THE LOOP AS A GRAPH" above ---------------------------
-        checkpointer = _make_checkpointer()
-        graph = _build_graph(checkpointer)
-        cfg = _graph_config(job_id, max_steps)
-        start = None
-        if resume:
-            if checkpointer is None:
-                print("❌ resume requested but checkpointing is off (LOOP_CHECKPOINT=0)")
-                return "❌ Cannot resume: checkpointing is disabled."
-            saved = dict(graph.get_state(cfg).values or {})
-            if not saved:
-                print(f"ℹ️ no checkpoint for job {job_id} — starting fresh")
-                start = _initial_state(task, job_id, max_steps)
-            elif saved.get("done"):
-                print(f"❌ job {job_id} already ended as determined: {str(saved.get('result'))[:200]}")
-                return (f"❌ Cannot resume {job_id}: that round ended on its own verdict "
-                        f"({str(saved.get('result'))[:160]}). Start a new job instead.")
-            else:
-                print(f"⏯️ RESUMING job {job_id} at step {saved['step'] + 1} "
-                      f"(stopped because: {saved.get('halted') or 'max_steps'})")
-                # as_node="turn": the routing edge re-evaluates from the restored state, so a
-                # thread that reached END (halted / out of steps) can continue.
-                graph.update_state(cfg, {"halted": None, "max_steps": max_steps}, as_node="turn")
-        else:
-            start = _initial_state(task, job_id, max_steps)
-
-        final = graph.invoke(start, cfg)
+        # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
+        final = _run_loop(agent="hephaestus", job_id=job_id, max_steps=max_steps, task=task,
+                          state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          resume_hint=f"run_hephaestus_task(task, job_id={job_id!r}, resume=True)")
+        if "refused" in final:
+            return final["refused"]
         if final.get("done"):
-            # A finished round refuses resume anyway, and its checkpoints are the whole history
-            # at every turn: SOB2-12's first live round left 28 of them, 11.7 MB, for 26 turns.
-            # Halted rounds keep theirs — that is what resume reads.
-            # The thread is replaced by one small tombstone (done + verdict) so a later
-            # resume=True is still refused with the original verdict instead of silently
-            # starting over.
-            if checkpointer is not None:
-                try:
-                    checkpointer.delete_thread(job_id)
-                    graph.update_state(cfg, {"done": True, "result": final.get("result"),
-                                             "step": final.get("step"), "halted": None,
-                                             "max_steps": max_steps}, as_node="turn")
-                except Exception as e:  # noqa: BLE001
-                    print(f"⚠️ checkpoint cleanup skipped: {e}")
             return final.get("result")
         if final.get("halted"):
-            print(f"⏸️ HALTED at step {final['step']}: {final['halted']}\n"
-                  f"   resumable: run_hephaestus_task(task, job_id={job_id!r}, resume=True)")
-            return
+            return None
         print("❌ FAILED: Max steps reached.")
 
     finally:

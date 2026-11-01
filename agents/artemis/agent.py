@@ -561,7 +561,382 @@ def _service_for(issue_key: str) -> str:
 # ==============================================================================
 # 🚀 MAIN LOOP (อัปเกรดให้รองรับ job_id แบบ Athena)
 # ==============================================================================
-def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
+# =============================================================================
+# 🧭 THE LOOP AS A GRAPH — shared runtime in core/loop_graph.py (every agent, 1 Nov 2026)
+# =============================================================================
+# The `for step in range(max_steps):` body below was lifted VERBATIM into _turn(); its exits
+# became exceptions (Done / Halt / Next) and the state is packed back from locals in one place.
+# A round halted by an external cause (LLM outage, token cap, crash, kill) resumes at the same
+# turn: run_artemis_task(task, job_id=<old>, resume=True). See core/loop_graph.py.
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
+
+_STATE_KEYS = ('history', 'final_result', 'tests_passed', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'lookups_without_write', 'MAX_LOOKUPS')
+_EXTRA_KEYS = ('progress',)
+
+
+def checkpoint_state(job_id: str) -> dict:
+    """The saved state of a job (empty dict if none) — for tooling and evals."""
+    return _checkpoint_state("artemis", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    _m = re.search(TICKET_KEY, task or "")
+    _ik = _m.group(0) if _m else ""
+    _svc = _service_for(_ik)
+    _routing = (
+        f"\n\n*** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{_svc}' project) ***\n"
+        f"- Write the Robot suite to: tests/{_svc}/{_ik}.robot\n"
+        f"- Import config with EXACTLY this line: Resource    ../../resources/projects/{_svc}/config.robot\n"
+        f"  (gives the correct API/DB for this project + the shared keywords). Do NOT import ../resources/config.robot.\n"
+        f"- Read the test design CSV from: test_designs/{_ik}.csv"
+    )
+    history = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": task + _routing}
+    ]
+
+    final_result = None
+    # Enforce "FIX ON FAIL: DO NOT COMMIT" in CODE (the prompt rule alone was violated — the LLM
+    # opened a PR after unfixable failures). Flips True only when run_robot_test reports a pass,
+    # and back to False whenever the .robot suite is rewritten. Gates git_commit/push/create_pr.
+    tests_passed = False
+    # ⛔ WRITE-GUARD THRASH = the round is determined (mirrors Hephaestus's same cap). PLRS-26:
+    # chasing a MockServer schema error across many steps, Artemis kept narrowing the suite to
+    # isolate it — by the time anyone looked, 8 of 9 approved cases were gone and the survivor's
+    # data had drifted from the CSV. The scope-drop write-guard (core.tools.file_ops) now
+    # rejects that narrowing outright; count consecutive rejections and end the round at the
+    # same budget so a round that can't get a clean write doesn't burn 20+ steps regardless.
+    consecutive_write_rejects = 0
+    max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+    lookups_without_write = 0
+    MAX_LOOKUPS = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
+    # Same shape as Hephaestus: the robot suite is run again and again, and a case that
+    # cannot pass keeps coming back while the neighbours around it get fixed. Counted by
+    # identity rather than by streak, so a green run in between does not hide it.
+    from core.progress import ProgressTracker
+    progress = ProgressTracker()
+
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+    st["progress"] = progress.to_state()
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    """One turn of the loop — the body of the old `for step in range(max_steps):`."""
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    final_result = st["final_result"]
+    tests_passed = st["tests_passed"]
+    consecutive_write_rejects = st["consecutive_write_rejects"]
+    max_interventions = st["max_interventions"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
+    lookups_without_write = st["lookups_without_write"]
+    MAX_LOOKUPS = st["MAX_LOOKUPS"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    job_id = st["job_id"]
+    from core.progress import ProgressTracker
+    progress = ProgressTracker.from_state(st.get("progress") or {})
+    _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
+    try:
+        print(f"\n🔄 Thinking (Step {step + 1})...")
+        try:
+            # C: compact old steps — keep task + recent exchanges + a per-step digest so the
+            # model never silently loses early errors to the context window (core.history_trim)
+            from core.history_trim import compact_history
+            history = compact_history(history, agent="Artemis")
+            content = query_qwen_with_retry(history, agent="Artemis", think=False)
+        except LLMQueryError as e:
+            logger.error(f"❌ LLM query failed after retries: {e}")
+            raise Halt(f"LLM query failed after retries: {e}")
+
+        print(f"🤖 Artemis: {content[:100].replace(os.linesep, ' ')}...")
+
+        content_cleaned = sanitize_json_input(content)
+        tool_calls = _extract_all_jsons(content_cleaned)
+
+        if not tool_calls:
+            if "complete" in content.lower():
+                print("ℹ️ Artemis finished thinking.")
+            # NO-PROGRESS CAP — the same guard Prometheus and Athena already had, and the one
+            # whose absence cost PLRS-55 its entire run: with nothing parsed, no tool executes,
+            # so no result is appended, so the next turn's input is identical and the model
+            # replies identically. It emitted the same markdown "**Action:** git_setup_workspace"
+            # fifty times and produced nothing. Re-asking twice is worth it; fifty times is not.
+            no_action_turns += 1
+            history.append({"role": "assistant", "content": content})
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
+                      f"round rather than re-asking until max_steps.")
+                raise Done(f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON.")
+            # The re-ask must name the ACTUAL mistake or the model repeats it. Two distinct
+            # failure shapes reach this branch, and the generic "emit JSON" hint fixes only one:
+            # a reply containing a write_file whose inline "content" swallowed the whole file is
+            # a reply that got TRUNCATED at the output cap — the JSON never closes, nothing
+            # parses, and telling the model "respond with one JSON object" makes it re-send the
+            # same too-long reply. PLRS-12's Artemis burned all 3 strikes exactly that way.
+            # PLRS-98: the detachment protocol was followed correctly and the reply STILL died —
+            # the ```robot block itself outran the output budget, so the fence never closed and
+            # the JSON that was supposed to follow it was never reached. Three identical
+            # attempts at a 24-test suite, three truncations, round over. The verb to fix this
+            # (append_file) has always existed; nothing ever told Artemis when to reach for it.
+            if content.count("```") % 2 == 1:
+                reask = ("Your reply was CUT OFF mid-file: the ``` block you opened never "
+                         "closed, so the action JSON after it was never written and nothing "
+                         "ran. The file is too long for ONE reply — sending it again will "
+                         "truncate at the same place. Split the write:\n"
+                         "1) FIRST reply: the *** Settings ***, *** Variables *** and "
+                         "*** Keywords *** sections plus the first 6-8 test cases in a "
+                         "```robot block, then "
+                         '{ "action": "write_file", "args": { "file_path": "<path>" } }\n'
+                         "2) EACH following reply: the NEXT 6-8 test cases only — no Settings, "
+                         "no Keywords, no repetition of tests already written — in a ```robot "
+                         'block, then { "action": "append_file", "args": { "file_path": '
+                         '"<same path>" } }\n'
+                         "3) Repeat until every CSV row has a test, then run the suite.\n"
+                         "Keep each reply well under the limit: 8 tests is the ceiling, not "
+                         "the target.")
+            elif re.search(r'"action"\s*:\s*"(?:write_file|append_file)"', content) \
+                    and '"content"' in content:
+                reask = ("Your reply was CUT OFF: you inlined the whole file into the JSON "
+                         '"content" field, which exceeds the output limit, so the JSON never '
+                         "closed and nothing was executed. Do NOT put file content inside the "
+                         "JSON. Use the detachment protocol:\n"
+                         "1) write the COMPLETE file in a ```robot fenced block,\n"
+                         '2) then a SHORT JSON action with NO content field: '
+                         '{ "action": "write_file", "args": { "file_path": '
+                         '"tests/parking_service/<TICKET>.robot" } }\n'
+                         "The system substitutes the code block as the file content.")
+            # The third shape: a red test whose cause is not in the suite. PLRS-82 TC-002
+            # expected '0/1' from a lot the CSV seeds with one free spot and no reservation,
+            # so the page truthfully said 1/1. Artemis had found a real defect in the CSV and
+            # had nowhere to put it, so it re-theorised the same paragraph until its output
+            # budget was gone. Reporting a wrong CSV is a DELIVERABLE here, not a dead end.
+            elif _is_degenerate_repetition(content):
+                reask = ("You repeated the same paragraph until your output budget ran out. "
+                         "That means you are stuck on a test you cannot make pass honestly. "
+                         "You have two legitimate moves and neither is to keep theorising:\n"
+                         "  • If you have not SEEN the response, log it — assign the body to a "
+                         "variable and `Log    ${resp.text}`, run, and read the report. Do not "
+                         "guess at markup.\n"
+                         "  • If the CSV asks for something the app truthfully does not do, "
+                         "that is the FINDING. Call task_complete and state which case, what "
+                         "the CSV expects, and what the app returned instead. Do NOT edit the "
+                         "expectation to make the run pass.\n"
+                         "Emit an action now.")
+            else:
+                reask = ("No action JSON found. Do NOT describe the call in prose or markdown "
+                         "(`**Action:** ...`). Respond with exactly one JSON object, e.g. "
+                         '{ "action": "git_setup_workspace", "args": { "issue_key": "PLRS-55" } }')
+            history.append({"role": "user", "content": reask})
+            raise Next()
+
+        no_action_turns = 0
+
+        step_outputs = []
+        task_finished = False
+
+        for tool_call in tool_calls:
+            action = tool_call.get("action")
+            args = tool_call.get("args", {})
+
+            # LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
+            # search_robot_syntax and never wrote one line — the Browser library was new to it
+            # and it tried to look up every keyword first. No existing guard sees this: a tool
+            # IS being called, and each call has different arguments, so neither the no-action
+            # cap nor a repeated-call check fires. Reading is only ever a means to writing.
+            if action == "search_robot_syntax":
+                lookups_without_write += 1
+            else:
+                lookups_without_write = 0
+            if lookups_without_write > MAX_LOOKUPS:
+                nudge = (
+                    f"⛔ {lookups_without_write} syntax lookups in a row and not one line "
+                    f"written. Stop looking things up — the examples in your instructions "
+                    f"already contain the syntax for everything this suite needs, including "
+                    f"the Browser library (New Browser / New Context / New Page, Fill Text, "
+                    f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
+                    f"teardown). Write the suite NOW with what you have: a first batch of "
+                    f"6-8 cases via write_file, then append_file for the rest, then run it. "
+                    f"A run that fails tells you more than another lookup, and you have "
+                    f"{max_steps - step} step(s) left.")
+                print(f"⛔ {lookups_without_write} lookups, no write — pushing to write")
+                history.append({"role": "assistant", "content": content})
+                history.append({"role": "user", "content": nudge})
+                lookups_without_write = 0
+                break
+
+            # ✅ ดักจับ task_complete ไม่ให้ Result เป็น None
+            if action == "task_complete":
+                task_finished = True
+                result_summary = args.get("summary") or args.get("result")
+                if not result_summary:
+                    result_summary = "Task completed successfully."
+                # A round that STOPPED instead of testing is not a pass. Artemis obeys the
+                # NO-CSV guard and reports "BLOCKED: no test design CSV …" — a sentence with
+                # no failure marker, so every reader of this return value (_ok in the chain,
+                # the MCP job, the monitor) reads it as a success and the chain recorded
+                # tests.passed for a suite that never ran (SCRUM-37, 25 Aug). Mark it here,
+                # at the only place that knows the round ended without running anything.
+                if re.match(r"\s*(⛔\s*)?BLOCKED\b", str(result_summary), re.IGNORECASE) \
+                        and not str(result_summary).lstrip().startswith("⛔"):
+                    result_summary = f"⛔ {result_summary}"
+                final_result = result_summary
+                step_outputs.append(f"Task Completed: {result_summary}")
+                break
+
+            # 💉 System Injected ตัวช่วยเรื่อง Git เหมือน Athena
+            if action == "git_setup_workspace":
+                args["job_id"] = job_id
+                args["agent_name"] = "Artemis"
+                print(f"💉 System Injected: agent_name='Artemis', job_id='{job_id}'")
+
+            if action not in TOOLS:
+                step_outputs.append(f"❌ Error: Tool '{action}' not found.")
+                continue
+
+            # 🛑 TESTS-MUST-PASS GATE — enforce "FIX ON FAIL: DO NOT COMMIT" in CODE, not just the
+            # prompt (the LLM broke it — after unfixable failures it opened a PR with a red suite).
+            # Block every publish action until the LATEST run_robot_test reported a pass.
+            if action in ("git_commit", "git_push", "create_pr") and not tests_passed:
+                block = (
+                    f"❌ BLOCKED: '{action}' is not allowed — robot tests have NOT passed yet. "
+                    f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
+                    f"→ If the test/setup is fixable: fix it and re-run run_robot_test until it "
+                    f"returns '✅ Tests Passed', THEN commit.\n"
+                    f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
+                    f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
+                    f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
+                    f"NEVER open a PR with a failing suite."
+                )
+                logger.warning(f"⛔ TESTS-MUST-PASS GATE — blocked {action} (no passing run_robot_test yet)")
+                print(f"⛔ TESTS-MUST-PASS GATE tripped — blocking {action}")
+                step_outputs.append(f"Tool Output ({action}): {block}")
+                break
+
+            # ⚡ Content Detachment (ดึงโค้ดแยกจาก Markdown)
+            if action in ["write_file", "append_file"]:
+                if "content" not in args or len(args.get("content", "")) < 10:
+                    code_content = extract_code_block(content)
+                    if code_content:
+                        args["content"] = code_content
+                        print("📝 Extracted Code from Markdown block.")
+                    else:
+                        print("⚠️ Warning: No code content found.")
+                        step_outputs.append("Error: content missing.")
+                        continue
+
+            logger.info(f"🔧 Executing: {action}")
+            res_data = execute_tool_dynamic(action, args)
+            result = res_data["output"]
+
+            # Track the tests-must-pass gate: a pass flips it on; rewriting the .robot suite flips
+            # it back off (the new suite is unverified until re-run). run_robot_test returns
+            # "✅ Tests Passed" / "❌ Tests Failed".
+            if action == "run_robot_test":
+                tests_passed = "✅ Tests Passed" in result
+            elif action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+                tests_passed = False
+
+            if action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
+                if "REJECTED" in str(result):
+                    consecutive_write_rejects += 1
+                    if consecutive_write_rejects >= max_interventions:
+                        print(f"❌ FAILED: {consecutive_write_rejects} write-guard rejections in "
+                              f"a row without a green test run — round is determined; ending "
+                              f"early for finalize. Last guard: "
+                              f"{str(result).splitlines()[0][:160]}")
+                        raise Done(f"❌ BLOCKED after {consecutive_write_rejects} consecutive "
+                                f"write-guard rejections — round ended for finalize.")
+                else:
+                    consecutive_write_rejects = 0
+
+            # 🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
+            # Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema —
+            # e.g. guessing table `users` when it is `owners`). Replace read_file's bland error with a
+            # hard BLOCK directive so the model stops and reports instead of inventing.
+            # ⚠️ Match read_file's EXACT error sentinel ("File not found at"), NOT a loose "not found":
+            # a successfully-read CSV legitimately contains the phrase (e.g. a 404 case's "Lot not
+            # found" detail), which would otherwise false-trip this guard on a good read.
+            _fp = str(args.get("file_path", "")).replace("\\", "/")
+            if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
+                    and "File not found at" in result):
+                # RETRY-SYNC ก่อนยอม block: CSV PR ถูก merge หลัง workspace sync ได้ (race —
+                # Artemis โดนมาแล้ว 2 รอบใน PLRS-18/19) → pull หนึ่งครั้งแล้วอ่านใหม่
+                try:
+                    from core.tools.git_ops import run_git_cmd
+                    run_git_cmd("git pull", cwd=settings.AGENT_WORKSPACE)
+                    _retry = read_file(args.get("file_path"))
+                    if "File not found at" not in str(_retry):
+                        result = ("ℹ️ CSV appeared after a git pull (it was merged moments "
+                                  "after your workspace synced).\n" + str(_retry))
+                        logger.info("🔁 NO-CSV retry-pull succeeded — CSV found after pull.")
+                except Exception:
+                    pass
+            if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
+                    and "File not found at" in str(result)):
+                result = (
+                    f"❌ TEST DESIGN CSV NOT FOUND at {args.get('file_path')}. This is a BLOCKER, "
+                    f"NOT a cue to improvise.\n"
+                    f"You MUST NOT derive, guess, or reconstruct test cases from the Jira ticket — the "
+                    f"CSV is the ONLY source of test cases (Athena owns test design; the ticket is "
+                    f"reference only). Improvising here produces wrong tests (e.g. guessing table "
+                    f"`users` when the schema is `owners`).\n"
+                    f"➡️ Call task_complete NOW with: {{\"action\": \"task_complete\", \"args\": "
+                    f"{{\"summary\": \"BLOCKED: no test design CSV at {args.get('file_path')} — Athena "
+                    f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}"
+                )
+                logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
+
+            display_result = result
+            if action == "write_file" and res_data["success"]:
+                display_result = f"✅ File Written: {args.get('file_path')}"
+
+            print(
+                f"📄 Result: {display_result[:300]}..." if len(display_result) > 300 else f"📄 Result: {display_result}")
+            step_outputs.append(f"Tool Output ({action}): {result}")
+
+            if action in ("run_robot_test", "run_command"):
+                _p = progress.record(str(result))
+                if _p and _p[0] == "stop":
+                    logger.warning(_p[1])
+                    print(_p[1])
+                    raise Done(_p[1])
+                if _p and _p[0] == "warn":
+                    print(_p[1])
+                    step_outputs.append(_p[1])
+
+            # Artemis โฟกัสทีละงาน (ป้องการยิงหลายคำสั่งพร้อมกันแล้วพัง)
+            break
+
+        if task_finished:
+            print(f"\n✅ TASK COMPLETE.")
+            raise Done(final_result)
+
+        history.append({"role": "assistant", "content": content})
+        history.append({"role": "user", "content": "\n".join(step_outputs)})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
+        st["progress"] = progress.to_state()
+    return st
+
+
+def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50,
+                     resume: bool = False):
     if settings.CURRENT_AGENT_NAME != "Artemis":
         logger.warning(f"⚠️ Switching Identity to 'Artemis'...")
         settings.CURRENT_AGENT_NAME = "Artemis"
@@ -601,322 +976,17 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50):
         # 📁 PROJECT ROUTING — the QA repo is multi-project. Tell Artemis the EXACT output folder +
         # config import for THIS ticket's project (from the issue-key prefix), overriding the old
         # single-project paths (tests/<key>.robot + ../resources/config.robot).
-        _m = re.search(TICKET_KEY, task or "")
-        _ik = _m.group(0) if _m else ""
-        _svc = _service_for(_ik)
-        _routing = (
-            f"\n\n*** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{_svc}' project) ***\n"
-            f"- Write the Robot suite to: tests/{_svc}/{_ik}.robot\n"
-            f"- Import config with EXACTLY this line: Resource    ../../resources/projects/{_svc}/config.robot\n"
-            f"  (gives the correct API/DB for this project + the shared keywords). Do NOT import ../resources/config.robot.\n"
-            f"- Read the test design CSV from: test_designs/{_ik}.csv"
-        )
-        history = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task + _routing}
-        ]
-
-        final_result = None
-        # Enforce "FIX ON FAIL: DO NOT COMMIT" in CODE (the prompt rule alone was violated — the LLM
-        # opened a PR after unfixable failures). Flips True only when run_robot_test reports a pass,
-        # and back to False whenever the .robot suite is rewritten. Gates git_commit/push/create_pr.
-        tests_passed = False
-        # ⛔ WRITE-GUARD THRASH = the round is determined (mirrors Hephaestus's same cap). PLRS-26:
-        # chasing a MockServer schema error across many steps, Artemis kept narrowing the suite to
-        # isolate it — by the time anyone looked, 8 of 9 approved cases were gone and the survivor's
-        # data had drifted from the CSV. The scope-drop write-guard (core.tools.file_ops) now
-        # rejects that narrowing outright; count consecutive rejections and end the round at the
-        # same budget so a round that can't get a clean write doesn't burn 20+ steps regardless.
-        consecutive_write_rejects = 0
-        max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
-        no_action_turns = 0
-        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
-        lookups_without_write = 0
-        MAX_LOOKUPS = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
-        # Same shape as Hephaestus: the robot suite is run again and again, and a case that
-        # cannot pass keeps coming back while the neighbours around it get fixed. Counted by
-        # identity rather than by streak, so a green run in between does not hide it.
-        from core.progress import ProgressTracker
-        progress = ProgressTracker()
-
-        for step in range(max_steps):
-            print(f"\n🔄 Thinking (Step {step + 1})...")
-            try:
-                # C: compact old steps — keep task + recent exchanges + a per-step digest so the
-                # model never silently loses early errors to the context window (core.history_trim)
-                from core.history_trim import compact_history
-                history = compact_history(history, agent="Artemis")
-                content = query_qwen_with_retry(history, agent="Artemis", think=False)
-            except LLMQueryError as e:
-                logger.error(f"❌ LLM query failed after retries: {e}")
-                return f"Error: LLM Query Failed - {e}"
-
-            print(f"🤖 Artemis: {content[:100].replace(os.linesep, ' ')}...")
-
-            content_cleaned = sanitize_json_input(content)
-            tool_calls = _extract_all_jsons(content_cleaned)
-
-            if not tool_calls:
-                if "complete" in content.lower():
-                    print("ℹ️ Artemis finished thinking.")
-                # NO-PROGRESS CAP — the same guard Prometheus and Athena already had, and the one
-                # whose absence cost PLRS-55 its entire run: with nothing parsed, no tool executes,
-                # so no result is appended, so the next turn's input is identical and the model
-                # replies identically. It emitted the same markdown "**Action:** git_setup_workspace"
-                # fifty times and produced nothing. Re-asking twice is worth it; fifty times is not.
-                no_action_turns += 1
-                history.append({"role": "assistant", "content": content})
-                if no_action_turns >= max_no_action:
-                    print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
-                          f"round rather than re-asking until max_steps.")
-                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                # The re-ask must name the ACTUAL mistake or the model repeats it. Two distinct
-                # failure shapes reach this branch, and the generic "emit JSON" hint fixes only one:
-                # a reply containing a write_file whose inline "content" swallowed the whole file is
-                # a reply that got TRUNCATED at the output cap — the JSON never closes, nothing
-                # parses, and telling the model "respond with one JSON object" makes it re-send the
-                # same too-long reply. PLRS-12's Artemis burned all 3 strikes exactly that way.
-                # PLRS-98: the detachment protocol was followed correctly and the reply STILL died —
-                # the ```robot block itself outran the output budget, so the fence never closed and
-                # the JSON that was supposed to follow it was never reached. Three identical
-                # attempts at a 24-test suite, three truncations, round over. The verb to fix this
-                # (append_file) has always existed; nothing ever told Artemis when to reach for it.
-                if content.count("```") % 2 == 1:
-                    reask = ("Your reply was CUT OFF mid-file: the ``` block you opened never "
-                             "closed, so the action JSON after it was never written and nothing "
-                             "ran. The file is too long for ONE reply — sending it again will "
-                             "truncate at the same place. Split the write:\n"
-                             "1) FIRST reply: the *** Settings ***, *** Variables *** and "
-                             "*** Keywords *** sections plus the first 6-8 test cases in a "
-                             "```robot block, then "
-                             '{ "action": "write_file", "args": { "file_path": "<path>" } }\n'
-                             "2) EACH following reply: the NEXT 6-8 test cases only — no Settings, "
-                             "no Keywords, no repetition of tests already written — in a ```robot "
-                             'block, then { "action": "append_file", "args": { "file_path": '
-                             '"<same path>" } }\n'
-                             "3) Repeat until every CSV row has a test, then run the suite.\n"
-                             "Keep each reply well under the limit: 8 tests is the ceiling, not "
-                             "the target.")
-                elif re.search(r'"action"\s*:\s*"(?:write_file|append_file)"', content) \
-                        and '"content"' in content:
-                    reask = ("Your reply was CUT OFF: you inlined the whole file into the JSON "
-                             '"content" field, which exceeds the output limit, so the JSON never '
-                             "closed and nothing was executed. Do NOT put file content inside the "
-                             "JSON. Use the detachment protocol:\n"
-                             "1) write the COMPLETE file in a ```robot fenced block,\n"
-                             '2) then a SHORT JSON action with NO content field: '
-                             '{ "action": "write_file", "args": { "file_path": '
-                             '"tests/parking_service/<TICKET>.robot" } }\n'
-                             "The system substitutes the code block as the file content.")
-                # The third shape: a red test whose cause is not in the suite. PLRS-82 TC-002
-                # expected '0/1' from a lot the CSV seeds with one free spot and no reservation,
-                # so the page truthfully said 1/1. Artemis had found a real defect in the CSV and
-                # had nowhere to put it, so it re-theorised the same paragraph until its output
-                # budget was gone. Reporting a wrong CSV is a DELIVERABLE here, not a dead end.
-                elif _is_degenerate_repetition(content):
-                    reask = ("You repeated the same paragraph until your output budget ran out. "
-                             "That means you are stuck on a test you cannot make pass honestly. "
-                             "You have two legitimate moves and neither is to keep theorising:\n"
-                             "  • If you have not SEEN the response, log it — assign the body to a "
-                             "variable and `Log    ${resp.text}`, run, and read the report. Do not "
-                             "guess at markup.\n"
-                             "  • If the CSV asks for something the app truthfully does not do, "
-                             "that is the FINDING. Call task_complete and state which case, what "
-                             "the CSV expects, and what the app returned instead. Do NOT edit the "
-                             "expectation to make the run pass.\n"
-                             "Emit an action now.")
-                else:
-                    reask = ("No action JSON found. Do NOT describe the call in prose or markdown "
-                             "(`**Action:** ...`). Respond with exactly one JSON object, e.g. "
-                             '{ "action": "git_setup_workspace", "args": { "issue_key": "PLRS-55" } }')
-                history.append({"role": "user", "content": reask})
-                continue
-
-            no_action_turns = 0
-
-            step_outputs = []
-            task_finished = False
-
-            for tool_call in tool_calls:
-                action = tool_call.get("action")
-                args = tool_call.get("args", {})
-
-                # LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
-                # search_robot_syntax and never wrote one line — the Browser library was new to it
-                # and it tried to look up every keyword first. No existing guard sees this: a tool
-                # IS being called, and each call has different arguments, so neither the no-action
-                # cap nor a repeated-call check fires. Reading is only ever a means to writing.
-                if action == "search_robot_syntax":
-                    lookups_without_write += 1
-                else:
-                    lookups_without_write = 0
-                if lookups_without_write > MAX_LOOKUPS:
-                    nudge = (
-                        f"⛔ {lookups_without_write} syntax lookups in a row and not one line "
-                        f"written. Stop looking things up — the examples in your instructions "
-                        f"already contain the syntax for everything this suite needs, including "
-                        f"the Browser library (New Browser / New Context / New Page, Fill Text, "
-                        f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
-                        f"teardown). Write the suite NOW with what you have: a first batch of "
-                        f"6-8 cases via write_file, then append_file for the rest, then run it. "
-                        f"A run that fails tells you more than another lookup, and you have "
-                        f"{max_steps - step} step(s) left.")
-                    print(f"⛔ {lookups_without_write} lookups, no write — pushing to write")
-                    history.append({"role": "assistant", "content": content})
-                    history.append({"role": "user", "content": nudge})
-                    lookups_without_write = 0
-                    break
-
-                # ✅ ดักจับ task_complete ไม่ให้ Result เป็น None
-                if action == "task_complete":
-                    task_finished = True
-                    result_summary = args.get("summary") or args.get("result")
-                    if not result_summary:
-                        result_summary = "Task completed successfully."
-                    # A round that STOPPED instead of testing is not a pass. Artemis obeys the
-                    # NO-CSV guard and reports "BLOCKED: no test design CSV …" — a sentence with
-                    # no failure marker, so every reader of this return value (_ok in the chain,
-                    # the MCP job, the monitor) reads it as a success and the chain recorded
-                    # tests.passed for a suite that never ran (SCRUM-37, 25 Aug). Mark it here,
-                    # at the only place that knows the round ended without running anything.
-                    if re.match(r"\s*(⛔\s*)?BLOCKED\b", str(result_summary), re.IGNORECASE) \
-                            and not str(result_summary).lstrip().startswith("⛔"):
-                        result_summary = f"⛔ {result_summary}"
-                    final_result = result_summary
-                    step_outputs.append(f"Task Completed: {result_summary}")
-                    break
-
-                # 💉 System Injected ตัวช่วยเรื่อง Git เหมือน Athena
-                if action == "git_setup_workspace":
-                    args["job_id"] = job_id
-                    args["agent_name"] = "Artemis"
-                    print(f"💉 System Injected: agent_name='Artemis', job_id='{job_id}'")
-
-                if action not in TOOLS:
-                    step_outputs.append(f"❌ Error: Tool '{action}' not found.")
-                    continue
-
-                # 🛑 TESTS-MUST-PASS GATE — enforce "FIX ON FAIL: DO NOT COMMIT" in CODE, not just the
-                # prompt (the LLM broke it — after unfixable failures it opened a PR with a red suite).
-                # Block every publish action until the LATEST run_robot_test reported a pass.
-                if action in ("git_commit", "git_push", "create_pr") and not tests_passed:
-                    block = (
-                        f"❌ BLOCKED: '{action}' is not allowed — robot tests have NOT passed yet. "
-                        f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
-                        f"→ If the test/setup is fixable: fix it and re-run run_robot_test until it "
-                        f"returns '✅ Tests Passed', THEN commit.\n"
-                        f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
-                        f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
-                        f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
-                        f"NEVER open a PR with a failing suite."
-                    )
-                    logger.warning(f"⛔ TESTS-MUST-PASS GATE — blocked {action} (no passing run_robot_test yet)")
-                    print(f"⛔ TESTS-MUST-PASS GATE tripped — blocking {action}")
-                    step_outputs.append(f"Tool Output ({action}): {block}")
-                    break
-
-                # ⚡ Content Detachment (ดึงโค้ดแยกจาก Markdown)
-                if action in ["write_file", "append_file"]:
-                    if "content" not in args or len(args.get("content", "")) < 10:
-                        code_content = extract_code_block(content)
-                        if code_content:
-                            args["content"] = code_content
-                            print("📝 Extracted Code from Markdown block.")
-                        else:
-                            print("⚠️ Warning: No code content found.")
-                            step_outputs.append("Error: content missing.")
-                            continue
-
-                logger.info(f"🔧 Executing: {action}")
-                res_data = execute_tool_dynamic(action, args)
-                result = res_data["output"]
-
-                # Track the tests-must-pass gate: a pass flips it on; rewriting the .robot suite flips
-                # it back off (the new suite is unverified until re-run). run_robot_test returns
-                # "✅ Tests Passed" / "❌ Tests Failed".
-                if action == "run_robot_test":
-                    tests_passed = "✅ Tests Passed" in result
-                elif action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
-                    tests_passed = False
-
-                if action in ("write_file", "append_file") and str(args.get("file_path", "")).endswith(".robot"):
-                    if "REJECTED" in str(result):
-                        consecutive_write_rejects += 1
-                        if consecutive_write_rejects >= max_interventions:
-                            print(f"❌ FAILED: {consecutive_write_rejects} write-guard rejections in "
-                                  f"a row without a green test run — round is determined; ending "
-                                  f"early for finalize. Last guard: "
-                                  f"{str(result).splitlines()[0][:160]}")
-                            return (f"❌ BLOCKED after {consecutive_write_rejects} consecutive "
-                                    f"write-guard rejections — round ended for finalize.")
-                    else:
-                        consecutive_write_rejects = 0
-
-                # 🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
-                # Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema —
-                # e.g. guessing table `users` when it is `owners`). Replace read_file's bland error with a
-                # hard BLOCK directive so the model stops and reports instead of inventing.
-                # ⚠️ Match read_file's EXACT error sentinel ("File not found at"), NOT a loose "not found":
-                # a successfully-read CSV legitimately contains the phrase (e.g. a 404 case's "Lot not
-                # found" detail), which would otherwise false-trip this guard on a good read.
-                _fp = str(args.get("file_path", "")).replace("\\", "/")
-                if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
-                        and "File not found at" in result):
-                    # RETRY-SYNC ก่อนยอม block: CSV PR ถูก merge หลัง workspace sync ได้ (race —
-                    # Artemis โดนมาแล้ว 2 รอบใน PLRS-18/19) → pull หนึ่งครั้งแล้วอ่านใหม่
-                    try:
-                        from core.tools.git_ops import run_git_cmd
-                        run_git_cmd("git pull", cwd=settings.AGENT_WORKSPACE)
-                        _retry = read_file(args.get("file_path"))
-                        if "File not found at" not in str(_retry):
-                            result = ("ℹ️ CSV appeared after a git pull (it was merged moments "
-                                      "after your workspace synced).\n" + str(_retry))
-                            logger.info("🔁 NO-CSV retry-pull succeeded — CSV found after pull.")
-                    except Exception:
-                        pass
-                if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
-                        and "File not found at" in str(result)):
-                    result = (
-                        f"❌ TEST DESIGN CSV NOT FOUND at {args.get('file_path')}. This is a BLOCKER, "
-                        f"NOT a cue to improvise.\n"
-                        f"You MUST NOT derive, guess, or reconstruct test cases from the Jira ticket — the "
-                        f"CSV is the ONLY source of test cases (Athena owns test design; the ticket is "
-                        f"reference only). Improvising here produces wrong tests (e.g. guessing table "
-                        f"`users` when the schema is `owners`).\n"
-                        f"➡️ Call task_complete NOW with: {{\"action\": \"task_complete\", \"args\": "
-                        f"{{\"summary\": \"BLOCKED: no test design CSV at {args.get('file_path')} — Athena "
-                        f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}"
-                    )
-                    logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
-
-                display_result = result
-                if action == "write_file" and res_data["success"]:
-                    display_result = f"✅ File Written: {args.get('file_path')}"
-
-                print(
-                    f"📄 Result: {display_result[:300]}..." if len(display_result) > 300 else f"📄 Result: {display_result}")
-                step_outputs.append(f"Tool Output ({action}): {result}")
-
-                if action in ("run_robot_test", "run_command"):
-                    _p = progress.record(str(result))
-                    if _p and _p[0] == "stop":
-                        logger.warning(_p[1])
-                        print(_p[1])
-                        return _p[1]
-                    if _p and _p[0] == "warn":
-                        print(_p[1])
-                        step_outputs.append(_p[1])
-
-                # Artemis โฟกัสทีละงาน (ป้องการยิงหลายคำสั่งพร้อมกันแล้วพัง)
-                break
-
-            if task_finished:
-                print(f"\n✅ TASK COMPLETE.")
-                return final_result
-
-            history.append({"role": "assistant", "content": content})
-            history.append({"role": "user", "content": "\n".join(step_outputs)})
-
+        # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
+        final = _run_loop(agent="artemis", job_id=job_id, max_steps=max_steps, task=task,
+                          state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          resume_hint=f"run_artemis_task(task, job_id={job_id!r}, resume=True)")
+        if "refused" in final:
+            return final["refused"]
+        if final.get("done"):
+            return final.get("result")
+        if final.get("halted"):
+            return None
         print("❌ FAILED: Max steps reached.")
         return "Failed: Maximum steps reached."
         # --- 📝 Cleanup Dual Logger ตอนจบเสมอ ไม่ว่าจะสำเร็จหรือพัง ---

@@ -65,7 +65,7 @@ def redirect_stdout_to_stderr():
         sys.stdout = original_stdout
 
 
-def background_worker(job_id: str, issue_key: str):
+def background_worker(job_id: str, issue_key: str, resume: bool = False):
     task_desc = f"Design the technical Design Contract for Jira Ticket: {issue_key}"
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_desc}\n")
 
@@ -75,7 +75,7 @@ def background_worker(job_id: str, issue_key: str):
 
     try:
         with redirect_stdout_to_stderr():
-            result = run_prometheus_task(task_desc, job_id=job_id)
+            result = run_prometheus_task(task_desc, job_id=job_id, resume=resume)
 
         if cancel_event.is_set():
             sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
@@ -102,7 +102,7 @@ def background_worker(job_id: str, issue_key: str):
 # 🛠️ TOOLS (Exposed to Claude)
 # ==============================================================================
 @mcp.tool()
-def start_design_async(issue_key: str) -> str:
+def start_design_async(issue_key: str, resume_job_id: str = "") -> str:
     """
     Start the Solution Architect (Prometheus) to produce a machine-checkable Design Contract
     for a Jira ticket — the shared spec that Hephaestus (code) and Athena (tests) both build from.
@@ -111,7 +111,7 @@ def start_design_async(issue_key: str) -> str:
     Args:
         issue_key: The Jira Ticket ID (e.g., SCRUM-29)
     """
-    job_id = str(uuid.uuid4())[:8]
+    job_id = resume_job_id.strip() or (str(uuid.uuid4())[:8])
     cancel_event = threading.Event()
     with JOBS_LOCK:
         JOBS[job_id] = {
@@ -120,7 +120,8 @@ def start_design_async(issue_key: str) -> str:
             "start_time": time.strftime("%H:%M:%S"),
             "cancel_event": cancel_event,
         }
-    thread = threading.Thread(target=background_worker, args=(job_id, issue_key))
+    thread = threading.Thread(target=background_worker,
+                              args=(job_id, issue_key, bool(resume_job_id.strip())))
     thread.daemon = True
     thread.start()
     return (f"✅ Prometheus Task Accepted! Job ID: {job_id}\n\n"

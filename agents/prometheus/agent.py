@@ -1530,7 +1530,291 @@ def _themis_verdict(issue_key: str) -> dict | None:
         settings.CURRENT_AGENT_NAME = previous
 
 
-def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
+# =============================================================================
+# 🧭 THE LOOP AS A GRAPH — shared runtime in core/loop_graph.py (every agent, 1 Nov 2026)
+# =============================================================================
+# The `for step in range(max_steps):` body below was lifted VERBATIM into _turn(); its exits
+# became exceptions (Done / Halt / Next) and the state is packed back from locals in one place.
+# A round halted by an external cause (LLM outage, token cap, crash, kill) resumes at the same
+# turn: run_prometheus_task(task, job_id=<old>, resume=True). See core/loop_graph.py.
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
+
+_STATE_KEYS = ('history', 'contract_saved', 'contract_published', 'final_result', 'no_action_turns', 'max_no_action', 'refused_reads_in_a_row', 'last_save_rejection', 'repeated_rejections', 'seen_reads', 'card_description')
+_EXTRA_KEYS = ()
+
+
+def checkpoint_state(job_id: str) -> dict:
+    """The saved state of a job (empty dict if none) — for tooling and evals."""
+    return _checkpoint_state("prometheus", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    history = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": task},
+    ]
+    contract_saved = False
+    contract_published = False
+    final_result = "Prometheus finished without an explicit summary."
+
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+    refused_reads_in_a_row = 0
+    last_save_rejection, repeated_rejections = None, 0
+    seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
+    card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    """One turn of the loop — the body of the old `for step in range(max_steps):`."""
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    contract_saved = st["contract_saved"]
+    contract_published = st["contract_published"]
+    final_result = st["final_result"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
+    refused_reads_in_a_row = st["refused_reads_in_a_row"]
+    last_save_rejection = st["last_save_rejection"]
+    repeated_rejections = st["repeated_rejections"]
+    seen_reads = st["seen_reads"]
+    card_description = st["card_description"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    job_id = st["job_id"]
+
+    _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
+    try:
+        print(f"\n🔄 Thinking (Step {step + 1})...")
+        # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
+        # ก่อนผ่าน; บีบช่วงกลางเหลือ digest (ผล gate บรรทัดดังยังอยู่ครบใน digest)
+        from core.history_trim import compact_history
+        history = compact_history(history, agent="Prometheus")
+        try:
+            content = query_qwen_with_retry(
+                history,
+                agent="Prometheus",
+                temperature=0.0,
+                think=False,
+            )
+        except LLMQueryError as e:
+            raise Halt(f"LLM query failed after retries: {e}")
+
+        print(f"🤖 Prometheus: {content[:100].replace(os.linesep, ' ')}...")
+
+        tool_calls = _extract_all_jsons(sanitize_json_input(content))
+        if not tool_calls:
+            # NO-PROGRESS CAP — see the same guard in Athena. Re-asking is worth doing a
+            # couple of times (a model that rambled once will usually comply); repeating it
+            # twenty times just spends the budget on the same answer.
+            no_action_turns += 1
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
+                      f"round rather than re-asking until max_steps.")
+                raise Done(f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON.")
+            # Do NOT feed the full ramble back: PLRS-83 died replaying an identical 8k-token
+            # analysis twice because the first copy sat in history as a template. Keep only the
+            # tail (whatever conclusion it reached) and demand JSON-first so the next turn
+            # cannot spend its whole output budget thinking before the action.
+            history.append({"role": "assistant",
+                            "content": "[analysis without an action — truncated]\n…"
+                                       + content[-1200:]})
+            history.append({"role": "user",
+                            "content": "Your reply contained no action JSON (it may have been cut "
+                                       "off by the output limit). Do NOT restart the analysis. "
+                                       "Put the single action JSON on the FIRST line of your "
+                                       "reply, then any code block it references. E.g. "
+                                       '{ "action": "save_design_contract", "args": { ... } }'})
+            raise Next()
+        no_action_turns = 0
+
+        tool_call = tool_calls[0]
+        action = tool_call.get("action")
+        args = tool_call.get("args", {}) or {}
+
+        if action == "task_complete":
+            if not contract_saved:
+                history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
+                history.append({"role": "user", "content":
+                    "❌ REJECTED: no design contract saved yet. Call save_design_contract "
+                    "(with the JSON block) FIRST, then publish_design_contract, then task_complete."})
+                print("🚫 blocked task_complete: no contract saved yet")
+                raise Next()
+            if not contract_published:
+                history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
+                history.append({"role": "user", "content":
+                    "❌ REJECTED: the contract is saved but NOT published. Call "
+                    "publish_design_contract(issue_key) so Hephaestus and Athena can consume it, "
+                    "then task_complete."})
+                print("🚫 blocked task_complete: contract not published yet")
+                raise Next()
+            final_result = args.get("summary") or args.get("result") or final_result
+            print(f"\n✅ TASK COMPLETE.")
+            raise Done(final_result)
+
+        if action == "save_design_contract":
+            detached = extract_contract_block(content)
+            if detached:
+                # content-detachment for rules_code: the contract JSON stays clean by using
+                # "rules_code": "LAST_CODE_BLOCK"; the real Python lives in a separate ```python
+                # block. Substitute it here so no multi-line code is ever escaped inside JSON.
+                contract_obj = _parse_contract_str(detached)
+                code = extract_rules_code_block(content)
+                if isinstance(contract_obj, dict) and code:
+                    rc = str(contract_obj.get("rules_code", "")).strip()
+                    if "def expected" not in rc:  # placeholder / empty → inject the code block
+                        contract_obj["rules_code"] = code
+                        print("🔗 injected rules_code from detached ```python block")
+                args["content"] = contract_obj if contract_obj is not None else detached
+            elif "content" not in args or len(str(args.get("content", ""))) < 10:
+                history.append({"role": "assistant", "content": content})
+                history.append({"role": "user", "content":
+                    "Error: the design contract JSON block was missing below the action."})
+                raise Next()
+
+        refusal = _read_guard(action, args, step + 1, max_steps, contract_saved, seen_reads)
+        if refusal:
+            # Same fail-fast contract as the no-action cap: a model that ignores the
+            # refusal twice will ignore it ten times (PLRS-83 round 2 burned 12 steps
+            # re-issuing one refused read) — end the round instead of draining max_steps.
+            refused_reads_in_a_row += 1
+            if refused_reads_in_a_row >= 3:
+                print(f"❌ FAILED: {refused_reads_in_a_row} consecutive refused reads — "
+                      f"ending the round rather than replaying the refusal until max_steps.")
+                raise Done(f"❌ Stalled: {refused_reads_in_a_row} consecutive refused reads "
+                        f"({action} {str(args)[:80]}) with no contract saved.")
+            print(f"🚫 read refused: {action} {str(args)[:60]}")
+            history.append({"role": "assistant",
+                            "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
+            history.append({"role": "user", "content": refusal})
+            raise Next()
+        refused_reads_in_a_row = 0
+
+        print(f"🔧 Executing: {action}")
+        res = execute_tool_dynamic(action, args)
+        result_for_ai = res["output"]
+
+        # SAME REJECTION, AGAIN. save_design_contract rewrites the WHOLE contract every time,
+        # so a model fixing one section can reintroduce the defect it fixed last turn and get
+        # back a rejection it has already read. PLRS-104 came back with the identical four
+        # problems five times and then hit max_steps with nothing saved. The full text was in
+        # its history each time — repeating it a sixth time is not what is missing.
+        if action == "save_design_contract" and not res.get("success"):
+            sig = re.sub(r"\s+", " ", str(result_for_ai))[:400]
+            if sig == last_save_rejection:
+                repeated_rejections += 1
+            else:
+                last_save_rejection, repeated_rejections = sig, 1
+            if repeated_rejections >= 3:
+                result_for_ai = (
+                    f"{result_for_ai}\n\n"
+                    f"⚠️ THIS IS REJECTION #{repeated_rejections} WITH THE IDENTICAL PROBLEMS. "
+                    f"You are rewriting the whole contract each turn and putting the same "
+                    f"defect back. Do NOT retype it from memory again. Instead:\n"
+                    f"  1. Take the contract you just sent, exactly as it was.\n"
+                    f"  2. Change ONLY the fields the errors above name — nothing else, not "
+                    f"the summary, not the rules, not the examples that were never mentioned.\n"
+                    f"  3. Before sending, re-read those specific fields and confirm the "
+                    f"error no longer applies to them.\n"
+                    f"If an error names a value you cannot find, say so in task_complete and "
+                    f"stop — a sixth identical attempt costs the round and delivers nothing.")
+                print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
+
+        # Cache read results so a repeat request can be answered with the content itself —
+        # after compact_history squashes the original, "it's in your history" stops being true.
+        if action in _READ_TOOLS:
+            _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+            if _rk in seen_reads:
+                seen_reads[_rk]["snippet"] = str(result_for_ai)[:60000]
+
+        # Remember the card's own words — the literals check below compares against them.
+        # ONLY the description: the tool's own envelope keys ('issue_key', 'assignee', …)
+        # are quoted in its repr and would otherwise be read as card requirements.
+        if action == "get_jira_issue" and res.get("success"):
+            try:
+                import ast
+                parsed = ast.literal_eval(str(res["output"]))
+                card_description = str(parsed.get("description", "")) if isinstance(parsed, dict) else ""
+            except (ValueError, SyntaxError):
+                card_description = ""
+
+        if action == "save_design_contract" and res.get("success"):
+            literal_problems = _guarded(_check_card_literals,
+                                        args.get("content"), card_description)
+            # Opposite direction: a contract that ADDS a request field the card never
+            # declared. Printed either way — a guard nobody can see fire is a guard
+            # nobody notices has stopped firing.
+            _parsed, _ = _parse_contract_arg(args.get("content"))
+            _card_fields = _guarded(_card_request_fields, card_description or "")
+            if not _card_fields:
+                print("ℹ️ request-surface gate: card declares no request body "
+                      "— not applicable")
+            else:
+                surface_problems = _guarded(_check_request_surface, _parsed, card_description)
+                print(f"{'🚫' if surface_problems else '✅'} request-surface "
+                      f"gate: card declares {len(_card_fields)} field(s)")
+                literal_problems = (literal_problems or []) + (surface_problems or [])
+            if literal_problems:
+                result_for_ai = ("❌ REJECTED — the contract is structurally valid but does "
+                                 "not carry what the card asks for:\n"
+                                 + "\n".join(literal_problems)
+                                 + "\nSave again with those covered.")
+                print("🚫 rejected: card literals missing from the contract")
+                history.append({"role": "assistant", "content": content})
+                history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
+                raise Next()
+            contract_saved = True
+        if action == "publish_design_contract" and res.get("success"):
+            # THEMIS REVIEWS BEFORE THE ROUND CAN END. The reviewer was wired only into the
+            # A2A chain, so every card driven a different way (a manual run, an MCP call)
+            # skipped the tier-2 gate entirely — and a rejection inside the chain merely
+            # logged and dead-ended, never reaching the agent that could fix it. Putting the
+            # review here fixes both: it runs however the agent was launched, and a REJECT
+            # comes back as the next thing Prometheus reads, with the gaps to close.
+            verdict = _guarded(_themis_verdict, args.get("issue_key"))
+            if verdict and not verdict.get("approved"):
+                contract_published = False
+                gaps = "\n".join(f"  - {g}" for g in (verdict.get("gaps") or []))
+                result_for_ai = (f"⛔ THEMIS REJECTED the published contract: "
+                                 f"{verdict.get('summary')}\n{gaps}\n"
+                                 f"Fix these in the contract and save + publish again. "
+                                 f"Do NOT call task_complete until Themis approves.")
+                print(f"⛔ Themis REJECT: {verdict.get('summary')}")
+            else:
+                contract_published = True
+                if verdict:
+                    print("✅ Themis APPROVED the contract")
+        print(f"📄 Result: {str(result_for_ai)[:300]}...")
+
+        # non-save turns: เก็บเฉพาะ action ที่รันจริง (กัน mid-turn hallucination ปนใน history)
+        if action != "save_design_contract":
+            history.append({"role": "assistant",
+                            "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
+        else:
+            history.append({"role": "assistant", "content": content})
+        history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
+
+    return st
+
+
+def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25,
+                        resume: bool = False):
     # 25, up from 15: PLRS-71 round 2 saved at step 14 and published at 15 — a run doing
     # everything RIGHT (guarded reads, one gate round-trip) fits 15 with zero slack, and a
     # single gate rejection costs a full draft. The read guard keeps the extra room from
@@ -1548,230 +1832,20 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
         print(f"📋 Task: {task}")
         print("=" * 50 + "\n")
 
-        history = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task},
-        ]
-        contract_saved = False
-        contract_published = False
-        final_result = "Prometheus finished without an explicit summary."
-
-        no_action_turns = 0
-        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
-        refused_reads_in_a_row = 0
-        last_save_rejection, repeated_rejections = None, 0
-        seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
-        card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
-        for step in range(max_steps):
-            print(f"\n🔄 Thinking (Step {step + 1})...")
-            # ร่าง contract ที่โดน gate ตีกลับ = JSON เต็มใบ (~5KB) ต่อครั้ง — PLRS-24 สะสม 10 ร่าง
-            # ก่อนผ่าน; บีบช่วงกลางเหลือ digest (ผล gate บรรทัดดังยังอยู่ครบใน digest)
-            from core.history_trim import compact_history
-            history = compact_history(history, agent="Prometheus")
-            try:
-                content = query_qwen_with_retry(
-                    history,
-                    agent="Prometheus",
-                    temperature=0.0,
-                    think=False,
-                )
-            except LLMQueryError as e:
-                return f"Error: LLM Query Failed (3 attempts). Last error: {e}"
-
-            print(f"🤖 Prometheus: {content[:100].replace(os.linesep, ' ')}...")
-
-            tool_calls = _extract_all_jsons(sanitize_json_input(content))
-            if not tool_calls:
-                # NO-PROGRESS CAP — see the same guard in Athena. Re-asking is worth doing a
-                # couple of times (a model that rambled once will usually comply); repeating it
-                # twenty times just spends the budget on the same answer.
-                no_action_turns += 1
-                if no_action_turns >= max_no_action:
-                    print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the "
-                          f"round rather than re-asking until max_steps.")
-                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no action JSON."
-                # Do NOT feed the full ramble back: PLRS-83 died replaying an identical 8k-token
-                # analysis twice because the first copy sat in history as a template. Keep only the
-                # tail (whatever conclusion it reached) and demand JSON-first so the next turn
-                # cannot spend its whole output budget thinking before the action.
-                history.append({"role": "assistant",
-                                "content": "[analysis without an action — truncated]\n…"
-                                           + content[-1200:]})
-                history.append({"role": "user",
-                                "content": "Your reply contained no action JSON (it may have been cut "
-                                           "off by the output limit). Do NOT restart the analysis. "
-                                           "Put the single action JSON on the FIRST line of your "
-                                           "reply, then any code block it references. E.g. "
-                                           '{ "action": "save_design_contract", "args": { ... } }'})
-                continue
-            no_action_turns = 0
-
-            tool_call = tool_calls[0]
-            action = tool_call.get("action")
-            args = tool_call.get("args", {}) or {}
-
-            if action == "task_complete":
-                if not contract_saved:
-                    history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
-                    history.append({"role": "user", "content":
-                        "❌ REJECTED: no design contract saved yet. Call save_design_contract "
-                        "(with the JSON block) FIRST, then publish_design_contract, then task_complete."})
-                    print("🚫 blocked task_complete: no contract saved yet")
-                    continue
-                if not contract_published:
-                    history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
-                    history.append({"role": "user", "content":
-                        "❌ REJECTED: the contract is saved but NOT published. Call "
-                        "publish_design_contract(issue_key) so Hephaestus and Athena can consume it, "
-                        "then task_complete."})
-                    print("🚫 blocked task_complete: contract not published yet")
-                    continue
-                final_result = args.get("summary") or args.get("result") or final_result
-                print(f"\n✅ TASK COMPLETE.")
-                return final_result
-
-            if action == "save_design_contract":
-                detached = extract_contract_block(content)
-                if detached:
-                    # content-detachment for rules_code: the contract JSON stays clean by using
-                    # "rules_code": "LAST_CODE_BLOCK"; the real Python lives in a separate ```python
-                    # block. Substitute it here so no multi-line code is ever escaped inside JSON.
-                    contract_obj = _parse_contract_str(detached)
-                    code = extract_rules_code_block(content)
-                    if isinstance(contract_obj, dict) and code:
-                        rc = str(contract_obj.get("rules_code", "")).strip()
-                        if "def expected" not in rc:  # placeholder / empty → inject the code block
-                            contract_obj["rules_code"] = code
-                            print("🔗 injected rules_code from detached ```python block")
-                    args["content"] = contract_obj if contract_obj is not None else detached
-                elif "content" not in args or len(str(args.get("content", ""))) < 10:
-                    history.append({"role": "assistant", "content": content})
-                    history.append({"role": "user", "content":
-                        "Error: the design contract JSON block was missing below the action."})
-                    continue
-
-            refusal = _read_guard(action, args, step + 1, max_steps, contract_saved, seen_reads)
-            if refusal:
-                # Same fail-fast contract as the no-action cap: a model that ignores the
-                # refusal twice will ignore it ten times (PLRS-83 round 2 burned 12 steps
-                # re-issuing one refused read) — end the round instead of draining max_steps.
-                refused_reads_in_a_row += 1
-                if refused_reads_in_a_row >= 3:
-                    print(f"❌ FAILED: {refused_reads_in_a_row} consecutive refused reads — "
-                          f"ending the round rather than replaying the refusal until max_steps.")
-                    return (f"❌ Stalled: {refused_reads_in_a_row} consecutive refused reads "
-                            f"({action} {str(args)[:80]}) with no contract saved.")
-                print(f"🚫 read refused: {action} {str(args)[:60]}")
-                history.append({"role": "assistant",
-                                "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
-                history.append({"role": "user", "content": refusal})
-                continue
-            refused_reads_in_a_row = 0
-
-            print(f"🔧 Executing: {action}")
-            res = execute_tool_dynamic(action, args)
-            result_for_ai = res["output"]
-
-            # SAME REJECTION, AGAIN. save_design_contract rewrites the WHOLE contract every time,
-            # so a model fixing one section can reintroduce the defect it fixed last turn and get
-            # back a rejection it has already read. PLRS-104 came back with the identical four
-            # problems five times and then hit max_steps with nothing saved. The full text was in
-            # its history each time — repeating it a sixth time is not what is missing.
-            if action == "save_design_contract" and not res.get("success"):
-                sig = re.sub(r"\s+", " ", str(result_for_ai))[:400]
-                if sig == last_save_rejection:
-                    repeated_rejections += 1
-                else:
-                    last_save_rejection, repeated_rejections = sig, 1
-                if repeated_rejections >= 3:
-                    result_for_ai = (
-                        f"{result_for_ai}\n\n"
-                        f"⚠️ THIS IS REJECTION #{repeated_rejections} WITH THE IDENTICAL PROBLEMS. "
-                        f"You are rewriting the whole contract each turn and putting the same "
-                        f"defect back. Do NOT retype it from memory again. Instead:\n"
-                        f"  1. Take the contract you just sent, exactly as it was.\n"
-                        f"  2. Change ONLY the fields the errors above name — nothing else, not "
-                        f"the summary, not the rules, not the examples that were never mentioned.\n"
-                        f"  3. Before sending, re-read those specific fields and confirm the "
-                        f"error no longer applies to them.\n"
-                        f"If an error names a value you cannot find, say so in task_complete and "
-                        f"stop — a sixth identical attempt costs the round and delivers nothing.")
-                    print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
-
-            # Cache read results so a repeat request can be answered with the content itself —
-            # after compact_history squashes the original, "it's in your history" stops being true.
-            if action in _READ_TOOLS:
-                _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
-                if _rk in seen_reads:
-                    seen_reads[_rk]["snippet"] = str(result_for_ai)[:60000]
-
-            # Remember the card's own words — the literals check below compares against them.
-            # ONLY the description: the tool's own envelope keys ('issue_key', 'assignee', …)
-            # are quoted in its repr and would otherwise be read as card requirements.
-            if action == "get_jira_issue" and res.get("success"):
-                try:
-                    import ast
-                    parsed = ast.literal_eval(str(res["output"]))
-                    card_description = str(parsed.get("description", "")) if isinstance(parsed, dict) else ""
-                except (ValueError, SyntaxError):
-                    card_description = ""
-
-            if action == "save_design_contract" and res.get("success"):
-                literal_problems = _guarded(_check_card_literals,
-                                            args.get("content"), card_description)
-                # Opposite direction: a contract that ADDS a request field the card never
-                # declared. Printed either way — a guard nobody can see fire is a guard
-                # nobody notices has stopped firing.
-                _parsed, _ = _parse_contract_arg(args.get("content"))
-                _card_fields = _guarded(_card_request_fields, card_description or "")
-                if not _card_fields:
-                    print("ℹ️ request-surface gate: card declares no request body "
-                          "— not applicable")
-                else:
-                    surface_problems = _guarded(_check_request_surface, _parsed, card_description)
-                    print(f"{'🚫' if surface_problems else '✅'} request-surface "
-                          f"gate: card declares {len(_card_fields)} field(s)")
-                    literal_problems = (literal_problems or []) + (surface_problems or [])
-                if literal_problems:
-                    result_for_ai = ("❌ REJECTED — the contract is structurally valid but does "
-                                     "not carry what the card asks for:\n"
-                                     + "\n".join(literal_problems)
-                                     + "\nSave again with those covered.")
-                    print("🚫 rejected: card literals missing from the contract")
-                    history.append({"role": "assistant", "content": content})
-                    history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
-                    continue
-                contract_saved = True
-            if action == "publish_design_contract" and res.get("success"):
-                # THEMIS REVIEWS BEFORE THE ROUND CAN END. The reviewer was wired only into the
-                # A2A chain, so every card driven a different way (a manual run, an MCP call)
-                # skipped the tier-2 gate entirely — and a rejection inside the chain merely
-                # logged and dead-ended, never reaching the agent that could fix it. Putting the
-                # review here fixes both: it runs however the agent was launched, and a REJECT
-                # comes back as the next thing Prometheus reads, with the gaps to close.
-                verdict = _guarded(_themis_verdict, args.get("issue_key"))
-                if verdict and not verdict.get("approved"):
-                    contract_published = False
-                    gaps = "\n".join(f"  - {g}" for g in (verdict.get("gaps") or []))
-                    result_for_ai = (f"⛔ THEMIS REJECTED the published contract: "
-                                     f"{verdict.get('summary')}\n{gaps}\n"
-                                     f"Fix these in the contract and save + publish again. "
-                                     f"Do NOT call task_complete until Themis approves.")
-                    print(f"⛔ Themis REJECT: {verdict.get('summary')}")
-                else:
-                    contract_published = True
-                    if verdict:
-                        print("✅ Themis APPROVED the contract")
-            print(f"📄 Result: {str(result_for_ai)[:300]}...")
-
-            # non-save turns: เก็บเฉพาะ action ที่รันจริง (กัน mid-turn hallucination ปนใน history)
-            if action != "save_design_contract":
-                history.append({"role": "assistant",
-                                "content": json.dumps({"action": action, "args": args}, ensure_ascii=False)})
-            else:
-                history.append({"role": "assistant", "content": content})
-            history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
-
+        # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
+        final = _run_loop(agent="prometheus", job_id=job_id, max_steps=max_steps, task=task,
+                          state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          resume_hint=f"run_prometheus_task(task, job_id={job_id!r}, resume=True)")
+        if "refused" in final:
+            return final["refused"]
+        if final.get("done"):
+            return final.get("result")
+        if final.get("halted"):
+            return None
+        contract_saved = final.get("contract_saved")
+        contract_published = final.get("contract_published")
+        final_result = final.get("final_result")
         # Saved AND published = the deliverable exists and downstream agents can consume it.
         # PLRS-71 round 2 published on its literal last step, then had no step left for
         # task_complete — reporting that as failure was false and would have sent a human
@@ -1782,6 +1856,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25):
                 else "Contract saved and published (run ended at max_steps before task_complete)."
         print("❌ FAILED: Max steps reached.")
         return "Failed: Maximum steps reached."
+
     finally:
         if 'dual_logger' in locals():
             dual_logger.close()

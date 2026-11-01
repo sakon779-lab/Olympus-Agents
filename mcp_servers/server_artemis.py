@@ -123,7 +123,7 @@ def redirect_stdout_to_stderr():
 # ==============================================================================
 # 👷 WORKER: คนทำงานเบื้องหลัง
 # ==============================================================================
-def background_worker(job_id: str, issue_key: str):
+def background_worker(job_id: str, issue_key: str, resume: bool = False):
     """รัน Artemis ใน Thread แยก"""
     task_desc = f"Implement Robot Framework Tests for Jira Ticket: {issue_key}"
     sys.stderr.write(f"🏹 [Worker] Starting Job {job_id}: {task_desc}\n")
@@ -135,7 +135,7 @@ def background_worker(job_id: str, issue_key: str):
 
     try:
         with redirect_stdout_to_stderr():
-            result = run_artemis_task(task_desc)
+            result = run_artemis_task(task_desc, job_id=job_id, resume=resume)
 
         if cancel_event.is_set():
             sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
@@ -163,7 +163,7 @@ def background_worker(job_id: str, issue_key: str):
 # ==============================================================================
 
 @mcp.tool()
-def start_test_automation_async(issue_key: str) -> str:
+def start_test_automation_async(issue_key: str, resume_job_id: str = "") -> str:
     """
     Start the QA Automation Agent (Artemis) to implement Robot Framework tests based on the design (CSV).
     Returns a Job ID immediately. The agent runs in the background.
@@ -184,7 +184,7 @@ def start_test_automation_async(issue_key: str) -> str:
         except Exception as e:
             sys.stderr.write(f"⚠️ deploy-gate check errored (allowing): {e}\n")
 
-    job_id = str(uuid.uuid4())[:8]
+    job_id = resume_job_id.strip() or (str(uuid.uuid4())[:8])
 
     cancel_event = threading.Event()
     with JOBS_LOCK:
@@ -196,7 +196,8 @@ def start_test_automation_async(issue_key: str) -> str:
         }
 
     # 🚀 Fire Thread
-    thread = threading.Thread(target=background_worker, args=(job_id, issue_key))
+    thread = threading.Thread(target=background_worker,
+                              args=(job_id, issue_key, bool(resume_job_id.strip())))
     thread.daemon = True
     thread.start()
 

@@ -1313,7 +1313,338 @@ def extract_csv_block(text: str) -> str:
 # ==============================================================================
 # 🚀 MAIN LOOP (Athena Version)
 # ==============================================================================
-def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
+# =============================================================================
+# 🧭 THE LOOP AS A GRAPH — shared runtime in core/loop_graph.py (every agent, 1 Nov 2026)
+# =============================================================================
+# The `for step in range(max_steps):` body below was lifted VERBATIM into _turn(); its exits
+# became exceptions (Done / Halt / Next) and the state is packed back from locals in one place.
+# A round halted by an external cause (LLM outage, token cap, crash, kill) resumes at the same
+# turn: run_athena_task(task, job_id=<old>, resume=True). See core/loop_graph.py.
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
+
+_STATE_KEYS = ('history', 'final_result', 'pr_created', '_already_delivered', 'no_action_turns', 'max_no_action', 'consecutive_save_rejects', 'max_save_rejects')
+_EXTRA_KEYS = ('repeat_guard',)
+
+
+def checkpoint_state(job_id: str) -> dict:
+    """The saved state of a job (empty dict if none) — for tooling and evals."""
+    return _checkpoint_state("athena", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    final_result = None  # สำหรับเก็บผลลัพธ์สุดท้ายส่งคืน Worker (เดิมตั้งก่อน try — ย้ายมาอยู่กับ state)
+    history = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": task}
+    ]
+
+    pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
+
+    # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — ดู core.progress.RepeatedCallGuard
+    repeat_guard = RepeatedCallGuard()
+    _already_delivered = False   # save ถูกปฏิเสธเพราะเคสถูกส่งมอบไปแล้ว (SCRUM-64)
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+    consecutive_save_rejects = 0
+    max_save_rejects = int(os.getenv("ATHENA_MAX_INTERVENTIONS", "8"))
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+    st["repeat_guard"] = repeat_guard.to_state()
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    """One turn of the loop — the body of the old `for step in range(max_steps):`."""
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    final_result = st["final_result"]
+    pr_created = st["pr_created"]
+    _already_delivered = st["_already_delivered"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
+    consecutive_save_rejects = st["consecutive_save_rejects"]
+    max_save_rejects = st["max_save_rejects"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    job_id = st["job_id"]
+    repeat_guard = RepeatedCallGuard.from_state(st.get("repeat_guard") or {})
+    _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
+    try:
+        print(f"\n🔄 Thinking (Step {step + 1})...")
+        # ทุก save ที่โดน reject = ร่าง JSON เต็มชุด (~6KB) ค้างใน history — PLRS-24 วน 4 ร่าง
+        # ก็บวมแล้ว; บีบช่วงกลางเหลือ digest เหมือน Hephaestus/Artemis
+        from core.history_trim import compact_history
+        history = compact_history(history, agent="Athena")
+        try:
+            content = query_qwen_with_retry(
+                history,
+                agent="Athena",
+                temperature=0.0,
+                think=False
+            )
+        except LLMQueryError as e:
+            raise Halt(f"LLM query failed after retries: {e}")
+
+        print(f"🤖 Athena: {content[:100].replace(os.linesep, ' ')}...")
+
+        # Clean and Extract
+        content_cleaned = sanitize_json_input(content)
+        tool_calls = _extract_all_jsons(content_cleaned)
+
+        if not tool_calls:
+            # ⚡ Recovery: embedding test cases in the action JSON breaks the parser
+            if 'save_test_design' in content and ('CaseID' in content):
+                fn_match = re.search(r'"filename"\s*:\s*"([^"]+\.csv)"', content)
+                if fn_match:
+                    payload = extract_test_rows_block(content) or extract_csv_block(content)
+                    if not payload and 'CaseID,TestType,' in content:
+                        idx = content.find('CaseID,TestType,')
+                        if idx >= 0:
+                            lines_out = []
+                            for line in content[idx:].splitlines():
+                                s = line.strip()
+                                if not s or s.startswith(('}', '"}')):
+                                    if lines_out:
+                                        break
+                                else:
+                                    lines_out.append(line.rstrip())
+                            payload = "\n".join(lines_out)
+                    if payload:
+                        tool_calls = [{"action": "save_test_design", "args": {
+                            "filename": fn_match.group(1), "content": payload
+                        }}]
+                        print("📝 [Recovery] Reconstructed save_test_design from raw content.")
+
+        if not tool_calls:
+            if "complete" in content.lower() or "completed" in content.lower():
+                print("ℹ️ Athena likely finished thinking without explicit tool call.")
+            # NO-PROGRESS CAP. A turn that produces no tool call moves nothing; a RUN of them
+            # is a stuck agent, and max_steps is far too generous a place to notice. PLRS-55:
+            # Athena repeated "I need to fetch the design contract via ask_apollo … I don't see
+            # ask_apollo in my tool list" for twenty straight turns and died at max_steps —
+            # 26 calls, 924k input tokens, two tool executions. Three is enough to tell a
+            # pause from a loop.
+            no_action_turns += 1
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no tool call — the agent is not "
+                      f"progressing (it usually means the prompt asks for something it has no "
+                      f"tool for). Ending the round instead of burning the step budget.")
+                raise Done(f"❌ Stalled: {no_action_turns} consecutive turns produced no tool call.")
+            # PUSH BACK, don't just wait. Athena's PLRS-76 round reasoned correctly — it saw
+            # that three file-state edge cases collapse into one runnable test — and then
+            # deliberated the trade-off for three turns and died with nothing written. The
+            # earlier version appended the reply and looped in silence, so the model had no
+            # reason to stop weighing and start acting. Prometheus has said this for a while;
+            # Athena now says it too.
+            history.append({"role": "assistant", "content": content})
+            # The other shape: the reply was CUT OFF inside the rows block, so the action JSON
+            # at the end never arrived. PLRS-97 died this way — 25 turns, 4 tool calls, the
+            # last reply truncated mid-row at TC-018. Telling that model to "respond with one
+            # action JSON" makes it resend the same too-long reply forever.
+            if "```" in content and '"CaseID"' in content and not content.rstrip().endswith("}"):
+                hint = ("Your reply was CUT OFF inside the rows block — it ended mid-row, so "
+                        "the action JSON never arrived. The block does not fit in one reply.\n"
+                        "Shorten the ROWS, not the coverage:\n"
+                        "  • PreRequisites is the biggest cost. A user who must log in is "
+                        "created by signing up through the endpoint (one sentence), never a "
+                        "chain of INSERTs.\n"
+                        "  • Reuse one seed sentence across rows by referring to it "
+                        "('same seed as TC-001, plus …') instead of repeating the SQL.\n"
+                        "  • Put the action JSON on the FIRST line of your reply, before the "
+                        "block, so it survives even if the block is truncated.")
+            else:
+                hint = ("You produced no action. If you are weighing a trade-off, DECIDE it now "
+                        "and write it down in the row's Description instead of continuing to "
+                        "weigh it — an imperfect design that ships beats a perfect one that is "
+                        "never emitted. Respond with exactly ONE action JSON and nothing else.")
+            history.append({"role": "user", "content": hint})
+            raise Next()
+        no_action_turns = 0
+
+        step_outputs = []
+        task_finished = False
+
+        # Execute Tools
+        for tool_call in tool_calls:
+            action = tool_call.get("action")
+            args = tool_call.get("args", {})
+
+            # ✅ แก้ไขจุดที่ทำให้ Result เป็น None
+            if action == "task_complete":
+                # ทางออกที่ซื่อสัตย์: บางรอบ "ไม่มีอะไรให้ส่งมอบ" จริงๆ — เคสจริง SCRUM-37
+                # (25 ส.ค.): เคสเทสถูกส่งมอบไปแล้วบน main และการ์ดไม่ได้ประกาศ modifies.cases
+                # ตัว save จึงปฏิเสธอย่างถูกต้อง ไม่มี PR ให้เปิด แต่ DoD gate บังคับต้องมี PR
+                # ก่อนจบงาน → agent ที่วินิจฉัยถูกแล้วกลับติดกับ ต้องวนจนหมด step
+                # (กล่องแบบเดียวกับที่ไล่ปิดมาทั้งวัน) ⇒ ยอมให้จบได้ ถ้ารายงานตรงกับสิ่งที่
+                # เครื่องมือเพิ่งบอก และติดป้ายให้ chain รู้ว่า "ไม่มีของใหม่" ไม่ใช่ "สำเร็จ"
+                _sum = str(args.get("summary") or args.get("result") or "")
+                if not pr_created and _already_delivered and re.search(
+                        r"already (been )?delivered|duplicate|no changes? (are )?needed"
+                        r"|modifies\.cases", _sum, re.IGNORECASE):
+                    task_finished = True
+                    final_result = ("ℹ️ NOTHING TO DELIVER — " + _sum.strip())
+                    step_outputs.append(f"Task Completed: {final_result}")
+                    print("ℹ️ Athena finished with 'nothing to deliver' (save refused as "
+                          "already-delivered) — no PR expected")
+                    break
+                # 🛡️ DoD gate: เคยเกิด agent หลุด chat mode แล้วจบงานปลอมทั้งที่ยังไม่ push/PR
+                if not pr_created:
+                    print("🚫 blocked task_complete: no successful create_pr yet")
+                    step_outputs.append(
+                        "❌ REJECTED: You have NOT created a Pull Request yet — the task is NOT done.\n"
+                        "Your commit exists only locally. Do EXACTLY this, one action per turn:\n"
+                        "1. { \"action\": \"git_push\", \"args\": {} }   (no branch name — it auto-detects)\n"
+                        "2. { \"action\": \"create_pr\", \"args\": { \"title\": \"...\", \"body\": \"...\" } }\n"
+                        "3. Only after PR Created succeeds, call task_complete.\n"
+                        "Do NOT invent other tools. Do NOT give manual instructions — YOU must run the actions."
+                    )
+                    continue
+                task_finished = True
+                # ถ้า AI ส่ง args ว่างมา ให้พยายามดึง content ก่อนหน้ามาเป็น summary
+                result_summary = args.get("summary") or args.get("result")
+                if not result_summary:
+                    result_summary = "Task completed successfully (No explicit summary provided)."
+
+                final_result = result_summary
+                step_outputs.append(f"Task Completed: {result_summary}")
+                break
+
+            # --- 💉 MIDDLEWARE INJECTION (System Overrides) ---
+            if action == "git_setup_workspace":
+                args["job_id"] = job_id
+                current_agent = getattr(settings, "CURRENT_AGENT_NAME", "Athena")
+                args["agent_name"] = current_agent
+                print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
+
+            # ⚡ Content Detachment Logic (always prefer markdown block — inline content breaks the action parser)
+            if action == "save_test_design":
+                detached = extract_test_rows_block(content) or extract_csv_block(content)
+                if detached:
+                    args["content"] = detached
+                    print("📝 Extracted test cases from Markdown block.")
+                elif "content" not in args or len(str(args.get("content", ""))) < 10:
+                    print("⚠️ Warning: No test case content found in markdown.")
+                    step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
+                    continue
+
+                # 🧾 GATE 1 — Rules-as-code (authority หลัก): exec กฎที่ model เขียนจาก ticket
+                # แล้วตรวจ expected values ของทุก row ด้วยการรันจริง (เลขจากเครื่อง ไม่ใช่หัว model)
+                # ผ่านเมื่อไหร่ rows ถูกยืนยันแล้ว — worksheet เป็นแค่ rationale ไม่ต้อง audit ซ้ำ
+                rules_code = _extract_rules_block(content)
+                if rules_code:
+                    rc_rows, _ = _parse_rows(args.get("content", ""))
+                    rc_errors = _run_rules_check(rules_code, rc_rows or [])
+                    if rc_errors:
+                        print(f"🚫 Rules-as-code check failed ({len(rc_errors)} error(s)).")
+                        error_list = "\n".join(f"  - {e}" for e in rc_errors)
+                        step_outputs.append(
+                            f"❌ Rules-As-Code Check Failed ({len(rc_errors)} error(s)). "
+                            f"The rows were NOT saved.\n{error_list}\n"
+                            f"Correct the rows (or the rules function if IT misreads the ticket), "
+                            f"then call save_test_design again with the SAME format: rules block + "
+                            f"full JSON block."
+                        )
+                        continue
+                    print("🧾 Rules-as-code check passed — expected values verified by execution.")
+                else:
+                    # 🧮 GATE 1 (fallback เมื่อไม่มี rules block) — machine-check worksheet
+                    # จับ arithmetic/consistency slips ที่ model เขียนเองแล้วไม่เห็น
+                    ws_errors = _validate_worksheet(content)
+                    if ws_errors:
+                        print(f"🚫 Worksheet validation failed ({len(ws_errors)} error(s)).")
+                        error_list = "\n".join(f"  - {e}" for e in ws_errors)
+                        step_outputs.append(
+                            f"❌ Worksheet Validation Failed ({len(ws_errors)} error(s)). "
+                            f"Your derivation worksheet contradicts itself — the rows were NOT saved.\n"
+                            f"{error_list}\n"
+                            f"Fix the worksheet lines AND the affected rows, then call save_test_design "
+                            f"again with the corrected worksheet + full JSON block. Better: include a "
+                            f"rules-as-code block so the machine computes the values for you."
+                        )
+                        continue
+
+            # A call already known to return the same answer is not worth a step: SCRUM-37
+            # spent 14 of 25 on git_pull answering "Nothing to pull … not an error to retry"
+            # every single time. Skip the execution and hand back the directive instead.
+            if repeat_guard.would_repeat(action, args):
+                directive = repeat_guard.record(action, args, "(skipped — known answer)")
+                print(f"🔁 Skipped repeat call: {action}")
+                step_outputs.append(f"Tool Output ({action}): {directive}")
+                continue
+
+            print(f"🔧 Executing: {action}")
+
+            # Execute with Schema Validation
+            res_data = execute_tool_dynamic(action, args)
+            result_for_ai = res_data["output"]
+
+            repeat_note = repeat_guard.record(action, args, result_for_ai)
+
+            # 🛡️ DoD gate tracking
+            if action == "create_pr" and res_data.get("success"):
+                pr_created = True
+
+            if action == "save_test_design" and "already DELIVERED" in str(result_for_ai):
+                _already_delivered = True
+            print(f"📄 Result: {str(result_for_ai)[:300]}...")
+            step_outputs.append(f"Tool Output ({action}): {result_for_ai}"
+                                + (f"\n\n{repeat_note}" if repeat_note else ""))
+            if repeat_note:
+                print(f"🔁 Repeat detected on {action} — directive attached")
+
+            # REJECTION CAP. The no-action cap above cannot see this loop: Athena DOES call
+            # save_test_design every turn, it just gets refused every turn. PLRS-55 refused
+            # the same 67 errors until max_steps — and the cause was on our side (the CSV
+            # extractor was grabbing the rules-as-code python block), so no amount of retrying
+            # could ever have fixed it. Hephaestus and Artemis already cap consecutive
+            # write-guard rejections; this is the same guard for the same shape of stall.
+            if action == "save_test_design":
+                if is_success_output(result_for_ai):
+                    consecutive_save_rejects = 0
+                else:
+                    consecutive_save_rejects += 1
+                    if consecutive_save_rejects >= max_save_rejects:
+                        print(f"❌ FAILED: {consecutive_save_rejects} save_test_design "
+                              f"rejections in a row — the round is determined. When the error "
+                              f"count does not move, suspect the harness, not the rows.")
+                        raise Done(f"❌ Stalled: {consecutive_save_rejects} consecutive "
+                                f"save_test_design rejections.")
+
+            # Athena usually does 1 thing at a time
+            break
+
+        if task_finished:
+            print(f"\n✅ TASK COMPLETE.")  # 🟢 เปลี่ยนตามที่ขอ
+            raise Done(final_result)  # 🟢 คืนค่าออกไปให้ Worker เก็บลง JOBS
+
+        # 🧹 History hygiene: เทิร์นที่ไม่ใช่ save_test_design เก็บเฉพาะ action ที่รันจริง
+        # model เคยเจน worksheet มโนต่อท้าย action ก่อนอ่าน ticket (5 กฎ/"Very Strong"/score 8)
+        # ถ้าเก็บ full response ข้อความมโนจะค้างใน context และถูก "transcribe" ในเทิร์น save
+        # (เทิร์น save เก็บเต็ม — worksheet + rows คือ derivation จริงที่ต้องใช้อ้างอิง)
+        if action != "save_test_design":
+            assistant_record = json.dumps({"action": action, "args": args}, ensure_ascii=False)
+        else:
+            assistant_record = content
+        history.append({"role": "assistant", "content": assistant_record})
+        history.append({"role": "user", "content": "\n".join(step_outputs)})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
+        st["repeat_guard"] = repeat_guard.to_state()
+    return st
+
+
+def run_athena_task(task: str, job_id: str = None, max_steps: int = 25,
+                    resume: bool = False):
     if settings.CURRENT_AGENT_NAME != "Athena":
         settings.CURRENT_AGENT_NAME = "Athena"
 
@@ -1338,279 +1669,17 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25):
         print(f"📁 Log File: {os.path.abspath(log_filename)}")
         print(f"==================================================\n")
 
-        history = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task}
-        ]
-
-        pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
-
-        # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — ดู core.progress.RepeatedCallGuard
-        repeat_guard = RepeatedCallGuard()
-        _already_delivered = False   # save ถูกปฏิเสธเพราะเคสถูกส่งมอบไปแล้ว (SCRUM-64)
-        no_action_turns = 0
-        max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
-        consecutive_save_rejects = 0
-        max_save_rejects = int(os.getenv("ATHENA_MAX_INTERVENTIONS", "8"))
-        for step in range(max_steps):
-            print(f"\n🔄 Thinking (Step {step + 1})...")
-            # ทุก save ที่โดน reject = ร่าง JSON เต็มชุด (~6KB) ค้างใน history — PLRS-24 วน 4 ร่าง
-            # ก็บวมแล้ว; บีบช่วงกลางเหลือ digest เหมือน Hephaestus/Artemis
-            from core.history_trim import compact_history
-            history = compact_history(history, agent="Athena")
-            try:
-                content = query_qwen_with_retry(
-                    history,
-                    agent="Athena",
-                    temperature=0.0,
-                    think=False
-                )
-            except LLMQueryError as e:
-                return f"Error: LLM Query Failed (3 attempts). Last error: {e}"
-
-            print(f"🤖 Athena: {content[:100].replace(os.linesep, ' ')}...")
-
-            # Clean and Extract
-            content_cleaned = sanitize_json_input(content)
-            tool_calls = _extract_all_jsons(content_cleaned)
-
-            if not tool_calls:
-                # ⚡ Recovery: embedding test cases in the action JSON breaks the parser
-                if 'save_test_design' in content and ('CaseID' in content):
-                    fn_match = re.search(r'"filename"\s*:\s*"([^"]+\.csv)"', content)
-                    if fn_match:
-                        payload = extract_test_rows_block(content) or extract_csv_block(content)
-                        if not payload and 'CaseID,TestType,' in content:
-                            idx = content.find('CaseID,TestType,')
-                            if idx >= 0:
-                                lines_out = []
-                                for line in content[idx:].splitlines():
-                                    s = line.strip()
-                                    if not s or s.startswith(('}', '"}')):
-                                        if lines_out:
-                                            break
-                                    else:
-                                        lines_out.append(line.rstrip())
-                                payload = "\n".join(lines_out)
-                        if payload:
-                            tool_calls = [{"action": "save_test_design", "args": {
-                                "filename": fn_match.group(1), "content": payload
-                            }}]
-                            print("📝 [Recovery] Reconstructed save_test_design from raw content.")
-
-            if not tool_calls:
-                if "complete" in content.lower() or "completed" in content.lower():
-                    print("ℹ️ Athena likely finished thinking without explicit tool call.")
-                # NO-PROGRESS CAP. A turn that produces no tool call moves nothing; a RUN of them
-                # is a stuck agent, and max_steps is far too generous a place to notice. PLRS-55:
-                # Athena repeated "I need to fetch the design contract via ask_apollo … I don't see
-                # ask_apollo in my tool list" for twenty straight turns and died at max_steps —
-                # 26 calls, 924k input tokens, two tool executions. Three is enough to tell a
-                # pause from a loop.
-                no_action_turns += 1
-                if no_action_turns >= max_no_action:
-                    print(f"❌ FAILED: {no_action_turns} turns with no tool call — the agent is not "
-                          f"progressing (it usually means the prompt asks for something it has no "
-                          f"tool for). Ending the round instead of burning the step budget.")
-                    return f"❌ Stalled: {no_action_turns} consecutive turns produced no tool call."
-                # PUSH BACK, don't just wait. Athena's PLRS-76 round reasoned correctly — it saw
-                # that three file-state edge cases collapse into one runnable test — and then
-                # deliberated the trade-off for three turns and died with nothing written. The
-                # earlier version appended the reply and looped in silence, so the model had no
-                # reason to stop weighing and start acting. Prometheus has said this for a while;
-                # Athena now says it too.
-                history.append({"role": "assistant", "content": content})
-                # The other shape: the reply was CUT OFF inside the rows block, so the action JSON
-                # at the end never arrived. PLRS-97 died this way — 25 turns, 4 tool calls, the
-                # last reply truncated mid-row at TC-018. Telling that model to "respond with one
-                # action JSON" makes it resend the same too-long reply forever.
-                if "```" in content and '"CaseID"' in content and not content.rstrip().endswith("}"):
-                    hint = ("Your reply was CUT OFF inside the rows block — it ended mid-row, so "
-                            "the action JSON never arrived. The block does not fit in one reply.\n"
-                            "Shorten the ROWS, not the coverage:\n"
-                            "  • PreRequisites is the biggest cost. A user who must log in is "
-                            "created by signing up through the endpoint (one sentence), never a "
-                            "chain of INSERTs.\n"
-                            "  • Reuse one seed sentence across rows by referring to it "
-                            "('same seed as TC-001, plus …') instead of repeating the SQL.\n"
-                            "  • Put the action JSON on the FIRST line of your reply, before the "
-                            "block, so it survives even if the block is truncated.")
-                else:
-                    hint = ("You produced no action. If you are weighing a trade-off, DECIDE it now "
-                            "and write it down in the row's Description instead of continuing to "
-                            "weigh it — an imperfect design that ships beats a perfect one that is "
-                            "never emitted. Respond with exactly ONE action JSON and nothing else.")
-                history.append({"role": "user", "content": hint})
-                continue
-            no_action_turns = 0
-
-            step_outputs = []
-            task_finished = False
-
-            # Execute Tools
-            for tool_call in tool_calls:
-                action = tool_call.get("action")
-                args = tool_call.get("args", {})
-
-                # ✅ แก้ไขจุดที่ทำให้ Result เป็น None
-                if action == "task_complete":
-                    # ทางออกที่ซื่อสัตย์: บางรอบ "ไม่มีอะไรให้ส่งมอบ" จริงๆ — เคสจริง SCRUM-37
-                    # (25 ส.ค.): เคสเทสถูกส่งมอบไปแล้วบน main และการ์ดไม่ได้ประกาศ modifies.cases
-                    # ตัว save จึงปฏิเสธอย่างถูกต้อง ไม่มี PR ให้เปิด แต่ DoD gate บังคับต้องมี PR
-                    # ก่อนจบงาน → agent ที่วินิจฉัยถูกแล้วกลับติดกับ ต้องวนจนหมด step
-                    # (กล่องแบบเดียวกับที่ไล่ปิดมาทั้งวัน) ⇒ ยอมให้จบได้ ถ้ารายงานตรงกับสิ่งที่
-                    # เครื่องมือเพิ่งบอก และติดป้ายให้ chain รู้ว่า "ไม่มีของใหม่" ไม่ใช่ "สำเร็จ"
-                    _sum = str(args.get("summary") or args.get("result") or "")
-                    if not pr_created and _already_delivered and re.search(
-                            r"already (been )?delivered|duplicate|no changes? (are )?needed"
-                            r"|modifies\.cases", _sum, re.IGNORECASE):
-                        task_finished = True
-                        final_result = ("ℹ️ NOTHING TO DELIVER — " + _sum.strip())
-                        step_outputs.append(f"Task Completed: {final_result}")
-                        print("ℹ️ Athena finished with 'nothing to deliver' (save refused as "
-                              "already-delivered) — no PR expected")
-                        break
-                    # 🛡️ DoD gate: เคยเกิด agent หลุด chat mode แล้วจบงานปลอมทั้งที่ยังไม่ push/PR
-                    if not pr_created:
-                        print("🚫 blocked task_complete: no successful create_pr yet")
-                        step_outputs.append(
-                            "❌ REJECTED: You have NOT created a Pull Request yet — the task is NOT done.\n"
-                            "Your commit exists only locally. Do EXACTLY this, one action per turn:\n"
-                            "1. { \"action\": \"git_push\", \"args\": {} }   (no branch name — it auto-detects)\n"
-                            "2. { \"action\": \"create_pr\", \"args\": { \"title\": \"...\", \"body\": \"...\" } }\n"
-                            "3. Only after PR Created succeeds, call task_complete.\n"
-                            "Do NOT invent other tools. Do NOT give manual instructions — YOU must run the actions."
-                        )
-                        continue
-                    task_finished = True
-                    # ถ้า AI ส่ง args ว่างมา ให้พยายามดึง content ก่อนหน้ามาเป็น summary
-                    result_summary = args.get("summary") or args.get("result")
-                    if not result_summary:
-                        result_summary = "Task completed successfully (No explicit summary provided)."
-
-                    final_result = result_summary
-                    step_outputs.append(f"Task Completed: {result_summary}")
-                    break
-
-                # --- 💉 MIDDLEWARE INJECTION (System Overrides) ---
-                if action == "git_setup_workspace":
-                    args["job_id"] = job_id
-                    current_agent = getattr(settings, "CURRENT_AGENT_NAME", "Athena")
-                    args["agent_name"] = current_agent
-                    print(f"💉 System Injected: agent_name='{current_agent}', job_id='{job_id}'")
-
-                # ⚡ Content Detachment Logic (always prefer markdown block — inline content breaks the action parser)
-                if action == "save_test_design":
-                    detached = extract_test_rows_block(content) or extract_csv_block(content)
-                    if detached:
-                        args["content"] = detached
-                        print("📝 Extracted test cases from Markdown block.")
-                    elif "content" not in args or len(str(args.get("content", ""))) < 10:
-                        print("⚠️ Warning: No test case content found in markdown.")
-                        step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
-                        continue
-
-                    # 🧾 GATE 1 — Rules-as-code (authority หลัก): exec กฎที่ model เขียนจาก ticket
-                    # แล้วตรวจ expected values ของทุก row ด้วยการรันจริง (เลขจากเครื่อง ไม่ใช่หัว model)
-                    # ผ่านเมื่อไหร่ rows ถูกยืนยันแล้ว — worksheet เป็นแค่ rationale ไม่ต้อง audit ซ้ำ
-                    rules_code = _extract_rules_block(content)
-                    if rules_code:
-                        rc_rows, _ = _parse_rows(args.get("content", ""))
-                        rc_errors = _run_rules_check(rules_code, rc_rows or [])
-                        if rc_errors:
-                            print(f"🚫 Rules-as-code check failed ({len(rc_errors)} error(s)).")
-                            error_list = "\n".join(f"  - {e}" for e in rc_errors)
-                            step_outputs.append(
-                                f"❌ Rules-As-Code Check Failed ({len(rc_errors)} error(s)). "
-                                f"The rows were NOT saved.\n{error_list}\n"
-                                f"Correct the rows (or the rules function if IT misreads the ticket), "
-                                f"then call save_test_design again with the SAME format: rules block + "
-                                f"full JSON block."
-                            )
-                            continue
-                        print("🧾 Rules-as-code check passed — expected values verified by execution.")
-                    else:
-                        # 🧮 GATE 1 (fallback เมื่อไม่มี rules block) — machine-check worksheet
-                        # จับ arithmetic/consistency slips ที่ model เขียนเองแล้วไม่เห็น
-                        ws_errors = _validate_worksheet(content)
-                        if ws_errors:
-                            print(f"🚫 Worksheet validation failed ({len(ws_errors)} error(s)).")
-                            error_list = "\n".join(f"  - {e}" for e in ws_errors)
-                            step_outputs.append(
-                                f"❌ Worksheet Validation Failed ({len(ws_errors)} error(s)). "
-                                f"Your derivation worksheet contradicts itself — the rows were NOT saved.\n"
-                                f"{error_list}\n"
-                                f"Fix the worksheet lines AND the affected rows, then call save_test_design "
-                                f"again with the corrected worksheet + full JSON block. Better: include a "
-                                f"rules-as-code block so the machine computes the values for you."
-                            )
-                            continue
-
-                # A call already known to return the same answer is not worth a step: SCRUM-37
-                # spent 14 of 25 on git_pull answering "Nothing to pull … not an error to retry"
-                # every single time. Skip the execution and hand back the directive instead.
-                if repeat_guard.would_repeat(action, args):
-                    directive = repeat_guard.record(action, args, "(skipped — known answer)")
-                    print(f"🔁 Skipped repeat call: {action}")
-                    step_outputs.append(f"Tool Output ({action}): {directive}")
-                    continue
-
-                print(f"🔧 Executing: {action}")
-
-                # Execute with Schema Validation
-                res_data = execute_tool_dynamic(action, args)
-                result_for_ai = res_data["output"]
-
-                repeat_note = repeat_guard.record(action, args, result_for_ai)
-
-                # 🛡️ DoD gate tracking
-                if action == "create_pr" and res_data.get("success"):
-                    pr_created = True
-
-                if action == "save_test_design" and "already DELIVERED" in str(result_for_ai):
-                    _already_delivered = True
-                print(f"📄 Result: {str(result_for_ai)[:300]}...")
-                step_outputs.append(f"Tool Output ({action}): {result_for_ai}"
-                                    + (f"\n\n{repeat_note}" if repeat_note else ""))
-                if repeat_note:
-                    print(f"🔁 Repeat detected on {action} — directive attached")
-
-                # REJECTION CAP. The no-action cap above cannot see this loop: Athena DOES call
-                # save_test_design every turn, it just gets refused every turn. PLRS-55 refused
-                # the same 67 errors until max_steps — and the cause was on our side (the CSV
-                # extractor was grabbing the rules-as-code python block), so no amount of retrying
-                # could ever have fixed it. Hephaestus and Artemis already cap consecutive
-                # write-guard rejections; this is the same guard for the same shape of stall.
-                if action == "save_test_design":
-                    if is_success_output(result_for_ai):
-                        consecutive_save_rejects = 0
-                    else:
-                        consecutive_save_rejects += 1
-                        if consecutive_save_rejects >= max_save_rejects:
-                            print(f"❌ FAILED: {consecutive_save_rejects} save_test_design "
-                                  f"rejections in a row — the round is determined. When the error "
-                                  f"count does not move, suspect the harness, not the rows.")
-                            return (f"❌ Stalled: {consecutive_save_rejects} consecutive "
-                                    f"save_test_design rejections.")
-
-                # Athena usually does 1 thing at a time
-                break
-
-            if task_finished:
-                print(f"\n✅ TASK COMPLETE.")  # 🟢 เปลี่ยนตามที่ขอ
-                return final_result  # 🟢 คืนค่าออกไปให้ Worker เก็บลง JOBS
-
-            # 🧹 History hygiene: เทิร์นที่ไม่ใช่ save_test_design เก็บเฉพาะ action ที่รันจริง
-            # model เคยเจน worksheet มโนต่อท้าย action ก่อนอ่าน ticket (5 กฎ/"Very Strong"/score 8)
-            # ถ้าเก็บ full response ข้อความมโนจะค้างใน context และถูก "transcribe" ในเทิร์น save
-            # (เทิร์น save เก็บเต็ม — worksheet + rows คือ derivation จริงที่ต้องใช้อ้างอิง)
-            if action != "save_test_design":
-                assistant_record = json.dumps({"action": action, "args": args}, ensure_ascii=False)
-            else:
-                assistant_record = content
-            history.append({"role": "assistant", "content": assistant_record})
-            history.append({"role": "user", "content": "\n".join(step_outputs)})
-
+        # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
+        final = _run_loop(agent="athena", job_id=job_id, max_steps=max_steps, task=task,
+                          state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          resume_hint=f"run_athena_task(task, job_id={job_id!r}, resume=True)")
+        if "refused" in final:
+            return final["refused"]
+        if final.get("done"):
+            return final.get("result")
+        if final.get("halted"):
+            return None
         print("❌ FAILED: Max steps reached.")
         return "Failed: Maximum steps reached."
 

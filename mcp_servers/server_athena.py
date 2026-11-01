@@ -122,7 +122,7 @@ def redirect_stdout_to_stderr():
 # ==============================================================================
 # 👷 WORKER: คนทำงานเบื้องหลัง
 # ==============================================================================
-def background_worker(job_id: str, issue_key: str):
+def background_worker(job_id: str, issue_key: str, resume: bool = False):
     """รัน Athena ใน Thread แยก"""
     task_desc = f"Design Test Cases for Jira Ticket: {issue_key}"
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_desc}\n")
@@ -134,7 +134,7 @@ def background_worker(job_id: str, issue_key: str):
 
     try:
         with redirect_stdout_to_stderr():
-            result = run_athena_task(task_desc)
+            result = run_athena_task(task_desc, job_id=job_id, resume=resume)
 
         # ถ้าถูก cancel ระหว่างรัน ไม่ต้อง overwrite status
         if cancel_event.is_set():
@@ -163,7 +163,7 @@ def background_worker(job_id: str, issue_key: str):
 # ==============================================================================
 
 @mcp.tool()
-def start_qa_design_async(issue_key: str) -> str:
+def start_qa_design_async(issue_key: str, resume_job_id: str = "") -> str:
     """
     Start the QA Agent (Athena) to design test cases for a specific Jira Ticket.
     Returns a Job ID immediately. The agent runs in the background.
@@ -171,7 +171,7 @@ def start_qa_design_async(issue_key: str) -> str:
     Args:
         issue_key: The Jira Ticket ID (e.g., SCRUM-26)
     """
-    job_id = str(uuid.uuid4())[:8]
+    job_id = resume_job_id.strip() or (str(uuid.uuid4())[:8])
 
     cancel_event = threading.Event()
     with JOBS_LOCK:
@@ -183,7 +183,8 @@ def start_qa_design_async(issue_key: str) -> str:
         }
 
     # 🚀 Fire Thread
-    thread = threading.Thread(target=background_worker, args=(job_id, issue_key))
+    thread = threading.Thread(target=background_worker,
+                              args=(job_id, issue_key, bool(resume_job_id.strip())))
     thread.daemon = True
     thread.start()
 

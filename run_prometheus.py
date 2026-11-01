@@ -25,4 +25,8 @@ if __name__ == "__main__":
         from core.llm_client import warmup_ollama
         warmup_ollama(agent_name="Prometheus")
 
-        run_prometheus_task(task)
+        # --resume <job_id>: continue a HALTED job from its checkpoint (core/loop_graph.py)
+        if "--resume" in sys.argv[2:]:
+            run_prometheus_task(task, job_id=sys.argv[sys.argv.index("--resume") + 1], resume=True)
+        else:
+            run_prometheus_task(task)

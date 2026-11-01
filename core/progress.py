@@ -165,6 +165,16 @@ class RepeatedCallGuard:
         self.limit = limit
         self.seen = {}
 
+    def to_state(self) -> dict:
+        """Plain-JSON form for the loop checkpoint (core/loop_graph.py)."""
+        return {"limit": self.limit, "seen": dict(self.seen)}
+
+    @classmethod
+    def from_state(cls, d: dict):
+        g = cls(int((d or {}).get("limit", 3)))
+        g.seen = dict((d or {}).get("seen") or {})
+        return g
+
     @staticmethod
     def _sig(action, args, result) -> str:
         import json as _json
