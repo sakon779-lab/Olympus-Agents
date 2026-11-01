@@ -221,6 +221,36 @@ def truncate_middle(text: str, limit: int = 2500) -> str:
 # 🛠️ SANDBOX TOOLS
 # ==============================================================================
 # แก้ไขบรรทัดนี้: เพิ่ม cwd: str = None เข้าไป
+def _branch_changes(workspace: str, base: str = "main") -> list:
+    """Files this branch changes against origin/<base> — what the round actually added.
+
+    Raw git, never run_sandbox_command: that wrapper prefixes every result with
+    "✅ Command Success:", so the DoD's file list was never empty — the wrapper line itself was
+    counted as a changed "config file", and "No file changes" could not fire (PLRS-50, 1 Nov
+    2026: a round with zero work of its own passed as an "infrastructure task"). origin/<base>,
+    not the local <base>: the local branch can sit commits behind, and those commits then read
+    as the agent's work. Three-dot = only what the branch added since it left the base."""
+    from core.tools.git_ops import run_git_cmd
+    run_git_cmd(f"git fetch --quiet origin {base}", cwd=workspace, timeout=120, check=False)
+    out = run_git_cmd(f"git diff --name-only origin/{base}...HEAD", cwd=workspace, check=False)
+    return [line.strip() for line in str(out or "").splitlines() if line.strip()]
+
+
+def _open_pr_count(workspace: str, branch: str):
+    """Open PRs whose head is `branch`; None when GitHub cannot be asked (no gh, offline).
+
+    The old check read "no open pull requests" out of the wrapped command output, but non-tty gh
+    prints nothing at all and the wrapper is never empty — so "NO PR found" could not fire."""
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "open",
+                            "--json", "number", "--jq", "length"],
+                           cwd=workspace, capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    out = (r.stdout or "").strip()
+    return int(out) if r.returncode == 0 and out.isdigit() else None
+
+
 def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> str:
     workspace = settings.AGENT_WORKSPACE
 
@@ -1042,9 +1072,7 @@ def _turn(st: dict) -> dict:
                     has_changes = False
 
                     if not is_main:
-                        diff_output = run_sandbox_command(f"git diff --name-only main...{current_branch}",
-                                                          cwd=workspace)
-                        changed_files = diff_output.strip().splitlines()
+                        changed_files = _branch_changes(workspace)   # vs origin/main, raw git
                         if changed_files:
                             has_changes = True
                             for f in changed_files:
@@ -1066,9 +1094,21 @@ def _turn(st: dict) -> dict:
                     # === CASE A: Code Mode ===
                     if task_mode == "code":
                         if not has_changes:
+                            # HONEST EXIT, verified by code: the branch adds nothing to origin/main
+                            # AND the agent says the card is already delivered. Without it, a round
+                            # that correctly finds the work on main could only loop or lie.
+                            _summary = str(args.get("summary") or "")
+                            if "NOTHING TO DELIVER" in _summary.upper():
+                                print("ℹ️ zero diff vs origin/main and the summary says nothing to "
+                                      "deliver — honest finish, no PR expected")
+                                raise _Done("ℹ️ NOTHING TO DELIVER — " + _summary.strip())
                             validation_error = (
-                                "❌ REJECTED: No file changes detected compared to main branch.\n"
-                                "If you made changes, did you forget to 'git push'?\n"
+                                "❌ REJECTED: your branch has NO changes compared to origin/main.\n"
+                                "If you made changes, git_commit and git_push them first.\n"
+                                "If the card is ALREADY delivered on main (you verified it: the code "
+                                "exists and its tests pass), finish honestly: task_complete with a "
+                                "summary that starts with 'NOTHING TO DELIVER:' and names the "
+                                "evidence (files, test run).\n"
                                 "If this is just analysis, please use mode='analysis'."
                             )
                         elif test_files and not source_files:
@@ -1089,10 +1129,12 @@ def _turn(st: dict) -> dict:
                             if not gate_res["ok"]:
                                 validation_error = ("❌ REJECTED: the repo's own gates fail on your branch.\n"
                                                     + format_gate_report(gate_res))
-                        if not validation_error and not is_main:
-                            pr_check = run_sandbox_command(f"gh pr list --head {current_branch}", cwd=workspace)
-                            if "no open pull requests" in pr_check or not pr_check.strip():
+                        if not validation_error and not is_main and has_changes:
+                            _prs = _open_pr_count(workspace, current_branch)
+                            if _prs == 0:
                                 validation_error = "❌ REJECTED: Code committed but NO Pull Request (PR) found. Please create a PR first."
+                            elif _prs is None:
+                                print("⚠️ could not ask GitHub whether a PR is open — not blocking on it")
 
                         # DOCKER CHECK — only when the pilot explicitly wants the DEV agent to
                         # locally deploy (HEPHAESTUS_REQUIRE_LOCAL_DEPLOY=on). Default OFF: a code

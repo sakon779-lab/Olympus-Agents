@@ -138,7 +138,7 @@ _REG = [
     _g("completion.pr_required", "completion",
        "task_complete is refused until a Pull Request really exists.",
        "an agent slipped into chat mode and declared done with nothing pushed",
-       {"Hephaestus": _turn("Hephaestus", "NO Pull Request (PR) found"),
+       {"Hephaestus": _turn("Hephaestus", ("NO Pull Request (PR) found", "_open_pr_count(")),
         "Athena": _turn("Athena", "You have NOT created a Pull Request yet")}),
     _g("completion.dod", "completion",
        "task_complete is refused when the Definition of Done fails (source changed, tests, deploy).",
@@ -168,9 +168,12 @@ _REG = [
        "1 Nov 2026: contracts live in the project repo, the KB is a cache of git",
        {"Prometheus": ("core.tools.apollo_client:_contract_to_publish", "NOT on the project's git")}),
     _g("completion.honest_nothing_to_deliver", "completion",
-       "'Nothing to deliver' ends the round only when the save just said the cases are delivered.",
-       "SCRUM-37: a correct diagnosis trapped by the PR gate until max_steps",
-       {"Athena": _turn("Athena", "NOTHING TO DELIVER")}),
+       "'Nothing to deliver' ends a round only when code confirms it (Athena: the save says the "
+       "cases are delivered; Hephaestus: zero diff against origin/main).",
+       "SCRUM-37 / PLRS-50: a correct diagnosis was either trapped by the PR gate or waved through "
+       "as an 'infrastructure task'",
+       {"Athena": _turn("Athena", "NOTHING TO DELIVER"),
+        "Hephaestus": _turn("Hephaestus", ("NOTHING TO DELIVER", "_branch_changes(workspace)"))}),
 
     # ── tool: the tool itself refuses the input ───────────────────────────────────────────
     _g("tool.write_preserves_code", "tool",
