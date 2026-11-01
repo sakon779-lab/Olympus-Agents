@@ -170,8 +170,17 @@ def contract_from_git(issue_key: str, base_branch: str = "main"):
     from core.tools.git_ops import _resumable_branch
     _fetch_base(ws, base_branch)
     branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
-    ref = f"origin/{branch}" if branch else f"origin/{base_branch}"
-    data = _load(_git(ws, f'git show "{ref}:{contract_rel(key)}"'), f"{ref}:{contract_rel(key)}")
+    data = None
+    if branch:
+        data = _load(_git(ws, f'git show "origin/{branch}:{contract_rel(key)}"'),
+                     f"origin/{branch}:{contract_rel(key)}")
+    if data is None:
+        # No copy on the card's branch — or the branch is an OLD round that predates the move
+        # (SCRUM-37 has eleven of those ahead of main, none carrying the file) — so main's copy
+        # is the newest there is. Found by the first drift sweep after the migration: 3 contracts
+        # that sat on main were reported "missing from git" because their stale branches won.
+        data = _load(_git(ws, f'git show "origin/{base_branch}:{contract_rel(key)}"'),
+                     f"origin/{base_branch}:{contract_rel(key)}")
     _FROM_GIT_CACHE[(ws, key)] = (time.time(), data)
     return data
 

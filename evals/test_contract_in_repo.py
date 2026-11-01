@@ -171,6 +171,21 @@ check("ไม่มี commit ใหม่", git(seed, "rev-parse", f"origin/{br
 check("ใบที่ไม่มีที่ไหนเลย → ❌ บอกให้ save ก่อน",
       ac.publish_design_contract("CIR-99").startswith("❌"))
 
+print("== 6b. branch เก่าของการ์ดที่ไม่มีไฟล์ (รอบก่อนย้าย) ต้องไม่บังสำเนาบน main ==")
+# branch ที่แตกจาก commit แรกของ main (ก่อนมี .olympus/contracts) และยังนำหน้า main อยู่ 1 commit
+first = git(seed, "rev-list", "--max-parents=0", "main")
+git(seed, "checkout", "-q", "-b", "feature/CIR-7-hephaestus-manual_old", first)
+io.open(os.path.join(seed, "old.py"), "w", encoding="utf-8").write("OLD = 1" + chr(10))
+git(seed, "add", "old.py")
+git(seed, "commit", "-q", "-m", "CIR-7: an old round from before the move")
+git(seed, "push", "-q", "origin", "feature/CIR-7-hephaestus-manual_old")
+git(seed, "checkout", "-q", "main")
+cs._FROM_GIT_CACHE.clear()
+cs._LAST_FETCH.clear()
+got = cs.contract_from_git("CIR-7")
+check("branch เก่านำหน้า main แต่ไม่มีไฟล์ → ถอยไปอ่าน main (ได้ v2)",
+      (got or {}).get("summary") == "answer check v2", got)
+
 print("== 7. compat gate รับ priors แบบ mapping (Themis) เท่ากับแบบ dir (Prometheus) ==")
 from core.contract_compat import load_prior_contracts  # noqa: E402
 
