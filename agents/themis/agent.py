@@ -112,7 +112,9 @@ def _skill(filename: str) -> str:
         return ""
 
 
-_PRINCIPLES = _skill("10-role-and-principles.md")
+# the role and its principles live in agents/themis/role.md (body) since 1 Nov 2026
+from core.roles import load_role as _load_role  # noqa: E402
+_PRINCIPLES = _load_role("Themis").body
 
 
 _SATISFIED_RE = re.compile(r"\bno gap\b|\bis satisfied\b|\bthis is satisfied\b", re.IGNORECASE)

@@ -394,6 +394,11 @@ TOOLS = {
 
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    # the role file decides what this agent may call — enforced here, not in the prompt
+    from core.roles import refuse_undeclared_tool
+    _refused = refuse_undeclared_tool("Apollo", tool_name)
+    if _refused:
+        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
@@ -427,8 +432,12 @@ def _load_skills() -> dict:
 
 _SKILLS = _load_skills()
 
+# identity (agents/apollo/role.md body) + the generated role card — see core/roles.py
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Apollo")
+
 SYSTEM_PROMPT = """
-You are "Apollo", the Knowledge Guru & Data Analyst of Olympus.
+""" + _ROLE_HEAD + """
 
 """ + _SKILLS["10-routing-rules.md"] + """
 
@@ -504,7 +513,7 @@ def extract_code_block(text: str) -> str:
 from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-_STATE_KEYS = ('history',)
+_STATE_KEYS = ('history', 'no_action_turns', 'max_no_action')
 _EXTRA_KEYS = ()
 
 
@@ -514,6 +523,8 @@ def checkpoint_state(job_id: str) -> dict:
 
 
 def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
     history = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task}
@@ -530,6 +541,8 @@ def _turn(st: dict) -> dict:
     st = dict(st)
     st["halted"] = None
     history = st["history"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
     step = st["step"]
     max_steps = st["max_steps"]
     job_id = st["job_id"]
@@ -556,7 +569,22 @@ def _turn(st: dict) -> dict:
                 history.append({"role": "assistant", "content": content})
             else:
                 history.append({"role": "assistant", "content": content})
+            # NO-PROGRESS CAP (loop.no_action_cap) — Apollo was the one loop without it: a prose
+            # answer appended with no reply after it made the next call continue the same message,
+            # until all 15 steps were gone. Re-ask with the way out; end at the cap with the last
+            # reply attached, since for Apollo a prose answer is usually the answer itself.
+            no_action_turns += 1
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the round "
+                      f"rather than re-asking until max_steps.")
+                raise Done(f"❌ Stalled: {no_action_turns} consecutive turns produced no action "
+                           f"JSON. Last reply:\n{content[:2000]}")
+            history.append({"role": "user", "content": (
+                "No action JSON found. If that was your answer, deliver it: "
+                '{"action": "task_complete", "args": {"summary": "<the answer>"}}. '
+                "Otherwise call exactly one tool as a JSON object.")})
             raise Next()
+        no_action_turns = 0
 
         step_outputs = []
         task_finished = False

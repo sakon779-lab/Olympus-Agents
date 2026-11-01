@@ -1178,6 +1178,11 @@ TOOLS = {
 
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    # the role file decides what this agent may call — enforced here, not in the prompt
+    from core.roles import refuse_undeclared_tool
+    _refused = refuse_undeclared_tool("Prometheus", tool_name)
+    if _refused:
+        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         valid = ", ".join(TOOLS.keys())
         return {"success": False,
@@ -1244,8 +1249,12 @@ def _load_skill_files() -> str:
 
 _SKILLS = _load_skill_files()
 
+# identity (agents/prometheus/role.md body) + the generated role card — see core/roles.py
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Prometheus")
+
 SYSTEM_PROMPT = f"""
-You are "Prometheus", the Solution Architect of the Olympus agent team. You turn a Jira ticket into a machine-checkable Design Contract that Hephaestus (code) and Athena (tests) both build from.
+{_ROLE_HEAD}
 
 {_SKILLS}
 

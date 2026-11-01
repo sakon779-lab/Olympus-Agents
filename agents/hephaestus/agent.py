@@ -64,9 +64,12 @@ def _load_skills() -> dict:
 
 _SKILLS = _load_skills()
 
+# identity (agents/hephaestus/role.md body) + the generated role card — see core/roles.py
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Hephaestus")
+
 SYSTEM_PROMPT = f"""
-You are "Hephaestus", the Senior Python Developer of Olympus.
-Your goal is to complete Jira tasks with high quality, Verify with Tests (TDD), CONTAINERIZE (Compose), and Submit a PR.
+{_ROLE_HEAD}
 
 *** 🛡️ SAFE CONTENT WRITING PROTOCOL (CRITICAL) ***
 Writing complex code or documentation inside a JSON string is strictly FORBIDDEN to prevent Malformed JSON crashes.
@@ -511,6 +514,11 @@ TOOL_SCHEMAS = {
 
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    # the role file decides what this agent may call — enforced here, not in the prompt
+    from core.roles import refuse_undeclared_tool
+    _refused = refuse_undeclared_tool("Hephaestus", tool_name)
+    if _refused:
+        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
 

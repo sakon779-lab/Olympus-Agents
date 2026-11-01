@@ -133,12 +133,23 @@ def on_design_rejected(event):
 
 def on_design_approved_athena(event):
     key = _key(event)
+    payload = event.get("payload", {})
     settings.CURRENT_AGENT_NAME = "Athena"
     from agents.athena.agent import run_athena_task
-    res = run_athena_task(f"Design test cases for {key}. Read the design contract via ask_apollo, "
-                          f"derive expected values with rules-as-code, then save/commit/push/PR.")
+    task = (f"Design test cases for {key}. Read the design contract via ask_apollo, "
+            f"derive expected values with rules-as-code, then save/commit/push/PR.")
+    # A revision carries the reviewer's words, the same way a design revision does — Athena
+    # starts from the gaps, on the branch her last round pushed (git_setup_workspace resumes it).
+    if payload.get("gaps"):
+        gaps = "\n".join(f"  - {g}" for g in payload["gaps"])
+        task += (f"\n\nTHIS IS A REVISION. Themis REJECTED the test design: "
+                 f"{payload.get('summary', '')}\n{gaps}\n"
+                 f"Your previous CSV is on your branch — read it, close every gap above, and "
+                 f"save + commit + push again (the open PR updates).")
+    res = run_athena_task(task)
     if _ok(res):
-        return [make_event("testcsv.ready", {"issue_key": key})]
+        return [make_event("testcsv.ready", {"issue_key": key,
+                                             "revision": payload.get("revision", 0)})]
     return []
 
 
@@ -438,7 +449,8 @@ def on_testcsv_ready_review(event):
         return [make_event("testcsv.approved", {"issue_key": key})]
     return [make_event("testcsv.rejected", {"issue_key": key,
                                             "gaps": res.get("gaps", []),
-                                            "summary": res.get("summary", "")})]
+                                            "summary": res.get("summary", ""),
+                                            "revision": event.get("payload", {}).get("revision", 0)})]
 
 
 def _merge_athena_csv_pr(key: str) -> str:
@@ -481,12 +493,31 @@ def on_testcsv_approved(event):
     return []
 
 
+MAX_TEST_REVISIONS = int(os.getenv("MAX_TEST_REVISIONS", "2"))
+
+
 def on_testcsv_rejected(event):
-    """Inadequate test coverage — gaps surfaced (Athena should add the missing cases)."""
+    """Send the gaps BACK to Athena — the same loop design and code rejections already have.
+
+    Found by tools/aidlc_map.py the day the role files existed (1 Nov 2026): this was the one
+    rejection that led nowhere. It logged the gaps and returned nothing, so a test design Themis
+    turned down simply stopped the card, while a rejected design or diff went back to its author.
+    Re-emits design.approved (its only handler is Athena's) with the gaps and a revision count,
+    bounded by MAX_TEST_REVISIONS so a design the reviewer will never accept stops for a human.
+    """
     key = _key(event)
     payload = event.get("payload", {})
-    logger.warning(f"⛔ testcsv.rejected for {key}: {payload.get('summary')} | gaps={payload.get('gaps')}")
-    return []
+    revision = int(payload.get("revision", 0)) + 1
+    logger.warning(f"⛔ testcsv.rejected for {key} (revision {revision}): {payload.get('summary')} "
+                   f"| gaps={payload.get('gaps')}")
+    if revision > MAX_TEST_REVISIONS:
+        logger.error(f"⛔ {key}: {MAX_TEST_REVISIONS} test-design revisions did not satisfy Themis — "
+                     f"stopping. A human decides whether the CSV or the reviewer is wrong.")
+        return []
+    return [make_event("design.approved", {"issue_key": key,
+                                           "gaps": payload.get("gaps", []),
+                                           "summary": payload.get("summary", ""),
+                                           "revision": revision})]
 
 
 def on_code_merged(event):

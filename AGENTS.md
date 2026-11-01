@@ -71,7 +71,7 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **65 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **67 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
@@ -106,6 +106,17 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
   commit+push **ก่อน** ลง KB · ใครไม่มี clone (Themis/Apollo/daemon/ฝั่ง QA) อ่านผ่าน `git fetch`+`show`
   จาก clone ของ Prometheus ไม่แตะ working tree · ห้ามประกอบ path เอง — ถาม `core/contract_store.py`
   (`evals/test_contract_in_repo.py` จำลอง origin ครบวง save→publish→Hephaestus resume→revision rebase)
+
+## agent หนึ่งตัว = role file หนึ่งไฟล์
+
+`agents/<agent>/role.md` ประกาศทั้งสาย: ใคร → mission/หน้าที่ → รับอะไรจากใคร ส่งอะไรให้ใคร → tools →
+scripts → guardrail (ที่เป็นโค้ด) → event ที่ฟัง/ยิง · body คือหัวของ system prompt และ runtime ต่อ
+**role card** ที่ render จาก frontmatter ไว้ใต้มัน (`ROLE_CARD=0` = prompt เดิมทุกไบต์)
+- tools ใน role **ถูกบังคับด้วยโค้ด** (`core/roles.refuse_undeclared_tool` ใน execute_tool_dynamic ทุกตัว)
+- guardrail = id ใน `core/guardrails.py` ที่ชี้ฟังก์ชันจริง + ข้อความที่ต้องอยู่ในซอร์ส — **ประโยค "ห้าม" ใน prompt
+  ไม่ใช่ guardrail** และไม่ถูกลงทะเบียน
+- `evals/test_role_files.py` เทียบ role ↔ โค้ดทุกข้อสองทิศ · `python -m tools.aidlc_map` วาดทีม + หาช่องโหว่การส่งต่องาน
+- เพิ่ม tool/guardrail/handler แล้วไม่แก้ role (หรือกลับกัน) = ด่านแดง ตั้งใจให้เป็นแบบนั้น
 
 ## การตั้งค่า
 

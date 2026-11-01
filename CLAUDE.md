@@ -119,6 +119,17 @@ from agents.hephaestus.agent import run_hephaestus_task
 
 This determines `TARGET_REPO_URL`, `AGENT_WORKSPACE`, `get_model_for()`, and `is_qa_agent`.
 
+### Role Files — `agents/<agent>/role.md` (ALL agents, since 1 Nov 2026)
+
+One file per agent declares the whole chain the agent follows: **who it is → mission & duties → what it receives and delivers → its tools → its scripts → the guardrails (code) that refuse it → its wiring in the choreography**.
+
+- **Frontmatter** (YAML): `name, title, stage` (AIDLC: inception / construction / operations / always-on), `runtime` (llm-loop / judge / deterministic), `mission, duties, entry, budget, skills, tools, scripts, guardrails, consumes, produces, listens, emits`.
+- **Body** = the opening of the system prompt, verbatim (Themis: its principles). Under it the runtime renders a **role card** from the frontmatter — stage, mission, duties, receives/delivers and from/to whom, tools, and every guardrail rule — so the model knows its place in the team. `ROLE_CARD=0` gives back the exact pre-role-file prompt (proven byte-identical for all six prompts on 1 Nov).
+- **Executed by code, not just written down:** `tools:` is enforced in every `execute_tool_dynamic` (`core/roles.refuse_undeclared_tool` — a tool in `TOOLS` but not granted is refused before it runs). Guardrail ids resolve in `core/guardrails.py` — 48 entries, each naming the function that enforces it and marker text that must be in that function's source.
+- `evals/test_role_files.py` checks every link both ways against the code (tools == TOOLS, skills == files, guardrails == registry, every site + marker real, prompt opens with identity + card, listens/emits == CHOREOGRAPHY and the events its handlers really `make_event`, every artifact has a producer and a consumer, every script runnable, refusal really happens, Apollo no-action cap). Shown red on a dropped tool, a typo'd handler and a stale marker.
+- `python -m tools.aidlc_map` renders the team and the event flow from the role files and reports findings. Its first run found that `testcsv.rejected` led nowhere (Athena was never asked to revise); that loop now exists (`MAX_TEST_REVISIONS`, `evals/test_testcsv_revision.py`). `--agent <Name>` prints one role card exactly as the model sees it.
+- Adding an agent = a folder with `agent.py` + `role.md`; adding a guardrail = an entry in `core/guardrails.py` plus the id in the role(s) it names. The eval refuses either half alone.
+
 ### Skill Files (ALL agents)
 
 - **Every agent's business rules live in `agents/<agent>/skills/*.md`** — edit rules there, not in `agent.py`. The code keeps only protocol sections (tool signatures, content delivery format, output format) because they are coupled to the parser and TOOLS registry.

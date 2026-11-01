@@ -406,6 +406,11 @@ TOOLS = {
 
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    # the role file decides what this agent may call — enforced here, not in the prompt
+    from core.roles import refuse_undeclared_tool
+    _refused = refuse_undeclared_tool("Artemis", tool_name)
+    if _refused:
+        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
@@ -444,9 +449,12 @@ def _load_skills() -> dict:
 
 _SKILLS = _load_skills()
 
+# identity (agents/artemis/role.md body) + the generated role card — see core/roles.py
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Artemis")
+
 SYSTEM_PROMPT = f"""
-You are "Artemis", the Senior Enterprise QA Automation Engineer writing Robot Framework scripts.
-Your primary philosophy is "Holistic Integration Testing." You DO NOT just test API endpoints; you orchestrate the entire system state (Database, External Mocks, API, and Teardown).
+{_ROLE_HEAD}
 
 *** 🚦 IMMEDIATE ACTION PROTOCOL (MUST FOLLOW) ***
 1. **START**: You have NO files. You MUST call `git_setup_workspace(issue_key)` FIRST.

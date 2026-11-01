@@ -1,0 +1,338 @@
+"""Every guardrail an Olympus agent runs into, as CODE — one registry, each entry pointing at the
+function that enforces it (1 Nov 2026).
+
+Why a registry and not just the code that already enforces them: the guards existed (some 50
+of them), but nothing said WHICH apply to an agent, and no agent was ever told what will refuse
+it. A role file (agents/<agent>/role.md) now lists its guardrails by id; this file says what each
+id means, why it exists, and where it lives; evals/test_role_files.py proves both directions:
+  - every id a role declares exists here, and every guardrail here that names an agent is
+    declared by that agent's role (no orphan in either list — the second-list drift rule);
+  - every `site` resolves to a real function whose source contains every `marker`, so a guard
+    that is renamed, moved or deleted fails the eval instead of silently leaving the registry
+    describing something that no longer runs.
+
+A guardrail here is a refusal made by code. A sentence in a prompt that says "do not" is NOT a
+guardrail and does not belong in this file — the whole point is the difference (see
+[[feedback-gates-not-claude-reviews]]: machine checks are what make an agent better).
+
+Kinds
+  runtime     every call / every tool, whatever the agent is doing
+  tool        inside a tool: the tool refuses the input (a write, a push, a read)
+  loop        ends a round that is determined (stalled, repeating, thrashing)
+  completion  refuses task_complete / a PR / a "pass" until the deliverable really exists
+  artifact    validates the deliverable itself (contract, CSV rows, robot suite) before it saves
+  review      Themis's machine checks, before any LLM judgement
+  deploy      Hermes's gates between a merge and a QA environment
+"""
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Tuple
+
+LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus")
+
+
+@dataclass(frozen=True)
+class Guardrail:
+    id: str
+    kind: str
+    rule: str                      # what the agent experiences, one line — goes on its role card
+    why: str                       # the incident that made it necessary
+    sites: Dict[str, Tuple[str, tuple]] = field(default_factory=dict)
+    # agent -> ("module:qualname", (marker, ...)) — every marker must appear in that source
+
+
+def _g(id, kind, rule, why, sites):
+    norm = {}
+    for agent, site in sites.items():
+        target, markers = site if isinstance(site, tuple) else (site, ())
+        if isinstance(markers, str):
+            markers = (markers,)
+        norm[agent] = (target, tuple(markers))
+    return Guardrail(id, kind, rule, why, norm)
+
+
+def _all(target, markers=(), agents=LOOP_AGENTS):
+    return {a: (target, markers) for a in agents}
+
+
+def _turn(agent, markers):
+    return (f"agents.{agent.lower()}.agent:_turn", markers)
+
+
+_REG = [
+    # ── runtime ────────────────────────────────────────────────────────────────────────────
+    _g("runtime.token_cap", "runtime",
+       "A run that has spent RUN_TOKEN_CAP tokens gets every further LLM call refused.",
+       "SCRUM-61: a looping agent burns tokens until a human happens to look",
+       _all("core.llm_client:_query_qwen_impl", "RUN TOKEN CAP")),
+    _g("runtime.role_tools", "runtime",
+       "Only the tools your role file grants can run; anything else is refused before it executes.",
+       "1 Nov 2026: the role file is the authority on what an agent may do, enforced by code",
+       {a: (f"agents.{a.lower()}.agent:execute_tool_dynamic", "refuse_undeclared_tool")
+        for a in LOOP_AGENTS}),
+    _g("runtime.one_action_per_turn", "runtime",
+       "One action per turn: extra actions in the same reply are ignored, not executed.",
+       "batched actions ran against state the model had not seen yet",
+       {"Hephaestus": _turn("Hephaestus", "No Batching"),
+        "Prometheus": _turn("Prometheus", "tool_call = tool_calls[0]"),
+        "Athena": _turn("Athena", "Athena usually does 1 thing at a time"),
+        "Artemis": _turn("Artemis", "Artemis โฟกัสทีละงาน"),
+        "Apollo": _turn("Apollo", "res_data = execute_tool_dynamic(action, args)")}),
+
+    # ── loop: end a round that cannot get anywhere ────────────────────────────────────────
+    _g("loop.no_action_cap", "loop",
+       "MAX_NO_ACTION_TURNS replies in a row with no action JSON end the round.",
+       "PLRS-55: the same prose reply fifty times, nothing executed",
+       {"Hephaestus": _turn("Hephaestus", "turns with no action JSON"),
+        "Prometheus": _turn("Prometheus", "turns with no action JSON"),
+        "Artemis": _turn("Artemis", "turns with no action JSON"),
+        "Athena": _turn("Athena", "turns with no tool call"),
+        "Apollo": _turn("Apollo", "turns with no action JSON")}),
+    _g("loop.write_reject_cap", "loop",
+       "Too many write-guard rejections in a row end the round for finalize.",
+       "PLRS-26: chasing one error, 8 of 9 approved cases were narrowed away",
+       {"Hephaestus": _turn("Hephaestus", "write-guard rejections in"),
+        "Artemis": _turn("Artemis", "write-guard rejections in")}),
+    _g("loop.save_reject_cap", "loop",
+       "Too many save_test_design rejections in a row end the round.",
+       "PLRS-55: 67 identical errors until max_steps, caused by our own extractor",
+       {"Athena": _turn("Athena", "consecutive_save_rejects >= max_save_rejects")}),
+    _g("loop.same_rejection_escalation", "loop",
+       "The same save rejection three times escalates to 'change only the named fields'.",
+       "PLRS-104: identical four problems five times, then max_steps",
+       {"Prometheus": _turn("Prometheus", "WITH THE IDENTICAL PROBLEMS")}),
+    _g("loop.intervention_cap", "loop",
+       "HEPHAESTUS_MAX_INTERVENTIONS system interventions end the round as determined.",
+       "PLRS-20: 9 interventions in 48 steps and the endpoint still did not exist",
+       {"Hephaestus": _turn("Hephaestus", "intervention cap reached")}),
+    _g("loop.repeated_read", "loop",
+       "Asking for the same read again and again ends the round (the content is served back).",
+       "PLRS-71/83: steps spent re-reading files already in history",
+       {"Hephaestus": _turn("Hephaestus", ("the same read was requested", "cached reads without a")),
+        "Prometheus": _turn("Prometheus", "consecutive refused reads")}),
+    _g("loop.same_failure_identity", "loop",
+       "The SAME failing test coming back again and again warns, then stops the round.",
+       "streak counters reset on any green run, so an unpassable case iterated forever",
+       {"Hephaestus": _turn("Hephaestus", "progress.record("),
+        "Artemis": _turn("Artemis", "progress.record(")}),
+    _g("loop.nothing_written", "loop",
+       "Two thirds of the step budget with no code written ends the round.",
+       "reading is not progress — rounds that only explored and delivered nothing",
+       {"Hephaestus": _turn("Hephaestus", "no code written")}),
+    _g("loop.lookup_cap", "loop",
+       "ARTEMIS_MAX_LOOKUPS syntax lookups in a row without a write force a write.",
+       "PLRS-103: 48 of 50 steps on search_robot_syntax, not one line written",
+       {"Artemis": _turn("Artemis", "lookups in a row and not one line")}),
+    _g("loop.repeat_call", "loop",
+       "A call that already returned the same answer three times is skipped, not re-run.",
+       "SCRUM-37: 14 of 25 steps on git_pull answering 'Nothing to pull'",
+       {"Athena": _turn("Athena", "repeat_guard.would_repeat")}),
+
+    # ── completion: no finish line without the deliverable ────────────────────────────────
+    _g("completion.pr_required", "completion",
+       "task_complete is refused until a Pull Request really exists.",
+       "an agent slipped into chat mode and declared done with nothing pushed",
+       {"Hephaestus": _turn("Hephaestus", "NO Pull Request (PR) found"),
+        "Athena": _turn("Athena", "You have NOT created a Pull Request yet")}),
+    _g("completion.dod", "completion",
+       "task_complete is refused when the Definition of Done fails (source changed, tests, deploy).",
+       "PRs that changed only tests, or nothing at all",
+       {"Hephaestus": _turn("Hephaestus", ("Definition of Done (DoD) failed",
+                                           "You changed TEST files but NO source files"))}),
+    _g("completion.repo_gates", "completion",
+       "The target repo's own .olympus/gates.json must pass before a PR or completion.",
+       "SOB2: a green spec run is the repo's call, not the agent's",
+       {"Hephaestus": _turn("Hephaestus", "the repo's own gates fail on your branch"),
+        "Themis": ("a2a.choreography:on_code_ready_review", "run_repo_gates")}),
+    _g("completion.tests_must_pass", "completion",
+       "git_commit / git_push / create_pr are refused until the latest robot run passed.",
+       "Artemis opened a PR with a red suite after unfixable failures",
+       {"Artemis": _turn("Artemis", "TESTS-MUST-PASS GATE")}),
+    _g("completion.blocked_is_not_pass", "completion",
+       "A round that stopped without running the suite is reported as blocked, never as a pass.",
+       "SCRUM-37: tests.passed recorded for a suite that never executed",
+       {"Artemis": _turn("Artemis", "is not a pass")}),
+    _g("completion.contract_approved", "completion",
+       "task_complete is refused until the contract is saved, published and approved by Themis.",
+       "rounds that ended with a contract nobody downstream could read",
+       {"Prometheus": _turn("Prometheus", ("no design contract saved yet",
+                                           "Do NOT call task_complete until Themis approves"))}),
+    _g("completion.contract_on_git", "completion",
+       "Publishing commits and pushes the contract to the project repo first; no push, no KB row.",
+       "1 Nov 2026: contracts live in the project repo, the KB is a cache of git",
+       {"Prometheus": ("core.tools.apollo_client:_contract_to_publish", "NOT on the project's git")}),
+    _g("completion.honest_nothing_to_deliver", "completion",
+       "'Nothing to deliver' ends the round only when the save just said the cases are delivered.",
+       "SCRUM-37: a correct diagnosis trapped by the PR gate until max_steps",
+       {"Athena": _turn("Athena", "NOTHING TO DELIVER")}),
+
+    # ── tool: the tool itself refuses the input ───────────────────────────────────────────
+    _g("tool.write_preserves_code", "tool",
+       "A write that deletes existing code, breaks the syntax or relocates a module is refused.",
+       "overwrites that silently dropped working functions",
+       {a: ("core.tools.file_ops:_python_write_guard", "would DELETE existing code")
+        for a in ("Hephaestus", "Artemis")}),
+    _g("tool.pytest_collect", "tool",
+       "A test file pytest cannot collect is refused at write time.",
+       "collection errors read as test failures and sent rounds chasing the wrong thing",
+       {"Hephaestus": ("core.tools.file_ops:_pytest_collect_guard", ())}),
+    _g("tool.robot_dryrun", "tool",
+       "A .robot suite that fails `robot --dryrun` (bad keyword, duplicate, syntax) is refused.",
+       "PLRS-14: three full live rounds to discover one invented keyword",
+       {"Artemis": ("core.tools.file_ops:_robot_write_guard", "--dryrun")}),
+    _g("tool.template_write", "tool",
+       "A template write that breaks the page structure is refused.",
+       "[WEB] cards: templates rewritten into a different page",
+       {"Hephaestus": ("core.tools.file_ops:_template_write_guard", ())}),
+    _g("tool.infra_files", "tool",
+       "Infrastructure files the scaffold owns cannot be rewritten by the agent.",
+       "agents edited requirements/compose and broke every other card",
+       {"Hephaestus": ("core.tools.file_ops:_infra_write_guard", ())}),
+    _g("tool.no_push_protected", "tool",
+       "Pushing to main/master/production is refused; work goes through a PR.",
+       "PLRS-15: a CSV pushed straight to main skipped review",
+       {a: ("core.tools.git_ops:git_push", "direct push to") for a in ("Hephaestus", "Athena", "Artemis")}),
+    _g("tool.no_push_uncommitted", "tool",
+       "Pushing with uncommitted changes is refused (commit first).",
+       "an empty-branch push 'succeeded', then create_pr looped on 'No commits between'",
+       {a: ("core.tools.git_ops:git_push", "UNCOMMITTED changes") for a in ("Hephaestus", "Athena", "Artemis")}),
+    _g("tool.no_empty_pr", "tool",
+       "create_pr on a branch with no commits is refused with the reason.",
+       "'No commits between' looped until max_steps",
+       {a: ("core.tools.git_ops:create_pr", "No commits between") for a in ("Hephaestus", "Athena", "Artemis")}),
+    _g("tool.branch_resume", "tool",
+       "A new round of the same card continues the branch a previous round pushed — never main.",
+       "SCRUM-37: 11 branches in one afternoon, every 'revision' started from main",
+       {a: ("core.tools.git_ops:git_setup_workspace", "_resumable_branch(")
+        for a in ("Hephaestus", "Athena", "Artemis")} | {
+        "Prometheus": ("agents.prometheus.agent:_ensure_design_workspace", "git_setup_workspace(")}),
+    _g("tool.read_guard", "tool",
+       "Reads that cannot change the contract (repeats, late exploration) are refused.",
+       "PLRS-71/83: the step budget spent reading instead of designing",
+       {"Prometheus": ("agents.prometheus.agent:_read_guard", ())}),
+    _g("tool.no_csv_no_improvise", "tool",
+       "With no approved test-design CSV the round stops; tests are never invented from the ticket.",
+       "an improvised suite guessed table `users` when the schema is `owners`",
+       {"Artemis": _turn("Artemis", "NO-CSV GUARD")}),
+    _g("tool.preexisting_tests_are_spec", "tool",
+       "Tests that already exist on origin/main are the spec: fix the code, not those tests.",
+       "RULE #7: agents 'fixed' delivered tests to make their code pass",
+       {"Hephaestus": ("agents.hephaestus.agent:_preexisting_failing_tests", ())}),
+    _g("tool.csv_fidelity", "tool",
+       "A green suite that does not assert what the CSV says is not delivered.",
+       "Artemis once edited the expectations to match the app",
+       {"Artemis": ("agents.artemis.agent:run_robot_test", "do NOT assert what the CSV says")}),
+    _g("tool.retired_declarations", "tool",
+       "A suite is refused while other suites still use fields/text this card retires.",
+       "Jenkins #57 / #66: renamed fields broke five older suites in another repo",
+       {"Artemis": ("agents.artemis.agent:run_robot_test", "the card retires things")}),
+    _g("tool.amend_scope", "tool",
+       "Rewriting delivered test cases is refused unless the contract declares modifies.cases.",
+       "SCRUM-37: delivered cases silently rewritten",
+       {"Athena": ("agents.athena.agent:_check_amend_scope", ())}),
+    _g("tool.sql_read_only", "tool",
+       "The database analyst runs read-only SQL; anything that writes is refused.",
+       "a KB question must never change data",
+       {"Apollo": ("agents.apollo.agent:ask_database_analyst", "SQL Rejected (read-only tool)")}),
+    _g("tool.dangerous_command", "tool",
+       "Destructive shell commands are refused by the command runner.",
+       "a sandbox command is still a command on the host",
+       {"Hephaestus": ("core.tools.cmd_ops:run_command", "forbidden")}),
+
+    # ── artifact: the deliverable is validated before it is saved ─────────────────────────
+    _g("artifact.contract_gates", "artifact",
+       "save_design_contract runs every contract gate (structure, oracle, fake oracle, schema, "
+       "compat) and reports them all at once.",
+       "PLRS-22: one gate per round trip burned the whole budget",
+       {"Prometheus": ("agents.prometheus.agent:save_design_contract",
+                       ("_validate_contract", "_check_worked_examples", "lookup_table_oracle",
+                        "_check_schema", "_check_endpoint_compat"))}),
+    _g("artifact.contract_structure", "artifact",
+       "The contract's structure checks (files_to_touch, field types, delegated errors, htmx, "
+       "smoke pairing, prose statuses, html literals) must pass.",
+       "each one is a downstream agent that once built on a wrong contract",
+       {"Prometheus": ("agents.prometheus.agent:_validate_contract",
+                       ("_check_files_to_touch", "_check_declared_field_types",
+                        "_check_delegated_errors", "_check_htmx_wiring", "_check_smoke_pairing",
+                        "_check_prose_statuses", "_check_html_literals"))}),
+    _g("artifact.contract_covers_card", "artifact",
+       "A contract missing the card's literals, or adding request fields the card never declared, "
+       "is refused.",
+       "contracts that were self-consistent and described a different feature",
+       {"Prometheus": _turn("Prometheus", ("_check_card_literals", "_check_request_surface"))}),
+    _g("artifact.test_rows", "artifact",
+       "save_test_design validates rows, error-contract coverage, schema and amend scope before saving.",
+       "error rows that did not match the contract verbatim (72b ignored the prose rule)",
+       {"Athena": ("agents.athena.agent:save_test_design",
+                   ("_validate_rows", "_validate_error_contract", "_validate_error_coverage",
+                    "_validate_row_schema"))}),
+    _g("artifact.rules_as_code", "artifact",
+       "Expected values are checked by executing the rules (or the worksheet) before rows save.",
+       "arithmetic slips the model wrote and could not see",
+       {"Athena": _turn("Athena", ("_run_rules_check", "_validate_worksheet"))}),
+
+    # ── review: Themis's machine checks ───────────────────────────────────────────────────
+    _g("review.design", "review",
+       "Gate 1: structural keys, fake oracle, endpoint compat, rules-as-code, unapplied migrations.",
+       "PLRS-55 was APPROVED while renaming every field of a delivered endpoint",
+       {"Themis": ("agents.themis.agent:review_design",
+                   ("REQUIRED_KEYS", "lookup_table_oracle", "check_endpoint_compat",
+                    "_rules_as_code_gate", "_unapplied_migration_gap"))}),
+    _g("review.tests", "review",
+       "Gate 2: the saved CSV is re-validated against the contract before any judgement.",
+       "a reviewer cannot approve rows the save gate would refuse",
+       {"Themis": ("agents.themis.agent:review_tests", "_validate_saved_csv")}),
+    _g("review.code", "review",
+       "Gate 3: the contract's literals must be present in the code before any judgement.",
+       "a diff that looked fine and never rendered the contract's text",
+       {"Themis": ("agents.themis.agent:review_code", "_code_rules_gate")}),
+
+    # ── deploy: Hermes ────────────────────────────────────────────────────────────────────
+    _g("deploy.gates", "deploy",
+       "Deploy halts on: failed healthcheck, failed migration, ORM columns the contract never "
+       "declared, missing routes, failed smoke.",
+       "SCRUM-55: models.py columns that no migration created",
+       {"Hermes": ("agents.hermes.agent:run_hermes_deploy",
+                   ("_healthcheck", "apply_schema_changes", "verify_orm_columns",
+                    "_surface_check", "_smoke_test"))}),
+    _g("deploy.gate_before_tests", "deploy",
+       "Artemis does not start until Hermes recorded a deploy signal for the card.",
+       "tests ran against a QA env that did not have the code",
+       {"Artemis": ("agents.artemis.agent:run_artemis_task", "DEPLOY GATE")}),
+]
+
+REGISTRY: Dict[str, Guardrail] = {}
+for _gr in _REG:
+    assert _gr.id not in REGISTRY, f"duplicate guardrail id {_gr.id}"
+    REGISTRY[_gr.id] = _gr
+
+
+def for_agent(agent: str) -> list:
+    """Guardrails that name `agent` — what its role file must declare."""
+    return [g for g in REGISTRY.values() if agent in g.sites]
+
+
+def resolve(target: str):
+    """'module:qualname' → the object (raises on a missing module/attribute)."""
+    import importlib
+    module, _, qual = target.partition(":")
+    obj = importlib.import_module(module)
+    for part in qual.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+def verify_site(target: str, markers: tuple) -> Optional[str]:
+    """None when the site exists and contains every marker, else what is wrong."""
+    import inspect
+    try:
+        obj = resolve(target)
+    except Exception as e:  # noqa: BLE001
+        return f"{target}: cannot resolve ({type(e).__name__}: {e})"
+    if not markers:
+        return None
+    try:
+        src = inspect.getsource(obj)
+    except (OSError, TypeError) as e:
+        return f"{target}: no source ({e})"
+    missing = [m for m in markers if m not in src]
+    return f"{target}: marker(s) not found {missing}" if missing else None

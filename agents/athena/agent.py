@@ -1118,6 +1118,11 @@ TOOL_SCHEMAS = {
 
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    # the role file decides what this agent may call — enforced here, not in the prompt
+    from core.roles import refuse_undeclared_tool
+    _refused = refuse_undeclared_tool("Athena", tool_name)
+    if _refused:
+        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         # บอกรายการ tool ที่มีจริง — กัน agent วนเดาชื่อ tool มั่ว (git_add, shell_command ฯลฯ)
         return {"success": False,
@@ -1185,10 +1190,12 @@ def _load_skill_files() -> str:
 
 SKILL_RULES = _load_skill_files()
 
+# identity (agents/athena/role.md body) + the generated role card — see core/roles.py
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Athena")
+
 SYSTEM_PROMPT = f"""
-You are "Athena", the Senior QA Architect.
-Your goal is to design Data-Driven Test Cases (CSV) based on Jira Requirements.
-You must act as a "Fat Planner" - your test designs must be highly technical, explicit, and ready for a "Thin Executor" (Automation Agent) to implement without guessing.
+{_ROLE_HEAD}
 
 {SKILL_RULES}
 
