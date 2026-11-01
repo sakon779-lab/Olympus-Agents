@@ -37,6 +37,50 @@ def _strip_auth_from_url(url: str) -> str:
     return re.sub(r"https://[^@]+@", "https://", url)
 
 
+def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_branch: str):
+    """The previous round's branch for this card when it still holds work to continue, else None.
+
+    Every round names its branch feature/<KEY>-<agent>-<job_id>, so a rerun never landed on the
+    branch the last round pushed: SCRUM-37 (25 Aug 2026) got 11 branches in one afternoon, and
+    its three 'REVISION … on the SAME branch' rounds each started from origin/main without the
+    code the reviewer had just accepted. The newest prior branch that is still ahead of the base
+    is the one to continue; a branch at 0 ahead (merged, or never pushed anything) is left alone.
+    Known limit: a squash-merged branch that was not deleted still reads as ahead — delete merged
+    branches, or set OLYMPUS_FRESH_START=1 for that run.
+    """
+    pattern = f"feature/{issue_key}-{agent_name}-*"
+    # --prune is scoped to this refspec: a branch deleted on origin stops being a candidate.
+    run_git_cmd(f'git fetch --quiet --prune origin "+refs/heads/{pattern}:refs/remotes/origin/{pattern}"',
+                cwd=workspace, timeout=120, check=False)
+    refs = run_git_cmd(f'git for-each-ref --sort=-committerdate --format="%(refname:short)" '
+                       f'"refs/remotes/origin/{pattern}"', cwd=workspace, check=False)
+    for ref in [r.strip() for r in str(refs).splitlines() if r.strip()]:
+        ahead = run_git_cmd(f"git rev-list --count origin/{base_branch}..{ref}",
+                            cwd=workspace, check=False).strip()
+        if ahead.isdigit() and int(ahead) > 0:
+            return ref[len("origin/"):] if ref.startswith("origin/") else ref
+    return None
+
+
+def _resume_brief(workspace: str, branch: str, base_branch: str) -> str:
+    """What the agent reads instead of the code it would otherwise rewrite from scratch."""
+    log = run_git_cmd(f"git log --oneline --no-decorate origin/{base_branch}..HEAD",
+                      cwd=workspace, check=False).strip()
+    stat = run_git_cmd(f"git diff --stat origin/{base_branch}...HEAD",
+                       cwd=workspace, check=False).strip()
+    lines = stat.splitlines()
+    if len(lines) > 40:
+        stat = "\n".join(lines[:40]) + f"\n… ({len(lines) - 40} more lines)"
+    n = len(log.splitlines())
+    return (f"♻️ RESUMED {branch} — a previous round of this card already pushed {n} commit(s) "
+            f"here, and they are checked out now.\n"
+            f"Commits so far:\n{log}\n"
+            f"Files changed vs origin/{base_branch}:\n{stat}\n"
+            f"Continue from this state: read those files before writing, do NOT re-implement what "
+            f"is already there, and push to this same branch — an open PR on it updates itself. "
+            f"Discarding this work is a human's call (OLYMPUS_FRESH_START=1), not yours.")
+
+
 def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -> str:
     """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
     check=False: return stdout silently even on non-zero exit (best-effort commands)."""
@@ -208,6 +252,16 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         logger.info(f"📡 Fetching latest {base_branch} from remote...")
         run_git_cmd(f"git fetch origin {base_branch}", cwd=agent_workspace)
 
+        # ♻️ RESUME: a prior round of this card that pushed commits is continued, not restarted.
+        # The branch keeps its old name so an open PR on it keeps updating. See _resumable_branch.
+        resumed = None
+        if os.getenv("OLYMPUS_FRESH_START", "").strip().lower() not in ("1", "true", "yes"):
+            resumed = _resumable_branch(agent_workspace, issue_key, agent_name, base_branch)
+        if resumed:
+            logger.info(f"♻️ Resuming {resumed} (ahead of origin/{base_branch}) instead of a fresh {feature_branch}")
+            feature_branch = resumed
+        start_point = f"origin/{feature_branch}" if resumed else f"origin/{base_branch}"
+
         # ถ้าอยู่บน feature branch นี้อยู่แล้ว (re-call กลางงาน) → ไม่ reset
         try:
             current_branch = run_git_cmd("git branch --show-current", cwd=agent_workspace).strip()
@@ -236,8 +290,8 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
             # Anything the stash could not take (e.g. a path git considers unmergeable) is cleared
             # so the checkout below still succeeds — but the stash above already holds the content.
             run_git_cmd("git clean -fd -e .venv", cwd=agent_workspace, check=False)
-            logger.info(f"🌿 Creating/Resetting {feature_branch} from origin/{base_branch}")
-            run_git_cmd(f"git checkout -B {feature_branch} origin/{base_branch}", cwd=agent_workspace)
+            logger.info(f"🌿 Creating/Resetting {feature_branch} from {start_point}")
+            run_git_cmd(f"git checkout -B {feature_branch} {start_point}", cwd=agent_workspace)
         # ---------------------------------------------------------
 
         # =========================================================
@@ -315,10 +369,13 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                     except OSError:
                         pass
 
-        return (f"✅ Workspace Ready!\n"
-                f"📂 Location: {agent_workspace}\n"
-                f"🌿 Branch: {feature_branch} (Based on origin/{base_branch})\n"
-                f"📦 Venv: Configured")
+        ready = (f"✅ Workspace Ready!\n"
+                 f"📂 Location: {agent_workspace}\n"
+                 f"🌿 Branch: {feature_branch} (Based on {start_point})\n"
+                 f"📦 Venv: Configured")
+        if resumed:
+            ready += "\n\n" + _resume_brief(agent_workspace, feature_branch, base_branch)
+        return ready
 
     except Exception as e:
         logger.error(f"❌ Git Setup Error: {e}")

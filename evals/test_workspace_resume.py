@@ -1,0 +1,163 @@
+# -*- coding: utf-8 -*-
+"""รอบใหม่ของการ์ดเดิม ต้องได้ branch ที่รอบก่อน push ไว้ ไม่ใช่ branch เปล่าจาก main
+
+ทำไมมีไฟล์นี้ (1 พ.ย. 2026): ทุกรอบตั้งชื่อ branch ว่า feature/<KEY>-<agent>-<job_id> และ
+job_id ใหม่ทุกรอบ ⇒ รอบใหม่**ไม่เคย**เห็นงานของรอบก่อน วัดจาก log จริง: SCRUM-37 (25 ส.ค.)
+ได้ 11 branch ในบ่ายเดียว และรอบ "REVISION … on the SAME branch" ทั้งสามรอบ เริ่มจาก
+origin/main โดยไม่มีโค้ดที่ reviewer เพิ่งรับไปแล้ว — ประโยคใน prompt สัญญาสิ่งที่เครื่องมือ
+ไม่ได้ทำ ด่านนี้ถามเครื่องมือตัวจริง (`git_setup_workspace`) บน origin จำลอง ไม่ได้เขียนกฎ
+ของมันขึ้นมาใหม่ และไม่แตะ GitHub จริง
+
+สิ่งที่ต้องจริง:
+  1. มี branch ของการ์ดนี้บน origin ที่ยังนำหน้า base → checkout ต่อ ชื่อเดิม พร้อม brief
+  2. เลือกตัวที่ใหม่สุดที่ "มีงาน" — branch ที่เท่ากับ main (ahead 0) ถูกข้ามแม้ใหม่กว่า
+  3. เรียกซ้ำกลางงาน (อยู่บน branch นั้นแล้ว) → ไม่ reset
+  4. งานที่ยังไม่ commit ของรอบก่อน ไม่หาย (stash) ตอนสลับ
+  5. OLYMPUS_FRESH_START=1 → branch ใหม่จาก main ตามเดิม ไม่มี brief
+  6. branch ที่ถูกลบบน origin ไม่ถูกเลือก (prune) → ตกไปตัวถัดไปที่ยังมีงาน
+  7. การ์ดที่ไม่เคยมีรอบก่อน → พฤติกรรมเดิมเป๊ะ
+"""
+import io
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.pop("OLYMPUS_FRESH_START", None)
+
+PASS = FAIL = 0
+
+
+def check(name, cond, extra=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print("  OK   %s" % name)
+    else:
+        FAIL += 1
+        print("  FAIL %s %s" % (name, extra))
+
+
+def git(cwd, *args, date=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@t", GIT_TERMINAL_PROMPT="0")
+    if date:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env)
+    if r.returncode != 0:
+        raise RuntimeError("git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+    return r.stdout.strip()
+
+
+def commit_file(cwd, rel, text, msg, date):
+    full = os.path.join(cwd, rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    io.open(full, "w", encoding="utf-8").write(text)
+    git(cwd, "add", rel)
+    git(cwd, "commit", "-q", "-m", msg, date=date)
+
+
+# ---------------------------------------------------------------- origin จำลอง
+tmp = tempfile.mkdtemp(prefix="ws_resume_")
+bare = os.path.join(tmp, "resumeproj.git").replace("\\", "/")
+git(tmp, "init", "-q", "--bare", "--initial-branch=main", bare)
+seed = os.path.join(tmp, "seed")
+git(tmp, "clone", "-q", bare, seed)
+commit_file(seed, "README.md", "seed\n", "init", "2026-10-01T10:00:00")
+git(seed, "push", "-q", "origin", "main")
+
+# รอบเก่าสุด: มีงาน (old0)
+git(seed, "checkout", "-q", "-b", "feature/RSM-1-hephaestus-manual_old0")
+commit_file(seed, "src/zero.py", "ZERO = 0\n", "Add zero.py (old0)", "2026-10-02T10:00:00")
+git(seed, "push", "-q", "origin", "feature/RSM-1-hephaestus-manual_old0")
+# รอบใหม่กว่า: มีงาน (old1) — ตัวที่ต้องถูกเลือก
+git(seed, "checkout", "-q", "-b", "feature/RSM-1-hephaestus-manual_old1", "main")
+commit_file(seed, "src/a.py", "A = 1\n", "Add a.py (old1)", "2026-10-03T10:00:00")
+commit_file(seed, "tests/test_a.py", "def test_a():\n    assert 1\n", "Test a (old1)", "2026-10-03T11:00:00")
+git(seed, "push", "-q", "origin", "feature/RSM-1-hephaestus-manual_old1")
+# main ขยับทีหลังสุด แล้วมี branch ที่ชี้ main เป๊ะ (ahead 0) ซึ่งใหม่สุดตาม committerdate
+git(seed, "checkout", "-q", "main")
+commit_file(seed, "CHANGELOG.md", "later\n", "main moved on", "2026-10-09T10:00:00")
+git(seed, "push", "-q", "origin", "main")
+git(seed, "branch", "feature/RSM-1-hephaestus-manual_empty", "main")
+git(seed, "push", "-q", "origin", "feature/RSM-1-hephaestus-manual_empty")
+
+# ---------------------------------------------------------------- ชี้ Olympus ไปที่ origin จำลอง
+os.environ["DEV_REPO_URL_RSM"] = bare
+from core.config import settings  # noqa: E402
+from core.agent_context import set_issue_key  # noqa: E402
+from core.tools.git_ops import git_setup_workspace  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Hephaestus"
+settings.BASE_WORKSPACE_DIR = os.path.join(tmp, "WorkSpace")
+set_issue_key("RSM-1")
+ws = settings.AGENT_WORKSPACE
+check("ตั้ง workspace ไปที่ origin จำลองได้ (ไม่แตะ repo จริง)",
+      ws.startswith(settings.BASE_WORKSPACE_DIR) and settings.TARGET_REPO_URL == bare,
+      "ws=%s url=%s" % (ws, settings.TARGET_REPO_URL))
+# clone ไว้ก่อนและวาง .venv เปล่า เพื่อข้ามขั้น venv/pip (ช้า และไม่ใช่สิ่งที่ด่านนี้ถาม)
+os.makedirs(os.path.dirname(ws), exist_ok=True)
+git(os.path.dirname(ws), "clone", "-q", "--no-checkout", bare, ws)
+os.makedirs(os.path.join(ws, ".venv"), exist_ok=True)
+
+
+def current_branch():
+    return git(ws, "branch", "--show-current")
+
+
+# ---------------------------------------------------------------- 1+2: resume ตัวใหม่สุดที่มีงาน
+print("\n== 1-2. รอบใหม่ต่อจาก branch รอบก่อนที่ยังมีงาน ==")
+r = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new1")
+check("setup สำเร็จ", r.startswith("✅"), r[:300])
+check("branch คือของรอบก่อน (old1) ไม่ใช่ manual_new1",
+      current_branch() == "feature/RSM-1-hephaestus-manual_old1", current_branch())
+check("branch ที่ ahead 0 (empty) ถูกข้ามแม้ใหม่กว่า", "manual_empty" not in r)
+check("old0 ไม่ถูกเลือก (เก่ากว่า old1)", "manual_old0" not in r)
+check("ไฟล์ของรอบก่อนอยู่ใน workspace", os.path.exists(os.path.join(ws, "src", "a.py")))
+check("ผลลัพธ์มี brief ♻️ RESUMED", "♻️ RESUMED feature/RSM-1-hephaestus-manual_old1" in r)
+check("brief บอก commit ของรอบก่อน", "Add a.py (old1)" in r and "Test a (old1)" in r)
+check("brief บอกไฟล์ที่เปลี่ยน", "src/a.py" in r and "tests/test_a.py" in r)
+check("brief นับ commit ถูก (2)", "pushed 2 commit(s)" in r, r)
+check("brief ห้าม agent ตัดสินใจทิ้งงานเอง", "OLYMPUS_FRESH_START" in r)
+
+# ---------------------------------------------------------------- 3: เรียกซ้ำกลางงาน
+print("\n== 3. เรียกซ้ำกลางงาน ไม่ reset ==")
+io.open(os.path.join(ws, "src", "wip.py"), "w", encoding="utf-8").write("WIP = True\n")
+r2 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new1")
+check("ยังอยู่ branch เดิม", current_branch() == "feature/RSM-1-hephaestus-manual_old1")
+check("ไฟล์ที่กำลังทำยังอยู่", os.path.exists(os.path.join(ws, "src", "wip.py")))
+
+# ---------------------------------------------------------------- 4+5: fresh start แบบตั้งใจ
+print("\n== 4-5. OLYMPUS_FRESH_START=1 → เริ่มจาก main แต่งานค้างไม่หาย ==")
+os.environ["OLYMPUS_FRESH_START"] = "1"
+try:
+    r3 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new2")
+finally:
+    os.environ.pop("OLYMPUS_FRESH_START", None)
+check("branch ใหม่ตามชื่อรอบนี้", current_branch() == "feature/RSM-1-hephaestus-manual_new2",
+      current_branch())
+check("ไม่มี brief", "RESUMED" not in r3)
+check("เริ่มจาก main จริง (ไม่มี src/a.py)", not os.path.exists(os.path.join(ws, "src", "a.py")))
+check("บอกว่า based on origin/main", "Based on origin/main" in r3, r3[:300])
+stash = git(ws, "stash", "list")
+check("งานที่ยังไม่ commit ถูก stash ไว้ ไม่ถูกลบ", "auto/feature/RSM-1-hephaestus-manual_old1" in stash, stash)
+
+# ---------------------------------------------------------------- 6: branch ที่ลบบน origin ต้องไม่ถูกเลือก
+print("\n== 6. branch ที่ถูกลบบน origin ไม่ถูกเลือก → ตกไป old0 ==")
+git(seed, "push", "-q", "origin", "--delete", "feature/RSM-1-hephaestus-manual_old1")
+r4 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new3")
+check("resume old0 แทน (ตัวเดียวที่เหลือและมีงาน)",
+      current_branch() == "feature/RSM-1-hephaestus-manual_old0", current_branch())
+check("brief ของ old0", "Add zero.py (old0)" in r4 and "manual_old1" not in r4)
+
+# ---------------------------------------------------------------- 7: การ์ดที่ไม่มีรอบก่อน
+print("\n== 7. การ์ดใหม่ พฤติกรรมเดิม ==")
+set_issue_key("RSM-2")
+r5 = git_setup_workspace("RSM-2", agent_name="hephaestus", job_id="manual_x")
+check("branch ตามชื่อรอบนี้", current_branch() == "feature/RSM-2-hephaestus-manual_x", current_branch())
+check("ไม่มี brief", "RESUMED" not in r5 and "Based on origin/main" in r5)
+
+print("\n%d passed, %d failed" % (PASS, FAIL))
+sys.exit(1 if FAIL else 0)

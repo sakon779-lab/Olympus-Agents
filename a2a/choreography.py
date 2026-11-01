@@ -367,6 +367,10 @@ def on_code_rejected(event):
     started from zero (SCRUM-37 shipped correct code twice and stalled on 'these two contract
     examples have no test'). Bounded by GATE3_MAX_REVISIONS so a reviewer that keeps finding
     new objections cannot cycle forever — after that the human decides.
+
+    'SAME branch' was a lie until 1 Nov 2026: each round's job_id names a new branch, so the
+    three SCRUM-37 revision rounds each started from origin/main (logs/hephaestus/…0825-13*).
+    git_setup_workspace now resumes the newest prior branch that is ahead of the base.
     """
     key = _key(event)
     p = event.get("payload", {})
@@ -384,7 +388,8 @@ def on_code_rejected(event):
     listed = "\n".join(f"  - {g}" for g in gaps)
     res = run_hephaestus_task(
         f"REVISION for {key}. Your branch is already open and its code is otherwise accepted — "
-        f"the reviewer asked for these specific fixes:\n{listed}\n\n"
+        f"git_setup_workspace will check that branch out again and list what is on it. "
+        f"The reviewer asked for these specific fixes:\n{listed}\n\n"
         f"Make ONLY those changes on the SAME branch (do not restart the feature), run pytest, "
         f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
         f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "

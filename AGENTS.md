@@ -71,7 +71,7 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **60 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **61 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
@@ -87,6 +87,12 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
   คือ system python ไม่ใช่ venv ที่ Olympus รันอยู่ ด่าน `pytest` ของ PLRS-scaffold จึงแดง
   ด้วย `ModuleNotFoundError` ทั้งที่เทส 138 ตัวเขียวหมด และ `ok=False` นั้นอ่านไม่ต่างจาก
   เทสแดง (`core/tools/repo_gates.py` · `evals/test_repo_gates_interpreter.py`)
+- รอบใหม่ของการ์ดเดิมต้อง**ต่อจาก branch ที่รอบก่อน push ไว้** ไม่ใช่ branch เปล่าจาก main —
+  job_id อยู่ในชื่อ branch ทุกรอบ SCRUM-37 จึงได้ 11 branch ในบ่ายเดียว และรอบ "REVISION
+  on the SAME branch" ทั้งสามเริ่มจาก origin/main โดยไม่มีโค้ดที่ reviewer เพิ่งรับ ประโยคใน
+  prompt สัญญาสิ่งที่เครื่องมือไม่ได้ทำ แก้ที่เครื่องมือ: `git_setup_workspace` resume branch
+  ล่าสุดที่ยังนำหน้า base พร้อม brief ว่ามีอะไรอยู่แล้ว · ทิ้งงานได้เฉพาะคนผ่าน
+  `OLYMPUS_FRESH_START=1` (`core/tools/git_ops.py` · `evals/test_workspace_resume.py`)
 
 ## การตั้งค่า
 
