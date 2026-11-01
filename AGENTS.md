@@ -71,7 +71,7 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **61 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **62 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
@@ -93,6 +93,12 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
   prompt สัญญาสิ่งที่เครื่องมือไม่ได้ทำ แก้ที่เครื่องมือ: `git_setup_workspace` resume branch
   ล่าสุดที่ยังนำหน้า base พร้อม brief ว่ามีอะไรอยู่แล้ว · ทิ้งงานได้เฉพาะคนผ่าน
   `OLYMPUS_FRESH_START=1` (`core/tools/git_ops.py` · `evals/test_workspace_resume.py`)
+- รอบที่หยุดเพราะเหตุภายนอก (LLM ล่ม, token cap, crash, ถูกฆ่า) ต้อง**กลับมาทำต่อที่เทิร์นเดิม**
+  ไม่ใช่เริ่ม job ใหม่ที่อ่านไฟล์ซ้ำทุกไฟล์ — loop ของ Hephaestus เป็น LangGraph graph
+  (node เดียว = หนึ่งเทิร์น, checkpoint ทุกเทิร์นลง `logs/checkpoints/hephaestus.sqlite`)
+  `run_hephaestus_task(task, job_id=..., resume=True)` ต่อจาก checkpoint · รอบที่จบเพราะ
+  คำตัดสินของตัวเอง (stalled/determined) **ห้าม resume** เพราะบริบทเดิมพาไปทางตันเดิม
+  (`agents/hephaestus/agent.py` · `evals/test_hephaestus_checkpoint_resume.py`)
 
 ## การตั้งค่า
 

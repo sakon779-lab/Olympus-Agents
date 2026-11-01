@@ -101,6 +101,10 @@ LLM agents **cannot embed code directly in JSON** (breaks parser). The protocol:
 
 Agents process **one JSON action per turn**. The loop waits for the tool result before the next LLM call. Never batch multiple `{"action": ...}` objects in a single response.
 
+### Hephaestus Loop = LangGraph Graph (pilot since 1 Nov 2026)
+
+`run_hephaestus_task` runs its step loop as a LangGraph `StateGraph` — one node (`_turn`) per turn, checkpointed after every turn by `SqliteSaver` into `logs/checkpoints/hephaestus.sqlite` (thread id = job id; `LOOP_CHECKPOINT=0` disables, `CHECKPOINT_DIR` relocates). The loop body is the old `for step` body lifted verbatim; its exits are `_Done` (finished/determined → not resumable), `_Halt` (LLM error → resumable) and `_Next` (outer `continue`). Resume with `run_hephaestus_task(task, job_id=<old>, resume=True)`, `python run_hephaestus.py "<task>" --resume <job_id>`, or the MCP tool's `resume_job_id`. LangGraph is used **without** LangChain chat models — nodes call `query_qwen` as before, so the parser, history recorder and token cap are unchanged. Other agents still use plain loops.
+
 ### Agent Identity Must Be Set First
 
 ```python

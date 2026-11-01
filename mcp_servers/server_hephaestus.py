@@ -131,7 +131,7 @@ def redirect_stdout_to_stderr():
 # ==============================================================================
 # 👷 WORKER: คนทำงานเบื้องหลัง
 # ==============================================================================
-def background_worker(job_id: str, task_description: str):
+def background_worker(job_id: str, task_description: str, resume: bool = False):
     """ฟังก์ชันที่จะรันใน Thread แยก ไม่บล็อก Claude"""
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_description}\n")
 
@@ -142,7 +142,7 @@ def background_worker(job_id: str, task_description: str):
 
     try:
         with redirect_stdout_to_stderr():
-            result = run_hephaestus_task(task_description, job_id=job_id)
+            result = run_hephaestus_task(task_description, job_id=job_id, resume=resume)
 
         if cancel_event.is_set():
             sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
@@ -172,11 +172,15 @@ def background_worker(job_id: str, task_description: str):
 # mcp_servers/server_hephaestus.py
 
 @mcp.tool()
-def assign_task_async(task_description: str) -> str:
+def assign_task_async(task_description: str, resume_job_id: str = "") -> str:
     """
     Start a long-running coding task. Returns a Job ID immediately.
+
+    resume_job_id: continue a job that HALTED (LLM outage, token cap, crash) from the turn it
+    stopped at — same history, same branch. A job that ended on its own verdict (stalled,
+    determined) refuses to resume; start a new one. Pass the same task_description.
     """
-    job_id = str(uuid.uuid4())[:8]
+    job_id = resume_job_id.strip() or str(uuid.uuid4())[:8]
     agent_name = "hephaestus"  # ✅ กำหนดชื่อตรงนี้
 
     clean_task_description = task_description
@@ -208,7 +212,7 @@ def assign_task_async(task_description: str) -> str:
 
     thread = threading.Thread(
         target=background_worker,
-        args=(job_id, clean_task_description)
+        args=(job_id, clean_task_description, bool(resume_job_id.strip()))
     )
     thread.daemon = True
     thread.start()

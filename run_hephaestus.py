@@ -23,9 +23,14 @@ if __name__ == "__main__":
     print("-" * 50)
 
     if len(sys.argv) < 2:
-        print("Usage: python run_hephaestus.py \"Implement SCRUM-26\"")
+        print("Usage: python run_hephaestus.py \"Implement SCRUM-26\" [--resume <job_id>]")
     else:
         task = sys.argv[1]
+        # --resume <job_id>: continue a HALTED job from its checkpoint (see agent.py "THE LOOP
+        # AS A GRAPH"); the job id is printed in the halted run's log ("resumable: ...").
+        resume_job = None
+        if "--resume" in sys.argv[2:]:
+            resume_job = sys.argv[sys.argv.index("--resume") + 1]
         # one helper, every runner — see core.agent_context.tag_run_from_task for why the
         # copy-pasted version of this block went missing from three of them.
         from core.agent_context import tag_run_from_task
@@ -35,4 +40,7 @@ if __name__ == "__main__":
         from core.llm_client import warmup_ollama
         warmup_ollama(agent_name="Hephaestus")
 
-        run_hephaestus_task(task)
+        if resume_job:
+            run_hephaestus_task(task, job_id=resume_job, resume=True)
+        else:
+            run_hephaestus_task(task)

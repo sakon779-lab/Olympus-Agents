@@ -96,6 +96,19 @@ class ProgressTracker:
         self.warned = set()
         self.last = []
 
+    def to_state(self) -> dict:
+        """Plain data for a checkpoint — the sets/dicts a tracker holds, nothing else."""
+        return {"warn_limit": self.warn_limit, "stop_limit": self.stop_limit,
+                "seen": dict(self.seen), "warned": sorted(self.warned), "last": list(self.last)}
+
+    @classmethod
+    def from_state(cls, d: dict):
+        p = cls(d.get("warn_limit", WARN_LIMIT), d.get("stop_limit", STOP_LIMIT))
+        p.seen = dict(d.get("seen", {}))
+        p.warned = set(d.get("warned", []))
+        p.last = list(d.get("last", []))
+        return p
+
     def record(self, output: str):
         """Feed a command result. Returns None, ("warn", msg) or ("stop", msg).
 
