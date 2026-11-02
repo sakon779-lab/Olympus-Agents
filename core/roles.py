@@ -246,6 +246,17 @@ def _declared_stacks(issue_key: str) -> Dict:
     return found
 
 
+def forget_declared(issue_key: str = None) -> None:
+    """Drop the cached declaration for a card (all cards when None). Called once the card's
+    clone exists or was refreshed: a first round on a NEW repo has no clone when the round
+    starts, so the first lookup honestly answers "not declared" — and that answer must not
+    outlive the checkout that proves otherwise (ONODE-1, 2 Nov 2026)."""
+    if issue_key is None:
+        _DECLARED_CACHE.clear()
+    else:
+        _DECLARED_CACHE.pop((issue_key or "").strip().upper(), None)
+
+
 def stack_for(agent: str, issue_key: str = None) -> Optional[str]:
     """The stack this agent works in for this card (None for an agent with no stack axis).
 

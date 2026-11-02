@@ -67,7 +67,7 @@ def failure_signatures(output: str) -> list:
     """
     if not output:
         return []
-    text = str(output)
+    text = re.sub(r"\[[0-9;]*[A-Za-z]", "", str(output))   # colour codes hide the ids
 
     ids = (_FAILED_TEST.findall(text) or _ROBOT_FAIL.findall(text)
            or _JS_FAIL.findall(text) or _JEST_FAIL.findall(text))

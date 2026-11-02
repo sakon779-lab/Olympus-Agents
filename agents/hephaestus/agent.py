@@ -1445,6 +1445,28 @@ def _turn(st: dict) -> dict:
             res_data = run_tool("Hephaestus", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
             result_for_ai = res_data["output"]
 
+            # THE STACK IS A FACT OF THE REPO. On a repo's first round there is no clone when the
+            # round starts, so the stack resolved then is the role default — ONODE-1 (a Node repo)
+            # would have run under python-fastapi's prompt and toolchain. Once the checkout exists,
+            # read the repo's declaration again and, if it differs, rebuild the instructions.
+            if action == "git_setup_workspace" and res_data["success"]:
+                from core.roles import forget_declared, stack_for as _stack_for
+                forget_declared(args.get("issue_key"))
+                _declared = _stack_for("Hephaestus", args.get("issue_key"))
+                if _declared and _declared != stack:
+                    print(f"🔀 The repo declares stack '{_declared}' (round started as '{stack}') — "
+                          f"rebuilding the system prompt and toolchain for it.")
+                    stack = _declared
+                    _tc = _toolchain("Hephaestus", stack, settings.AGENT_WORKSPACE)
+                    _rp = _tc.parser
+                    _facts = (conftest_facts(settings.AGENT_WORKSPACE) if _tc.results == "pytest" else "")
+                    history[0] = {"role": "system", "content": build_system_prompt(stack)
+                                  + (f"\n\n{_facts}" if _facts else "")}
+                    result_for_ai += (f"\n\nℹ️ This repo declares its stack as '{_declared}'. Your "
+                                      f"instructions were rebuilt for it: tests run with "
+                                      f"`{_tc.test or _tc.runner}`, source lives under "
+                                      f"{_tc.source_label()}.")
+
             # cache read results; a successful write invalidates the touched file's entry
             if action in ("read_file", "list_files", "get_jira_issue"):
                 _rk = f"{action}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"

@@ -270,6 +270,50 @@ out = ha.run_hephaestus_task("Implement NODE-1", job_id="toolchain_eval_4", max_
 check("…the round ends naming the bad key", "toolchain declaration is invalid" in str(out) and "runer" in str(out), out)
 check("…before the model was even asked", script != [], script)
 
+print("\n== 7. a NEW repo: the stack is re-read once the checkout exists ==")
+import core.roles as R  # noqa: E402
+os.environ.pop("HEPHAESTUS_STACK", None)
+git(ws, "checkout", "-q", "--", ".")
+os.remove(os.path.join(ws, ".olympus", "project.json"))
+DECL = {"v": {}}                                  # no clone yet → nothing declared
+orig_decl = R._declared_stacks
+R._declared_stacks = lambda key: DECL["v"]
+
+
+def setup_then_declare(**kw):
+    DECL["v"] = {"app": "node-ts"}                # the checkout now shows .olympus/project.json
+    return "✅ Workspace Ready!"
+
+
+ha.TOOLS["git_setup_workspace"] = setup_then_declare
+systems = []
+
+
+def llm2(history, **kw):
+    systems.append(history[0]["content"])
+    # the whole conversation: a budget nudge can land after the tool result in the same turn
+    seen.append(chr(10).join(str(m.get("content", "")) for m in history[1:]))
+    return script.pop(0) if script else '{"action": "read_file", "args": {"file_path": "src/sum.ts"}}'
+
+
+ha.query_qwen_with_retry = llm2
+RUNS.clear()
+seen.clear()
+script[:] = ['{"action": "git_setup_workspace", "args": {"issue_key": "ONODE-1"}}', vitest, vitest,
+             '{"action": "read_file", "args": {"file_path": "src/sum.ts"}}']
+try:
+    # 8 steps: room for the read after the 2nd failure (a 4-step budget ends the round first)
+    ha.run_hephaestus_task("Implement ONODE-1", job_id="toolchain_eval_5", max_steps=8)
+finally:
+    R._declared_stacks = orig_decl
+check("the round started on the role default (nothing declared yet)",
+      systems and "Senior Python Developer" in systems[0], systems[:1] and systems[0][:120])
+check("after setup the prompt was rebuilt for the declared stack",
+      len(systems) > 1 and "Senior TypeScript Developer" in systems[1] and "```python" not in systems[1])
+check("…and the model was told why", any("declares its stack as 'node-ts'" in s for s in seen), seen[:2])
+check("…and the toolchain switched with it: vitest failures are counted",
+      any("vitest has failed 2 times" in s for s in seen), seen[-2:])
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

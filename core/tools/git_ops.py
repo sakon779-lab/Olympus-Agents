@@ -208,10 +208,11 @@ def _setup_toolchain(issue_key: str, workspace: str):
     """The running agent's toolchain for this card (core/toolchain.py), None when the agent has
     no stack axis. A bad .olympus/project.json raises ValueError — setup reports it, loudly."""
     try:
-        from core.roles import load_role, stack_for
+        from core.roles import forget_declared, load_role, stack_for
         agent = settings.CURRENT_AGENT_NAME
         if not load_role(agent).stack:
             return None
+        forget_declared(issue_key)          # the checkout exists now: read the repo, not the cache
         stack = stack_for(agent, issue_key)
     except (FileNotFoundError, OSError, KeyError):
         return None

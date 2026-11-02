@@ -84,6 +84,15 @@ class Toolchain:
 
 
 # ─────────────────────────────────────────────────────────────── reading a test run
+_ANSI = re.compile(r"\[[0-9;]*[A-Za-z]")
+
+
+def _plain(out) -> str:
+    """The run's text without colour codes — vitest colours its summary when it thinks it may,
+    and `[2m Test Files [22m` matches no pattern written for `Test Files`."""
+    return _ANSI.sub("", str(out or ""))
+
+
 class _Results:
     """How to read one test run's output. The base reads nothing but the exit code, which every
     runner on every platform has — a stack with no parser is still judged, just more coarsely."""
@@ -93,13 +102,13 @@ class _Results:
         return False
 
     def failed(self, out: str) -> bool:
-        return "Command Failed (Exit Code" in str(out or "")
+        return "Command Failed (Exit Code" in _plain(out)
 
     def summary_failed(self, out: str) -> bool:
         return self.failed(out)
 
     def error_lines(self, out: str) -> List[str]:
-        lines = [ln.strip() for ln in str(out or "").splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in _plain(out).splitlines() if ln.strip()]
         return lines[-15:]
 
     def failing_tests(self, out: str) -> List[Tuple[str, str]]:
@@ -109,7 +118,7 @@ class _Results:
         return False
 
     def unparseable(self, out: str) -> bool:
-        return "syntaxerror" in str(out or "").lower()
+        return "syntaxerror" in _plain(out).lower()
 
     def failed_count(self, out: str) -> int:
         return 0
@@ -123,39 +132,39 @@ class _Pytest(_Results):
     name = "pytest"
 
     def recognizes(self, out):
-        return "pytest" in str(out or "").lower()
+        return "pytest" in _plain(out).lower()
 
     def failed(self, out):
-        out = str(out or "")
+        out = _plain(out)
         return "FAILURES" in out or "ERRORS" in out
 
     def summary_failed(self, out):
         # Read the pytest SUMMARY, not a stray "error" substring. A passing run's deprecation
         # warning (e.g. "errors.pydantic.dev") contains "error" and must NOT be read as a
         # failure — that false match deadlocked PLRS-4 (6 passed, yet the wall blocked deploy).
-        low = str(out or "").lower()
+        low = _plain(out).lower()
         if re.search(r"\b\d+\s+(failed|error)", low) or "no tests ran" in low:
             return True
         return "passed" not in low
 
     def error_lines(self, out):
-        return [ln.strip() for ln in str(out or "").splitlines()
+        return [ln.strip() for ln in _plain(out).splitlines()
                 if ln.strip().startswith(("E   ", "ERROR ", "FAILED "))]
 
     def failing_tests(self, out):
         return [(p.replace("\\", "/"), n) for p, n in
-                re.findall(r"FAILED\s+([\w./\\-]+\.py)::(?:\w+::)*(\w+)", str(out or ""))]
+                re.findall(r"FAILED\s+([\w./\\-]+\.py)::(?:\w+::)*(\w+)", _plain(out))]
 
     def defines(self, src, name):
         return bool(re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\(", src or "", re.M))
 
     def unparseable(self, out):
-        low = str(out or "").lower()
+        low = _plain(out).lower()
         return ("syntaxerror" in low or "indentationerror" in low
                 or "error during collection" in low or "importerror while loading conftest" in low)
 
     def failed_count(self, out):
-        m = re.search(r"(\d+) failed", str(out or ""))
+        m = re.search(r"(\d+) failed", _plain(out))
         return int(m.group(1)) if m else 0
 
 
@@ -167,19 +176,19 @@ class _Vitest(_Results):
             "SyntaxError", "Expected", "Received", "→", "❯")
 
     def recognizes(self, out):
-        out = str(out or "")
+        out = _plain(out)
         return bool(re.search(r"(?m)^\s*(Test Files|Tests:?)\s+\d", out)) or "vitest" in out.lower()
 
     def error_lines(self, out):
-        return [ln.strip() for ln in str(out or "").splitlines() if ln.strip().startswith(self._ERR)]
+        return [ln.strip() for ln in _plain(out).splitlines() if ln.strip().startswith(self._ERR)]
 
     def failing_tests(self, out):
         found = []
         for m in re.finditer(r"(?m)^\s*(?:FAIL|×|✗)\s+([\w./\\-]+\.(?:test|spec)\.[cm]?[jt]sx?)"
-                             r"\s*>\s*(.+?)\s*$", str(out or "")):
+                             r"\s*>\s*(.+?)\s*$", _plain(out)):
             found.append((m.group(1).replace("\\", "/"), m.group(2).split(" > ")[-1].strip()))
         path = None
-        for ln in str(out or "").splitlines():          # jest: "FAIL path" then "● Suite › name"
+        for ln in _plain(out).splitlines():          # jest: "FAIL path" then "● Suite › name"
             s = ln.strip()
             mf = re.match(r"FAIL\s+([\w./\\-]+\.(?:test|spec)\.[cm]?[jt]sx?)\s*$", s)
             if mf:
@@ -193,13 +202,13 @@ class _Vitest(_Results):
         return any(f"{q}{name}{q}" in src for q in ("'", '"', "`"))
 
     def unparseable(self, out):
-        low = str(out or "").lower()
+        low = _plain(out).lower()
         return ("syntaxerror" in low or "transform failed" in low or "failed to parse" in low
                 or "failed to load" in low)
 
     def failed_count(self, out):
-        m = (re.search(r"Tests:?\s+(\d+) failed", str(out or ""))
-             or re.search(r"(\d+) failed", str(out or "")))
+        m = (re.search(r"Tests:?\s+(\d+) failed", _plain(out))
+             or re.search(r"(\d+) failed", _plain(out)))
         return int(m.group(1)) if m else 0
 
 
