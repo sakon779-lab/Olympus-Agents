@@ -221,6 +221,7 @@ def _merge_hephaestus_pr(key: str) -> bool:
         if not branch or branch in ("main", "master", "HEAD"):
             logger.warning(f"gate3 auto: no feature branch to merge for {key} (on '{branch}')")
             return False
+        _label_ai_merged(key)
         r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
                           cwd=ws, capture_output=True, text=True, timeout=60)
         if r.returncode == 0:
@@ -286,6 +287,10 @@ def on_code_ready_review(event):
         logger.warning("gate3: %s — %s" % (key, format_gate_report(gate_res)))
 
     if mode == "auto":
+        # AI merges, a human reviews AFTER (user, 2 Nov 2026): the PR itself must say what was
+        # checked and that nobody has looked yet — posted BEFORE the merge, so a merge that fails
+        # or a reject still leaves the record where the reviewer will look
+        _comment_on_hephaestus_pr(key, _merge_record_comment(key, approved, res, gate_res))
         if approved and _merge_hephaestus_pr(key):
             return [make_event("code.merged", {"issue_key": key,
                                                "summary": f"gate3 auto-merge: {res.get('summary', '')}"})]
@@ -333,6 +338,49 @@ def _comment_on_hephaestus_pr(key: str, body: str) -> bool:
     except Exception as e:
         logger.warning(f"gate3 comment error for {key}: {e}")
         return False
+
+
+AI_MERGED_LABEL = "ai-merged"
+
+
+def _merge_record_comment(key: str, approved: bool, res: dict, gate_res: dict) -> str:
+    """The record a human reads when they come back to an auto-merged PR: what the machine
+    checked, what Themis said, and what to do if it is wrong (a fix card, never an auto-revert)."""
+    from core.tools.repo_gates import format_gate_report
+    gaps = res.get("gaps") or []
+    if approved:
+        head = (f"**🤖 Olympus gate 3 (auto): APPROVE → merging.** Label `{AI_MERGED_LABEL}` = "
+                f"not yet reviewed by a human.")
+    else:
+        head = "**🤖 Olympus gate 3 (auto): REJECT → not merged**, waiting for a human."
+    lines = [head, "", res.get("summary") or "(no summary)", "",
+             "Machine checks:", f"- {format_gate_report(gate_res)}",
+             "- Hephaestus Definition of Done passed before this PR was opened"]
+    if gaps:
+        lines += ["", "Gaps:"] + [f"- {g}" for g in gaps]
+    if approved:
+        lines += ["", f"_Review after the fact: if something is wrong, open a fix card for {key} "
+                      f"(or comment here) — the chain does not revert on its own. Remove the "
+                      f"`{AI_MERGED_LABEL}` label once a human has looked._"]
+    return "\n".join(lines)
+
+
+def _label_ai_merged(key: str) -> None:
+    """Best-effort `ai-merged` label so a human finds every unreviewed AI merge in one filter."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        import subprocess
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            return
+        subprocess.run(["gh", "label", "create", AI_MERGED_LABEL, "--color", "5319E7", "--force",
+                        "--description", "Merged by Olympus gate 3 (auto) - human review pending"],
+                       cwd=ws, capture_output=True, text=True, timeout=60)
+        subprocess.run(["gh", "pr", "edit", branch, "--add-label", AI_MERGED_LABEL],
+                       cwd=ws, capture_output=True, text=True, timeout=60)
+    except Exception as e:  # noqa: BLE001 — the comment is the record; the label is a filter
+        logger.warning(f"gate3 auto: label error for {key}: {e}")
 
 
 def _verdict_comment(p: dict) -> str:

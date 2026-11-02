@@ -61,13 +61,16 @@ orig_gates = rg.run_repo_gates
 orig_diff = ch._hephaestus_diff
 orig_mode = settings.THEMIS_GATE3_MODE
 orig_merge = ch._merge_hephaestus_pr
+orig_comment = ch._comment_on_hephaestus_pr
 
 MERGED = []
+COMMENTS = []
 
 try:
     sys.modules["agents.themis.agent"] = fake_themis
     ch._hephaestus_diff = lambda key: "diff --git a/x b/x\n+line"
     ch._merge_hephaestus_pr = lambda key: (MERGED.append(key), True)[1]
+    ch._comment_on_hephaestus_pr = lambda key, body: (COMMENTS.append((key, body, list(MERGED))), True)[1]
     # auto คือโหมดที่แรงที่สุด — ถ้านโยบายรั่ว มันจะ merge ให้เห็นตรงนี้
     settings.THEMIS_GATE3_MODE = "auto"
 
@@ -95,6 +98,13 @@ try:
         "results": [{"name": "pytest", "status": "passed", "output": ""}]}
     ch.on_code_ready_review({"payload": {"issue_key": "TEST-2", "mode": "auto"}})
     check("ยัง auto-merge ได้ตามปกติ", MERGED == ["TEST-2"], "merged: %s" % MERGED)
+    rec = [c for c in COMMENTS if c[0] == "TEST-2"]
+    check("auto-merge ทิ้งบันทึกไว้บน PR (AI merge แล้วคนตามดูทีหลัง)",
+          rec and "APPROVE → merging" in rec[0][1] and ch.AI_MERGED_LABEL in rec[0][1], rec)
+    check("...บันทึกโพสต์ก่อน merge (merge ล้มก็ยังมีบันทึก)", rec and rec[0][2] == [], rec)
+    check("...และบอกว่า gates ของ repo ผ่าน", rec and "pytest" in rec[0][1], rec)
+    rej = [c for c in COMMENTS if c[0] == "TEST-1"]
+    check("auto ที่ไม่ merge ก็ทิ้งเหตุผลไว้บน PR", rej and "REJECT → not merged" in rej[0][1], rej)
 
     print("\n== PLRS ประกาศด่านแล้วจริงบนดิสก์ ==")
     plrs = os.path.join(settings.BASE_WORKSPACE_DIR, "PLRS-scaffold")
@@ -109,6 +119,7 @@ finally:
     rg.run_repo_gates = orig_gates
     ch._hephaestus_diff = orig_diff
     ch._merge_hephaestus_pr = orig_merge
+    ch._comment_on_hephaestus_pr = orig_comment
     settings.THEMIS_GATE3_MODE = orig_mode
     if orig_themis is not None:
         sys.modules["agents.themis.agent"] = orig_themis
