@@ -179,8 +179,11 @@ source_exts, setup, local_dirs, blocking, fixtures_file, infra_files, fence, exa
 - Stacks: Hephaestus `python-fastapi` (its toolchain reproduces the old hardcoded behaviour; the
   `ROLE_CARD=0` prompt is byte-identical) and `node-ts` (vitest, `src/`+`lib/`, `npm install`). A declared
   stack with no folder gets neutral defaults — the exit code is the only verdict.
-- Not neutral yet: `skills/20-core-philosophy.md` still uses FastAPI examples (`APIRouter`, `include_router`);
-  `replace_function`/`move_functions` are Python-AST tools (the node-ts slot says so).
+- Not neutral yet: `replace_function`/`move_functions` are Python-AST tools (the node-ts slot says so).
+  `skills/20-core-philosophy.md` was made neutral on 2 Nov (its FastAPI examples now live only in the
+  python-fastapi slots) — the one deliberate change to the python-fastapi prompt's bytes.
+- Proven live 2 Nov on `sakon779-lab/olympus-node-demo` (Jira ONODE): ONODE-1 switched to node-ts after
+  setup, ran `npm install`, counted vitest failures, passed the repo's gates and merged as PR #1.
 - `evals/test_toolchain.py` drives the real loop on node-ts against a real git repo with a scripted model.
 
 ### Skill Files (ALL agents)

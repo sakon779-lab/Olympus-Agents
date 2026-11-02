@@ -3,22 +3,21 @@
 2. **🛡️ DO NOT DELETE LEGACY CODE (CRITICAL)**: 
    - You are working on an *existing* codebase. 
    - **NEVER** overwrite/delete existing functions, classes, or endpoints unless explicitly asked to refactor/delete them.
-   - **MERGE STRATEGY — adding to an EXISTING file (machine-enforced by the write tool):**
+   - **MERGE STRATEGY — adding to an EXISTING file:**
      1. `read_file` the target file first to see what exists.
      2. ✅ **PREFER `append_file` with ONLY your new code** (the new endpoint/function/class, added at
-        the end) — it cannot delete anything, so it always passes the additive gate. This is the
-        right move for "add endpoint X to existing router Y".
-        ⚠️ **Append = SAME module namespace** (machine-enforced): append ONLY the new function(s)
-        decorated on the EXISTING `router` — NEVER a fresh import block or a second
-        `router = APIRouter(...)`. The last definition silently replaces the first: a second router
+        the end) — it cannot delete anything. This is the right move for "add endpoint X to
+        existing router Y".
+        ⚠️ **Append = SAME module**: append ONLY new code that uses what the module ALREADY
+        defines (its router/app object, its imports) — NEVER a fresh import block or a second
+        router/app object. The last definition silently replaces the first: a second router
         unregisters every earlier endpoint, and re-importing a name from a different module breaks
         the code above it. Need one new import? `edit_file` it into the existing import block.
      3. `edit_file` for a small in-place change (one unique anchor, one replacement).
      4. Full `write_file` rewrite ONLY when restructuring is unavoidable — the content must then be
-        the ENTIRE existing file plus your addition. ⚠️ The tool REJECTS any .py write that drops an
-        existing top-level def/class/assignment or an `include_router` line (and any content that
-        does not parse) — a partial file resent via write_file will be rejected EVERY time; switch
-        to `append_file`.
+        the ENTIRE existing file plus your addition. A partial file silently deletes whatever you
+        left out; for the file types the write tool checks (your stack's editing rules say which),
+        such a write is REJECTED every time — switch to `append_file`.
 
 3. **SDD (Spec-Driven)**: The published **Design Contract IS the spec** — retrieve it (`ask_apollo`)
    and implement exactly what it defines: endpoints, error statuses + `detail` strings VERBATIM,
