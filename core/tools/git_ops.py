@@ -204,6 +204,21 @@ def _unrouted_project(issue_key: str):
     return None  # no ticket in play (e.g. "design-read") → the default repo is the intended one
 
 
+def _setup_toolchain(issue_key: str, workspace: str):
+    """The running agent's toolchain for this card (core/toolchain.py), None when the agent has
+    no stack axis. A bad .olympus/project.json raises ValueError — setup reports it, loudly."""
+    try:
+        from core.roles import load_role, stack_for
+        agent = settings.CURRENT_AGENT_NAME
+        if not load_role(agent).stack:
+            return None
+        stack = stack_for(agent, issue_key)
+    except (FileNotFoundError, OSError, KeyError):
+        return None
+    from core.toolchain import load
+    return load(agent, stack, workspace)
+
+
 def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: str = "ai-agent",
                         job_id: str = None) -> str:
     unrouted = _unrouted_project(issue_key)
@@ -343,22 +358,32 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         # 🆕 SYSTEM: Auto-Create Venv
         # =========================================================
         venv_path = os.path.join(agent_workspace, ".venv")
+        # the stack's toolchain (core/toolchain.py): which tool-made dirs to hide from git, what
+        # to run after checkout. A stack that declares its local_dirs without .venv/ (node-ts)
+        # gets no virtualenv — it has nothing to put in one.
+        toolchain = _setup_toolchain(issue_key, agent_workspace)
+        want_venv = not (toolchain and "local_dirs" in toolchain.origin
+                         and ".venv/" not in toolchain.local_dirs)
+        local_dirs = list(dict.fromkeys([".venv/"] + list(toolchain.local_dirs if toolchain else [])))
 
         # The .venv is ours, not the repo's: a non-Python repo (SOB2, Godot) has no .gitignore
         # entry for it, so it showed up as untracked, the dirty-workspace gate demanded a commit,
         # and `git add .` would have shipped a whole virtualenv into the game. .git/info/exclude
-        # ignores it locally without touching any file the repo tracks.
+        # ignores it locally without touching any file the repo tracks. Same for the stack's
+        # other tool-made dirs (node_modules/).
         try:
             exclude = os.path.join(agent_workspace, ".git", "info", "exclude")
             os.makedirs(os.path.dirname(exclude), exist_ok=True)
             existing = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
-            if ".venv/" not in existing.split():
+            missing = [d for d in local_dirs if d not in existing.split()]
+            if missing:
                 with open(exclude, "a", encoding="utf-8") as f:
-                    f.write(("" if existing.endswith("\n") or not existing else "\n") + ".venv/\n")
+                    f.write(("" if existing.endswith("\n") or not existing else "\n")
+                            + "".join(d + "\n" for d in missing))
         except OSError as e:
-            logger.warning(f"⚠️ could not add .venv/ to .git/info/exclude: {e}")
+            logger.warning(f"⚠️ could not add {local_dirs} to .git/info/exclude: {e}")
 
-        if not os.path.exists(venv_path):
+        if want_venv and not os.path.exists(venv_path):
             logger.info(f"📦 Creating virtual environment...")
             create_cmd = f'"{sys.executable}" -m venv .venv'
             result = run_command(create_cmd, cwd=agent_workspace, timeout=300)
@@ -383,6 +408,15 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
 
             install_cmd = f'"{pip_cmd}" install --no-cache-dir -r requirements.txt'
             run_command(install_cmd, cwd=agent_workspace, timeout=600)
+
+        # ✅ STEP 5b: the stack's own setup (npm install, …) — declared, never guessed here.
+        # A failure does not stop setup (the agent may be able to fix it) but it is reported.
+        setup_notes = []
+        for cmd in (toolchain.setup if toolchain else []):
+            logger.info(f"📦 Setup ({toolchain.stack}): {cmd}")
+            out = run_command(cmd, cwd=agent_workspace, timeout=900)
+            if str(out).strip().startswith("❌"):
+                setup_notes.append(f"⚠️ setup `{cmd}` failed:\n{str(out)[-800:]}")
 
         # ==========================================
         # 🧹 PREPARE TMP DIRECTORY (Scratchpad)
@@ -417,7 +451,10 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         ready = (f"✅ Workspace Ready!\n"
                  f"📂 Location: {agent_workspace}\n"
                  f"🌿 Branch: {feature_branch} (Based on {start_point})\n"
-                 f"📦 Venv: Configured")
+                 + (f"📦 Venv: Configured" if want_venv else
+                    f"📦 Setup: {', '.join(toolchain.setup) or 'nothing declared'}"))
+        if setup_notes:
+            ready += "\n" + "\n".join(setup_notes)
         if resumed:
             ready += "\n\n" + _resume_brief(agent_workspace, feature_branch, base_branch)
         return ready

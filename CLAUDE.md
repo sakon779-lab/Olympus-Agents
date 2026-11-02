@@ -56,7 +56,7 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 | Apollo | `agents/apollo/agent.py` | Sync Jira → Neo4j/Vector, answer queries | 15 |
 | Athena | `agents/athena/agent.py` | Test case design → CSV | 25 |
 | Artemis | `agents/artemis/agent.py` | Robot Framework test execution | 50 |
-| Hephaestus | `agents/hephaestus/agent.py` | Python dev: code → commit → push → PR | 75 |
+| Hephaestus | `agents/hephaestus/agent.py` | Developer (stack from the repo): code → commit → push → PR | 75 |
 
 ### Core Infrastructure (`core/`)
 
@@ -157,6 +157,31 @@ Every system prompt is **role → shared engineering principles → the project'
 - **Tools and guards follow the stack:** a tool a stack's `stack.yaml` claims runs only under that stack (`effective_tools`); guardrails carry `stacks=` (Robot dry-run, CSV-fidelity on Robot; pytest collect, templates, infra for python-fastapi; `tool.playwright_list` = `npx playwright test --list` on every spec write, fail-open without node). Artemis's tests-must-pass gate now also clears on `run_project_checks` → `Repo gates: PASSED`. `browser_run_code_unsafe` is in `NEVER_GRANT` — refused for every agent whatever a file says.
 - **Playwright:** the run of record is `npx playwright test` through the repo's `.olympus/gates.json` (`run_project_checks`); a browser-driving MCP tool, once granted, is for authoring/selectors only. MCP client wiring itself is not built yet.
 - Evals: `evals/test_role_files.py` (stacks fill the same slots, nothing leaks between stacks, stack tools ⊆ role tools, every positional slot provided, NEVER_GRANT nowhere, stack_for resolution, refusal by stack), `evals/test_stacks.py` (Playwright guard with the CLI stubbed; Artemis under playwright: routing, blocked commit until gates pass, re-write invalidates).
+
+### Stack toolchain — the LOOP is neutral too (`core/toolchain.py`, since 2 Nov 2026)
+
+The prompts went neutral on 1 Nov; Hephaestus's loop still knew Python (a test run = a command containing
+"pytest", source = `src/` or `app/`, failures read from `FAILED path::name`). Now a stack declares its
+**toolchain** in `stack.yaml` (`toolchain:`) and the repo overrides any key in `.olympus/project.json`
+`"toolchain": {...}` (repo wins, key by key; unknown key / wrong type / unknown `results` = ValueError, loud):
+`language, runner, test, test_markers, results (pytest|vitest|jest|exit-code), test_files, source_roots,
+source_exts, setup, local_dirs, blocking, fixtures_file, infra_files, fence, example_*, probe, hints`.
+
+- The loop asks the toolchain: is this command a test run, did it fail, which tests failed and were they
+  already on origin/main (the pin), is this path source/test/config (DoD, endpoint-first hint), which
+  commands never return, which file holds the shared fixtures. Hints and the protocol examples name the
+  stack's runner, fence and example file; the identity is `Senior {stack:language} Developer`.
+- `git_setup_workspace` runs the toolchain's `setup` (node-ts: `npm install`), hides its `local_dirs` in
+  `.git/info/exclude`, and skips the `.venv` for a stack that declares local_dirs without it.
+- Write guards follow the registry's `stacks=` (`file_ops._guard_applies`) — before, the registry said
+  python-fastapi while the code ran them everywhere. `tool.infra_files` is neutral; the stack adds its own
+  manifests (`requirements.txt` / `package-lock.json`). `core/progress` reads vitest/jest test ids too.
+- Stacks: Hephaestus `python-fastapi` (its toolchain reproduces the old hardcoded behaviour; the
+  `ROLE_CARD=0` prompt is byte-identical) and `node-ts` (vitest, `src/`+`lib/`, `npm install`). A declared
+  stack with no folder gets neutral defaults — the exit code is the only verdict.
+- Not neutral yet: `skills/20-core-philosophy.md` still uses FastAPI examples (`APIRouter`, `include_router`);
+  `replace_function`/`move_functions` are Python-AST tools (the node-ts slot says so).
+- `evals/test_toolchain.py` drives the real loop on node-ts against a real git repo with a scripted model.
 
 ### Skill Files (ALL agents)
 

@@ -345,6 +345,10 @@ def stack_vars(agent: str, stack: str = None) -> Dict[str, str]:
     """`{stack:<name>}` values: `label` plus the stack.yaml `vars:` map."""
     st = load_stack(agent, stack) if stack else None
     out = {"label": st.label if st else (stack or "")}
+    # the language the stack's code is in (core/toolchain.py) — "Software" when the stack has
+    # no folder, so a declared-but-unknown stack never gets another stack's identity
+    tc = st.extra.get("toolchain") if st else None
+    out["language"] = str((tc or {}).get("language") or "Software")
     if st and isinstance(st.extra.get("vars"), dict):
         out.update({k: str(v) for k, v in st.extra["vars"].items()})
     return out

@@ -1,0 +1,28 @@
+label: Node · TypeScript
+tools: []
+
+# What the LOOP needs to know about this stack (core/toolchain.py). A repo overrides any key in
+# its .olympus/project.json "toolchain": {...} — e.g. a jest repo sets
+# {"runner": "jest", "test": "npx jest", "results": "jest"}.
+toolchain:
+  language: TypeScript
+  runner: vitest
+  test: npx vitest run
+  test_markers: [vitest, jest, npm test, npm run test]
+  results: vitest
+  source_roots: [src, lib]
+  test_files: ["*.test.*", "*.spec.*", "tests/*", "*/tests/*", "test/*", "*/test/*",
+               "__tests__/*", "*/__tests__/*"]
+  setup: ["npm install --no-audit --no-fund"]
+  local_dirs: [node_modules/]
+  blocking: [npm run dev, npm start, npm run start, next dev, nodemon, vite dev, vite serve,
+             tsx watch, node --watch]
+  infra_files: [package-lock.json]
+  fence: ts
+  example_source: src/index.ts
+  example_code: |-
+    export function main(): void {
+      console.log("Hello World");
+    }
+  example_print: console.log("Hello World");
+  probe: {file: tests/_probe.mjs, run: node tests/_probe.mjs}

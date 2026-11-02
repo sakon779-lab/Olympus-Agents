@@ -205,9 +205,10 @@ _REG = [
        "[WEB] cards: templates rewritten into a different page",
        {"Hephaestus": ("core.tools.file_ops:_template_write_guard", ())}, stacks=("python-fastapi",)),
     _g("tool.infra_files", "tool",
-       "Infrastructure files the scaffold owns cannot be rewritten by the agent.",
+       "Infrastructure files the scaffold owns (Docker, compose, CI, the stack's dependency "
+       "manifests) cannot be rewritten by the agent.",
        "agents edited requirements/compose and broke every other card",
-       {"Hephaestus": ("core.tools.file_ops:_infra_write_guard", ())}, stacks=("python-fastapi",)),
+       {"Hephaestus": ("core.tools.file_ops:_infra_write_guard", "_stack_infra_names")}),
     _g("tool.no_push_protected", "tool",
        "Pushing to main/master/production is refused; work goes through a PR.",
        "PLRS-15: a CSV pushed straight to main skipped review",

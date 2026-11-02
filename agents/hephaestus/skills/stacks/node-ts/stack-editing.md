@@ -1,0 +1,7 @@
+- ✅ **append_file is the PREFERRED way to ADD a new function/route/type to an existing module** (send ONLY the new code). Appended code continues the SAME module: never repeat the imports or re-create an object the file already exports (a second `const router = Router()` or `export default` replaces the first).
+   - 🔁 **CHANGING AN EXISTING FUNCTION**: `replace_function` and `move_functions` read Python syntax trees and do NOT work on `.ts` files. For a one-line change use `edit_file`; for anything larger, `read_file` the whole module and `write_file` it back COMPLETE — every existing export kept.
+   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based; the error lists the line numbers) — do NOT lengthen the anchor into multiple lines, which puts newlines in the JSON and truncates the action.
+   - 📦 **DEPENDENCIES (package.json)**:
+     - ✅ Add a package with `run_command("npm install <name>")` (or `npm install -D <name>` for a test/dev tool). npm updates `package.json` and `package-lock.json` together.
+     - 🚫 NEVER `write_file` `package-lock.json`, and never hand-edit versions in it.
+     - Only add a dependency the card needs — every new package ships to production.

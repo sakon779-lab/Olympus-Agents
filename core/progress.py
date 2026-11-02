@@ -43,6 +43,11 @@ DEFAULT_LIMIT = STOP_LIMIT
 _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR)\s+(\S+\.py(?:::\S+)?)", re.M)
 # Robot's console prints `FAIL: <Suite>.<TC-nnn_Name>` — require the dotted case name.
 _ROBOT_FAIL = re.compile(r"^FAIL:\s*(\S+\.TC-\d+\S*)", re.M)
+# vitest names a failing test `FAIL  tests/x.test.ts > suite > name`, jest `● Suite › name` —
+# the same per-test identity pytest prints, so a Node round that keeps re-failing one test is
+# seen exactly like a Python one (2 Nov 2026; before, only the bare count was read)
+_JS_FAIL = re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?\s*>.*\S)\s*$", re.M)
+_JEST_FAIL = re.compile(r"^\s*●\s+(.+›.*\S)\s*$", re.M)
 _COUNTS = re.compile(r"\b(\d+)\s+(?:failed|failures)\b", re.I)
 _ASSERT = re.compile(r"^E\s+(\w*(?:Error|Exception)\b.*|assert .*)$", re.M)
 
@@ -64,7 +69,8 @@ def failure_signatures(output: str) -> list:
         return []
     text = str(output)
 
-    ids = _FAILED_TEST.findall(text) or _ROBOT_FAIL.findall(text)
+    ids = (_FAILED_TEST.findall(text) or _ROBOT_FAIL.findall(text)
+           or _JS_FAIL.findall(text) or _JEST_FAIL.findall(text))
     if ids:
         return ["test:" + i.strip() for i in sorted(set(i.strip() for i in ids))[:12]]
 

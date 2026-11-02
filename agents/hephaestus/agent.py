@@ -47,6 +47,8 @@ MD_QUOTE = "```"
 # skills/stacks/<stack>/) — see core/roles.py. _SKILLS is the default stack's set.
 from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  # noqa: E402
                         skill_texts as _skill_texts, stack_for_task as _stack_for_task)
+# what the LOOP knows about the stack — test runner, what is source, how to read a run
+from core.toolchain import load as _toolchain, defined_on_base as _defined_on_base  # noqa: E402
 _SKILLS = _skill_texts("Hephaestus", _load_role("Hephaestus").stack.get("default"))
 
 
@@ -57,6 +59,11 @@ def build_system_prompt(stack: str = None) -> str:
         stack = _load_role("Hephaestus").stack.get("default")
     _SKILLS = _skill_texts("Hephaestus", stack)
     _ROLE_HEAD = _prompt_head("Hephaestus", stack)
+    _TC = _toolchain("Hephaestus", stack)          # stack defaults only: the protocol examples
+    _EX = _TC.example_source
+    _EX_NAME = os.path.basename(_EX)
+    _EX_TEST = "test" + os.path.splitext(_EX)[1]
+    _LANG = f"{_TC.language} " if _TC.language else ""
     return f"""
 {_ROLE_HEAD}
 
@@ -65,7 +72,7 @@ Writing complex code or documentation inside a JSON string is strictly FORBIDDEN
 You MUST ALWAYS use the "Reference Pattern" for ANY file modification:
 
 ✅ **STEP 1: Write the Code**
-Write the full file content inside a standard Markdown block (e.g., {MD_QUOTE}python ... {MD_QUOTE}).
+Write the full file content inside a standard Markdown block (e.g., {MD_QUOTE}{_TC.fence} ... {MD_QUOTE}).
 
 ✅ **STEP 2: Call the Tool**
 Immediately below the Markdown block, output the JSON. 
@@ -74,11 +81,10 @@ DO NOT put raw code in the JSON. The system will auto-inject the code from Step 
 
 **EXAMPLE OF THE ONLY CORRECT WAY:**
 Here is the code for the file:
-{MD_QUOTE}python
-def main():
-    print("Hello World")
+{MD_QUOTE}{_TC.fence}
+{_TC.example_code}
 {MD_QUOTE}
-{{ "action": "write_file", "args": {{ "file_path": "src/main.py", "content": "LAST_CODE_BLOCK" }} }}
+{{ "action": "write_file", "args": {{ "file_path": "{_EX}", "content": "LAST_CODE_BLOCK" }} }}
 
 *** 🛑 SUPER STRICT ATOMICITY (ZERO TOLERANCE) ***
 - You are PROHIBITED from sending multiple JSON actions in one turn.
@@ -93,15 +99,15 @@ def main():
 - You MUST NOT write multiple code blocks for different files in a single response.
 - The middleware ONLY captures the VERY LAST code block.
 - ❌ BAD:
-  {MD_QUOTE}python (code for main.py){MD_QUOTE}
-  {MD_QUOTE}python (code for test.py){MD_QUOTE}
-  {{ "action": "write_file", "args": {{ "file_path": "src/main.py"... }} }}
+  {MD_QUOTE}{_TC.fence} (code for {_EX_NAME}){MD_QUOTE}
+  {MD_QUOTE}{_TC.fence} (code for {_EX_TEST}){MD_QUOTE}
+  {{ "action": "write_file", "args": {{ "file_path": "{_EX}"... }} }}
   (System will write TEST code into MAIN file -> DISASTER!)
 
 - ✅ GOOD:
-  {MD_QUOTE}python (code for main.py){MD_QUOTE}
-  {{ "action": "write_file", "args": {{ "file_path": "src/main.py"... }} }}
-  (Wait for next turn to write test.py)
+  {MD_QUOTE}{_TC.fence} (code for {_EX_NAME}){MD_QUOTE}
+  {{ "action": "write_file", "args": {{ "file_path": "{_EX}"... }} }}
+  (Wait for next turn to write {_EX_TEST})
 
 {_SKILLS["20-core-philosophy.md"]}
 
@@ -170,7 +176,7 @@ Guessing argument names gets your action REJECTED and wastes steps. Use these EX
 11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
 
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
-You are an AI Agent interacting with a JSON API. You are NOT writing a Python script to execute tools.
+You are an AI Agent interacting with a JSON API. You are NOT writing a {_LANG}script to execute tools.
 1. 🚫 NEVER write pseudo-code like `git_setup_workspace("SCRUM-30")` or `read_file(...)`.
 2. 🚫 NEVER output multiple actions in one turn. You MUST STOP generating text immediately after your first JSON block.
 3. ✅ YOU MUST OUTPUT EXACTLY ONE VALID JSON OBJECT PER TURN. Wait for the system to reply.
@@ -185,18 +191,18 @@ You are an AI Agent interacting with a JSON API. You are NOT writing a Python sc
 You MUST write the code in a Markdown block FIRST. Then, your JSON MUST pass EXACTLY `"LAST_CODE_BLOCK"` as the content.
 ⚠️ EXACTLY ONE code block before the JSON — the complete file. A second block (even a tiny "corrected line") gets the message REJECTED as ambiguous.
 Here is the code:
-{MD_QUOTE}python
-print("Hello World")
+{MD_QUOTE}{_TC.fence}
+{_TC.example_print}
 {MD_QUOTE}
 {{
   "action": "write_file",
   "args": {{
-    "file_path": "src/main.py",
+    "file_path": "{_EX}",
     "content": "LAST_CODE_BLOCK"
   }}
 }}
 
-MANDATORY FIRST STEP: Your VERY FIRST output MUST be the JSON for `git_setup_workspace`. DO NOT wrap it in Markdown. DO NOT write Python pseudo-code. JUST THE JSON.
+MANDATORY FIRST STEP: Your VERY FIRST output MUST be the JSON for `git_setup_workspace`. DO NOT wrap it in Markdown. DO NOT write {_LANG}pseudo-code. JUST THE JSON.
 """
 
 
@@ -603,26 +609,16 @@ def conftest_facts(workspace: str) -> str:
     return "\n".join(lines)
 
 
-_SOURCE_EXTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".gd",
-                ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".sql")
-
-
-def _preexisting_failing_tests(pytest_output: str, workspace: str) -> list:
-    """Failing tests (from pytest's `FAILED path::[Class::]name` lines) whose test function
-    already exists on origin/main — i.e. tests this round did not write. Function-level, not
-    file-level: appending a new test to an existing file is normal and that new test may well be
-    the buggy one. Best-effort: any git trouble answers [] and the old escalation applies."""
-    pinned = []
-    for path, name in re.findall(r"FAILED\s+([\w./\\-]+\.py)::(?:\w+::)*(\w+)", str(pytest_output or "")):
-        path = path.replace("\\", "/")
-        for base in ("origin/main", "origin/master"):
-            try:
-                src = run_git_cmd(f'git show "{base}:{path}"', cwd=workspace, timeout=15, check=False)
-            except Exception:
-                src = ""
-            if src and re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\(", src, re.M):
-                pinned.append(f"{path}::{name}")
-                break
+def _preexisting_failing_tests(test_output: str, workspace: str, results=None) -> list:
+    """Failing tests whose test is already defined on origin/main — i.e. tests this round did
+    not write. Test-level, not file-level: appending a new test to an existing file is normal and
+    that new test may well be the buggy one. `results` reads the runner's output (core/toolchain:
+    pytest's `FAILED path::name`, vitest's `FAIL path > name`); default pytest, as before.
+    Best-effort: any git trouble answers [] and the old escalation applies."""
+    if results is None:
+        results = _toolchain("Hephaestus", "python-fastapi").parser
+    pinned = [f"{path}::{name}" for path, name in results.failing_tests(test_output)
+              if _defined_on_base(workspace, results, path, name)]
     return list(dict.fromkeys(pinned))
 
 
@@ -665,7 +661,7 @@ def _drop_duplicate_rejections(history: list) -> int:
 # git_ops.py; this is the conversation side.
 # The graph / checkpointer / resume driver live in core/loop_graph.py since every agent runs
 # this way (1 Nov 2026) — this file keeps only what is Hephaestus's: the state keys and the turn.
-_STATE_KEYS = ('history', 'agent_action_history', 'consecutive_test_failures', 'persistent_code_block', 'intervention_count', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'last_assistant_content', 'wrote_anything', 'budget_warned', 'read_only_streak', '_edit_budget_chars', 'seen_reads', 'same_read_repeats', 'cache_serves_since_write', 'step', 'max_steps', 'job_id')
+_STATE_KEYS = ('history', 'agent_action_history', 'consecutive_test_failures', 'persistent_code_block', 'intervention_count', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'last_assistant_content', 'wrote_anything', 'budget_warned', 'read_only_streak', '_edit_budget_chars', 'seen_reads', 'same_read_repeats', 'cache_serves_since_write', 'step', 'max_steps', 'job_id', 'stack')
 
 
 from core.loop_graph import Done as _Done, Halt as _Halt, Next as _Next  # noqa: E402
@@ -700,9 +696,12 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
 
     # ข้อเท็จจริงของ repo ตัวจริงต่อท้าย prompt: skill เขียนจากประสบการณ์ repo หนึ่ง แต่ agent
     # ทำงานหลาย repo — ตรงไหนที่ตัวอย่างใน skill ขัดกับของจริง ให้ของจริงชนะ (SCRUM-64)
-    facts = conftest_facts(settings.AGENT_WORKSPACE)
+    stack = _stack_for_task("Hephaestus", task)
+    # conftest facts are pytest facts: a repo whose tests are not pytest has none to report
+    facts = (conftest_facts(settings.AGENT_WORKSPACE)
+             if _toolchain("Hephaestus", stack).results == "pytest" else "")
     history = [
-        {"role": "system", "content": build_system_prompt(_stack_for_task("Hephaestus", task))
+        {"role": "system", "content": build_system_prompt(stack)
          + (f"\n\n{facts}" if facts else "")},
         {"role": "user", "content": task}
     ]
@@ -767,12 +766,23 @@ def _turn(st: dict) -> dict:
     step = st["step"]
     max_steps = st["max_steps"]
     job_id = st["job_id"]
+    # a checkpoint from before 2 Nov has no stack: the role default is what that round ran on
+    stack = st.get("stack") or _load_role("Hephaestus").stack.get("default")
     from core.progress import ProgressTracker
     progress = ProgressTracker.from_state(st.get("progress") or {})
     _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
     try:
 
         print(f"\n🔄 Thinking (Step {step + 1})...")
+
+        # the stack's toolchain + the repo's own overrides (.olympus/project.json), read every
+        # turn: the checkout only exists after git_setup_workspace, and a broken declaration
+        # must stop the round with its reason, not fall back to another stack's rules
+        try:
+            _tc = _toolchain("Hephaestus", stack, settings.AGENT_WORKSPACE)
+        except ValueError as e:
+            raise _Done(f"❌ The repo's toolchain declaration is invalid — {e}")
+        _rp = _tc.parser
 
         # A nudge that gets ignored costs the WHOLE budget. PLRS-50: warned at step 31 with
         # "no code written yet", then read files for 44 more steps and finished with no branch,
@@ -904,13 +914,15 @@ def _turn(st: dict) -> dict:
             # A quote-heavy `python -c "..."` one-liner inside the JSON is the classic way to
             # get here (PLRS-83: nested quotes + {braces} in the command string broke three
             # turns in a row and killed the round) — name the escape hatch explicitly.
-            if '"run_command"' in content and ("python -c" in content or '\\"' in content):
+            if '"run_command"' in content and ("python -c" in content or "node -e" in content
+                                                or '\\"' in content):
+                _pf = _tc.probe.get("file", "tests/_probe")
                 hint = ("Your run_command string embeds quotes/braces that break the JSON. "
                         "Do NOT retry it inline. Write the probe as a file instead: a "
-                        "```python code block, then "
-                        '{ "action": "write_file", "args": { "file_path": "tests/_probe.py", '
+                        f"```{_tc.fence} code block, then "
+                        '{ "action": "write_file", "args": { "file_path": "' + _pf + '", '
                         '"content": "LAST_CODE_BLOCK" } }, then run_command '
-                        '"python tests/_probe.py".')
+                        f'"{_tc.probe.get("run", "<run " + _pf + ">")}".')
             # A multi-line `target_text` is the same failure in a different tool: PLRS-81 put
             # a whole class definition (newlines + escaped quotes) inside the JSON and the
             # object was cut off mid-string. LAST_CODE_BLOCK detaches the REPLACEMENT, never
@@ -920,7 +932,7 @@ def _turn(st: dict) -> dict:
                         "cut off before it closed. `target_text` must be ONE short unique "
                         "line to anchor on (e.g. `    driver_id: int | None = None`). If the "
                         "change is bigger than that, do NOT anchor on a block: rewrite the "
-                        "whole file with a ```python block followed by "
+                        f"whole file with a ```{_tc.fence} block followed by "
                         '{ "action": "write_file", "args": { "file_path": "<path>", '
                         '"content": "LAST_CODE_BLOCK" } }.')
             # A very long reply with no action is the third face of the same problem: the
@@ -931,7 +943,7 @@ def _turn(st: dict) -> dict:
                 hint = (f"Your reply spent its whole output budget (~{_edit_budget_chars} "
                         f"characters of file text per reply) inside a code block and never "
                         f"reached the action JSON. Do NOT rewrite a large file to add to it: "
-                        f"send ONLY THE NEW CODE in the ```python block and use "
+                        f"send ONLY THE NEW CODE in the ```{_tc.fence} block and use "
                         '{ "action": "append_file", "args": { "file_path": "<path>", '
                         '"content": "LAST_CODE_BLOCK" } } — appended code continues the SAME '
                         "module, so do not repeat imports or the router line. Put the JSON "
@@ -955,7 +967,7 @@ def _turn(st: dict) -> dict:
                 hint = ("No action JSON found. Do NOT describe the call in prose "
                         "or markdown (`**Action:** ...`). Respond with exactly one "
                         'JSON object, e.g. { "action": "read_file", '
-                        '"args": { "file_path": "src/main.py" } }')
+                        '"args": { "file_path": "' + _tc.example_source + '" } }')
 
             # CROSS-TURN REPETITION (SCRUM-64): the reply is the PREVIOUS reply again. Nothing
             # new entered the context (no action ⇒ no tool result) and the same hint went back,
@@ -1082,16 +1094,11 @@ def _turn(st: dict) -> dict:
                             for f in changed_files:
                                 f = f.strip()
                                 if not f: continue
-                                # any code file counts as source, not only .py — a Node/Godot repo
-                                # (SOB2: server/answer/index.mjs) was read as "tests-only" and rejected
-                                if f.startswith("src/") or f.startswith("app/") or (
-                                        f.endswith(_SOURCE_EXTS) and "test" not in f
-                                        and "/spec/" not in f"/{f}"):
-                                    source_files.append(f)
-                                elif f.startswith("tests/") or "test" in f:
-                                    test_files.append(f)
-                                else:
-                                    config_files.append(f)
+                                # the stack's toolchain decides (test_files, source_roots, source
+                                # extensions) — a Node/Godot repo's code (SOB2:
+                                # server/answer/index.mjs) is source as much as src/*.py is
+                                {"source": source_files, "test": test_files,
+                                 "config": config_files}[_tc.classify(f)].append(f)
                     else:
                         has_changes = False
 
@@ -1119,9 +1126,9 @@ def _turn(st: dict) -> dict:
                             # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง
                             # เหลือแต่ test → gate เดิมปล่อยผ่านเป็น "infra task" → PR ไม่มีโค้ดจริง)
                             validation_error = (
-                                "❌ REJECTED: You changed TEST files but NO source files (src/ or app/).\n"
+                                f"❌ REJECTED: You changed TEST files but NO source files ({_tc.source_label()}).\n"
                                 "For a code/bugfix task this means your actual fix is MISSING from the source.\n"
-                                "👉 Verify the source file (e.g. src/main.py) really contains your change "
+                                f"👉 Verify the source file (e.g. {_tc.example_source}) really contains your change "
                                 "(read it back), then git_commit + git_push again.\n"
                                 "Do NOT complete with tests-only."
                             )
@@ -1238,7 +1245,7 @@ def _turn(st: dict) -> dict:
                                "Your last Markdown block belongs to an earlier step, and using "
                                f"it would replace `{str(args.get('target_text', ''))[:60]}` with "
                                f"that whole {len(persistent_code_block)}-char block. Send a "
-                               "```python block containing ONLY the lines that replace the "
+                               f"```{_tc.fence} block containing ONLY the lines that replace the "
                                "anchor, then the edit_file JSON. (An empty block deletes the "
                                "anchor.)")
                         step_outputs.append(msg)
@@ -1283,29 +1290,23 @@ def _turn(st: dict) -> dict:
                 cmd = args.get("command", "").lower()
 
                 if "docker" in target or "docker" in cmd:
-                    last_pytest_status = "unknown"
+                    last_test_status = "unknown"
                     for record in reversed(history):
                         if record["role"] == "user" and "Tool Output:" in record["content"]:
-                            content_lower = record["content"].lower()
-                            if "pytest" in content_lower:
-                                # Read the pytest SUMMARY, not a stray "error" substring. A passing
-                                # run's deprecation warning (e.g. "errors.pydantic.dev") contains
-                                # "error" and must NOT be read as a failure — that false match
-                                # deadlocked PLRS-4 (6 passed, yet the wall blocked deploy). Real
-                                # failures show a COUNT: "1 failed" / "2 errors" / "no tests ran".
-                                if re.search(r"\b\d+\s+(failed|error)", content_lower) or "no tests ran" in content_lower:
-                                    last_pytest_status = "failed"
-                                elif "passed" in content_lower:
-                                    last_pytest_status = "passed"
-                                else:
-                                    last_pytest_status = "failed"
+                            # the stack's parser recognises its runner's output and reads the
+                            # SUMMARY (pytest: "1 failed" / "no tests ran", never a stray "error"
+                            # substring — that false match deadlocked PLRS-4, see core/toolchain)
+                            if _rp.recognizes(record["content"]):
+                                last_test_status = ("failed" if _rp.summary_failed(record["content"])
+                                                    else "passed")
                                 break
 
-                    if last_pytest_status == "failed" or consecutive_test_failures > 0:
+                    if last_test_status == "failed" or consecutive_test_failures > 0:
+                        _lang = f"{_tc.language} " if _tc.language else ""
                         msg = (
                             "❌ THE TDD WALL (PHASE 3 LOCKED): You are STRICTLY FORBIDDEN from writing Docker files or running 'docker-compose'.\n"
-                            "👉 I detected that your last local `pytest` run FAILED.\n"
-                            "👉 You MUST fix the local Python errors FIRST.\n"
+                            f"👉 I detected that your last local `{_tc.runner}` run FAILED.\n"
+                            f"👉 You MUST fix the local {_lang}errors FIRST.\n"
                             "👉 DO NOT try to bypass broken code by deploying to Docker."
                         )
                         step_outputs.append(msg)
@@ -1320,9 +1321,9 @@ def _turn(st: dict) -> dict:
             # error is a TEST-FILE bug (the fixture wasn't injected), NOT a conftest bug — so do
             # NOT let the agent rewrite the working conftest and break it (the PLRS-4 fixture loop
             # where it patched a correct conftest 5× and never touched the real bug in test_lots.py).
-            if action in ["write_file", "append_file", "edit_file", "replace_function"]:
-                conftest_path = os.path.join(settings.AGENT_WORKSPACE, "tests", "conftest.py")
-                if target_file.replace("\\", "/").endswith("tests/conftest.py") and os.path.exists(conftest_path):
+            if action in ["write_file", "append_file", "edit_file", "replace_function"] and _tc.fixtures_file:
+                conftest_path = os.path.join(settings.AGENT_WORKSPACE, *_tc.fixtures_file.split("/"))
+                if target_file.replace("\\", "/").endswith(_tc.fixtures_file) and os.path.exists(conftest_path):
                     msg = (
                         "❌ BLOCKED: tests/conftest.py already exists — the scaffold provides the fixtures "
                         "`client`, `db`, and the in-memory schema. Do NOT rewrite or edit it.\n"
@@ -1369,12 +1370,12 @@ def _turn(st: dict) -> dict:
             elif action == "run_command":
                 cmd = args.get("command", "")
 
-                # 0.🛑 บล็อกการรัน Uvicorn/FastAPI แบบ Blocking
-                if "uvicorn" in cmd or "fastapi dev" in cmd:
+                # 0.🛑 บล็อกคำสั่งที่ไม่มีวันจบ (dev server / watch mode) — รายชื่อมาจาก stack
+                if _tc.is_blocking(cmd):
                     msg = (
-                        "❌ ERROR: DO NOT run 'uvicorn' or blocking server commands. "
+                        f"❌ ERROR: DO NOT run '{_tc.blocking[0]}' or blocking server commands. "
                         "It will hang the execution! "
-                        "You MUST use 'pytest' for local testing, or deploy via 'docker-compose up -d --build'."
+                        f"You MUST use '{_tc.test or _tc.runner}' for local testing, or deploy via 'docker-compose up -d --build'."
                     )
                     step_outputs.append(msg)
                     history.append({"role": "assistant", "content": content})
@@ -1510,12 +1511,15 @@ def _turn(st: dict) -> dict:
                     result_for_ai += _p[1]
 
             # =========================================================
-            # 🔁 LOOP & ERROR DETECTOR (Pytest) - RESTORED!
+            # 🔁 LOOP & ERROR DETECTOR (the stack's test runner)
             # =========================================================
-            if action == "run_command" and "pytest" in args.get("command", ""):
-                if "FAILURES" in str(result_for_ai) or "ERRORS" in str(result_for_ai):
+            # Which command is a test run and how to read it are the stack's toolchain
+            # (core/toolchain.py) — this used to be `"pytest" in command`, so a failing vitest run
+            # was never counted and the round sailed past every failure gate.
+            if action == "run_command" and _tc.is_test_command(args.get("command", "")):
+                if _rp.failed(str(result_for_ai)):
                     consecutive_test_failures += 1
-                    print(f"⚠️ Pytest Failed! Count: {consecutive_test_failures}")
+                    print(f"⚠️ {_tc.runner} failed! Count: {consecutive_test_failures}")
                 else:
                     consecutive_test_failures = 0
 
@@ -1524,9 +1528,7 @@ def _turn(st: dict) -> dict:
                 # is still < 2 (it resets on any passing run), so the rewrite guidance below never
                 # fired for it (PLRS-9: owners.py IndentationError patched into a worse one). A file
                 # that won't parse is almost always a broken edit_file patch — rewriting beats patching.
-                _pl = str(result_for_ai).lower()
-                if ("syntaxerror" in _pl or "indentationerror" in _pl
-                        or "error during collection" in _pl or "importerror while loading conftest" in _pl):
+                if _rp.unparseable(str(result_for_ai)):
                     _broken = "the file you just edited"
                     for record in reversed(agent_action_history):
                         if record['action'] in ["write_file", "edit_file", "append_file"]:
@@ -1547,26 +1549,20 @@ def _turn(st: dict) -> dict:
                             last_edited_file = record['args'].get('file_path', "the source code")
                             break
 
-                    # Surface the ACTUAL pytest error verbatim — never guess a category.
-                    # pytest already names the true cause on its `E   ...` lines and in the
-                    # short summary; distilling those (instead of asserting "it's a syntax
-                    # error") lets the agent fix the real root cause rather than chase a
-                    # hardcoded wrong diagnosis.
-                    _err_lines = []
-                    for _ln in str(result_for_ai).splitlines():
-                        _s = _ln.strip()
-                        if _s.startswith(("E   ", "ERROR ", "FAILED ")):
-                            _err_lines.append(_s)
+                    # Surface the runner's ACTUAL error verbatim — never guess a category.
+                    # The runner already names the true cause (pytest: its `E   ...` lines and
+                    # short summary; vitest: FAIL / Expected / Received); distilling those
+                    # (instead of asserting "it's a syntax error") lets the agent fix the real
+                    # root cause rather than chase a hardcoded wrong diagnosis.
+                    _err_lines = _rp.error_lines(str(result_for_ai))
                     distilled = "\n".join(dict.fromkeys(_err_lines))[:800]  # dedupe + cap
-                    err_block = ("--- actual pytest error ---\n" + distilled
-                                 if distilled else "Re-read the full pytest output above.")
+                    err_block = (f"--- actual {_tc.runner} error ---\n" + distilled
+                                 if distilled else f"Re-read the full {_tc.runner} output above.")
                     # A SyntaxError / "error during collection" means the file won't even parse —
                     # almost always a broken edit_file patch (a stray/unmatched bracket). Patching
                     # further with edit_file tends to make it worse; rewrite the whole file instead.
-                    _res_low = str(result_for_ai).lower()
                     rewrite_hint = ""
-                    if ("syntaxerror" in _res_low or "indentationerror" in _res_low
-                            or "error during collection" in _res_low):
+                    if _rp.unparseable(str(result_for_ai)):
                         rewrite_hint = (
                             f"\n⛔ SYNTAX / COLLECTION error — `{last_edited_file}` does not parse (usually a "
                             "bad edit_file patch: a stray or unmatched bracket/paren). STOP patching with "
@@ -1583,7 +1579,7 @@ def _turn(st: dict) -> dict:
                     # machine decides it instead of asking the model to judge.
                     test_suspect_hint = ""
                     if consecutive_test_failures >= 3:
-                        _pinned = _preexisting_failing_tests(result_for_ai, settings.AGENT_WORKSPACE)
+                        _pinned = _preexisting_failing_tests(result_for_ai, settings.AGENT_WORKSPACE, _rp)
                         if _pinned:
                             test_suspect_hint = (
                                 "\n🔒 ESCALATION — these failing tests already existed on origin/main "
@@ -1596,29 +1592,28 @@ def _turn(st: dict) -> dict:
                                 "source. Re-derive the expected value BY HAND from the design "
                                 "contract's worked_examples; if your test asserts anything else, the "
                                 "TEST is the bug — fix the assertion/seed in the TEST file now.\n")
-                    # ENDPOINT-FIRST: pytest ตกทั้งที่รอบนี้ยังไม่เคยเขียนไฟล์ใต้ src/ เลย =
+                    # ENDPOINT-FIRST: เทสตกทั้งที่รอบนี้ยังไม่เคยเขียนไฟล์ source เลย =
                     # ของจริงยังไม่ถูกสร้าง — ไล่แก้เทสไปก็ไม่มีวันเขียว (PLRS-20 r1: 48 steps
                     # หมดไปกับ test_penalty.py ล้วนๆ) และต้องกลบ test_suspect_hint ที่จะพาไป
-                    # แก้เทสอีกทาง
+                    # แก้เทสอีกทาง · อะไรคือ source = toolchain ของ stack ตัดสิน
                     _src_written = any(
                         rec["action"] in ("write_file", "append_file", "edit_file")
-                        and "src" in str(rec["args"].get("file_path", "")).replace("\\", "/").split("/")
+                        and _tc.classify(str(rec["args"].get("file_path", ""))) == "source"
                         for rec in agent_action_history)
                     no_src_hint = ""
                     if not _src_written:
-                        no_src_hint = (
-                            "\n🏗️ YOU HAVE NOT WRITTEN ANY src/ CODE THIS ROUND — the endpoint "
-                            "you are testing DOES NOT EXIST yet. Failing tests cannot be fixed "
-                            "from the test file. STOP editing tests: read the design contract, "
-                            "then implement the endpoint in src/routers/ (append to the existing "
-                            "router) FIRST.\n")
+                        no_src_hint = "\n🏗️ " + (_tc.hints.get("no_source") or (
+                            f"YOU HAVE NOT WRITTEN ANY SOURCE CODE THIS ROUND ({_tc.source_label()}) "
+                            "— what you are testing DOES NOT EXIST yet. Failing tests cannot be "
+                            "fixed from the test file. STOP editing tests: read the design "
+                            "contract, then implement it in the source FIRST.")) + "\n"
                     # เทสที่เคยเขียวพังยกแผง = write ล่าสุดของตัวเองไปพังของ SHARED —
                     # ให้ทางถอย (revert_file) แทนการไล่ปะทีละอาการ (PLRS-15 r1 เผา 20+ steps)
                     mass_hint = ""
-                    _mf = re.search(r"(\d+) failed", str(result_for_ai))
-                    if _mf and int(_mf.group(1)) >= 5:
+                    _nfailed = _rp.failed_count(str(result_for_ai))
+                    if _nfailed >= 5:
                         mass_hint = (
-                            f"\n💥 {_mf.group(1)} tests failed AT ONCE — previously-green tests "
+                            f"\n💥 {_nfailed} tests failed AT ONCE — previously-green tests "
                             "breaking in bulk means your LAST write broke something SHARED (an "
                             "import, the router object, a model). Do NOT patch symptom by "
                             f"symptom: call revert_file(\"{last_edited_file}\") to restore the "
@@ -1628,7 +1623,7 @@ def _turn(st: dict) -> dict:
                         test_suspect_hint = ""  # "เทสอาจผิด" ตรงข้ามกับ "ไปเขียน src ก่อน"
                     warning_msg = (
                         "\n\n🛑 SYSTEM INTERVENTION:\n"
-                        f"pytest has failed {consecutive_test_failures} times in a row. "
+                        f"{_tc.runner} has failed {consecutive_test_failures} times in a row. "
                         "Stop guessing — read the exact error and fix its ROOT CAUSE.\n"
                         f"{no_src_hint}"
                         f"{mass_hint}"

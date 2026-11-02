@@ -1,2 +1,36 @@
 label: Python · FastAPI
 tools: [install_package]
+
+# What the LOOP needs to know about this stack (core/toolchain.py). A repo overrides any key in
+# its .olympus/project.json "toolchain": {...}. These values reproduce what the loop hardcoded
+# before 2 Nov 2026, with deliberate differences in what counts as a TEST file: it is now named
+# like one (tests/, test_*, *_test.py, conftest.py, spec/) and that is checked before the source
+# roots. Before, any path containing "test" was a test (src/routers/contest.py was not source)
+# unless it sat under src/ or app/ (src/test_utils.py was), and spec/ fell through to "config".
+toolchain:
+  language: Python
+  runner: pytest
+  test: pytest
+  test_markers: [pytest]
+  results: pytest
+  source_roots: [src, app]
+  test_files: ["tests/*", "*/tests/*", "test_*", "*/test_*", "*_test.py", "conftest.py",
+               "*/conftest.py", "spec/*", "*/spec/*"]
+  setup: []                       # the .venv + requirements.txt install stays in git_ops
+  local_dirs: [.venv/]
+  blocking: [uvicorn, fastapi dev]
+  fixtures_file: tests/conftest.py
+  infra_files: [requirements.txt]
+  fence: python
+  example_source: src/main.py
+  example_code: |-
+    def main():
+        print("Hello World")
+  example_print: print("Hello World")
+  probe: {file: tests/_probe.py, run: python tests/_probe.py}
+  hints:
+    no_source: >-
+      YOU HAVE NOT WRITTEN ANY src/ CODE THIS ROUND — the endpoint you are testing DOES NOT
+      EXIST yet. Failing tests cannot be fixed from the test file. STOP editing tests: read the
+      design contract, then implement the endpoint in src/routers/ (append to the existing
+      router) FIRST.

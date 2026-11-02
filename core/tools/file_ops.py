@@ -909,8 +909,39 @@ def _pytest_collect_guard(full_path: str, new_content: str) -> str:
 
 _INFRA_NAMES = ("dockerfile", "docker-compose.yml", "docker-compose.yaml",
                 "docker-compose.qa.yml", "docker-compose.knowledge.yml",
-                "jenkinsfile", ".gitignore", "requirements.txt")
+                "jenkinsfile", ".gitignore")
 _INFRA_DIRS = (".github", ".ci", "deploy")
+
+
+def _stack_infra_names() -> tuple:
+    """The stack's own infra files (core/toolchain.py `infra_files`: requirements.txt for
+    python-fastapi, package-lock.json for node-ts). A stack that declares none of its own keeps
+    requirements.txt — what this guard refused for every agent before 2 Nov."""
+    try:
+        from core.toolchain import active
+        tc = active()
+    except Exception:  # noqa: BLE001 — never let the lookup itself unblock a write
+        tc = None
+    if tc is not None and "infra_files" in tc.origin:
+        return tuple(n.lower() for n in tc.infra_files)
+    return ("requirements.txt",)
+
+
+def _guard_applies(gid: str) -> bool:
+    """A write guard the registry scopes to stacks (core/guardrails.py `stacks=`) runs only on
+    those stacks — so the registry and the code say the same thing. Until 2 Nov the registry
+    claimed `tool.pytest_collect` was python-fastapi only while this file ran it for every
+    stack: harmless only because each guard happened to filter by file extension. An agent with
+    no stack axis keeps every guard, and any doubt keeps the guard ON."""
+    try:
+        from core.guardrails import REGISTRY, applies
+        from core.roles import load_role, stack_for
+        agent = settings.CURRENT_AGENT_NAME
+        if not load_role(agent).stack:
+            return True
+        return applies(REGISTRY[gid], stack_for(agent))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _infra_write_guard(full_path: str) -> str:
@@ -925,12 +956,12 @@ def _infra_write_guard(full_path: str) -> str:
     low = full_path.replace("\\", "/").lower()
     parts = low.split("/")
     name = parts[-1]
-    if name in _INFRA_NAMES or any(d in parts[:-1] for d in _INFRA_DIRS):
+    if name in _INFRA_NAMES + _stack_infra_names() or any(d in parts[:-1] for d in _INFRA_DIRS):
         return (f"❌ REJECTED — `{parts[-1]}` is INFRASTRUCTURE, not part of a feature card. The "
                 f"file was NOT changed.\nDockerfiles, compose files, CI config and dependency "
                 f"manifests are owned by the deploy/orchestrator track and are never in a feature "
                 f"ticket's files_to_touch — a change here breaks the whole QA environment instead "
-                f"of one endpoint. Implement the ticket in `src/` (+ its tests); if you genuinely "
+                f"of one endpoint. Implement the ticket in the source (+ its tests); if you genuinely "
                 f"believe the environment is wrong, say so in your task_complete summary and let a "
                 f"human decide.")
     return None
@@ -1049,12 +1080,14 @@ def _playwright_write_guard(full_path: str, new_content: str) -> str:
 def _write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
     """All pre-write gates: infra files (J), .py (guards A-I), pytest collect (test files),
     .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
+    # each stack-scoped guard runs only where the registry says it applies (_guard_applies)
     return (_infra_write_guard(full_path)
             or _python_write_guard(full_path, new_content, old_content, relocating)
-            or _pytest_collect_guard(full_path, new_content)
-            or _robot_write_guard(full_path, new_content)
-            or _playwright_write_guard(full_path, new_content)
-            or _template_write_guard(full_path, new_content))
+            or (_guard_applies("tool.pytest_collect") and _pytest_collect_guard(full_path, new_content))
+            or (_guard_applies("tool.robot_dryrun") and _robot_write_guard(full_path, new_content))
+            or (_guard_applies("tool.playwright_list") and _playwright_write_guard(full_path, new_content))
+            or (_guard_applies("tool.template_write") and _template_write_guard(full_path, new_content))
+            or None)
 
 
 def revert_file(file_path: str) -> str:
