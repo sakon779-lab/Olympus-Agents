@@ -73,6 +73,11 @@ def alive(pid):
 
 from mcp_servers import job_process as JP  # noqa: E402
 
+# the jobs below write into the real logs/mcp_jobs/ — the monitor's log panel reads it, so every
+# file this eval creates is removed at the end (otherwise the panel shows test jobs)
+os.makedirs(JP.JOBS_DIR, exist_ok=True)
+BEFORE = set(os.listdir(JP.JOBS_DIR))
+
 print("== 1-3. job_process on its own ==")
 write_fixture("v1")
 p = JP.spawn("Hephaestus", "jp_t1", "jobfix:echo", {"task": "Implement X-1", "resume": False}, task="Implement X-1")
@@ -176,6 +181,30 @@ for action, target in targets.items():
     except Exception as e:  # noqa: BLE001
         ok = e
     check(f"Apollo {action} → {target} accepts {kw_keys[action]}", ok is True, ok)
+
+print("\n== 7. the monitor's log panel shows a job's process output ==")
+# a job that dies before the agent opens its log leaves its traceback only in the .out file;
+# /logs/{agent} must pick that file when it is the newest, or the panel shows the last round
+crash_out = JP.paths("Hephaestus", "jp_t3")["out"]
+check("a crashed job's traceback is in its .out file", "kaboom" in open(crash_out, encoding="utf-8").read())
+future = time.time() + 120
+os.utime(crash_out, (future, future))
+try:
+    from a2a.gateway import agent_log
+    panel = agent_log("hephaestus", lines=40)
+    check("/logs/hephaestus shows the newest job's .out", panel.get("file", "").endswith("hephaestus_jp_t3.out")
+          and "kaboom" in "\n".join(panel.get("lines", [])), panel)
+except ImportError as e:  # the gateway's own deps (fastapi) missing in this env
+    check("a2a.gateway importable", False, e)
+
+time.sleep(1)                                                  # let cancelled children release files
+for name in set(os.listdir(JP.JOBS_DIR)) - BEFORE:
+    try:
+        os.remove(os.path.join(JP.JOBS_DIR, name))
+    except OSError:
+        pass
+check("the eval leaves no job files behind", not (set(os.listdir(JP.JOBS_DIR)) - BEFORE),
+      set(os.listdir(JP.JOBS_DIR)) - BEFORE)
 
 print()
 print("%d passed, %d failed" % (PASS, FAIL))

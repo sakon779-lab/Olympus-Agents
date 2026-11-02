@@ -205,8 +205,14 @@ def agent_log(agent: str, lines: int = 40):
     agent = (agent or "").lower()
     if agent not in _LOG_AGENTS:
         return {"agent": agent, "error": "unknown agent", "lines": []}
-    base = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs", agent)
-    files = glob.glob(os.path.join(base, "*.log"))
+    root = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
+    base = os.path.join(root, agent)
+    # + the MCP job's process output (logs/mcp_jobs/<agent>_<job>.out, since 2 Nov 2026): every MCP
+    # job runs in its own process, and a job that dies before the agent opens its log (an import
+    # error, a bad .env) leaves its traceback ONLY there — without it this panel would keep
+    # showing the previous round's log as if it were the current one
+    files = (glob.glob(os.path.join(base, "*.log"))
+             + glob.glob(os.path.join(root, "mcp_jobs", f"{agent}_*.out")))
     if not files:
         return {"agent": agent, "file": None, "lines": [], "running": False}
     newest = max(files, key=os.path.getmtime)

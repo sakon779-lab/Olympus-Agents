@@ -64,7 +64,11 @@ def main(spec_path: str) -> int:
                else str(result)})
         return 0
     except BaseException as e:  # noqa: BLE001 — SystemExit/KeyboardInterrupt included: report them
-        write({"ok": False, "error": f"{type(e).__name__}: {e}\n{traceback.format_exc()[-4000:]}"})
+        error = f"{type(e).__name__}: {e}\n{traceback.format_exc()[-4000:]}"
+        # into the .out file too: the monitor's log panel reads it, and a job that died before the
+        # agent opened its own log has nothing else to show there
+        print(f"❌ [job_child] job {spec.get('job_id')} failed — {error}", flush=True)
+        write({"ok": False, "error": error})
         return 1
 
 
