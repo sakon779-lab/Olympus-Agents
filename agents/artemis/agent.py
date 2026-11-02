@@ -524,13 +524,28 @@ def extract_code_block(text: str) -> str:
 
 
 # issue-key prefix -> the shared QA repo's project folder (multi-project layout:
-# resources/projects/<svc>/config.robot + tests/<svc>/). Add a line when a new pilot project joins.
+# resources/projects/<svc>/config.robot + tests/<svc>/). The two pilots that predate the manifest
+# stay here; any other project declares it in its own repo: .olympus/project.json
+# {"qa": {"service": "<folder>"}} (or ARTEMIS_SERVICE_<PREFIX> to override on this machine).
 _PROJECT_SERVICE = {"PLRS": "parking_service", "SCRUM": "payment_service"}
 
 
 def _service_for(issue_key: str) -> str:
+    """env → the project's own declaration → the legacy table → `<prefix>_service`.
+    The last step used to be "payment_service" for ANY unknown project, which would have written
+    ONODE's suite into the payment folder and run it under payment's config — silently."""
     prefix = (issue_key or "").split("-")[0].upper()
-    return _PROJECT_SERVICE.get(prefix, "payment_service")
+    env = (os.getenv(f"ARTEMIS_SERVICE_{prefix}") or "").strip()
+    if env:
+        return env
+    try:
+        from core.roles import declared_project
+        qa = declared_project(issue_key).get("qa") or {}
+        if isinstance(qa, dict) and str(qa.get("service") or "").strip():
+            return str(qa["service"]).strip()
+    except Exception:  # noqa: BLE001 — a read problem falls back to the table, never to a crash
+        pass
+    return _PROJECT_SERVICE.get(prefix, f"{prefix.lower()}_service")
 
 
 # ==============================================================================

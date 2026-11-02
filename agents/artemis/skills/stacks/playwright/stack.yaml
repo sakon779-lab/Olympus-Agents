@@ -3,6 +3,17 @@ label: Playwright Test
 # repo's declared gates (run_project_checks -> `npx playwright test`). A browser-driving MCP tool,
 # when one is granted, is for AUTHORING (reading the real page) only — never the run that counts.
 tools: []
+# The QA repo's package.json carries @playwright/test; git_setup_workspace installs it so the
+# write guard (`npx playwright test --list`) and the run of record never fetch on the fly.
+toolchain:
+  language: TypeScript
+  runner: playwright
+  test: npx playwright test
+  test_markers: [playwright test]
+  results: exit-code
+  setup: ["npm install --no-audit --no-fund"]
+  local_dirs: [.venv/, node_modules/]
+  fence: ts
 vars:
   suite_path: tests/<service>/<KEY>.spec.ts
 routing: |-

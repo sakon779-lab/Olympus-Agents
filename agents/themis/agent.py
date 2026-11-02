@@ -665,8 +665,13 @@ def review_tests(issue_key: str) -> dict:
 # however good it looks. Endpoint surface is deliberately NOT checked here: router prefixes make
 # a static path check guess-y, and Hermes's _surface_check probes the LIVE app at deploy.
 
-_GATE3_EXTS = (".py", ".html", ".jinja", ".jinja2", ".js")
-_GATE3_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "site-packages"}
+# every code extension a stack's toolchain counts as source (core/toolchain) + markup. Until
+# 2 Nov 2026 this was (.py .html .jinja .jinja2 .js): on a TypeScript repo (ONODE) every contract
+# string lived in a .ts file the gate never opened, so it would report each one as MISSING.
+from core.toolchain import _SOURCE_EXTS as _CODE_EXTS  # noqa: E402
+_GATE3_EXTS = tuple(dict.fromkeys(_CODE_EXTS + (".html", ".jinja", ".jinja2")))
+_GATE3_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "site-packages",
+                    "dist", "coverage"}
 # black splits long strings into implicit concatenation ("No driver " "linked…") — collapse the
 # quote juxtaposition and all whitespace runs before searching, or every wrapped string false-fails
 _QUOTE_JUXT_RE = re.compile(r"[\"']\s*[\"']")

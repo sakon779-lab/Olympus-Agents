@@ -209,6 +209,21 @@ def shared_skill_texts(agent: str) -> List[str]:
 _DECLARED_CACHE: Dict[str, Dict] = {}
 
 
+_PROJECT_CACHE: Dict[str, Dict] = {}
+
+
+def declared_project(issue_key: str) -> Dict:
+    """The card's project repo `.olympus/project.json` as a dict ({} when there is none), read
+    through git like _declared_stacks — for agents that live in ANOTHER repo (Artemis, Athena in
+    the QA repo) and still need what the project says about itself."""
+    key = (issue_key or "").strip().upper()
+    if not key:
+        return {}
+    if key not in _PROJECT_CACHE:
+        _declared_stacks(key)
+    return _PROJECT_CACHE.get(key, {})
+
+
 def _declared_stacks(issue_key: str) -> Dict:
     """`stack` from the card's project repo `.olympus/project.json`, read through git
     (origin/main of a dev clone that already exists — Hephaestus's, else Prometheus's). No fetch,
@@ -241,6 +256,7 @@ def _declared_stacks(issue_key: str) -> Dict:
         st = data.get("stack") if isinstance(data, dict) else None
         if isinstance(st, dict):
             found = {k: v for k, v in st.items() if isinstance(v, str) and v}
+        _PROJECT_CACHE[key] = data if isinstance(data, dict) else {}
         break
     _DECLARED_CACHE[key] = found
     return found
@@ -253,8 +269,10 @@ def forget_declared(issue_key: str = None) -> None:
     outlive the checkout that proves otherwise (ONODE-1, 2 Nov 2026)."""
     if issue_key is None:
         _DECLARED_CACHE.clear()
+        _PROJECT_CACHE.clear()
     else:
         _DECLARED_CACHE.pop((issue_key or "").strip().upper(), None)
+        _PROJECT_CACHE.pop((issue_key or "").strip().upper(), None)
 
 
 def stack_for(agent: str, issue_key: str = None) -> Optional[str]:

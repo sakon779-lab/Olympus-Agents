@@ -314,6 +314,33 @@ check("…and the model was told why", any("declares its stack as 'node-ts'" in 
 check("…and the toolchain switched with it: vitest failures are counted",
       any("vitest has failed 2 times" in s for s in seen), seen[-2:])
 
+print("\n== 8. the rest of the ring reads the project, not a Python default ==")
+import agents.themis.agent as th  # noqa: E402
+check("Themis gate 3 searches .ts/.tsx/.mjs too (contract strings live there on node-ts)",
+      all(e in th._GATE3_EXTS for e in (".ts", ".tsx", ".mjs", ".py", ".html")), th._GATE3_EXTS)
+settings.CURRENT_AGENT_NAME = "Artemis"
+import agents.artemis.agent as ar  # noqa: E402
+orig_dp = R.declared_project
+R.declared_project = lambda key: {"qa": {"service": "node_demo"}} if key.startswith("ONODE") else {}
+try:
+    check("Artemis: the project's declared QA folder", ar._service_for("ONODE-2") == "node_demo")
+    check("Artemis: the two legacy pilots keep their folders",
+          ar._service_for("PLRS-9") == "parking_service" and ar._service_for("SCRUM-3") == "payment_service")
+    check("Artemis: an undeclared project is NOT silently payment_service",
+          ar._service_for("ZED-1") == "zed_service", ar._service_for("ZED-1"))
+    os.environ["ARTEMIS_SERVICE_ONODE"] = "override_dir"
+    check("Artemis: the machine can override", ar._service_for("ONODE-2") == "override_dir")
+    os.environ.pop("ARTEMIS_SERVICE_ONODE")
+finally:
+    R.declared_project = orig_dp
+pw = load("Artemis", "playwright")
+check("Artemis playwright stack: npm install at setup, node_modules hidden, venv kept",
+      pw.setup == ["npm install --no-audit --no-fund"] and "node_modules/" in pw.local_dirs
+      and ".venv/" in pw.local_dirs)
+check("Artemis robot-framework stack declares no toolchain (unchanged setup)",
+      load("Artemis", "robot-framework").origin == {})
+settings.CURRENT_AGENT_NAME = "Hephaestus"
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
