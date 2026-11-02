@@ -341,6 +341,27 @@ check("Artemis robot-framework stack declares no toolchain (unchanged setup)",
       load("Artemis", "robot-framework").origin == {})
 settings.CURRENT_AGENT_NAME = "Hephaestus"
 
+print("\n== 9. Prometheus names files in the repo's own language ==")
+settings.CURRENT_AGENT_NAME = "Prometheus"
+import agents.prometheus.agent as pm  # noqa: E402
+orig_ds = R._declared_stacks
+R._declared_stacks = lambda key: {"app": "node-ts"} if str(key).startswith("ONODE") else {}
+try:
+    bad = pm._check_files_to_touch_language({"ticket": "ONODE-2", "files_to_touch": [
+        "src/routers/passes.py (new router)", "src/main.py (register)"]})
+    check("node-ts contract naming .py files is refused, naming the stack", bad and "'node-ts'" in bad[0]
+          and "src/routers/passes.py" in bad[0], bad)
+    check("…a .ts plan passes", pm._check_files_to_touch_language(
+        {"ticket": "ONODE-2", "files_to_touch": ["src/passes.ts (new)", "src/app.ts"]}) == [])
+    check("python-fastapi contracts are judged the same way, in their language",
+          pm._check_files_to_touch_language({"ticket": "PLRS-9", "files_to_touch": ["src/routers/x.py"]}) == []
+          and pm._check_files_to_touch_language({"ticket": "PLRS-9", "files_to_touch": ["src/x.ts"]}) != [])
+    check("schema files (.sql) are never judged as code", pm._check_files_to_touch_language(
+        {"ticket": "ONODE-2", "files_to_touch": ["migrations/001.sql"]}) == [])
+finally:
+    R._declared_stacks = orig_ds
+settings.CURRENT_AGENT_NAME = "Hephaestus"
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

@@ -358,6 +358,52 @@ def _check_files_to_touch(contract: dict) -> list:
     return errors
 
 
+def _check_files_to_touch_language(contract: dict) -> list:
+    """files_to_touch must be in the repo's OWN language.
+
+    ONODE-2 (2 Nov 2026), the first contract for a TypeScript repo: Prometheus named
+    `src/routers/passes.py` and `src/main.py` — the layout every example it ever saw used —
+    for a repo that has no Python at all. Hephaestus followed the repo, not the hint, but the
+    contract is committed as the spec, and the next card that reads it inherits the guess.
+
+    The implementer's stack toolchain says which code extensions this repo writes
+    (`code_exts`, core/toolchain.py); a code file outside them is refused, and the refusal lists
+    the repo's real code files so the next try can name them. A stack that declares no
+    `code_exts` is not judged.
+    """
+    files = contract.get("files_to_touch")
+    if not isinstance(files, list):
+        return []
+    from core.roles import stack_for
+    from core.toolchain import _SOURCE_EXTS, load
+    stack = stack_for("Prometheus", contract.get("ticket"))
+    tc = load("Hephaestus", stack)
+    own = tuple(tc.code_exts)
+    if not own:
+        return []
+    wrong = []
+    for entry in files:
+        path = entry.strip().split()[0] if isinstance(entry, str) and entry.strip() else ""
+        ext = os.path.splitext(path)[1].lower()
+        if ext in _SOURCE_EXTS and ext != ".sql" and ext not in own:
+            wrong.append(path)
+    if not wrong:
+        return []
+    real = []
+    try:
+        from core.tools.git_ops import run_git_cmd
+        # the CARD's clone, by key — not "whatever repo the context points at"
+        ws = settings.workspace_for("Prometheus", contract.get("ticket"))
+        listing = run_git_cmd("git ls-tree -r --name-only origin/main", cwd=ws, check=False)
+        real = [p for p in str(listing or "").splitlines() if p.endswith(own)][:30]
+    except Exception:  # noqa: BLE001 — the listing is a help, never the verdict
+        pass
+    return [f"files_to_touch names {wrong}, but this repo's stack is '{stack}' — its code is "
+            f"{list(own)} under {tc.source_label()}. Name the repo's real files (read_source_file "
+            f"to check them) or new files in its own language. "
+            + (f"Code files on origin/main: {real}" if real else "")]
+
+
 def _check_smoke_pairing(contract: dict) -> list:
     """Hermes's deploy smoke calls endpoints[0] with worked_examples[0]. They must be the same
     endpoint.
@@ -725,6 +771,7 @@ def _validate_contract(contract) -> list:
 
     errors.extend(_check_html_literals(contract))
     errors.extend(_guarded(_check_files_to_touch, contract))
+    errors.extend(_guarded(_check_files_to_touch_language, contract))
     errors.extend(_guarded(_check_declared_field_types, contract))
     errors.extend(_guarded(_check_delegated_errors, contract))
     errors.extend(_guarded(_check_htmx_wiring, contract))

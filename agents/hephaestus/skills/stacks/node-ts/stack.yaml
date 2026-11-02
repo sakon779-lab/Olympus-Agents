@@ -11,6 +11,7 @@ toolchain:
   test_markers: [vitest, jest, npm test, npm run test]
   results: vitest
   source_roots: [src, lib]
+  code_exts: [.ts, .tsx, .js, .mjs, .cjs]
   test_files: ["*.test.*", "*.spec.*", "tests/*", "*/tests/*", "test/*", "*/test/*",
                "__tests__/*", "*/__tests__/*"]
   setup: ["npm install --no-audit --no-fund"]

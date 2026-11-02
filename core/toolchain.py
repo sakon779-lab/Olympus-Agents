@@ -40,6 +40,7 @@ class Toolchain:
         "*.test.*", "*.spec.*", "__tests__/*", "*/__tests__/*", "spec/*", "*/spec/*"])
     source_roots: List[str] = field(default_factory=list)   # under these = source, always
     source_exts: List[str] = field(default_factory=lambda: list(_SOURCE_EXTS))
+    code_exts: List[str] = field(default_factory=list)       # THIS stack's own code (.py / .ts …)
     setup: List[str] = field(default_factory=list)          # run after checkout (npm install …)
     local_dirs: List[str] = field(default_factory=list)     # tool-made dirs git must never see
     blocking: List[str] = field(default_factory=list)       # commands that never return
