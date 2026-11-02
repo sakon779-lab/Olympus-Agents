@@ -46,7 +46,6 @@ _DEPLOY_TARGETS = {
     "PLRS":  {"project": "plrs_qa",    "url": "http://localhost:8003",
               "mock_url": "http://localhost:1083"},
 }
-_DEFAULT_TARGET = {"project": "payment_qa", "url": "http://localhost:8001"}
 
 
 def _deploy_config(issue_key: str, workspace: str = None) -> dict:
@@ -62,13 +61,26 @@ def _deploy_config(issue_key: str, workspace: str = None) -> dict:
     """
     from core.tools.project_manifest import deploy_overrides
     prefix = (issue_key or "").split("-")[0].upper()
-    t = _DEPLOY_TARGETS.get(prefix, _DEFAULT_TARGET)
     try:
         m = deploy_overrides(workspace or settings.AGENT_WORKSPACE)
     except ValueError as e:
         # manifest อ่านไม่ออก = ดังทันที ห้ามเงียบแล้วตกไปใช้ค่าเดิม เพราะคนเขียนไฟล์นั้น
         # ตั้งใจเปลี่ยนปลายทาง deploy — การ deploy ไปที่เดิมเงียบๆ คือสิ่งที่อันตรายกว่า error
         raise RuntimeError(f"Hermes: {e}") from e
+    t = _DEPLOY_TARGETS.get(prefix)
+    if t is None:
+        # A project nobody registered gets NO target, never payment's: the old fallback would have
+        # run `docker compose -p payment_qa` on ONODE's compose file and replaced payment's QA
+        # stack (found 2 Nov 2026, before ONODE-2's deploy). Only a declaration makes a target.
+        declared = {k: os.getenv(f"HERMES_{prefix}_QA_{k.upper()}") or m.get(k)
+                    for k in ("project", "url")}
+        if not (declared["project"] and declared["url"]):
+            raise RuntimeError(
+                f"Hermes: project '{prefix}' declares no QA deploy target — add \"deploy\": "
+                f"{{\"project\", \"url\", \"compose\", \"health_path\"}} to its "
+                f".olympus/project.json (or set HERMES_{prefix}_QA_PROJECT / _URL). "
+                f"Refusing to guess one.")
+        t = {"project": declared["project"], "url": declared["url"]}
 
     def pick(env_suffix, manifest_key, fallback):
         v = os.getenv(f"HERMES_{prefix}_QA_{env_suffix}")
@@ -688,12 +700,11 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
     try:
-        cfg = _deploy_config(issue_key)  # project-aware QA target (payment default; PLRS etc. via prefix)
         print("=" * 50)
         print("🪽 Launching Hermes (Deploy)...")
         print(f"📅 Time: {datetime.now()} | Ticket: {issue_key}")
-        print(f"🎯 QA target: project={cfg['project']} url={cfg['url']} compose={cfg['compose']}")
         print("=" * 50)
+        cfg = None
 
         max_attempts = 2
         for attempt in range(max_attempts):
@@ -706,6 +717,14 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             except Exception as e:
                 logger.exception("sync failed")
                 return f"❌ Deploy FAILED at sync: {e}"
+
+            # the target is read from the repo AFTER the sync: on a project's first deploy there
+            # is no clone before it, and a manifest read from nothing is "not declared"
+            try:
+                cfg = _deploy_config(issue_key, ws)
+            except RuntimeError as e:
+                return f"⛔ Deploy refused: {e}"
+            print(f"🎯 QA target: project={cfg['project']} url={cfg['url']} compose={cfg['compose']}")
 
             # 1.5 go/no-go gate — deterministic block + LLM advisory (once, first attempt only)
             if attempt == 0 and os.getenv("HERMES_SKIP_GATE", "false").lower() != "true":

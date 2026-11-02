@@ -94,6 +94,18 @@ try:
     os.environ["HERMES_ZZQA_QA_URL"] = "http://localhost:7777"
     check("env ชนะ manifest", _deploy_config("ZZQA-1", workspace=tmp2)["url"] == "http://localhost:7777")
 
+    empty = tempfile.mkdtemp()
+    try:
+        _deploy_config("ZZNEW-1", workspace=empty)
+        check("project ที่ไม่ประกาศ deploy -> ปฏิเสธ ไม่ใช้ payment_qa เงียบๆ (ONODE, 2 พ.ย.)", False)
+    except RuntimeError as e:
+        check("project ที่ไม่ประกาศ deploy -> ปฏิเสธ ไม่ใช้ payment_qa เงียบๆ (ONODE, 2 พ.ย.)",
+              "declares no QA deploy target" in str(e))
+    finally:
+        shutil.rmtree(empty, ignore_errors=True)
+    check("SCRUM ยังได้ payment_qa จากตารางเดิม",
+          _deploy_config("SCRUM-1", workspace=tempfile.gettempdir())["project"] == "payment_qa")
+
     write_manifest(tmp2, "{ broken")
     try:
         _deploy_config("ZZQA-1", workspace=tmp2)
