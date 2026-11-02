@@ -273,7 +273,7 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
 
 def query_qwen(messages: list, agent: str = None, temperature: float = None, model: str = None,
                timeout: int = None, think: bool = None, base_url: str = None,
-               num_ctx: int = None, num_predict: int = None) -> str:
+               num_ctx: int = None, num_predict: int = None, tools: list = None) -> str:
     """ห่อ _query_qwen_impl ไว้ชั้นเดียวเพื่อบันทึกบทสนทนาเต็มลง JSONL
 
     ที่เดียวที่บันทึก จึงครอบทุก provider ทุก agent และ **ทุกเส้น return รวมเส้นที่
@@ -285,7 +285,7 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     resp = _query_qwen_impl(messages, agent=agent, temperature=temperature,
                             model=model, timeout=timeout, think=think,
                             base_url=base_url, num_ctx=num_ctx,
-                            num_predict=num_predict)
+                            num_predict=num_predict, tools=tools)
     try:
         from core.history_recorder import record_call
         cfg = settings.get_llm_config(agent)
@@ -299,7 +299,7 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
 def _query_qwen_impl(messages: list, agent: str = None, temperature: float = None,
                      model: str = None, timeout: int = None, think: bool = None,
                      base_url: str = None, num_ctx: int = None,
-                     num_predict: int = None) -> str:
+                     num_predict: int = None, tools: list = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
@@ -353,7 +353,10 @@ def _query_qwen_impl(messages: list, agent: str = None, temperature: float = Non
     if _client == "langchain":
         from core.llm_langchain import chat as _langchain_chat
         return _langchain_chat(messages, cfg, model_name, base_url, temperature, timeout,
-                               num_ctx, num_predict, think)
+                               num_ctx, num_predict, think, tools=tools)
+    if tools:
+        # native tool-calling needs the LangChain client; the requests path stays text mode
+        logger.warning(f"{cfg['agent']}: TOOL_MODE=native needs LLM_CLIENT=langchain — sending as text")
 
     if cfg["provider"] != "ollama":
         try:

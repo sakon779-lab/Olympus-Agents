@@ -70,9 +70,43 @@ def _text_of(chunk) -> str:
     return str(c or "")
 
 
+def _as_action_text(content: str, tool_calls: list) -> str:
+    """A native tool call, spoken back in the loop's own text protocol.
+
+    The loop reads ONE {"action": …, "args": …} per turn (strict atomicity), so only the first
+    tool call is kept; any prose the model wrote before it is kept too (it is where a reference-
+    pattern code block would be). The JSON is machine-written here, so it always parses."""
+    import json
+    call = tool_calls[0]
+    action = json.dumps({"action": call.get("name"), "args": call.get("args") or {}}, ensure_ascii=False)
+    text = (content or "").strip()
+    if len(tool_calls) > 1:
+        logger.warning(f"[native] {len(tool_calls)} tool calls in one reply — keeping the first "
+                       f"({call.get('name')}); one action per turn")
+    return (text + "\n\n" + action) if text else action
+
+
+def _chat_native(llm, messages, cfg, model_name, tools):
+    """bind_tools + one non-streamed call; returns (text_for_the_loop, usage, seconds)."""
+    started = time.perf_counter()
+    msg = llm.bind_tools(tools).invoke(messages)
+    took = time.perf_counter() - started
+    calls = list(getattr(msg, "tool_calls", None) or [])
+    content = _text_of(msg)
+    thinking = (getattr(msg, "additional_kwargs", None) or {}).get("reasoning_content")
+    if thinking:
+        print(thinking)
+    out = _as_action_text(content, calls) if calls else content
+    print("🤖 AI: " + out + "\n")
+    logger.info(f"🔧 [native] {len(calls)} tool call(s): {[c.get('name') for c in calls]}")
+    return out, (getattr(msg, "usage_metadata", None) or {}), took
+
+
 def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num_predict,
-         think=None) -> str:
-    """Stream one reply; returns the reply text or an "Error: …" string."""
+         think=None, tools=None) -> str:
+    """Stream one reply; returns the reply text or an "Error: …" string. With `tools` (native
+    tool-calling, core/tool_schema.py) the reply is the tool call spoken as the loop's text
+    protocol — see _as_action_text."""
     from core.llm_client import _record_usage, api_key_problem
 
     if cfg["provider"] != "ollama":
@@ -87,6 +121,25 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
     except Exception as e:  # noqa: BLE001
         logger.exception("could not build the LangChain model")
         return f"Error: {type(e).__name__}: {e}"
+
+    if tools:
+        try:
+            out, usage, took = _chat_native(llm, messages, cfg, model_name, tools)
+        except Exception as e:  # noqa: BLE001
+            status = getattr(e, "status_code", None)
+            msg = str(getattr(e, "message", None) or e)[:400]
+            logger.error(f"❌ [langchain native] {type(e).__name__}: {msg}")
+            return (f"Error: Server returned {status} - {msg}" if status
+                    else f"Error: {type(e).__name__}: {msg}")
+        in_tokens = int(usage.get("input_tokens") or 0)
+        out_tokens = int(usage.get("output_tokens") or 0)
+        cached_in = (usage.get("input_token_details") or {}).get("cache_read")
+        cached_in = None if cached_in is None else int(cached_in)
+        logger.info(f"🏁 Done in {took:.2f}s (in={in_tokens} out={out_tokens} tokens"
+                    f"{'' if cached_in is None else f' cached_in={cached_in}'}) [langchain native]")
+        _record_usage(cfg, model_name, cfg["provider"], in_tokens, out_tokens, took, took,
+                      cached_in=cached_in)
+        return out
 
     started = time.perf_counter()
     first_token_at = None

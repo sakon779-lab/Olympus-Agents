@@ -552,7 +552,11 @@ def _turn(st: dict) -> dict:
         from core.history_trim import compact_history
         history = compact_history(history, agent="Apollo")
         try:
-            content = query_qwen_with_retry(history, agent="Apollo", think=False)
+            # native tool-calling when APOLLO_TOOL_MODE=native (core/tool_schema.py) — the reply
+            # still arrives as one {"action": …} text, so nothing below changes
+            from core.tool_schema import native_tools
+            content = query_qwen_with_retry(history, agent="Apollo", think=False,
+                                            tools=native_tools("Apollo", TOOLS))
         except LLMQueryError as e:
             print(f"❌ LLM query failed after retries: {e}")
             raise Halt(f"LLM query failed after retries: {e}")
