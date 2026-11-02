@@ -77,7 +77,9 @@ def run_repo_gates(workspace: str, timeout: int = 300) -> dict:
             out, status = f"timed out after {timeout}s", "failed"
         except OSError as e:
             out, status = str(e), "failed"
-        results.append({"name": name, "status": status, "output": out[-_TAIL:]})
+        # `output` is the tail a report shows; `ran` keeps enough of it to say WHICH test files a
+        # passing run collected (a 1500-char tail of a long suite drops the first files)
+        results.append({"name": name, "status": status, "output": out[-_TAIL:], "ran": out[-60000:]})
     results.extend(_commit_claim_results(workspace))
     return {"ok": all(r["status"] != "failed" for r in results), "declared": bool(gates),
             "results": results}

@@ -128,6 +128,27 @@ after("write_file", {"file_path": "tests/x/PLRS-9.robot"}, "✅")
 after("run_project_checks", {}, "Repo gates: PASSED")
 check("a .robot suite is not held to Playwright's file-name rule", state.get("passed") is True, state)
 
+print("\n== 5. run_project_checks says WHICH test files the passing gates ran ==")
+# the first version of check 4 looked for the spec name in the report — but a passing gate's
+# report is one line, so the live ONODE-2 rerun was refused with the spec correctly placed
+import core.tools.repo_gates as rg  # noqa: E402
+
+orig_rg = rg.run_repo_gates
+try:
+    rg.run_repo_gates = lambda ws, timeout=300: {"ok": True, "declared": True, "results": [
+        {"name": "node_demo-e2e", "status": "passed", "output": "19 passed (2.1s)",
+         "ran": "  ✓  1 [chromium] › ONODE-2.spec.ts:5:3 › TC-001\n"
+                "  ✓ 19 tests\\node_demo\\health.spec.ts:3:5 › GET /health\n  19 passed (2.1s)"}]}
+    rep = aa.run_project_checks()
+    check("the report lists the spec files the passing gate ran",
+          "ONODE-2.spec.ts" in rep and "health.spec.ts" in rep, rep)
+    state.clear()
+    after("write_file", {"file_path": "tests/node_demo/ONODE-2.spec.ts"}, "✅ File Written")
+    after("run_project_checks", {}, rep)
+    check("...so the live ONODE-2 rerun output IS a pass", state.get("passed") is True, (state, rep))
+finally:
+    rg.run_repo_gates = orig_rg
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

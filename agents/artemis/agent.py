@@ -272,7 +272,19 @@ def run_project_checks() -> str:
     if not res.get("declared"):
         return (f"⚠️ repo นี้ไม่ได้ประกาศด่านไว้ใน .olympus/gates.json — "
                 f"ไม่มีอะไรให้รัน (นี่ไม่ใช่ 'ผ่าน') ใช้ run_robot_test ถ้าเป็นโปรเจกต์ Robot")
-    return format_gate_report(res)
+    # the report names a passing gate and nothing else; WHICH test files it ran is the evidence
+    # that this round's spec was collected at all (ONODE-2: 'PASSED' while the new spec sat outside
+    # testDir). The tests-must-pass hook looks for the written spec in this list.
+    files = {}
+    for r in res.get("results", []):
+        if r.get("status") != "passed":
+            continue
+        for m in re.finditer(r"([\w./\-]+\.(?:spec|test)\.[cm]?[jt]sx?)(?::\d+)?",
+                             str(r.get("ran") or r.get("output") or "")):
+            f = m.group(1).replace("\\", "/").rsplit("/", 1)[-1]
+            files[f] = files.get(f, 0) + 1
+    ran = ", ".join(f"{f} ({n} line{'s' if n > 1 else ''})" for f, n in sorted(files.items()))
+    return format_gate_report(res) + (f"\nTest files the passing gates ran: {ran}" if ran else "")
 
 
 _TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
