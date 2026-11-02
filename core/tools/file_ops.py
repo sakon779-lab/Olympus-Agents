@@ -1032,6 +1032,30 @@ def _find_playwright_root(start_dir: str, stop_at: str = None):
     return None
 
 
+def _repo_root(path: str) -> str:
+    d = os.path.abspath(os.path.dirname(path))
+    for _ in range(20):
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return ""
+
+
+def _playwright_configs(root: str) -> list:
+    """Every playwright.config.* in the repo (relative paths), node_modules excluded."""
+    found = []
+    if not root:
+        return found
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", ".git", ".venv", "venv")]
+        found += [os.path.relpath(os.path.join(d, f), root).replace("\\", "/")
+                  for f in files if f in _PLAYWRIGHT_CONFIGS]
+    return sorted(found)
+
+
 def _playwright_list_runner(cmd: list, cwd: str):
     """subprocess seam — evals stub this; a machine without node raises FileNotFoundError."""
     import subprocess
@@ -1052,6 +1076,14 @@ def _playwright_write_guard(full_path: str, new_content: str) -> str:
         return None
     root = _find_playwright_root(os.path.dirname(full_path))
     if not root:
+        # a spec no config covers is a spec no run collects — the gate then passes on the OTHER
+        # specs (ONODE-2: 18 cases in tests/onode_service/, the config in tests/node_demo/)
+        configs = _playwright_configs(_repo_root(full_path))
+        if configs:
+            return ("❌ REJECTED — no playwright.config.* covers this path, so no Playwright run "
+                    "would ever collect it (the repo's gates would pass without running it). The "
+                    "file was NOT changed. Configs in this repo: " + ", ".join(configs) +
+                    ". Write the spec under the folder of the config for this project.")
         return None
     base, ext = re.match(r"(.*?)(\.(?:spec|test)\.[a-z]+)$", os.path.basename(full_path), re.I).groups()
     tmp = os.path.join(os.path.dirname(full_path), f"{base}.olympus-check{ext}")

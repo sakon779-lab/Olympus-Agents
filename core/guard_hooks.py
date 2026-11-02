@@ -22,6 +22,7 @@ def role_tools_before(ctx):
 # ─────────────────────────────────────────────────────────── completion.tests_must_pass (Artemis)
 _PUBLISH = ("git_commit", "git_push", "create_pr")
 _TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
+_SPEC_FILE = re.compile(r"\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
 
 
 def tests_must_pass_before(ctx):
@@ -51,9 +52,22 @@ def tests_must_pass_after(ctx):
         ctx.state["passed"] = "✅ Tests Passed" in out
     elif ctx.action == "run_project_checks":
         # a stack whose runner is the repo's declared gates (Playwright: npx playwright test)
-        ctx.state["passed"] = out.lstrip().startswith("Repo gates: PASSED")
+        passed = out.lstrip().startswith("Repo gates: PASSED")
+        # ...and the run must have COLLECTED what this round wrote: ONODE-2's 18 specs sat
+        # outside the config's testDir, the gate ran health.spec alone and said PASSED
+        missing = [f for f in ctx.state.get("written", [])
+                   if _SPEC_FILE.search(f) and f.replace("\\", "/").rsplit("/", 1)[-1] not in out]
+        ctx.state["passed"] = passed and not missing
+        if passed and missing:
+            return Note(f"⚠️ NOT A PASS FOR YOUR WORK: the gates passed, but their output never "
+                        f"mentions {missing} — the run did not collect the spec(s) you wrote. A "
+                        f"spec outside the config's testDir is never executed. Move it under the "
+                        f"folder the gate's config covers, then run_project_checks again.")
     elif ctx.action in ("write_file", "append_file") and _TEST_FILE.search(str(ctx.args.get("file_path", ""))):
         ctx.state["passed"] = False
+        path = str(ctx.args.get("file_path", ""))
+        if path not in ctx.state.setdefault("written", []):
+            ctx.state["written"].append(path)
     return None
 
 

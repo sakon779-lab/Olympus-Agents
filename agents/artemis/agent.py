@@ -531,9 +531,10 @@ _PROJECT_SERVICE = {"PLRS": "parking_service", "SCRUM": "payment_service"}
 
 
 def _service_for(issue_key: str) -> str:
-    """env → the project's own declaration → the legacy table → `<prefix>_service`.
-    The last step used to be "payment_service" for ANY unknown project, which would have written
-    ONODE's suite into the payment folder and run it under payment's config — silently."""
+    """env → the project's own declaration → the legacy table → REFUSED (ValueError).
+    The last step used to be "payment_service" for ANY unknown project, then `<prefix>_service`:
+    both a guess. ONODE-2 (2 Nov 2026) got `onode_service` while the repo had declared
+    `node_demo` — the suite went where no gate ran it and the round reported green."""
     prefix = (issue_key or "").split("-")[0].upper()
     env = (os.getenv(f"ARTEMIS_SERVICE_{prefix}") or "").strip()
     if env:
@@ -545,7 +546,12 @@ def _service_for(issue_key: str) -> str:
             return str(qa["service"]).strip()
     except Exception:  # noqa: BLE001 — a read problem falls back to the table, never to a crash
         pass
-    return _PROJECT_SERVICE.get(prefix, f"{prefix.lower()}_service")
+    if prefix in _PROJECT_SERVICE:
+        return _PROJECT_SERVICE[prefix]
+    raise ValueError(
+        f"project '{prefix}' declares no QA folder — add \"qa\": {{\"service\": \"<folder>\"}} "
+        f"to its .olympus/project.json (or set ARTEMIS_SERVICE_{prefix}). Refusing to guess one: "
+        f"a guessed folder is one the repo's gates do not run.")
 
 
 # ==============================================================================
@@ -872,6 +878,14 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50,
                     return (f"⛔ Deploy gate not met for {m.group(0)}: {detail}. Run Hermes deploy "
                             f"first, or set ARTEMIS_SKIP_DEPLOY_GATE=true.")
                 logger.info(f"✅ Deploy gate OK: {detail}")
+
+        _m = re.search(TICKET_KEY, task or "")
+        if _m:
+            try:
+                _service_for(_m.group(0))
+            except ValueError as e:
+                logger.warning(f"⛔ {e}")
+                return f"⛔ Artemis refused: {e}"
 
         # 📁 PROJECT ROUTING — the QA repo is multi-project. Tell Artemis the EXACT output folder +
         # config import for THIS ticket's project (from the issue-key prefix), overriding the old

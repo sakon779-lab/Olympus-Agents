@@ -117,7 +117,10 @@ aa.query_qwen_with_retry = lambda history, **kw: seen.append([dict(m) for m in h
 def fake_tool(action, args):
     executed.append(action)
     if action == "run_project_checks":
-        return {"success": True, "output": "Repo gates: PASSED\n- playwright: passed"}
+        # a real list reporter names every spec it ran — a PASS that does not name the written
+        # spec is not a pass (evals/test_artemis_ran_it.py)
+        return {"success": True, "output": "Repo gates: PASSED\n- playwright: passed\n"
+                                           "  ✓  1 PLRS-9.spec.ts:3:1 › TC-001"}
     return {"success": True, "output": f"✅ {action} ok"}
 
 

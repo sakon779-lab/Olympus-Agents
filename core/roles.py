@@ -226,8 +226,11 @@ def declared_project(issue_key: str) -> Dict:
 
 def _declared_stacks(issue_key: str) -> Dict:
     """`stack` from the card's project repo `.olympus/project.json`, read through git
-    (origin/main of a dev clone that already exists — Hephaestus's, else Prometheus's). No fetch,
-    no checkout, no clone: a missing clone means "not declared", never a network call."""
+    (origin/main of a dev clone that already exists — Hephaestus's, else Prometheus's). No
+    checkout, no clone: a missing clone means "not declared". One `git fetch origin main` per
+    process (refs only, the working tree is never touched — the same read contract_store does):
+    without it the ref is as old as that agent's last round, and ONODE-2's Artemis read a
+    project.json from before `qa` was declared and put its suite where no gate would run it."""
     key = (issue_key or "").strip().upper()
     if not key:
         return {}
@@ -242,6 +245,7 @@ def _declared_stacks(issue_key: str) -> Dict:
         text = ""
         try:
             from core.tools.git_ops import run_git_cmd
+            run_git_cmd("git fetch --quiet origin main", cwd=ws, timeout=60, check=False)
             text = run_git_cmd('git show "origin/main:.olympus/project.json"', cwd=ws, check=False)
         except Exception:  # noqa: BLE001
             text = ""
