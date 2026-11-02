@@ -175,6 +175,19 @@ check("มี PR เปิดอยู่ (เปิดใหม่หลัง�
       current_branch() == "feature/RSM-1-hephaestus-manual_old0" and "RESUMED" in r8, r8[:200])
 PR_STATES.clear()
 
+print("\n== 6c. branch ที่ตามหลัง main เกินขีด = ประวัติ ไม่ใช่รอบก่อน (ไม่ต้องพึ่ง GitHub) ==")
+# PLRS-50 MCP round (2 Nov): gh could not be asked, the fallback resumed a rejected branch 73 behind
+PR_STATES.clear()
+os.environ["OLYMPUS_RESUME_MAX_BEHIND"] = "0"        # old0 is behind main → over the limit
+r9 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new7")
+check("เกินขีดตามหลัง → ไม่ resume เริ่มจาก main", current_branch() == "feature/RSM-1-hephaestus-manual_new7"
+      and "RESUMED" not in r9 and "Based on origin/main" in r9, r9[:200])
+os.environ["OLYMPUS_RESUME_MAX_BEHIND"] = "30"
+r10 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new8")
+check("อยู่ในขีด → resume ตามเดิม", current_branch() == "feature/RSM-1-hephaestus-manual_old0"
+      and "RESUMED" in r10, r10[:200])
+os.environ.pop("OLYMPUS_RESUME_MAX_BEHIND", None)
+
 print("\n== 7. การ์ดใหม่ พฤติกรรมเดิม ==")
 set_issue_key("RSM-2")
 r5 = git_setup_workspace("RSM-2", agent_name="hephaestus", job_id="manual_x")

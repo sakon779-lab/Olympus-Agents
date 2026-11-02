@@ -42,13 +42,20 @@ def _pr_states(workspace: str, branch: str):
 
     A seam on purpose: evals stub it, and a repo that is not on GitHub (a local bare origin, a
     machine without `gh`) answers None — the caller then keeps the ahead-of-base rule alone."""
+    # stdin closed: under an MCP server the inherited stdin IS the protocol pipe. Every failure is
+    # PRINTED (it lands in the job log): this used to return None silently, and on the PLRS-50 MCP
+    # round (2 Nov 2026) the rule quietly fell back and resumed a rejected PR's branch.
     try:
         r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "all",
                             "--json", "state", "--jq", ".[].state"],
-                           cwd=workspace, capture_output=True, text=True, timeout=60)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+                           cwd=workspace, capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+        print(f"⚠️ could not ask GitHub for the PR state of {branch}: {type(e).__name__}: {e}")
         return None
     if r.returncode != 0:
+        print(f"⚠️ could not ask GitHub for the PR state of {branch}: gh exit {r.returncode}: "
+              f"{_redact((r.stderr or r.stdout or '').strip())[:300]}")
         return None
     return {s.strip().upper() for s in r.stdout.splitlines() if s.strip()}
 
@@ -61,6 +68,11 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
     its three 'REVISION … on the SAME branch' rounds each started from origin/main without the
     code the reviewer had just accepted. The newest prior branch that is still ahead of the base
     is the one to continue; a branch at 0 ahead (merged, or never pushed anything) is left alone.
+
+    A branch far BEHIND the base (more than OLYMPUS_RESUME_MAX_BEHIND commits, default 30) is
+    history, not the last round — resume exists for revision rounds days apart, not to reopen
+    work main has moved 73 commits past (PLRS-50's August branches, 2 Nov 2026). This rule needs
+    no GitHub, so it holds even when the PR state cannot be asked.
 
     A branch whose PR was MERGED or CLOSED is finished business too, whatever `ahead` says. A
     squash merge leaves the branch reading "1 ahead" forever: PLRS-50 (1 Nov 2026) would have
@@ -80,9 +92,16 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
         if not (ahead.isdigit() and int(ahead) > 0):
             continue
         branch = ref[len("origin/"):] if ref.startswith("origin/") else ref
+        max_behind = int(os.getenv("OLYMPUS_RESUME_MAX_BEHIND", "30") or 30)
+        behind = run_git_cmd(f"git rev-list --count {ref}..origin/{base_branch}",
+                             cwd=workspace, check=False).strip()
+        if behind.isdigit() and int(behind) > max_behind:
+            print(f"⏭️ not resuming {branch}: {behind} commits behind origin/{base_branch} "
+                  f"(limit {max_behind}) — stale history, not the last round")
+            continue
         states = _pr_states(workspace, branch)
         if states and "OPEN" not in states and states & {"MERGED", "CLOSED"}:
-            logger.info(f"⏭️ not resuming {branch}: its PR is {'/'.join(sorted(states))}")
+            print(f"⏭️ not resuming {branch}: its PR is {'/'.join(sorted(states))}")
             continue
         return branch
     return None

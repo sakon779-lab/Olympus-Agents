@@ -244,11 +244,17 @@ def _open_pr_count(workspace: str, branch: str):
     try:
         r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "open",
                             "--json", "number", "--jq", "length"],
-                           cwd=workspace, capture_output=True, text=True, timeout=60)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+                           cwd=workspace, capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)   # MCP's stdin is the protocol pipe
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+        print(f"⚠️ could not ask GitHub for open PRs on {branch}: {type(e).__name__}: {e}")
         return None
     out = (r.stdout or "").strip()
-    return int(out) if r.returncode == 0 and out.isdigit() else None
+    if r.returncode != 0 or not out.isdigit():
+        print(f"⚠️ could not ask GitHub for open PRs on {branch}: gh exit {r.returncode}: "
+              f"{(r.stderr or out)[:300]}")
+        return None
+    return int(out)
 
 
 def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> str:
