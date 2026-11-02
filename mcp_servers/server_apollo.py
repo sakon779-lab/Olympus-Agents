@@ -150,6 +150,8 @@ get_test_results = _lazy("core.tools.neo4j_ops", "get_test_results")
 run_code_file_sync = _lazy("tools.sync_code_pipeline", "run_code_file_sync")
 run_recent_code_sync = _lazy("tools.sync_code_pipeline", "run_recent_code_sync")
 
+from mcp_servers import job_process  # noqa: E402  (sync jobs run in a fresh process)
+
 # 4. Create Server
 mcp = FastMCP("Olympus - Apollo")
 
@@ -202,42 +204,37 @@ def background_worker(job_id: str, action_type: str, args: dict):
         cancel_event = JOBS[job_id]["cancel_event"]
         JOBS[job_id]["status"] = "RUNNING"
 
-    # per-job log file ใน logs/apollo/ — ให้ monitor เห็น sync jobs (token/sec จาก llm_client)
-    # เหมือน agent ตัวอื่น; ปกติ MCP server เทลง stderr อย่างเดียวเลยมองไม่เห็นจากข้างนอก
-    # (งานซ้อนกันหลาย job = handler ซ้อน → บรรทัดแทรกกันข้ามไฟล์ได้ ยอมรับได้ระดับ pilot)
-    _log_fh = None
-    try:
-        from core.utils import agent_log_path
-        _log_fh = logging.FileHandler(agent_log_path("apollo", job_id=job_id), encoding="utf-8")
-        _log_fh.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
-        logging.getLogger().addHandler(_log_fh)
-    except OSError:
-        _log_fh = None  # ล็อกไฟล์สร้างไม่ได้ก็ทำงานต่อ — อย่าให้ job ตายเพราะ logging
+    _log_fh = None   # the child writes logs/apollo/<job>.log itself (job_child.py)
 
+    # the sync runs in a FRESH process (mcp_servers/job_process.py) — the pipelines are read from
+    # disk per job; only the consult_* tools above stay in this process (they need the reranker
+    # warm and must answer immediately)
+    targets = {
+        "sync_ticket": ("tools.sync_jira_pipeline:sync_ticket_to_knowledge_base",
+                        {"issue_key": args.get("issue_key")}),
+        "sync_recent": ("tools.sync_jira_pipeline:sync_recent_tickets", {"hours": args.get("hours", 24)}),
+        "sync_codebase": ("agents.apollo.agent:sync_codebase_to_graph",
+                          {"epic_key": args.get("epic_key", "SCRUM-32"),
+                           "target_directory": args.get("target_directory")}),
+        "sync_code_file": ("tools.sync_code_pipeline:run_code_file_sync",
+                           {"file_path": args.get("file_path"), "epic_key": args.get("epic_key", "SCRUM-32")}),
+        "sync_recent_code": ("tools.sync_code_pipeline:run_recent_code_sync",
+                             {"repo_path": args.get("repo_path"), "hours": args.get("hours", 24),
+                              "epic_key": args.get("epic_key", "SCRUM-32")}),
+    }
     try:
-        with redirect_stdout_to_stderr():
-            if action_type == "sync_ticket":
-                result = sync_ticket_to_knowledge_base(args['issue_key'])
-            elif action_type == "sync_recent":
-                result = sync_recent_tickets(args['hours'])
-            elif action_type == "sync_codebase":
-                result = sync_codebase_to_graph(
-                    epic_key=args.get('epic_key', "SCRUM-32"),
-                    target_directory=args.get('target_directory')
-                )
-            elif action_type == "sync_code_file":
-                result = run_code_file_sync(
-                    file_path=args['file_path'],
-                    epic_key=args.get('epic_key', "SCRUM-32")
-                )
-            elif action_type == "sync_recent_code":
-                result = run_recent_code_sync(
-                    repo_path=args['repo_path'],
-                    hours=args.get('hours', 24),
-                    epic_key=args.get('epic_key', "SCRUM-32")
-                )
-            else:
-                result = "Unknown Action"
+        if action_type not in targets:
+            result = "Unknown Action"
+        else:
+            target, kwargs = targets[action_type]
+            proc = job_process.spawn("Apollo", job_id, target, kwargs,
+                                     task=f"{action_type} {args.get('issue_key') or ''}".strip())
+            with JOBS_LOCK:
+                JOBS[job_id]["proc"] = proc
+            out = job_process.wait_result(proc, "Apollo", job_id)
+            if not out.get("ok") and not cancel_event.is_set():
+                raise RuntimeError(out.get("error") or "job process failed")
+            result = out.get("result")
 
         if cancel_event.is_set():
             sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
@@ -531,9 +528,9 @@ def check_job_status(job_id: str) -> str:
     if status == "RUNNING":
         return f"⏳ Job {job_id} is still running... (Started at {start_time})"
     elif status == "COMPLETED":
-        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}"
+        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}\n\n" + job_process.describe("Apollo", job_id)
     elif status == "FAILED":
-        return f"❌ Job {job_id} FAILED.\nError: {error}"
+        return f"❌ Job {job_id} FAILED.\nError: {error}\n\n" + job_process.describe("Apollo", job_id)
     elif status == "CANCELLED":
         return f"🚫 Job {job_id} was cancelled."
 
@@ -559,8 +556,13 @@ def cancel_job(job_id: str) -> str:
         job["cancel_event"].set()
         job["status"] = "CANCELLED"
         job["_completed_at"] = time.time()
+        proc = job.get("proc")
+    # the job is its own process: stop it and everything it started (pytest, robot, git …).
+    # Its last checkpoint stays, so a cancelled agent job can still be resumed.
+    if proc is not None:
+        job_process.kill_tree(proc)
 
-    return f"🚫 Cancellation requested for Job {job_id}. The current step will finish, then the job will stop."
+    return f"🚫 Job {job_id} cancelled — its process was stopped."
 
 @mcp.tool()
 def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:

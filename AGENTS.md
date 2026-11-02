@@ -66,12 +66,13 @@ from agents.hephaestus.agent import run_hephaestus_task
 | Hermes | deploy QA + smoke | — |
 
 รันตัวเดียว: `python run_<agent>.py "<task>"` · ทั้งเส้น: `python run_fullchain.py`
-· MCP server (`mcp_servers/server_*.py`) ถูกเรียกโดย MCP host ไม่รันมือ **และต้อง restart
-host หลังแก้ `.env` หรือโค้ดที่มันโหลด**
+· MCP server (`mcp_servers/server_*.py`) ถูกเรียกโดย MCP host ไม่รันมือ · ทุก job รันใน process ใหม่
+(`mcp_servers/job_process.py`) แก้โค้ด agent/core แล้ว **ไม่ต้อง restart** — ต้อง restart เฉพาะตอนแก้
+`server_*.py` เองหรือ `.env` ที่ตัว server อ่าน
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **71 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **72 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**

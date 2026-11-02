@@ -78,6 +78,17 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 - `JOB_TTL_SECONDS = 3600` — completed/failed/cancelled jobs are pruned
 - Cancel via per-job `threading.Event` (`cancel_event`)
 - All stdout is redirected to stderr to keep MCP stdio clean
+- **Every job runs in a fresh process (since 2 Nov 2026)** — `mcp_servers/job_process.py` spawns
+  `python mcp_servers/job_child.py <spec>`, which sets the agent identity, tags the run from the task
+  and imports the target from disk at that moment. **A change to agents/, skills, guardrails or core/
+  reaches the next MCP job with no restart**; only editing a `server_*.py` file still needs one.
+  Cancel kills the child's whole process tree (pytest, robot, git) and its checkpoint still resumes;
+  the child's stdin is DEVNULL (the server's stdin is the protocol pipe). Apollo's `consult_*` tools
+  stay in-process on purpose (they need the reranker warm and answer immediately); its async sync
+  jobs moved. Where to look for a job: `logs/mcp_jobs/<agent>_<job>.out` (everything the process
+  printed, crashes included), `logs/<agent>/…<job>.log` (the agent's turn log), `logs/history/*.jsonl`
+  (every LLM call in full, replayable), `logs/checkpoints/<agent>.sqlite` (state after every turn) —
+  `check_*_status` prints the first two. `evals/test_mcp_job_process.py`.
 
 ### Knowledge Base
 

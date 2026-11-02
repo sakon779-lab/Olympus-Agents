@@ -52,37 +52,14 @@ if importlib.util.find_spec("agents.athena.agent") is None:
     sys.exit(1)
 
 
-# import หนักทุกทางต้องจับ lock เดียวกัน: เธรด warm-up กับเธรด tool-call แรก import ห่วงโซ่
-# เดียวกัน (llm_client → langchain → transformers) พร้อมกันแล้ว deadlock ด้วย per-module
-# import lock ของ Python — จับ lock เฉพาะช่วง import ตัวฟังก์ชันจริงรันนอก lock เสมอ
-_IMPORT_LOCK = threading.Lock()
+# Jobs run in a FRESH process (mcp_servers/job_process.py): the agent is imported from disk
+# per job, so a change to agents/, skills or core/ reaches the next job with no MCP restart.
+# Only a change to THIS file needs one. The server never imports the agent itself any more.
+from mcp_servers import job_process  # noqa: E402
 
+JOB_TARGET = "agents.athena.agent:run_athena_task"
 
-_PRELOAD_DONE = threading.Event()
-
-
-def _preload():
-    """import agent ในเธรดนี้ก่อน tool call แรก — FastMCP รัน sync tool บนเธรด event loop
-    ตรงๆ และการโหลด DLL (numpy ฯลฯ) บน loop ที่กำลังวิ่งทำ server ค้างทั้งตัว (2026-08-22)"""
-    try:
-        time.sleep(2)  # ให้ handshake โหลดเครื่องจักรของ mcp เสร็จก่อน กัน import lock ไขว้กัน
-        with _IMPORT_LOCK:
-            importlib.import_module("agents.athena.agent")
-    except Exception as _preload_err:
-        sys.stderr.write(f"⚠️ Preload failed (agent will import on demand): {_preload_err}\n")
-    finally:
-        _PRELOAD_DONE.set()
-
-
-def run_athena_task(*args, **kwargs):
-    """เรียก agent ตัวจริง — preload thread เป็นคน import; ตรงนี้แค่รอแล้วหยิบ"""
-    _PRELOAD_DONE.wait(timeout=180)
-    with _IMPORT_LOCK:
-        from agents.athena.agent import run_athena_task as _real
-    return _real(*args, **kwargs)
-
-
-sys.stderr.write("✅ [DEBUG] Athena Agent registered (lazy import).\n")
+sys.stderr.write("✅ [DEBUG] Athena registered (each job runs in a fresh process).\n")
 
 # ตั้งชื่อ Server
 mcp = FastMCP("Olympus - Athena")
@@ -133,8 +110,15 @@ def background_worker(job_id: str, issue_key: str, resume: bool = False):
         JOBS[job_id]["log"] = "Athena is analyzing requirements..."
 
     try:
-        with redirect_stdout_to_stderr():
-            result = run_athena_task(task_desc, job_id=job_id, resume=resume)
+        proc = job_process.spawn("Athena", job_id, JOB_TARGET,
+                                 {"task": task_desc, "job_id": job_id, "resume": resume},
+                                 task=task_desc)
+        with JOBS_LOCK:
+            JOBS[job_id]["proc"] = proc
+        out = job_process.wait_result(proc, "Athena", job_id)
+        if not out.get("ok") and not cancel_event.is_set():
+            raise RuntimeError(out.get("error") or "job process failed")
+        result = out.get("result")
 
         # ถ้าถูก cancel ระหว่างรัน ไม่ต้อง overwrite status
         if cancel_event.is_set():
@@ -210,9 +194,9 @@ def check_qa_status(job_id: str) -> str:
     if status == "RUNNING":
         return f"⏳ Athena is working on {task}... (Started at {start_time})\nCheck the terminal logs for details."
     elif status == "COMPLETED":
-        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}"
+        return f"✅ Job {job_id} COMPLETED!\n\nResult:\n{result}\n\n" + job_process.describe("Athena", job_id)
     elif status == "FAILED":
-        return f"❌ Job {job_id} FAILED.\nError: {error}"
+        return f"❌ Job {job_id} FAILED.\nError: {error}\n\n" + job_process.describe("Athena", job_id)
     elif status == "CANCELLED":
         return f"🚫 Job {job_id} was cancelled."
 
@@ -238,25 +222,14 @@ def cancel_qa_job(job_id: str) -> str:
         job["cancel_event"].set()
         job["status"] = "CANCELLED"
         job["_completed_at"] = time.time()
+        proc = job.get("proc")
+    # the job is its own process: stop it and everything it started (pytest, robot, git …).
+    # Its last checkpoint stays, so a cancelled agent job can still be resumed.
+    if proc is not None:
+        job_process.kill_tree(proc)
 
-    return f"🚫 Cancellation requested for Job {job_id}. The current step will finish, then the job will stop."
+    return f"🚫 Job {job_id} cancelled — its process was stopped. A halted round can be resumed with resume_job_id."
 
 
 if __name__ == "__main__":
-    threading.Thread(target=_preload, daemon=True).start()
-    # 🔥 Warm-up model เบื้องหลัง — pod ใหม่ cold start เกิน timeout ของ query_qwen
-    # import ของ warm-up (core.config → network_fix, llm_client) ย้ายเข้าไปในเธรดด้วย:
-    # เดิม main thread ต้องรอ import ~4 วินาทีก่อนถึง mcp.run() ซึ่งนับรวมอยู่ในเวลาที่ host
-    # รอ initialize — เธรดคือที่ของงานช้าอยู่แล้ว ตัว warm-up ทำงานเหมือนเดิมทุกอย่าง
-    def _warmup():
-        try:
-            _PRELOAD_DONE.wait(timeout=180)  # ห่วงโซ่หนักถูก preload แล้ว — import ข้างล่างสั้น
-            with _IMPORT_LOCK:
-                from core.llm_client import warmup_ollama
-            warmup_ollama(agent_name="Athena")
-        except Exception as _warmup_err:
-            sys.stderr.write(f"⚠️ Warmup thread failed to start: {_warmup_err}\n")
-
-    threading.Thread(target=_warmup, daemon=True).start()
-
     mcp.run()
