@@ -110,7 +110,15 @@ print("\n== 3. the real loop: zero diff, honest exit, PR required ==")
 settings.__class__.AGENT_WORKSPACE = property(lambda self: ws)
 ha.run_repo_gates = lambda workspace: {"ok": True, "results": []}
 PRS = {"n": 0}
-ha._open_pr_count = lambda workspace, branch: PRS["n"]
+ASKED = []                      # which branch the DoD asked GitHub about
+
+
+def fake_prs(workspace, branch):
+    ASKED.append(branch)
+    return PRS["n"]
+
+
+ha._open_pr_count = fake_prs
 script, seen = [], []
 
 
@@ -148,6 +156,16 @@ seen.clear()
 out = ha.run_hephaestus_task("Implement PLRS-50 in the repo.", job_id="dod_eval_3", max_steps=2)
 check("real work + an open PR → accepted", not any("REJECTED" in s for s in seen) and not script,
       (seen, script))
+check("GitHub is asked about the PLAIN branch name (ONODE-1: it got '✅ Command Success:\\n…')",
+      ASKED and all(b == "feature/PLRS-50-hephaestus-manual_x" for b in ASKED), ASKED)
+
+print("\n== 4. the same DoD rejection 3× ends the round (ONODE-1 looped 11× to max_steps) ==")
+PRS["n"] = 0
+script[:] = ['{"action": "task_complete", "args": {"summary": "PR open: #1"}}'] * 5
+out = ha.run_hephaestus_task("Implement PLRS-50 in the repo.", job_id="dod_eval_4", max_steps=6)
+check("ended after the 3rd identical rejection, not at max_steps",
+      str(out).startswith("❌ Stalled at the Definition of Done") and len(script) == 2, (out, len(script)))
+check("…naming the check that keeps refusing", "NO Pull Request (PR) found" in str(out), out)
 
 print()
 print("%d passed, %d failed" % (PASS, FAIL))

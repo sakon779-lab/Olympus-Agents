@@ -661,7 +661,8 @@ def _drop_duplicate_rejections(history: list) -> int:
 # git_ops.py; this is the conversation side.
 # The graph / checkpointer / resume driver live in core/loop_graph.py since every agent runs
 # this way (1 Nov 2026) — this file keeps only what is Hephaestus's: the state keys and the turn.
-_STATE_KEYS = ('history', 'agent_action_history', 'consecutive_test_failures', 'persistent_code_block', 'intervention_count', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'last_assistant_content', 'wrote_anything', 'budget_warned', 'read_only_streak', '_edit_budget_chars', 'seen_reads', 'same_read_repeats', 'cache_serves_since_write', 'step', 'max_steps', 'job_id', 'stack')
+_STATE_KEYS = ('history', 'agent_action_history', 'consecutive_test_failures', 'persistent_code_block', 'intervention_count', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'last_assistant_content', 'wrote_anything', 'budget_warned', 'read_only_streak', '_edit_budget_chars', 'seen_reads', 'same_read_repeats', 'cache_serves_since_write', 'step', 'max_steps', 'job_id', 'stack', 'dod_rejects',
+               'last_dod_reject')
 
 
 from core.loop_graph import Done as _Done, Halt as _Halt, Next as _Next  # noqa: E402
@@ -697,6 +698,7 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     # ข้อเท็จจริงของ repo ตัวจริงต่อท้าย prompt: skill เขียนจากประสบการณ์ repo หนึ่ง แต่ agent
     # ทำงานหลาย repo — ตรงไหนที่ตัวอย่างใน skill ขัดกับของจริง ให้ของจริงชนะ (SCRUM-64)
     stack = _stack_for_task("Hephaestus", task)
+    dod_rejects, last_dod_reject = 0, ""     # the same DoD rejection, again and again
     # conftest facts are pytest facts: a repo whose tests are not pytest has none to report
     facts = (conftest_facts(settings.AGENT_WORKSPACE)
              if _toolchain("Hephaestus", stack).results == "pytest" else "")
@@ -768,6 +770,8 @@ def _turn(st: dict) -> dict:
     job_id = st["job_id"]
     # a checkpoint from before 2 Nov has no stack: the role default is what that round ran on
     stack = st.get("stack") or _load_role("Hephaestus").stack.get("default")
+    dod_rejects = st.get("dod_rejects", 0)
+    last_dod_reject = st.get("last_dod_reject", "")
     from core.progress import ProgressTracker
     progress = ProgressTracker.from_state(st.get("progress") or {})
     _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
@@ -1078,8 +1082,16 @@ def _turn(st: dict) -> dict:
 
                     # 🔍 VERIFY WORK
                 if not validation_error:
-                    current_branch_raw = run_sandbox_command("git branch --show-current", cwd=workspace)
-                    current_branch = current_branch_raw.strip() if current_branch_raw else "HEAD"
+                    # RAW git, never run_sandbox_command: the wrapper prefixes "✅ Command
+                    # Success:", so the branch was "✅ Command Success:\nfeature/…" — `is_main`
+                    # could never be true and GitHub was asked for PRs on a branch that does not
+                    # exist. ONODE-1 (2 Nov 2026) opened PR #1 and was then told "NO PR found"
+                    # eleven times until max_steps. Same wrapper bug as _branch_changes.
+                    try:
+                        current_branch = (run_git_cmd("git branch --show-current", cwd=workspace,
+                                                      check=False) or "").strip() or "HEAD"
+                    except Exception:  # noqa: BLE001
+                        current_branch = "HEAD"
 
                     is_main = current_branch in ["main", "master", "HEAD"]
                     source_files = []
@@ -1197,6 +1209,19 @@ def _turn(st: dict) -> dict:
 
                 if validation_error:
                     print(f"🚫 {validation_error}")
+                    # The SAME rejection again means the model cannot clear it from where it
+                    # stands — either the work is missing something it does not see, or the
+                    # check is wrong (ONODE-1: a correct PR, rejected 11× by a broken lookup).
+                    # Either way more turns cannot help: end the round and say which check.
+                    _sig = validation_error.splitlines()[0][:160]
+                    dod_rejects = (dod_rejects + 1) if _sig == last_dod_reject else 1
+                    last_dod_reject = _sig
+                    if dod_rejects >= 3:
+                        print(f"❌ FAILED: the Definition of Done rejected task_complete {dod_rejects} "
+                              f"times in a row with the same reason — ending the round.")
+                        raise _Done(f"❌ Stalled at the Definition of Done: \"{_sig}\" "
+                                    f"{dod_rejects}× in a row. If the agent's summary contradicts "
+                                    f"this check (e.g. it names an open PR), check the check.")
                     history.append({"role": "user", "content": validation_error})
                     continue
                 else:
