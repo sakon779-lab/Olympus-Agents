@@ -151,6 +151,20 @@ _REG = [
        "PRs that changed only tests, or nothing at all",
        {"Hephaestus": _turn("Hephaestus", ("Definition of Done (DoD) failed",
                                            "You changed TEST files but NO source files"))}),
+    _g("completion.tdd_red_first", "completion",
+       "A write to a source code file is refused until a test run has FAILED in this round (red "
+       "first). The repo may relax it: .olympus/project.json \"testing\": {\"tdd\": \"advisory\"}.",
+       "ONODE-2: TDD was in the prompt and done by choice — a round that wrote the source first "
+       "passed every check the same",
+       {"Hephaestus": _turn("Hephaestus", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:tdd_red_first_before",
+              "after_tool": "core.guard_hooks:tdd_red_first_after"}),
+    _g("completion.unit_obligations", "completion",
+       "task_complete is refused while a contract obligation of the unit layer (W/E/X id) is not "
+       "cited, as [id], in the name of a test on the branch.",
+       "ONODE-2: worked examples proven by both dev and QA, and nothing proved either side "
+       "covered all of them",
+       {"Hephaestus": ("agents.hephaestus.agent:_unit_obligation_gaps", ("unit_coverage(", "not proven"))}),
     _g("completion.repo_gates", "completion",
        "The target repo's own .olympus/gates.json must pass before a PR or completion.",
        "SOB2: a green spec run is the repo's call, not the agent's",

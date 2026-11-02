@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["CHECKPOINT_DIR"] = tempfile.mkdtemp(prefix="loop_all_")
 os.environ["RECORD_HISTORY"] = "0"
 os.environ["ARTEMIS_SKIP_DEPLOY_GATE"] = "true"
+os.environ["ARTEMIS_SERVICE_LG"] = "lg_service"   # Artemis refuses a project with no declared QA folder
 os.environ["MAX_NO_ACTION_TURNS"] = "3"
 
 from core.config import settings  # noqa: E402

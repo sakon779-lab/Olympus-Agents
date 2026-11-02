@@ -253,6 +253,33 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (PLRS #89, payment #66, SOB2 #6). Until a PR is merged, that project's "delivered" set is empty.
   `D:\WorkSpace\design_contracts` is an archive with a MOVED.md; nothing reads it.
 
+### Test layers, TDD and AI merge (since 2 Nov 2026)
+
+- **Test obligations** (`core/test_obligations.py`): every contract item gets an id from the contract
+  itself — `W<n>` worked_examples, `E<n>` error_contract, `X<n>` edge_cases, `B<n>` business_rules —
+  and a layer: W/X = **unit** (developer, exhaustive), E = **both** (unit exhaustively + acceptance
+  ONCE per distinct error over the real interface: the deployed stack has parsing / framework
+  validation / serialization a unit test can bypass), B = **acceptance** (at least one QA case per
+  rule). A contract moves one id with `"test_layers": {"W4": "both"}`. Ids are cited in test NAMES in
+  brackets (`[W4] …`, `[E2][X6] …`).
+- **Hephaestus** gets its unit ids in the first user message; `completion.unit_obligations` = the DoD
+  refuses while one is uncited by a test on the branch. `completion.tdd_red_first` (guard hook) =
+  a write to a source CODE file is refused until a test run FAILED in this round (after a test write,
+  or on a resumed branch carrying test changes; module-not-found counts as red). Both read the repo's
+  `.olympus/project.json` `"testing": {"tdd": …, "obligations": …}` = `enforce` (default) |
+  `advisory` | `off`; env `OLYMPUS_TDD` / `OLYMPUS_OBLIGATIONS` overrides on this machine.
+  Athena's side (CSV `Covers` column, refuse rows that only re-prove unit ids) is NOT built yet.
+- **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
+  auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
+  the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
+  `ai-merged`; a REJECT also leaves its reasons on the PR.
+- **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
+  PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after
+  `git fetch`; a Playwright spec no `playwright.config.*` covers is refused at write time;
+  `run_project_checks` lists the test files the passing gates ran, and "PASSED" without the written
+  spec in that list is not a pass (ONODE-2 #197: 18 specs outside testDir, gate green on health.spec
+  alone). `evals/test_artemis_ran_it.py`, `evals/test_tdd_obligations.py`.
+
 ## Roadmap (from PLAN.md)
 
 - **Deploy Agent** — GitHub webhook on PR merge → build → deploy QA → signal Artemis

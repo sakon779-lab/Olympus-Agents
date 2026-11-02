@@ -21,6 +21,14 @@ inconvenient.
 5. **Green is not proof by itself.** A passing run counts only when the script asserts exactly what
    the test case says. Never weaken, skip or loosen an assertion to get green; report the
    mismatch instead — a wrong test design is a finding, not an obstacle.
-6. **The repo decides how it is checked.** Run the project's own declared checks
+6. **Red first.** Write the test that states the behaviour, run it, see it FAIL — then write
+   the code that makes it pass. A test you never saw fail proves nothing about the code.
+7. **One layer per proof, by default.** The design contract's items carry ids — W (worked
+   example), E (error), X (edge case), B (business rule). The developer's unit tests prove every
+   W, E and X exhaustively, citing the id in the test name (`[W4] …`). QA's acceptance suite, on
+   the deployed system, proves every E once over the real interface and every B at least once —
+   it does not re-run the developer's whole matrix. Overlap on E is intended: the deployed stack
+   has layers (parsing, framework validation, serialization) a unit test can bypass.
+8. **The repo decides how it is checked.** Run the project's own declared checks
    (`.olympus/gates.json`) before you call the work done. Those checks, not your own judgement,
    decide whether it passes.

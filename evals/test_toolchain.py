@@ -326,8 +326,13 @@ try:
     check("Artemis: the project's declared QA folder", ar._service_for("ONODE-2") == "node_demo")
     check("Artemis: the two legacy pilots keep their folders",
           ar._service_for("PLRS-9") == "parking_service" and ar._service_for("SCRUM-3") == "payment_service")
-    check("Artemis: an undeclared project is NOT silently payment_service",
-          ar._service_for("ZED-1") == "zed_service", ar._service_for("ZED-1"))
+    # not payment_service, and not a guessed `zed_service` either: a guessed folder is one the
+    # repo's gates do not run (ONODE-2, evals/test_artemis_ran_it.py)
+    try:
+        _got = ar._service_for("ZED-1")
+    except ValueError as _e:
+        _got = f"refused: {_e}"
+    check("Artemis: an undeclared project is refused, not guessed", _got.startswith("refused"), _got)
     os.environ["ARTEMIS_SERVICE_ONODE"] = "override_dir"
     check("Artemis: the machine can override", ar._service_for("ONODE-2") == "override_dir")
     os.environ.pop("ARTEMIS_SERVICE_ONODE")

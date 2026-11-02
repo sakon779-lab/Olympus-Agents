@@ -63,6 +63,8 @@ guardrails:
 - completion.pr_required
 - completion.dod
 - completion.repo_gates
+- completion.tdd_red_first
+- completion.unit_obligations
 - completion.honest_nothing_to_deliver
 - tool.write_preserves_code
 - tool.pytest_collect

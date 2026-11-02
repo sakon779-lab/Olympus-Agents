@@ -242,6 +242,60 @@ def _branch_changes(workspace: str, base: str = "main") -> list:
     return [line.strip() for line in str(out or "").splitlines() if line.strip()]
 
 
+def _card_contract(workspace: str, key: str):
+    """The card's design contract: the copy on this branch (Prometheus commits it to the branch
+    Hephaestus resumes), else the newest on the project's git."""
+    from core.contract_store import contract_from_git, contract_path_in
+    try:
+        p = contract_path_in(workspace, key)
+        if p and os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                return json.loads(f.read())
+    except (OSError, ValueError):
+        pass
+    try:
+        return contract_from_git(key)
+    except Exception:  # noqa: BLE001 — no contract = nothing to hold the tests to
+        return None
+
+
+def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
+    """'' when every unit-layer obligation of the contract (W/E/X ids, core/test_obligations) is
+    cited as [id] by a test this branch changes; else the rejection. The repo may relax it:
+    .olympus/project.json "testing": {"obligations": "advisory" | "off"}."""
+    from core.test_obligations import policy, unit_coverage
+    mode = policy(key, "obligations")
+    if mode == "off" or not key:
+        return ""
+    contract = _card_contract(workspace, key)
+    texts = []
+    for f in changed:
+        if tc.classify(f) != "test":
+            continue
+        try:
+            with open(os.path.join(workspace, f), encoding="utf-8", errors="replace") as fh:
+                texts.append(fh.read())
+        except OSError:
+            continue
+    cov = unit_coverage(contract, texts)
+    if not cov["missing"]:
+        if cov["required"]:
+            print(f"✅ unit obligations: all {len(cov['required'])} contract ids cited by a test")
+        return ""
+    lines = [f"  [{o.id}] {o.text[:160]}" for o in cov["missing"][:20]]
+    more = len(cov["missing"]) - len(lines)
+    msg = ("❌ REJECTED: contract obligations not proven by any unit test on this branch "
+           f"({len(cov['missing'])} of {len(cov['required'])}):\n" + "\n".join(lines)
+           + (f"\n  … and {more} more" if more > 0 else "") +
+           "\n👉 Add a test for each (or tag the test that already proves it): put the id in the "
+           "test's NAME in brackets, e.g. `[W4] car 6 months → 8100`, `[E2][X6] unknown vehicle "
+           "→ 400`. Then run the tests, git_commit + git_push, and task_complete again.")
+    if mode == "advisory":
+        print("⚠️ (advisory) " + msg.splitlines()[0])
+        return ""
+    return msg
+
+
 def _open_pr_count(workspace: str, branch: str):
     """Open PRs whose head is `branch`; None when GitHub cannot be asked (no gh, offline).
 
@@ -702,10 +756,21 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     # conftest facts are pytest facts: a repo whose tests are not pytest has none to report
     facts = (conftest_facts(settings.AGENT_WORKSPACE)
              if _toolchain("Hephaestus", stack).results == "pytest" else "")
+    # TEST OBLIGATIONS: the contract's W/E/X items with their ids, so the tests can cite them
+    # and the Definition of Done can read the citations back (core/test_obligations)
+    _km = re.search(r"\b([A-Z][A-Z0-9]+-\d+)\b", task or "")
+    _obl = ""
+    if _km:
+        try:
+            from core.test_obligations import brief as _obl_brief
+            from core.contract_store import contract_from_git
+            _obl = _obl_brief(contract_from_git(_km.group(1)), "unit")
+        except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
+            _obl = ""
     history = [
         {"role": "system", "content": build_system_prompt(stack)
          + (f"\n\n{facts}" if facts else "")},
-        {"role": "user", "content": task}
+        {"role": "user", "content": task + (f"\n\n{_obl}" if _obl else "")}
     ]
 
     # EXPLORATION BUDGET. Compaction drops old tool results, so a file read early falls out of
@@ -1152,6 +1217,10 @@ def _turn(st: dict) -> dict:
                             if not gate_res["ok"]:
                                 validation_error = ("❌ REJECTED: the repo's own gates fail on your branch.\n"
                                                     + format_gate_report(gate_res))
+                        if not validation_error and has_changes and source_files:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _unit_obligation_gaps(
+                                workspace, _km.group(1) if _km else "", _tc, changed_files) or None
                         if not validation_error and not is_main and has_changes:
                             _prs = _open_pr_count(workspace, current_branch)
                             if _prs == 0:

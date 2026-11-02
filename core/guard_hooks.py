@@ -166,3 +166,80 @@ def repeat_call_after(ctx):
         print(f"🔁 Repeat detected on {ctx.action} — directive attached")
         return Note(note)
     return None
+
+
+# ─────────────────────────────────────────────────────────── completion.tdd_red_first (Hephaestus)
+_CODE_WRITES = ("write_file", "append_file", "edit_file", "replace_function", "move_functions")
+
+
+def _tdd_paths(ctx):
+    a = ctx.args or {}
+    return [str(p).replace("\\", "/") for p in (a.get("file_path"), a.get("target_file")) if p]
+
+
+def _branch_has_test_changes(tc) -> bool:
+    """A resumed branch already carries this card's tests (an earlier round wrote them)."""
+    from core.config import settings
+    from core.tools.git_ops import run_git_cmd
+    ws = settings.AGENT_WORKSPACE
+    changed = (str(run_git_cmd("git diff --name-only origin/main", cwd=ws, check=False) or "")
+               + "\n" + str(run_git_cmd("git ls-files --others --exclude-standard", cwd=ws,
+                                         check=False) or ""))
+    return any(tc.classify(p.strip()) == "test" for p in changed.splitlines() if p.strip())
+
+
+def tdd_red_first_before(ctx):
+    """RED FIRST, in code. The prompt has said "TDD" since the start and ONODE-2 did it by
+    choice (test → red → source → green) — but a round that wrote the source first passed every
+    check just the same. Now a write to a source CODE file is refused until a test run has
+    FAILED in this round while the branch carries test changes: the test that states the
+    behaviour exists and was seen to fail. A test that fails because the module does not exist
+    yet counts — that is the classic first red."""
+    if ctx.action not in _CODE_WRITES or ctx.state.get("red"):
+        return None
+    from core.toolchain import active
+    tc = active(agent=ctx.agent)
+    if tc is None or not tc.code_exts:
+        return None
+    src = [p for p in _tdd_paths(ctx)
+           if tc.classify(p) == "source" and p.endswith(tuple(tc.code_exts))]
+    if not src:
+        return None
+    from core.agent_context import get_issue_key
+    from core.test_obligations import policy
+    mode = policy(get_issue_key(), "tdd")
+    if mode == "off":
+        return None
+    msg = (f"❌ TDD — RED FIRST: you are writing source `{src[0]}`, but no test has FAILED yet in "
+           f"this round. Write (or extend) the test that states this behaviour — the contract's "
+           f"worked examples / errors / edge cases, tagged with their ids — run `{tc.test or tc.runner}`, "
+           f"see it FAIL, then write the source. A test failing because the module does not exist "
+           f"yet counts as red.")
+    if mode == "advisory":
+        if not ctx.state.get("advised"):
+            ctx.state["advised"] = True
+            print("⚠️ TDD (advisory): source written before a red test run")
+            ctx.state["note"] = msg.replace("❌ TDD", "⚠️ TDD (advisory, not blocking)")
+        return None
+    print(f"⛔ TDD red-first — blocked {ctx.action} {src[0]}")
+    return Block(msg)
+
+
+def tdd_red_first_after(ctx):
+    """Remember test writes; a FAILED run of the stack's test command after one is the red."""
+    note = ctx.state.pop("note", None)
+    from core.toolchain import active
+    tc = active(agent=ctx.agent)
+    if tc is None:
+        return Note(note) if note else None
+    if ctx.action in _CODE_WRITES and any(tc.classify(p) == "test" for p in _tdd_paths(ctx)):
+        if (ctx.result or {}).get("success", True):
+            ctx.state["test_written"] = True
+    elif ctx.action == "run_command" and tc.is_test_command(str((ctx.args or {}).get("command", ""))):
+        out = str((ctx.result or {}).get("output", ""))
+        red = tc.parser.failed(out) or tc.parser.summary_failed(out)
+        if red and not ctx.state.get("red") and (ctx.state.get("test_written") or _branch_has_test_changes(tc)):
+            ctx.state["red"] = True
+            print("🔴 TDD: red observed — source writes are open")
+    return Note(note) if note else None
+

@@ -1,0 +1,218 @@
+# -*- coding: utf-8 -*-
+"""TDD red-first and the contract's test obligations, as code (2 Nov 2026).
+
+  1. core/test_obligations: every W/E/X/B item of a contract gets an id and a layer
+  2. ids are read back from test names: `[W4]`, `[W4, E1]`, `[e2][X6]` — a bare W4 is not a citation
+  3. completion.tdd_red_first: a source CODE write is refused until a test run FAILED in this
+     round (after a test write, or on a branch that already carries test changes); advisory/off
+  4. completion.unit_obligations: the DoD refuses while a unit-layer id is not cited by a test
+  5. the agent is handed its ids up front, in the first user message
+
+No LLM, no network. Run: python evals/test_tdd_obligations.py
+"""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Hephaestus"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:400])
+
+
+import core.test_obligations as to  # noqa: E402
+
+CONTRACT = {
+    "ticket": "ONODE-2",
+    "worked_examples": [
+        {"input": {"vehicle": "car", "months": 1}, "expected": {"price": 1500}},
+        {"input": {"vehicle": "car", "months": 6}, "expected": {"price": 8100}},
+    ],
+    "error_contract": [
+        {"condition": "vehicle missing", "status": 400, "body": {"detail": "vehicle is required"}},
+        {"condition": "vehicle unknown", "status": 400, "body": {"detail": "vehicle must be car or motorcycle"}},
+    ],
+    "edge_cases": ["months exactly 5 and 6", "vehicle invalid AND months invalid -> vehicle error first"],
+    "business_rules": ["Monthly rate: car = 1500 THB", "Discount tiers 0/10/20%"],
+}
+
+print("== 1. ids and layers come from the contract ==")
+obs = {o.id: o for o in to.obligations(CONTRACT)}
+check("W1 W2 E1 E2 X1 X2 B1 B2", sorted(obs) == ["B1", "B2", "E1", "E2", "W1", "W2", "X1", "X2"], sorted(obs))
+check("worked examples and edge cases are the unit layer",
+      all(obs[i].layer == "unit" for i in ("W1", "W2", "X1", "X2")))
+check("errors are BOTH: unit exhaustively, acceptance once", obs["E1"].layer == "both")
+check("business rules are acceptance", obs["B1"].layer == "acceptance" and not obs["B1"].unit)
+check("an error reads condition → status detail", 'vehicle missing → 400 "vehicle is required"' in obs["E1"].text,
+      obs["E1"].text)
+moved = {o.id: o.layer for o in to.obligations(dict(CONTRACT, test_layers={"W2": "both", "X1": "nonsense"}))}
+check("the contract can move one id (test_layers)", moved["W2"] == "both")
+check("...and an unknown layer falls back to the default", moved["X1"] == "unit")
+check("no contract → no obligations", to.obligations(None) == [] and to.obligations({}) == [])
+
+print("\n== 2. citations are read back from test names ==")
+src = '''
+it("[W1] car 1 month → 1500", ...)
+it("[W2, E1] two at once", ...)
+test("[e2][X1] lower case and chained", ...)
+it("W9 bare is not a citation", ...)
+'''
+check("bracket forms are cited", to.cited_ids(src) == {"W1", "W2", "E1", "E2", "X1"}, to.cited_ids(src))
+cov = to.unit_coverage(CONTRACT, [src])
+check("unit coverage requires W, E and X — not B", cov["required"] == ["W1", "W2", "E1", "E2", "X1", "X2"],
+      cov["required"])
+check("...and names what is missing", [o.id for o in cov["missing"]] == ["X2"], cov["missing"])
+b = to.brief(CONTRACT, "unit")
+check("the unit brief lists the ids and how to cite them",
+      "[W1]" in b and "[X2]" in b and "[B1]" not in b and "in its NAME" in b, b[:300])
+check("the acceptance brief lists E and B, not W", "[E1]" in to.brief(CONTRACT, "acceptance")
+      and "[B2]" in to.brief(CONTRACT, "acceptance") and "[W1]" not in to.brief(CONTRACT, "acceptance"))
+
+print("\n== 3. TDD: red first ==")
+import core.guard_hooks as gh  # noqa: E402
+import core.toolchain as tcm  # noqa: E402
+from core.guard_runtime import Block, GuardCtx, Note  # noqa: E402
+
+TC = {"tc": tcm.load("Hephaestus", "node-ts")}
+orig_active = tcm.active
+orig_branch = gh._branch_has_test_changes
+tcm.active = lambda workspace=None, agent=None: TC["tc"]
+BRANCH = {"tests": False}
+gh._branch_has_test_changes = lambda tc: BRANCH["tests"]
+state = {}
+
+
+def before(action, args):
+    return gh.tdd_red_first_before(GuardCtx("Hephaestus", action, args, "node-ts", state, {}))
+
+
+def after(action, args, output, success=True):
+    return gh.tdd_red_first_after(GuardCtx("Hephaestus", action, args, "node-ts", state, {},
+                                           {"success": success, "output": output}))
+
+
+RED = "❌ Command Failed (Exit Code 1):\n FAIL tests/passes.test.ts\n Test Files  1 failed (1)"
+GREEN = "✅ Command Success:\n Test Files  1 passed (1)\n      Tests  3 passed (3)"
+try:
+    v = before("write_file", {"file_path": "src/passes.ts"})
+    check("source before any test → BLOCKED", isinstance(v, Block) and "RED FIRST" in v.message, v)
+    check("...and the message names the stack's test command", isinstance(v, Block) and "npx vitest run" in v.message)
+    check("a test file may be written first", before("write_file", {"file_path": "tests/passes.test.ts"}) is None)
+    check("config is not source (package.json)", before("write_file", {"file_path": "package.json"}) is None)
+    after("write_file", {"file_path": "tests/passes.test.ts"}, "✅ File Written")
+    after("run_command", {"command": "npx vitest run"}, GREEN)
+    check("a GREEN run is not red — source still blocked",
+          isinstance(before("edit_file", {"file_path": "src/passes.ts"}), Block))
+    after("run_command", {"command": "npx vitest run"}, RED)
+    check("after a FAILED run, source writes are open", before("write_file", {"file_path": "src/passes.ts"}) is None
+          and state.get("red") is True, state)
+
+    state.clear()
+    after("run_command", {"command": "npx vitest run"}, RED)
+    check("a failing run with NO test written and a clean branch is not red (pre-existing failure)",
+          not state.get("red"), state)
+    BRANCH["tests"] = True
+    after("run_command", {"command": "npx vitest run"}, RED)
+    check("a resumed branch that carries test changes: its failing run IS red", state.get("red") is True, state)
+    BRANCH["tests"] = False
+
+    state.clear()
+    TC["tc"] = tcm.load("Hephaestus", "python-fastapi")
+    check("python: src/x.py before a red run → BLOCKED", isinstance(before("write_file", {"file_path": "src/x.py"}), Block))
+    check("python: tests/test_x.py is a test", before("write_file", {"file_path": "tests/test_x.py"}) is None)
+    after("write_file", {"file_path": "tests/test_x.py"}, "ok")
+    after("run_command", {"command": "python -m pytest tests/test_x.py"},
+          "❌ Command Failed (Exit Code 2):\nERROR collecting tests/test_x.py\nImportError\n1 error in 0.1s")
+    check("python: an import error of the module-to-be counts as red", state.get("red") is True, state)
+    TC["tc"] = tcm.load("Hephaestus", "node-ts")
+
+    state.clear()
+    os.environ["OLYMPUS_TDD"] = "advisory"
+    v = before("write_file", {"file_path": "src/passes.ts"})
+    n = after("write_file", {"file_path": "src/passes.ts"}, "✅ File Written")
+    check("advisory: not blocked", v is None)
+    check("...but the agent is told once", isinstance(n, Note) and "advisory" in n.text, n)
+    state.clear()
+    os.environ["OLYMPUS_TDD"] = "off"
+    check("off: not judged", before("write_file", {"file_path": "src/passes.ts"}) is None)
+finally:
+    os.environ.pop("OLYMPUS_TDD", None)
+    tcm.active = orig_active
+    gh._branch_has_test_changes = orig_branch
+
+print("\n== 4. the DoD refuses uncited obligations ==")
+import agents.hephaestus.agent as ha  # noqa: E402
+
+orig_cc = ha._card_contract
+ha._card_contract = lambda ws, key: CONTRACT
+nodetc = tcm.load("Hephaestus", "node-ts")
+with tempfile.TemporaryDirectory() as ws:
+    os.makedirs(os.path.join(ws, "tests"))
+    with open(os.path.join(ws, "tests", "passes.test.ts"), "w", encoding="utf-8") as f:
+        f.write(src)
+    # pinned: never ask a real clone what the project declares
+    os.environ["OLYMPUS_OBLIGATIONS"] = "enforce"
+    try:
+        msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["src/passes.ts", "tests/passes.test.ts"])
+        check("X2 uncited → REJECTED", msg.startswith("❌ REJECTED: contract obligations") and "[X2]" in msg, msg)
+        check("...naming 1 of 6", "(1 of 6)" in msg, msg)
+        check("...and only test files are read (src is not a citation)",
+              ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["src/passes.ts"]).count("[") >= 6)
+        with open(os.path.join(ws, "tests", "passes.test.ts"), "a", encoding="utf-8") as f:
+            f.write('\nit("[X2] vehicle error wins when both are invalid", ...)\n')
+        check("every id cited → accepted",
+              ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"]) == "")
+        os.remove(os.path.join(ws, "tests", "passes.test.ts"))
+        os.environ["OLYMPUS_OBLIGATIONS"] = "advisory"
+        check("advisory: reported, not refused",
+              ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"]) == "")
+        ha._card_contract = lambda ws, key: None
+        os.environ["OLYMPUS_OBLIGATIONS"] = "enforce"
+        check("no contract → nothing to hold the tests to", ha._unit_obligation_gaps(ws, "X-1", nodetc, []) == "")
+    finally:
+        os.environ.pop("OLYMPUS_OBLIGATIONS", None)
+        ha._card_contract = orig_cc
+
+hsrc = open(os.path.join(ROOT, "agents", "hephaestus", "agent.py"), encoding="utf-8").read()
+turn = hsrc.split("def _turn", 1)[1]
+check("the DoD calls it after the repo gates, before asking GitHub for the PR",
+      turn.index("the repo's own gates fail") < turn.index("_unit_obligation_gaps(") < turn.index("_open_pr_count("))
+
+print("\n== 5. the agent is handed its ids up front ==")
+import core.contract_store as cs  # noqa: E402
+
+orig_cfg = cs.contract_from_git
+cs.contract_from_git = lambda key, base_branch="main": CONTRACT if key == "ONODE-2" else None
+try:
+    st = ha._initial_state("Implement ONODE-2 in the repo.", "tdd_eval", 10)
+    first = st["history"][1]["content"]
+    check("the first user message carries the unit obligations", "Test obligations" in first and "[X2]" in first,
+          first[-400:])
+    st = ha._initial_state("Implement ZZ-1 in the repo.", "tdd_eval2", 10)
+    check("...and a card without a contract gets no empty section", "Test obligations" not in st["history"][1]["content"])
+finally:
+    cs.contract_from_git = orig_cfg
+
+from core.roles import load_role  # noqa: E402
+
+role = load_role("Hephaestus")
+check("Hephaestus's role declares both guardrails",
+      "completion.tdd_red_first" in role.guardrails and "completion.unit_obligations" in role.guardrails)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")
