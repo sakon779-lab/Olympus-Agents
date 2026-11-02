@@ -393,12 +393,10 @@ TOOLS = {
 }
 
 
+from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
+
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    # the role file decides what this agent may call — enforced here, not in the prompt
-    from core.roles import refuse_undeclared_tool
-    _refused = refuse_undeclared_tool("Apollo", tool_name)
-    if _refused:
-        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
@@ -604,7 +602,7 @@ def _turn(st: dict) -> dict:
                 continue
 
             print(f"🔧 Executing: {action}")
-            res_data = execute_tool_dynamic(action, args)
+            res_data = run_tool("Apollo", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
             result = res_data["output"]
             print(f"📄 Result: {result[:200]}..." if len(result) > 200 else f"📄 Result: {result}")
             step_outputs.append(f"Tool Output ({action}): {result}")

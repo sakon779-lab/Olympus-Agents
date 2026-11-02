@@ -66,11 +66,18 @@ g3.record("git_pull", {}, long_b)
 check("identical prefixes count as the same answer",
       g3.record("git_pull", {}, long_a).startswith("🔁"))
 
-print("== ต่อสายเข้า Athena จริง ==")
-src = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()
-check("Athena builds a guard per round", "repeat_guard = RepeatedCallGuard()" in src)
-check("...skips a call whose answer is known", "repeat_guard.would_repeat(action, args)" in src)
-check("...and attaches the directive to the tool output", "repeat_note" in src)
+print("== ต่อสายเข้า Athena จริง (รันจาก role file ผ่าน core/guard_runtime ตั้งแต่ 2 พ.ย.) ==")
+# เดิมด่านนี้ grep หาโค้ด inline ใน agent.py — ตอนนี้ guard ย้ายเป็น hook แล้ว จึงถามของจริง:
+# role ของ Athena ประกาศมันไหม และเมื่อเรียกผ่านทางเดียวกับ loop มันข้ามคำตอบที่รู้แล้วจริงไหม
+from core.roles import load_role
+from core import guard_runtime as GR
+check("Athena's role declares loop.repeat_call", "loop.repeat_call" in load_role("Athena").guardrails)
+_ran = []
+_ex = lambda a, k: _ran.append(a) or {"success": True, "output": PULL}
+GR.reset()
+_out = [GR.run_tool("Athena", "git_pull", {}, _ex) for _ in range(4)]
+check("...attaches the directive to the 3rd identical answer", "STOP REPEATING" in _out[2]["output"])
+check("...and skips the 4th call without running it", _out[3].get("blocked") and _ran.count("git_pull") == 3)
 
 print("== ทางออกที่ซื่อสัตย์: ไม่มีอะไรให้ส่งมอบ ก็ต้องจบได้ ==")
 src_a = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()

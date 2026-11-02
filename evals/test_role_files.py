@@ -121,6 +121,26 @@ check("every guardrail names an agent that has a role", all(
     a in roles for g in REGISTRY.values() for a in g.sites),
     sorted({a for g in REGISTRY.values() for a in g.sites} - set(roles)))
 
+print("\n== 4b. guardrails that run FROM the role file (core/guard_runtime) ==")
+hooked = [g for g in REGISTRY.values() if g.hooks]
+check("at least the boundary guards run as hooks (>= 5)", len(hooked) >= 5, [g.id for g in hooked])
+for g in hooked:
+    for point, target in g.hooks.items():
+        check(f"{g.id}: hook point '{point}' is a real point", point in ("before_tool", "after_tool"))
+        try:
+            ok = callable(resolve(target))
+        except Exception as e:  # noqa: BLE001
+            ok = e
+        check(f"{g.id}: {point} hook {target} resolves", ok is True, ok)
+for name, role in roles.items():
+    if role.runtime != "llm-loop":
+        continue
+    src = inspect.getsource(modules[name]._turn)
+    check(f"{name}: its one dispatch goes through run_tool", "run_tool(" in src
+          and "execute_tool_dynamic(action, args)" not in src.replace("run_tool(", "#"))
+    check(f"{name}: execute_tool_dynamic no longer refuses on its own (the hook does)",
+          "refuse_undeclared_tool" not in inspect.getsource(modules[name].execute_tool_dynamic))
+
 print("\n== 5. the prompt opens with the role ==")
 for name, role in roles.items():
     prompt = getattr(modules[name], "SYSTEM_PROMPT", None)
@@ -263,14 +283,15 @@ ran = []
 orig_tool, orig_load = heph.TOOLS["list_files"], R.load_role
 heph.TOOLS["list_files"] = lambda *a, **k: ran.append(1) or "listed"
 R.load_role = lambda agent: narrow if agent == "Hephaestus" else orig_load(agent)
+from core.guard_runtime import run_tool  # noqa: E402  (the dispatch path every agent uses)
 try:
-    res = heph.execute_tool_dynamic("list_files", {"directory": "."})
+    res = run_tool("Hephaestus", "list_files", {"directory": "."}, heph.execute_tool_dynamic)
 finally:
     R.load_role = orig_load
 check("refused with the role named", not res["success"] and "not granted to Hephaestus" in res["output"],
       res)
 check("the tool did not run", ran == [])
-res = heph.execute_tool_dynamic("list_files", {"directory": "."})
+res = run_tool("Hephaestus", "list_files", {"directory": "."}, heph.execute_tool_dynamic)
 heph.TOOLS["list_files"] = orig_tool
 check("with the real role the same call runs", ran == [1], res)
 

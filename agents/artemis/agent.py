@@ -413,12 +413,10 @@ TOOLS = {
 }
 
 
+from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
+
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    # the role file decides what this agent may call — enforced here, not in the prompt
-    from core.roles import refuse_undeclared_tool
-    _refused = refuse_undeclared_tool("Artemis", tool_name)
-    if _refused:
-        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
     try:
@@ -548,7 +546,7 @@ def _service_for(issue_key: str) -> str:
 from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-_STATE_KEYS = ('history', 'final_result', 'tests_passed', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action', 'lookups_without_write', 'MAX_LOOKUPS')
+_STATE_KEYS = ('history', 'final_result', 'consecutive_write_rejects', 'max_interventions', 'no_action_turns', 'max_no_action')
 _EXTRA_KEYS = ('progress',)
 
 
@@ -577,7 +575,7 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     # Enforce "FIX ON FAIL: DO NOT COMMIT" in CODE (the prompt rule alone was violated — the LLM
     # opened a PR after unfixable failures). Flips True only when run_robot_test reports a pass,
     # and back to False whenever the .robot suite is rewritten. Gates git_commit/push/create_pr.
-    tests_passed = False
+    # tests-must-pass state lives in the guard hook (core/guard_hooks.py)
     # ⛔ WRITE-GUARD THRASH = the round is determined (mirrors Hephaestus's same cap). PLRS-26:
     # chasing a MockServer schema error across many steps, Artemis kept narrowing the suite to
     # isolate it — by the time anyone looked, 8 of 9 approved cases were gone and the survivor's
@@ -588,8 +586,6 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     max_interventions = int(os.getenv("ARTEMIS_MAX_INTERVENTIONS", "8"))
     no_action_turns = 0
     max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
-    lookups_without_write = 0
-    MAX_LOOKUPS = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
     # Same shape as Hephaestus: the robot suite is run again and again, and a case that
     # cannot pass keeps coming back while the neighbours around it get fixed. Counted by
     # identity rather than by streak, so a green run in between does not hide it.
@@ -608,13 +604,10 @@ def _turn(st: dict) -> dict:
     st["halted"] = None
     history = st["history"]
     final_result = st["final_result"]
-    tests_passed = st["tests_passed"]
     consecutive_write_rejects = st["consecutive_write_rejects"]
     max_interventions = st["max_interventions"]
     no_action_turns = st["no_action_turns"]
     max_no_action = st["max_no_action"]
-    lookups_without_write = st["lookups_without_write"]
-    MAX_LOOKUPS = st["MAX_LOOKUPS"]
     step = st["step"]
     max_steps = st["max_steps"]
     job_id = st["job_id"]
@@ -723,32 +716,6 @@ def _turn(st: dict) -> dict:
             action = tool_call.get("action")
             args = tool_call.get("args", {})
 
-            # LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
-            # search_robot_syntax and never wrote one line — the Browser library was new to it
-            # and it tried to look up every keyword first. No existing guard sees this: a tool
-            # IS being called, and each call has different arguments, so neither the no-action
-            # cap nor a repeated-call check fires. Reading is only ever a means to writing.
-            if action == "search_robot_syntax":
-                lookups_without_write += 1
-            else:
-                lookups_without_write = 0
-            if lookups_without_write > MAX_LOOKUPS:
-                nudge = (
-                    f"⛔ {lookups_without_write} syntax lookups in a row and not one line "
-                    f"written. Stop looking things up — the examples in your instructions "
-                    f"already contain the syntax for everything this suite needs, including "
-                    f"the Browser library (New Browser / New Context / New Page, Fill Text, "
-                    f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
-                    f"teardown). Write the suite NOW with what you have: a first batch of "
-                    f"6-8 cases via write_file, then append_file for the rest, then run it. "
-                    f"A run that fails tells you more than another lookup, and you have "
-                    f"{max_steps - step} step(s) left.")
-                print(f"⛔ {lookups_without_write} lookups, no write — pushing to write")
-                history.append({"role": "assistant", "content": content})
-                history.append({"role": "user", "content": nudge})
-                lookups_without_write = 0
-                break
-
             # ✅ ดักจับ task_complete ไม่ให้ Result เป็น None
             if action == "task_complete":
                 task_finished = True
@@ -778,26 +745,6 @@ def _turn(st: dict) -> dict:
                 step_outputs.append(f"❌ Error: Tool '{action}' not found.")
                 continue
 
-            # 🛑 TESTS-MUST-PASS GATE — enforce "FIX ON FAIL: DO NOT COMMIT" in CODE, not just the
-            # prompt (the LLM broke it — after unfixable failures it opened a PR with a red suite).
-            # Block every publish action until the LATEST run_robot_test reported a pass.
-            if action in ("git_commit", "git_push", "create_pr") and not tests_passed:
-                block = (
-                    f"❌ BLOCKED: '{action}' is not allowed — the tests have NOT passed yet. "
-                    f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
-                    f"→ If the test/setup is fixable: fix it and re-run your stack's test runner "
-                    f"(run_robot_test → '✅ Tests Passed', or run_project_checks → 'Repo gates: "
-                    f"PASSED') until it passes, THEN commit.\n"
-                    f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
-                    f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
-                    f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
-                    f"NEVER open a PR with a failing suite."
-                )
-                logger.warning(f"⛔ TESTS-MUST-PASS GATE — blocked {action} (no passing run_robot_test yet)")
-                print(f"⛔ TESTS-MUST-PASS GATE tripped — blocking {action}")
-                step_outputs.append(f"Tool Output ({action}): {block}")
-                break
-
             # ⚡ Content Detachment (ดึงโค้ดแยกจาก Markdown)
             if action in ["write_file", "append_file"]:
                 if "content" not in args or len(args.get("content", "")) < 10:
@@ -811,19 +758,13 @@ def _turn(st: dict) -> dict:
                         continue
 
             logger.info(f"🔧 Executing: {action}")
-            res_data = execute_tool_dynamic(action, args)
+            # guardrails the role declares run around the call (core/guard_runtime): the lookup cap,
+            # tests-must-pass and the no-CSV guard live in core/guard_hooks.py now
+            res_data = run_tool("Artemis", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
             result = res_data["output"]
-
-            # Track the tests-must-pass gate: a pass flips it on; rewriting the .robot suite flips
-            # it back off (the new suite is unverified until re-run). run_robot_test returns
-            # "✅ Tests Passed" / "❌ Tests Failed".
-            if action == "run_robot_test":
-                tests_passed = "✅ Tests Passed" in result
-            elif action == "run_project_checks":
-                # a stack whose runner is the repo's declared gates (Playwright: npx playwright test)
-                tests_passed = str(result).lstrip().startswith("Repo gates: PASSED")
-            elif action in ("write_file", "append_file") and _is_test_file(args.get("file_path", "")):
-                tests_passed = False
+            if res_data.get("blocked"):
+                step_outputs.append(f"Tool Output ({action}): {result}")
+                break
 
             if action in ("write_file", "append_file") and _is_test_file(args.get("file_path", "")):
                 if "REJECTED" in str(result):
@@ -837,43 +778,6 @@ def _turn(st: dict) -> dict:
                                 f"write-guard rejections — round ended for finalize.")
                 else:
                     consecutive_write_rejects = 0
-
-            # 🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
-            # Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema —
-            # e.g. guessing table `users` when it is `owners`). Replace read_file's bland error with a
-            # hard BLOCK directive so the model stops and reports instead of inventing.
-            # ⚠️ Match read_file's EXACT error sentinel ("File not found at"), NOT a loose "not found":
-            # a successfully-read CSV legitimately contains the phrase (e.g. a 404 case's "Lot not
-            # found" detail), which would otherwise false-trip this guard on a good read.
-            _fp = str(args.get("file_path", "")).replace("\\", "/")
-            if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
-                    and "File not found at" in result):
-                # RETRY-SYNC ก่อนยอม block: CSV PR ถูก merge หลัง workspace sync ได้ (race —
-                # Artemis โดนมาแล้ว 2 รอบใน PLRS-18/19) → pull หนึ่งครั้งแล้วอ่านใหม่
-                try:
-                    from core.tools.git_ops import run_git_cmd
-                    run_git_cmd("git pull", cwd=settings.AGENT_WORKSPACE)
-                    _retry = read_file(args.get("file_path"))
-                    if "File not found at" not in str(_retry):
-                        result = ("ℹ️ CSV appeared after a git pull (it was merged moments "
-                                  "after your workspace synced).\n" + str(_retry))
-                        logger.info("🔁 NO-CSV retry-pull succeeded — CSV found after pull.")
-                except Exception:
-                    pass
-            if (action == "read_file" and "test_designs" in _fp and _fp.endswith(".csv")
-                    and "File not found at" in str(result)):
-                result = (
-                    f"❌ TEST DESIGN CSV NOT FOUND at {args.get('file_path')}. This is a BLOCKER, "
-                    f"NOT a cue to improvise.\n"
-                    f"You MUST NOT derive, guess, or reconstruct test cases from the Jira ticket — the "
-                    f"CSV is the ONLY source of test cases (Athena owns test design; the ticket is "
-                    f"reference only). Improvising here produces wrong tests (e.g. guessing table "
-                    f"`users` when the schema is `owners`).\n"
-                    f"➡️ Call task_complete NOW with: {{\"action\": \"task_complete\", \"args\": "
-                    f"{{\"summary\": \"BLOCKED: no test design CSV at {args.get('file_path')} — Athena "
-                    f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}"
-                )
-                logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
 
             display_result = result
             if action == "write_file" and res_data["success"]:

@@ -1117,12 +1117,10 @@ TOOL_SCHEMAS = {
 }
 
 
+from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
+
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    # the role file decides what this agent may call — enforced here, not in the prompt
-    from core.roles import refuse_undeclared_tool
-    _refused = refuse_undeclared_tool("Athena", tool_name)
-    if _refused:
-        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         # บอกรายการ tool ที่มีจริง — กัน agent วนเดาชื่อ tool มั่ว (git_add, shell_command ฯลฯ)
         return {"success": False,
@@ -1331,7 +1329,7 @@ from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
 _STATE_KEYS = ('history', 'final_result', 'pr_created', '_already_delivered', 'no_action_turns', 'max_no_action', 'consecutive_save_rejects', 'max_save_rejects')
-_EXTRA_KEYS = ('repeat_guard',)
+_EXTRA_KEYS = ()
 
 
 def checkpoint_state(job_id: str) -> dict:
@@ -1348,15 +1346,14 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
 
     pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
 
-    # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — ดู core.progress.RepeatedCallGuard
-    repeat_guard = RepeatedCallGuard()
+    # กันเรียกซ้ำแบบไม่มีอะไรเปลี่ยน (SCRUM-64) — guardrail loop.repeat_call, รันจาก role file
+    # ผ่าน core/guard_runtime (state ของมันอยู่ใน guard_state ของ graph)
     _already_delivered = False   # save ถูกปฏิเสธเพราะเคสถูกส่งมอบไปแล้ว (SCRUM-64)
     no_action_turns = 0
     max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
     consecutive_save_rejects = 0
     max_save_rejects = int(os.getenv("ATHENA_MAX_INTERVENTIONS", "8"))
     st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
-    st["repeat_guard"] = repeat_guard.to_state()
     st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
     return st
 
@@ -1376,7 +1373,6 @@ def _turn(st: dict) -> dict:
     step = st["step"]
     max_steps = st["max_steps"]
     job_id = st["job_id"]
-    repeat_guard = RepeatedCallGuard.from_state(st.get("repeat_guard") or {})
     _advance = True   # a halted turn did not happen: it is replayed on resume, not counted
     try:
         print(f"\n🔄 Thinking (Step {step + 1})...")
@@ -1572,22 +1568,16 @@ def _turn(st: dict) -> dict:
                         )
                         continue
 
-            # A call already known to return the same answer is not worth a step: SCRUM-37
-            # spent 14 of 25 on git_pull answering "Nothing to pull … not an error to retry"
-            # every single time. Skip the execution and hand back the directive instead.
-            if repeat_guard.would_repeat(action, args):
-                directive = repeat_guard.record(action, args, "(skipped — known answer)")
-                print(f"🔁 Skipped repeat call: {action}")
-                step_outputs.append(f"Tool Output ({action}): {directive}")
-                continue
 
             print(f"🔧 Executing: {action}")
 
-            # Execute with Schema Validation
-            res_data = execute_tool_dynamic(action, args)
+            # Execute with Schema Validation — the repeat-call guard (loop.repeat_call) runs around
+            # the call from the role file now (core/guard_runtime, core/guard_hooks.py)
+            res_data = run_tool("Athena", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
             result_for_ai = res_data["output"]
-
-            repeat_note = repeat_guard.record(action, args, result_for_ai)
+            if res_data.get("blocked"):
+                step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
+                continue
 
             # 🛡️ DoD gate tracking
             if action == "create_pr" and res_data.get("success"):
@@ -1596,10 +1586,7 @@ def _turn(st: dict) -> dict:
             if action == "save_test_design" and "already DELIVERED" in str(result_for_ai):
                 _already_delivered = True
             print(f"📄 Result: {str(result_for_ai)[:300]}...")
-            step_outputs.append(f"Tool Output ({action}): {result_for_ai}"
-                                + (f"\n\n{repeat_note}" if repeat_note else ""))
-            if repeat_note:
-                print(f"🔁 Repeat detected on {action} — directive attached")
+            step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
 
             # REJECTION CAP. The no-action cap above cannot see this loop: Athena DOES call
             # save_test_design every turn, it just gets refused every turn. PLRS-55 refused
@@ -1646,7 +1633,6 @@ def _turn(st: dict) -> dict:
         pass
     finally:
         pack_locals(st, locals(), _STATE_KEYS, step, _advance)
-        st["repeat_guard"] = repeat_guard.to_state()
     return st
 
 

@@ -30,7 +30,7 @@ left 28 of them, 11.7 MB, for 26 turns).
 """
 import os
 
-COMMON_KEYS = ("step", "max_steps", "job_id", "done", "result", "halted")
+COMMON_KEYS = ("step", "max_steps", "job_id", "done", "result", "halted", "guard_state")
 
 
 class Done(BaseException):
@@ -85,8 +85,22 @@ def build_graph(turn, state_keys, extra_keys=(), checkpointer=None):
             return END
         return "turn"
 
+    def node(st):
+        # guardrails that run from the role file keep per-run state (core/guard_runtime); bind it
+        # around the turn so it is checkpointed with everything else and survives a resume
+        from core import guard_runtime
+        gs = dict(st.get("guard_state") or {})
+        prev = guard_runtime.bind(gs)
+        try:
+            out = turn(st)
+        finally:
+            guard_runtime.unbind(prev)
+        out = dict(out)
+        out["guard_state"] = gs
+        return out
+
     g = StateGraph(State)
-    g.add_node("turn", turn)
+    g.add_node("turn", node)
     g.add_edge(START, "turn")
     g.add_conditional_edges("turn", route, {END: END, "turn": "turn"})
     return g.compile(checkpointer=checkpointer)

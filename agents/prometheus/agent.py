@@ -1177,12 +1177,10 @@ TOOLS = {
 }
 
 
+from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
+
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    # the role file decides what this agent may call — enforced here, not in the prompt
-    from core.roles import refuse_undeclared_tool
-    _refused = refuse_undeclared_tool("Prometheus", tool_name)
-    if _refused:
-        return {"success": False, "output": _refused}
     if tool_name not in TOOLS:
         valid = ", ".join(TOOLS.keys())
         return {"success": False,
@@ -1700,7 +1698,7 @@ def _turn(st: dict) -> dict:
         refused_reads_in_a_row = 0
 
         print(f"🔧 Executing: {action}")
-        res = execute_tool_dynamic(action, args)
+        res = run_tool("Prometheus", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
         result_for_ai = res["output"]
 
         # SAME REJECTION, AGAIN. save_design_contract rewrites the WHOLE contract every time,

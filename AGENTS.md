@@ -71,7 +71,7 @@ host หลังแก้ `.env` หรือโค้ดที่มันโ�
 
 ## การเปลี่ยนที่ต้องมาพร้อมด่าน
 
-รีโปนี้มีด่าน **69 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
+รีโปนี้มีด่าน **70 ตัว** ใน `evals/` ส่วนใหญ่ไม่เรียก LLM และแต่ละตัวมีอยู่เพราะมีของพังจริง
 ถ้าแก้อะไรที่เคยพัง **ด่านคือสิ่งที่ต้องส่งมอบ ไม่ใช่บันทึกเตือนใจ**
 
 - แก้ของที่มี "ที่เดียว" (path, ด่าน, รายการ tool) → ด่านต้องบังคับ **invariant ไม่ใช่ allowlist**
@@ -117,6 +117,9 @@ scripts → guardrail (ที่เป็นโค้ด) → event ที่ฟ
   ไม่ใช่ guardrail** และไม่ถูกลงทะเบียน
 - `evals/test_role_files.py` เทียบ role ↔ โค้ดทุกข้อสองทิศ · `python -m tools.aidlc_map` วาดทีม + หาช่องโหว่การส่งต่องาน
 - เพิ่ม tool/guardrail/handler แล้วไม่แก้ role (หรือกลับกัน) = ด่านแดง ตั้งใจให้เป็นแบบนั้น
+- guardrail ที่อยู่ตรงรอยต่อการเรียก tool **รันจาก role file**: dispatch ทุกตัวผ่าน `core/guard_runtime.run_tool`
+  ซึ่งรัน hook (`core/guard_hooks.py`) เฉพาะ guardrail ที่ role ประกาศและเข้ากับ stack — ห้ามเขียน guard
+  แบบนี้ inline ใน loop อีก ทำเป็น hook แล้วใส่ id ใน role
 - **prompt ไม่ผูกภาษา/เฟรมเวิร์ก**: role (กลาง) → `skills/shared/engineering-principles.md` (กลาง, โหลดเสมอ)
   → `agents/<agent>/skills/stacks/<stack>/` ที่ repo ปลายทางเลือกใน `.olympus/project.json` `stack`
   ข้อความที่ผูก stack **ห้าม**เขียนใน agent.py หรือ skill กลาง — ทำเป็น slot ใน stack แล้วทุก stack เติม slot เดียวกัน

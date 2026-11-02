@@ -39,6 +39,10 @@ class Guardrail:
     sites: Dict[str, Tuple[str, tuple]] = field(default_factory=dict)
     # agent -> ("module:qualname", (marker, ...)) — every marker must appear in that source
     stacks: tuple = ()
+    hooks: Dict[str, str] = field(default_factory=dict)
+    # point -> "module:function" for guardrails that run FROM THE ROLE FILE through
+    # core/guard_runtime.run_tool (before_tool / after_tool). Empty = the guard runs where it is
+    # written (inside a tool, or a loop-level cap) and its site says where.
     # stacks it applies to — empty = every stack. A Robot dry-run means nothing to a Playwright
     # suite, so a stack-bound guard is only on the card (and only fires) under its own stack.
 
@@ -47,14 +51,14 @@ def applies(g: "Guardrail", stack: Optional[str]) -> bool:
     return not g.stacks or stack in g.stacks
 
 
-def _g(id, kind, rule, why, sites, stacks=()):
+def _g(id, kind, rule, why, sites, stacks=(), hooks=None):
     norm = {}
     for agent, site in sites.items():
         target, markers = site if isinstance(site, tuple) else (site, ())
         if isinstance(markers, str):
             markers = (markers,)
         norm[agent] = (target, tuple(markers))
-    return Guardrail(id, kind, rule, why, norm, tuple(stacks))
+    return Guardrail(id, kind, rule, why, norm, tuple(stacks), dict(hooks or {}))
 
 
 def _all(target, markers=(), agents=LOOP_AGENTS):
@@ -74,8 +78,8 @@ _REG = [
     _g("runtime.role_tools", "runtime",
        "Only the tools your role file grants can run; anything else is refused before it executes.",
        "1 Nov 2026: the role file is the authority on what an agent may do, enforced by code",
-       {a: (f"agents.{a.lower()}.agent:execute_tool_dynamic", "refuse_undeclared_tool")
-        for a in LOOP_AGENTS}),
+       {a: (f"agents.{a.lower()}.agent:_turn", "run_tool(") for a in LOOP_AGENTS},
+       hooks={"before_tool": "core.guard_hooks:role_tools_before"}),
     _g("runtime.one_action_per_turn", "runtime",
        "One action per turn: extra actions in the same reply are ignored, not executed.",
        "batched actions ran against state the model had not seen yet",
@@ -83,7 +87,7 @@ _REG = [
         "Prometheus": _turn("Prometheus", "tool_call = tool_calls[0]"),
         "Athena": _turn("Athena", "Athena usually does 1 thing at a time"),
         "Artemis": _turn("Artemis", "Artemis โฟกัสทีละงาน"),
-        "Apollo": _turn("Apollo", "res_data = execute_tool_dynamic(action, args)")}),
+        "Apollo": _turn("Apollo", 'res_data = run_tool("Apollo", action, args')}),
 
     # ── loop: end a round that cannot get anywhere ────────────────────────────────────────
     _g("loop.no_action_cap", "loop",
@@ -128,11 +132,13 @@ _REG = [
     _g("loop.lookup_cap", "loop",
        "ARTEMIS_MAX_LOOKUPS syntax lookups in a row without a write force a write.",
        "PLRS-103: 48 of 50 steps on search_robot_syntax, not one line written",
-       {"Artemis": _turn("Artemis", "lookups in a row and not one line")}),
+       {"Artemis": _turn("Artemis", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:lookup_cap_before"}),
     _g("loop.repeat_call", "loop",
        "A call that already returned the same answer three times is skipped, not re-run.",
        "SCRUM-37: 14 of 25 steps on git_pull answering 'Nothing to pull'",
-       {"Athena": _turn("Athena", "repeat_guard.would_repeat")}),
+       {"Athena": _turn("Athena", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:repeat_call_before", "after_tool": "core.guard_hooks:repeat_call_after"}),
 
     # ── completion: no finish line without the deliverable ────────────────────────────────
     _g("completion.pr_required", "completion",
@@ -153,7 +159,8 @@ _REG = [
     _g("completion.tests_must_pass", "completion",
        "git_commit / git_push / create_pr are refused until the latest test run passed.",
        "Artemis opened a PR with a red suite after unfixable failures",
-       {"Artemis": _turn("Artemis", "TESTS-MUST-PASS GATE")}),
+       {"Artemis": _turn("Artemis", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:tests_must_pass_before", "after_tool": "core.guard_hooks:tests_must_pass_after"}),
     _g("completion.blocked_is_not_pass", "completion",
        "A round that stopped without running the suite is reported as blocked, never as a pass.",
        "SCRUM-37: tests.passed recorded for a suite that never executed",
@@ -226,7 +233,8 @@ _REG = [
     _g("tool.no_csv_no_improvise", "tool",
        "With no approved test-design CSV the round stops; tests are never invented from the ticket.",
        "an improvised suite guessed table `users` when the schema is `owners`",
-       {"Artemis": _turn("Artemis", "NO-CSV GUARD")}),
+       {"Artemis": _turn("Artemis", "run_tool(")},
+       hooks={"after_tool": "core.guard_hooks:no_csv_after"}),
     _g("tool.preexisting_tests_are_spec", "tool",
        "Tests that already exist on origin/main are the spec: fix the code, not those tests.",
        "RULE #7: agents 'fixed' delivered tests to make their code pass",

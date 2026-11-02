@@ -1,0 +1,154 @@
+"""Guardrail hooks — the guards that sit on the tool boundary, moved out of the agent loops
+(2 Nov 2026). Each function is a hook of one guardrail in core/guardrails.py and runs only when
+the agent's role file declares that guardrail (core/guard_runtime.run_tool). The bodies are the
+old inline code, unchanged in behaviour; the loop-local variables they used became ctx.state.
+"""
+import logging
+import re
+
+from core.guard_runtime import Block, Note, Rewrite
+
+logger = logging.getLogger("GuardHooks")
+
+
+# ─────────────────────────────────────────────────────────── runtime.role_tools (every agent)
+def role_tools_before(ctx):
+    """The role file decides what this agent may call (was: first lines of execute_tool_dynamic)."""
+    from core.roles import refuse_undeclared_tool
+    refusal = refuse_undeclared_tool(ctx.agent, ctx.action)
+    return Block(refusal) if refusal else None
+
+
+# ─────────────────────────────────────────────────────────── completion.tests_must_pass (Artemis)
+_PUBLISH = ("git_commit", "git_push", "create_pr")
+_TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
+
+
+def tests_must_pass_before(ctx):
+    """🛑 TESTS-MUST-PASS GATE — enforce "FIX ON FAIL: DO NOT COMMIT" in CODE, not just the prompt
+    (the LLM broke it — after unfixable failures it opened a PR with a red suite). Every publish
+    action is blocked until the LATEST run of the stack's test runner reported a pass."""
+    if ctx.action not in _PUBLISH or ctx.state.get("passed"):
+        return None
+    logger.warning(f"⛔ TESTS-MUST-PASS GATE — blocked {ctx.action} (no passing test run yet)")
+    print(f"⛔ TESTS-MUST-PASS GATE tripped — blocking {ctx.action}")
+    return Block(
+        f"❌ BLOCKED: '{ctx.action}' is not allowed — the tests have NOT passed yet. "
+        f"Rule: FIX ON FAIL, DO NOT COMMIT.\n"
+        f"→ If the test/setup is fixable: fix it and re-run your stack's test runner "
+        f"(run_robot_test → '✅ Tests Passed', or run_project_checks → 'Repo gates: "
+        f"PASSED') until it passes, THEN commit.\n"
+        f"→ If the failure is ENVIRONMENTAL and outside your control (e.g. "
+        f"'resources/config.robot' or a shared keyword is missing, a dependency isn't "
+        f"installed), STOP: call task_complete reporting BLOCKED with the exact error. "
+        f"NEVER open a PR with a failing suite.")
+
+
+def tests_must_pass_after(ctx):
+    """A pass flips the gate on; rewriting a suite file flips it off (unverified until re-run)."""
+    out = str((ctx.result or {}).get("output", ""))
+    if ctx.action == "run_robot_test":
+        ctx.state["passed"] = "✅ Tests Passed" in out
+    elif ctx.action == "run_project_checks":
+        # a stack whose runner is the repo's declared gates (Playwright: npx playwright test)
+        ctx.state["passed"] = out.lstrip().startswith("Repo gates: PASSED")
+    elif ctx.action in ("write_file", "append_file") and _TEST_FILE.search(str(ctx.args.get("file_path", ""))):
+        ctx.state["passed"] = False
+    return None
+
+
+# ─────────────────────────────────────────────────────────── tool.no_csv_no_improvise (Artemis)
+def no_csv_after(ctx):
+    """🚫 NO-CSV GUARD — the test-design CSV is the ONLY source of test cases. If it is missing,
+    Artemis MUST NOT improvise a design from the Jira ticket (that hallucinates the schema — e.g.
+    guessing table `users` when it is `owners`). read_file's bland error becomes a hard BLOCK
+    directive. Matches read_file's EXACT sentinel ("File not found at"): a successfully-read CSV
+    legitimately contains "not found" (a 404 case's "Lot not found" detail)."""
+    fp = str(ctx.args.get("file_path", "")).replace("\\", "/")
+    result = str((ctx.result or {}).get("output", ""))
+    if not (ctx.action == "read_file" and "test_designs" in fp and fp.endswith(".csv")
+            and "File not found at" in result):
+        return None
+    # RETRY-SYNC before blocking: the CSV PR can merge after the workspace synced (a race that
+    # hit Artemis twice in PLRS-18/19) → pull once and read again
+    try:
+        from core.config import settings
+        from core.tools.file_ops import read_file
+        from core.tools.git_ops import run_git_cmd
+        run_git_cmd("git pull", cwd=settings.AGENT_WORKSPACE)
+        retry = read_file(ctx.args.get("file_path"))
+        if "File not found at" not in str(retry):
+            logger.info("🔁 NO-CSV retry-pull succeeded — CSV found after pull.")
+            return Rewrite("ℹ️ CSV appeared after a git pull (it was merged moments "
+                           "after your workspace synced).\n" + str(retry))
+    except Exception:  # noqa: BLE001
+        pass
+    logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
+    path = ctx.args.get("file_path")
+    return Rewrite(
+        f"❌ TEST DESIGN CSV NOT FOUND at {path}. This is a BLOCKER, "
+        f"NOT a cue to improvise.\n"
+        f"You MUST NOT derive, guess, or reconstruct test cases from the Jira ticket — the "
+        f"CSV is the ONLY source of test cases (Athena owns test design; the ticket is "
+        f"reference only). Improvising here produces wrong tests (e.g. guessing table "
+        f"`users` when the schema is `owners`).\n"
+        f"➡️ Call task_complete NOW with: {{\"action\": \"task_complete\", \"args\": "
+        f"{{\"summary\": \"BLOCKED: no test design CSV at {path} — Athena "
+        f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}")
+
+
+# ─────────────────────────────────────────────────────────── loop.lookup_cap (Artemis)
+def lookup_cap_before(ctx):
+    """LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
+    search_robot_syntax and never wrote one line. Reading is only ever a means to writing: past
+    ARTEMIS_MAX_LOOKUPS lookups in a row with no write, the lookup is refused with a push to write."""
+    import os
+    limit = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
+    if ctx.action != "search_robot_syntax":
+        ctx.state["n"] = 0
+        return None
+    ctx.state["n"] = ctx.state.get("n", 0) + 1
+    if ctx.state["n"] <= limit:
+        return None
+    n, ctx.state["n"] = ctx.state["n"], 0
+    left = max(0, int(ctx.info.get("max_steps", 0)) - int(ctx.info.get("step", 0)))
+    print(f"⛔ {n} lookups, no write — pushing to write")
+    return Block(
+        f"⛔ {n} syntax lookups in a row and not one line "
+        f"written. Stop looking things up — the examples in your instructions "
+        f"already contain the syntax for everything this suite needs, including "
+        f"the Browser library (New Browser / New Context / New Page, Fill Text, "
+        f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
+        f"teardown). Write the suite NOW with what you have: a first batch of "
+        f"6-8 cases via write_file, then append_file for the rest, then run it. "
+        f"A run that fails tells you more than another lookup, and you have "
+        f"{left} step(s) left.")
+
+
+# ─────────────────────────────────────────────────────────── loop.repeat_call (Athena)
+def _repeat_guard(ctx):
+    from core.progress import RepeatedCallGuard
+    return RepeatedCallGuard.from_state(ctx.state.get("guard") or {})
+
+
+def repeat_call_before(ctx):
+    """A call already known to return the same answer is not worth a step: SCRUM-37 spent 14 of
+    25 on git_pull answering "Nothing to pull … not an error to retry" every single time. Skip the
+    execution and hand back the directive instead."""
+    g = _repeat_guard(ctx)
+    if not g.would_repeat(ctx.action, ctx.args):
+        return None
+    directive = g.record(ctx.action, ctx.args, "(skipped — known answer)")
+    ctx.state["guard"] = g.to_state()
+    print(f"🔁 Skipped repeat call: {ctx.action}")
+    return Block(directive)
+
+
+def repeat_call_after(ctx):
+    g = _repeat_guard(ctx)
+    note = g.record(ctx.action, ctx.args, (ctx.result or {}).get("output", ""))
+    ctx.state["guard"] = g.to_state()
+    if note:
+        print(f"🔁 Repeat detected on {ctx.action} — directive attached")
+        return Note(note)
+    return None
