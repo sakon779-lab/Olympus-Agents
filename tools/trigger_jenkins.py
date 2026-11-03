@@ -22,7 +22,7 @@ BASE = "http://localhost:8080"
 # job can live in .env as JENKINS_TRIGGER_TOKEN_<PREFIX> instead of here.
 JOBS = {
     "PLRS": ("Olympus-PLRS-Regression", "plrs-trigger-7f3a"),
-    "ONODE": ("Olympus-ONODE-Regression", None),
+    "ONODE": ("Olympus-ONODE-Regression", "onode-trigger-4c1e"),   # qa repo jenkins/jobs.groovy
 }
 JOB, TRIGGER_TOKEN = JOBS["PLRS"]
 
