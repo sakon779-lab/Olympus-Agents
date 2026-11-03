@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
 
@@ -40,11 +41,21 @@ def last_build(opener):
 def trigger(opener):
     with opener.open(f"{BASE}/crumbIssuer/api/json", timeout=15) as r:
         crumb = json.load(r)
-    req = urllib.request.Request(
-        f"{BASE}/job/{JOB}/build?token={TRIGGER_TOKEN}", method="POST",
-        headers={crumb["crumbRequestField"]: crumb["crumb"]})
-    with opener.open(req, timeout=15) as r:
-        return r.status
+    # a job with parameters (SERVICE, PARALLEL_PROCESSES) answers /build with 400 "Nothing is
+    # submitted" — /buildWithParameters runs it with the defaults the job declares
+    last = None
+    for verb in ("build", "buildWithParameters"):
+        req = urllib.request.Request(
+            f"{BASE}/job/{JOB}/{verb}?token={TRIGGER_TOKEN}", method="POST",
+            headers={crumb["crumbRequestField"]: crumb["crumb"]})
+        try:
+            with opener.open(req, timeout=15) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code != 400:
+                raise
+    raise last
 
 
 def main():
@@ -68,7 +79,13 @@ def main():
     if not args.status:
         status = trigger(opener)
         print(f"trigger: HTTP {status} ({'queued' if status in (200, 201) else 'UNEXPECTED'})")
-    info = last_build(opener)
+    try:
+        info = last_build(opener)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        print(f"last build: none yet ({JOB} has never run — a queued build appears in a few seconds)")
+        return 0
     state = "RUNNING" if info.get("building") else info.get("result")
     print(f"last build: #{info.get('number')} {state}")
     return 0
