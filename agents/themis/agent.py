@@ -583,9 +583,15 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
     if not rows:
         return [f"saved CSV at {path} has no data rows"], []
     try:
-        from agents.athena.agent import (_validate_rows, _validate_row_schema,
-                                         _validate_error_contract, _validate_error_coverage)
+        from agents.athena.agent import (_acceptance_errors, _validate_covers,
+                                         _validate_error_contract, _validate_error_coverage,
+                                         _validate_parallel_safe, _validate_row_schema,
+                                         _validate_rows)
         errors = list(_validate_rows(rows)) + list(_validate_row_schema(f"{issue_key}.csv", rows))
+        # the same acceptance-layer rules Athena's save enforces — two gates that disagree leave
+        # the designer no CSV that passes both (ONODE-10)
+        errors += list(_validate_covers(f"{issue_key}.csv", rows, contract))
+        errors += list(_validate_parallel_safe(rows))
         # The error-path checks were missing here, so the reviewer never saw them: a CSV that
         # covers NO declared error (PLRS-22 — seven cases, all Positive) reached APPROVE because
         # coverage was left to the advisory LLM, which by design cannot block. Both checks are
@@ -594,7 +600,7 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
         contract_errors = (contract or {}).get("error_contract") or []
         if contract_errors:
             errors += list(_validate_error_contract(rows, contract_errors))
-            errors += list(_validate_error_coverage(rows, contract_errors))
+            errors += list(_validate_error_coverage(rows, _acceptance_errors(contract, contract_errors)))
     except Exception as e:  # validator infra must never fake a rejection
         logger.warning(f"gate-2 CSV validation unavailable: {e}")
         return [], rows

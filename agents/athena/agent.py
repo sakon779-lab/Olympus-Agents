@@ -682,6 +682,19 @@ def _validate_env_gated_endpoints(rows: list, error_contract: list) -> list:
     return errors
 
 
+def _acceptance_errors(contract, error_contract: list) -> list:
+    """The error_contract entries QA must cover: all of them, minus those the contract moves to
+    the unit layer in `test_layers` (E<n> = error_contract[n-1], core/test_obligations).
+
+    ONODE-10: the contract said `"E4": "unit"` (a 500 only a broken database can cause) and the
+    Covers gate refused an acceptance row for it — while this coverage gate, which predates
+    test_layers, demanded one. No CSV could pass both; Athena reported the contradiction and the
+    round ended BLOCKED (3 Nov 2026). One rule for which errors QA owns, read from one place."""
+    from core.test_obligations import obligations
+    unit_only = {o.id for o in obligations(contract) if o.kind == "E" and not o.acceptance}
+    return [e for i, e in enumerate(error_contract or [], 1) if f"E{i}" not in unit_only]
+
+
 def _validate_error_coverage(rows: list, error_contract: list) -> list:
     """Deterministic gate: EVERY error_contract entry needs at least one row that covers it.
 
@@ -1042,8 +1055,10 @@ def save_test_design(filename: str, content) -> str:
             validation_errors = validation_errors + _validate_parallel_safe(rows)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
-                # …and every declared error must actually BE covered, not merely worded right
-                validation_errors = validation_errors + _validate_error_coverage(rows, error_contract)
+                # …and every declared error must actually BE covered, not merely worded right —
+                # except the ones the contract assigns to the unit layer (test_layers)
+                validation_errors = validation_errors + _validate_error_coverage(
+                    rows, _acceptance_errors(contract, error_contract))
                 validation_errors = validation_errors + _validate_env_gated_endpoints(rows, error_contract)
                 # …but an env-gated error must NOT be asserted positively (robot can't set env)
                 validation_errors = validation_errors + _validate_env_gated(rows, error_contract)

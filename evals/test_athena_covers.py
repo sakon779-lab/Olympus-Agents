@@ -166,6 +166,28 @@ two = {"CaseID": "TC-007", "Post-Assertions": "Execute SQL: SELECT count(*) FROM
 check("every query in the cell is judged, not just the first", len(aa._validate_parallel_safe([two])) == 1)
 check("save_test_design runs it", "_validate_parallel_safe(" in save)
 
+print("\n== 7. one rule for which errors QA owns: coverage honours test_layers ==")
+# ONODE-10: "E4": "unit" — Covers refused the row, the older coverage gate demanded it
+moved = dict(CONTRACT, test_layers={"E2": "unit"})
+owned = aa._acceptance_errors(moved, moved["error_contract"])
+check("an error moved to the unit layer is not QA's to cover", [e["status"] for e in owned] == [400]
+      and owned[0]["body"]["detail"] == "vehicle is required", owned)
+rows_e1 = [{"CaseID": "TC-001", "TestType": "Negative", "Covers": "E1, B1",
+            "ExpectedResult": "HTTP 400 Bad Request. JSON contains {'detail': 'vehicle is required'}"},
+           {"CaseID": "TC-002", "Covers": "B2", "ExpectedResult": "HTTP 200 OK. JSON contains {'refund': 1}"}]
+os.environ["OLYMPUS_COVERS"] = "enforce"
+try:
+    check("...so a CSV without E2 passes BOTH gates",
+          aa._validate_error_coverage(rows_e1, owned) == [] and aa._validate_covers("ONODE-4.csv", rows_e1, moved) == [],
+          (aa._validate_error_coverage(rows_e1, owned), aa._validate_covers("ONODE-4.csv", rows_e1, moved)))
+finally:
+    os.environ.pop("OLYMPUS_COVERS", None)
+check("without test_layers every error is still QA's", len(aa._acceptance_errors(CONTRACT, CONTRACT["error_contract"])) == 2)
+check("save_test_design uses it", "_acceptance_errors(contract, error_contract)" in save)
+tsrc = open(os.path.join(ROOT, "agents", "themis", "agent.py"), encoding="utf-8").read()
+check("Themis gate 2 runs the same rules (acceptance errors, Covers, parallel-safe)",
+      "_acceptance_errors(contract" in tsrc and "_validate_covers(" in tsrc and "_validate_parallel_safe(" in tsrc)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
