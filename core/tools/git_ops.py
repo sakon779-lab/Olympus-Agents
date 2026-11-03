@@ -107,6 +107,28 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
     return None
 
 
+def _unused_branch_name(workspace: str, branch: str) -> str:
+    """`branch`, or `branch-r2`, `-r3`… when a PR on that name is already MERGED or CLOSED.
+
+    A fresh branch must not reuse a finished PR's name. Every reader decides "is this branch live
+    work?" by its PR state, and the PR state belongs to the NAME: Prometheus's fixed
+    feature/<KEY>-hephaestus-design was recreated for ONODE-10's revision under the name of PR #8,
+    already merged — so Hephaestus, Athena's amend gate and contract_from_git all skipped it as
+    finished, and the revised contract (its modifies.cases and test_layers) reached nobody
+    (3 Nov 2026). Unique job ids never collide; only a fixed one can. When GitHub cannot be asked,
+    the name is kept — the old behaviour."""
+    candidate, n = branch, 1
+    while n < 20:
+        states = _pr_states(workspace, candidate)
+        if not states or "OPEN" in states or not (states & {"MERGED", "CLOSED"}):
+            if candidate != branch:
+                print(f"🌿 {branch} belongs to a finished PR — this round works on {candidate}")
+            return candidate
+        n += 1
+        candidate = f"{branch}-r{n}"
+    return candidate
+
+
 def _resume_brief(workspace: str, branch: str, base_branch: str) -> str:
     """What the agent reads instead of the code it would otherwise rewrite from scratch."""
     log = run_git_cmd(f"git log --oneline --no-decorate origin/{base_branch}..HEAD",
@@ -321,6 +343,8 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         if resumed:
             logger.info(f"♻️ Resuming {resumed} (ahead of origin/{base_branch}) instead of a fresh {feature_branch}")
             feature_branch = resumed
+        else:
+            feature_branch = _unused_branch_name(agent_workspace, feature_branch)
         start_point = f"origin/{feature_branch}" if resumed else f"origin/{base_branch}"
 
         # ถ้าอยู่บน feature branch นี้อยู่แล้ว (re-call กลางงาน) → ไม่ reset

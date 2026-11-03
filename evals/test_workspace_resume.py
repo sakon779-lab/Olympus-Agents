@@ -194,5 +194,20 @@ r5 = git_setup_workspace("RSM-2", agent_name="hephaestus", job_id="manual_x")
 check("branch ตามชื่อรอบนี้", current_branch() == "feature/RSM-2-hephaestus-manual_x", current_branch())
 check("ไม่มี brief", "RESUMED" not in r5 and "Based on origin/main" in r5)
 
+print("\n== 8. a fresh branch never reuses a finished PR's name (ONODE-10, 3 Nov 2026) ==")
+# Prometheus's fixed `feature/<KEY>-hephaestus-design` was recreated under the name of PR #8,
+# already merged — every reader then skipped the revised contract as finished business
+PR_STATES["feature/RSM-3-hephaestus-design"] = {"MERGED"}
+PR_STATES["feature/RSM-3-hephaestus-design-r2"] = {"CLOSED"}
+set_issue_key("RSM-3")
+git_setup_workspace("RSM-3", agent_name="hephaestus", job_id="design")
+check("the name of a merged and a closed PR are both skipped → -r3",
+      current_branch() == "feature/RSM-3-hephaestus-design-r3", current_branch())
+PR_STATES["feature/RSM-4-hephaestus-design"] = {"OPEN"}
+set_issue_key("RSM-4")
+git_setup_workspace("RSM-4", agent_name="hephaestus", job_id="design")
+check("an OPEN PR's name is live work — kept", current_branch() == "feature/RSM-4-hephaestus-design",
+      current_branch())
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
