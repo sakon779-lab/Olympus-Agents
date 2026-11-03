@@ -127,6 +127,65 @@ check("a spec's TC ids count as a suite on disk (else 70+ green cases read 'suit
       suites.get("ONODE-8") == {"TC-001", "TC-002"}, suites)
 check("...and .robot suites still do", suites.get("PLRS-1") == {"TC-001"}, suites)
 
+print("\n== 6. Playwright verdicts reach TestCase.last_status ==")
+import json  # noqa: E402
+import time  # noqa: E402
+from tools.sync_test_results import parse_playwright_json  # noqa: E402
+
+REPORT = {"stats": {"startTime": "2026-11-03T08:49:53.415Z", "duration": 3069.5},
+          "suites": [{"title": "ONODE-8.spec.ts", "file": "ONODE-8.spec.ts", "specs": [], "suites": [
+              {"title": "ONODE-8 — buy", "file": "ONODE-8.spec.ts", "specs": [
+                  {"title": "TC-001 buys", "file": "ONODE-8.spec.ts", "line": 36,
+                   "tests": [{"results": [{"status": "passed", "duration": 290}]}]},
+                  {"title": "TC-002 declined", "file": "ONODE-8.spec.ts", "line": 63,
+                   "tests": [{"results": [{"status": "failed", "duration": 120, "errors": [
+                       {"message": "\x1b[31mExpected: 402\x1b[39m Received: 500"}]}]}]},
+                  {"title": "TC-003 retried", "file": "ONODE-8.spec.ts", "line": 90,
+                   "tests": [{"results": [{"status": "failed", "duration": 50},
+                                          {"status": "passed", "duration": 60}]}]},
+                  {"title": "TC-004 slow gateway", "file": "ONODE-8.spec.ts", "line": 99,
+                   "tests": [{"results": [{"status": "timedOut", "duration": 30000}]}]}]}]},
+              {"title": "harness.spec.ts", "file": "harness.spec.ts", "specs": [
+                  {"title": "db round trip", "file": "harness.spec.ts", "line": 9,
+                   "tests": [{"results": [{"status": "passed", "duration": 100}]}]}], "suites": []}]}
+with tempfile.TemporaryDirectory() as d:
+    rp = os.path.join(d, "node_demo.json")
+    open(rp, "w", encoding="utf-8").write(json.dumps(REPORT))
+    rows, meta = parse_playwright_json(rp)
+by = {r["test_name"]: r for r in rows}
+check("one row per test, keyed <KEY>::TC-xxx", by["TC-001 buys"]["tc_uid"] == "ONODE-8::TC-001", by.keys())
+check("passed → PASS, failed → FAIL, timedOut → FAIL",
+      [by[t]["status"] for t in ("TC-001 buys", "TC-002 declined", "TC-004 slow gateway")] == ["PASS", "FAIL", "FAIL"])
+check("a retry that passed is a pass (the LAST attempt is the verdict)", by["TC-003 retried"]["status"] == "PASS")
+check("the error is kept without terminal colour codes",
+      by["TC-002 declined"]["error_message"] == "Expected: 402 Received: 500", by["TC-002 declined"]["error_message"])
+check("a test of no card (harness) carries no tc_uid", by["db round trip"]["tc_uid"] is None)
+check("start time and duration come from the report", meta["duration_s"] == 3.07 and meta["started_at"].year == 2026)
+
+calls = []
+import tools.sync_test_results as tsr  # noqa: E402
+orig_pw = tsr.sync_playwright_results
+tsr.sync_playwright_results = lambda p, source="local", **k: calls.append((os.path.basename(p), source)) or {
+    "success": True, "status": "✅ linked all 4 executed card test(s)"}
+try:
+    with tempfile.TemporaryDirectory() as ws:
+        os.makedirs(os.path.join(ws, "results", "playwright"))
+        old = os.path.join(ws, "results", "playwright", "stale.json")
+        open(old, "w").write("{}")
+        os.utime(old, (time.time() - 3600, time.time() - 3600))
+        since = time.time() - 5
+        open(os.path.join(ws, "results", "playwright", "node_demo.json"), "w").write("{}")
+        out = aa._sync_run_results(ws, since)
+finally:
+    tsr.sync_playwright_results = orig_pw
+check("Artemis ingests the report THIS run wrote, as source 'artemis'", calls == [("node_demo.json", "artemis")], calls)
+check("...a stale report from an earlier run is not re-reported", all(c[0] != "stale.json" for c in calls))
+check("...and says so in the run's report", "results node_demo.json: ✅ linked" in out, out)
+body = asrc.split("def run_project_checks", 1)[1].split("\ndef ", 1)[0]
+check("results are synced on red runs too (outside the `if ok`)",
+      "_sync_run_results(workspace, since=started)" in body
+      and body.index("_sync_run_results(") > body.index("_sync_changed_specs("))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

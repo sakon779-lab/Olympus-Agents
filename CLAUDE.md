@@ -293,8 +293,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   the merged card); PLRS/SCRUM keep their old clone because CodeNode ids are absolute paths. A green
   `run_project_checks` syncs the specs the branch changed into TestScript nodes
   (`tools/sync_test_pipeline.sync_spec_pipeline`). `run_kb_sync.py` runs its children with UTF-8 I/O
-  — it had been dead since 26 Aug on a cp874 console. Playwright results do not reach
-  `TestCase.last_status` yet. `evals/test_kb_sync_coverage.py`.
+  — it had been dead since 26 Aug on a cp874 console. Playwright verdicts reach the graph too:
+  the project's playwright.config writes a JSON report (`results/playwright/<service>.json`) and
+  Artemis's `run_project_checks` ingests the one THIS run wrote — red runs included — through
+  `tools/sync_test_results.sync_playwright_results`, the same writer as Robot's output.xml
+  (TestRun, EXECUTED, `last_status`, infra-failure rule). `evals/test_kb_sync_coverage.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

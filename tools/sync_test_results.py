@@ -158,7 +158,19 @@ def sync_test_results(xml_path: str, source: str = "local",
     except Exception:
         started_at = datetime.now()
     duration_s = round(result.suite.elapsedtime / 1000.0, 2)
+    return _persist_run(rows, source=source, build_number=build_number, log_url=log_url,
+                        started_at=started_at, duration_s=duration_s, total=stats.total,
+                        passed=stats.passed, failed=stats.failed,
+                        skipped=getattr(stats, "skipped", 0))
 
+
+def _persist_run(rows: list, *, source: str, build_number, log_url, started_at, duration_s,
+                 total: int, passed: int, failed: int, skipped: int = 0) -> dict:
+    """Store one run — Postgres history + (TestRun)-[:EXECUTED]->(TestCase) + last_status —
+    whatever runner produced the rows. Every rule (idempotent run id, infra-failure never
+    overwrites the latest verdict, retention, the count must reconcile) lives here once."""
+    from types import SimpleNamespace
+    stats = SimpleNamespace(total=total, passed=passed, failed=failed, skipped=skipped)
     run_id = f"{source}-{build_number}" if build_number is not None else f"{source}-{uuid.uuid4().hex[:8]}"
     matched = [r for r in rows if r["tc_uid"]]
     unmatched = [r["test_name"] for r in rows if not r["tc_uid"]]
@@ -286,11 +298,15 @@ def sync_test_results(xml_path: str, source: str = "local",
             f"graph: " + ", ".join(f"{k} ({len(v)})" for k, v in sorted(by_card.items())) +
             ". Their design CSV was never synced to the KB — run the test-design sync for those "
             f"tickets, then re-run this ingest.")
-    if len(matched) != stats.total:
-        degraded.append(f"linked {len(matched)} of {stats.total} executed test(s)")
+    # tests that belong to no card (a harness self-test, a health probe) have nothing to link to;
+    # the count to reconcile is the card tests, or every Playwright run would read DEGRADED
+    card_tests = sum(1 for r in rows if r["tc_uid"])
+    if len(matched) != card_tests:
+        degraded.append(f"linked {len(matched)} of {card_tests} executed card test(s)")
 
     status_line = ("⚠️ DEGRADED — " + " | ".join(degraded)) if degraded else \
-        f"✅ linked all {stats.total} executed test(s)"
+        f"✅ linked all {card_tests} executed card test(s)" + (
+            f" ({len(unmatched)} test(s) belong to no card)" if unmatched else "")
     (logger.warning if degraded else logger.info)(status_line)
 
     return {"success": True, "run_id": run_id, "total": stats.total,
@@ -300,15 +316,85 @@ def sync_test_results(xml_path: str, source: str = "local",
             "orphans": orphans, "degraded": bool(degraded), "status": status_line}
 
 
+
+# ── Playwright (JSON reporter) ─────────────────────────────────────────────────────────────
+# A Playwright suite's run of record is the QA repo's gate (`npx playwright test`), and nothing
+# carried its verdicts into the graph: every ONODE case had last_status = null while its spec was
+# green (3 Nov 2026). The project's playwright.config writes a JSON report next to the list one;
+# this reads it into the SAME rows the Robot path builds, so both share one writer.
+_PW_STATUS = {"passed": "PASS", "failed": "FAIL", "timedOut": "FAIL", "interrupted": "FAIL",
+              "skipped": "SKIP"}
+
+
+def parse_playwright_json(json_path: str) -> tuple:
+    """(rows, meta) from a Playwright JSON report — one row per test, its LAST attempt's verdict
+    (a retry that passed is a pass; `flaky` is still visible in the error-free row's duration)."""
+    import json as _json
+    with open(json_path, encoding="utf-8") as f:
+        report = _json.load(f)
+    rows = []
+
+    def walk(suite, file_hint=None):
+        file_name = suite.get("file") or file_hint
+        for spec in suite.get("specs", []):
+            spec_file = spec.get("file") or file_name or ""
+            issue_key = _issue_key_from_source(spec_file)
+            tc = re.search(r"(TC-\d+)", spec.get("title", ""))
+            tc_id = tc.group(1) if tc else None
+            for test in spec.get("tests", []):
+                results = test.get("results") or []
+                last = results[-1] if results else {}
+                errs = last.get("errors") or ([last["error"]] if last.get("error") else [])
+                message = " | ".join(str(e.get("message", "")) for e in errs if isinstance(e, dict))
+                message = re.sub(r"\x1b\[[0-9;]*m", "", message)[:ERROR_MSG_LIMIT] or None
+                rows.append({
+                    "tc_uid": f"{issue_key}::{tc_id}" if (issue_key and tc_id) else None,
+                    "tc_id": tc_id, "issue_key": issue_key, "test_name": spec.get("title", ""),
+                    "status": _PW_STATUS.get(last.get("status"), "FAIL") if last else "SKIP",
+                    "duration_s": round((last.get("duration") or 0) / 1000.0, 2),
+                    "error_message": message,
+                    "robot_file": spec_file, "robot_lineno": spec.get("line"),
+                })
+        for child in suite.get("suites", []):
+            walk(child, file_name)
+
+    for top in report.get("suites", []):
+        walk(top)
+    st = report.get("stats") or {}
+    try:
+        started = datetime.fromisoformat(str(st.get("startTime", "")).replace("Z", "+00:00"))
+    except ValueError:
+        started = datetime.now()
+    meta = {"started_at": started, "duration_s": round((st.get("duration") or 0) / 1000.0, 2)}
+    return rows, meta
+
+
+def sync_playwright_results(json_path: str, source: str = "local",
+                            build_number: int = None, log_url: str = None) -> dict:
+    if not os.path.exists(json_path):
+        return {"success": False, "error": f"File not found: {json_path}"}
+    try:
+        rows, meta = parse_playwright_json(json_path)
+    except Exception as e:  # noqa: BLE001 — a broken report writes nothing
+        return {"success": False, "error": f"Cannot parse Playwright JSON: {e}"}
+    if not rows:
+        return {"success": False, "error": "No tests found in the Playwright report"}
+    passed = sum(r["status"] == "PASS" for r in rows)
+    failed = sum(r["status"] == "FAIL" for r in rows)
+    skipped = sum(r["status"] == "SKIP" for r in rows)
+    return _persist_run(rows, source=source, build_number=build_number, log_url=log_url,
+                        started_at=meta["started_at"], duration_s=meta["duration_s"],
+                        total=len(rows), passed=passed, failed=failed, skipped=skipped)
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Sync Robot output.xml into Postgres + Neo4j")
-    parser.add_argument("xml_path", help="path to output.xml")
+    parser = argparse.ArgumentParser(description="Sync a test run (Robot output.xml / Playwright JSON) into Postgres + Neo4j")
+    parser.add_argument("xml_path", help="path to output.xml (Robot) or a Playwright JSON report")
     parser.add_argument("--source", default="local", help="jenkins | local | artemis")
     parser.add_argument("--build", type=int, default=None, help="Jenkins build number")
     parser.add_argument("--log-url", default=None, help="link back to the build/log")
     args = parser.parse_args()
 
-    r = sync_test_results(args.xml_path, source=args.source,
-                          build_number=args.build, log_url=args.log_url)
+    sync = sync_playwright_results if args.xml_path.lower().endswith(".json") else sync_test_results
+    r = sync(args.xml_path, source=args.source, build_number=args.build, log_url=args.log_url)
     print(r)
     sys.exit(0 if r.get("success") else 1)

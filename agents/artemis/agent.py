@@ -4,6 +4,7 @@ import re
 from core.ticket_key import TICKET_KEY
 import os
 import sys
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, Any, List
@@ -340,6 +341,7 @@ def run_project_checks() -> str:
     """
     from core.tools.repo_gates import run_repo_gates, format_gate_report
     workspace = settings.AGENT_WORKSPACE
+    started = time.time()
     try:
         res = run_repo_gates(workspace)
     except ValueError as e:                      # gates.json อ่านไม่ออก = ดังไว้ก่อน
@@ -362,7 +364,31 @@ def run_project_checks() -> str:
     report = format_gate_report(res) + (f"\nTest files the passing gates ran: {ran}" if ran else "")
     if res.get("ok"):
         report += _sync_changed_specs(workspace)
+    # every run's verdicts — red ones too — are the latest word on those cases
+    report += _sync_run_results(workspace, since=started)
     return report
+
+
+def _sync_run_results(workspace: str, since: float) -> str:
+    """The JSON reports this run wrote (results/playwright/*.json) → TestRun + TestCase.last_status.
+
+    Robot results reach the graph because Jenkins pushes output.xml; a Playwright suite's run of
+    record is this gate, and its verdicts went nowhere — every ONODE case read last_status = null
+    while green (3 Nov 2026). Only reports written by THIS run count (mtime ≥ its start), so a
+    stale file from an earlier run is never re-reported as today's verdict. Best-effort and loud."""
+    import glob
+    lines = []
+    for path in sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json"))):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            from tools.sync_test_results import sync_playwright_results
+            r = sync_playwright_results(path, source="artemis")
+            lines.append(f"🕸️ results {os.path.basename(path)}: " + (
+                str(r.get("status")) if r.get("success") else f"⚠️ DEGRADED — {str(r.get('error'))[:160]}"))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"🕸️ results {os.path.basename(path)}: ⚠️ DEGRADED — {str(e).splitlines()[0][:160]}")
+    return ("\n" + "\n".join(lines)) if lines else ""
 
 
 def _sync_changed_specs(workspace: str) -> str:
