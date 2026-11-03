@@ -23,6 +23,7 @@ import tempfile
 import run_kb_sync as kb
 # ถ้อยคำเขียวของ tool เป็นของ tool — eval ต้องยืมของจริงมาใช้ ไม่ใช่พิมพ์สตริงใหม่ให้ตัวเองผ่าน
 from tools.check_contract_drift import CLEAN_PHRASE as CONTRACT_CLEAN
+from tools.check_kb_coverage import CLEAN_PHRASE as COVERAGE_CLEAN
 
 # eval ห้ามเขียนทับ state จริง — monitor chip อ่านไฟล์นั้นอยู่ (เผลอทำมาแล้วหนึ่งรอบ)
 kb.STATE_PATH = os.path.join(tempfile.mkdtemp(prefix="kb_sync_eval_"), "state.json")
@@ -49,6 +50,10 @@ def runner_clean(args):
         return 0, "CHECK ONLY — postgres 0 stale, neo4j 0 stale (nothing written)"
     if args == ["tools.check_contract_drift"]:
         return 0, f"CHECK — ตรวจ 49 ใบ · {CONTRACT_CLEAN}"
+    if args[:1] == ["tools.sync_registered_code"]:
+        return 0, "ONODE: ✅ Successfully synced 2 recently modified CODE files"
+    if args[:1] == ["tools.check_kb_coverage"]:
+        return 0, f"suites on QA main: 53\n{COVERAGE_CLEAN}"
     return 0, "✅ nothing to retire — every case in the KB still exists in a suite"
 
 
@@ -57,7 +62,11 @@ rep = kb.run_round(runner=runner_clean)
 check("jira sync first, with lookback hours", CALLS[0][0] == "tools.sync_jira_pipeline")
 check("status fix second (write mode)", CALLS[1] == ["tools.sync_ticket_status"])
 check("both drift checks run in --check (report-only)",
-      CALLS[2] == ["tools.sync_ticket_status", "--check"] and CALLS[3][-1] == "--check")
+      ["tools.sync_ticket_status", "--check"] in CALLS
+      and any(c[0] == "tools.reconcile_retired_cases" and c[-1] == "--check" for c in CALLS))
+check("code merged outside the chain is synced every round (SOB2)",
+      any(c[0] == "tools.sync_registered_code" for c in CALLS) and rep["steps"]["code"]["ok"])
+check("KB coverage is checked every round", rep["drift"]["kb_coverage"]["clean"])
 check("contract drift sweep runs too (.olympus/contracts/ บน git ↔ row -DESIGN)",
       ["tools.check_contract_drift"] in CALLS)
 check("contract drift clean", rep["drift"]["contract"]["clean"])
@@ -66,6 +75,20 @@ check("drift clean", rep["drift_clean"])
 check("state file written", os.path.exists(kb.STATE_PATH))
 saved = json.load(open(kb.STATE_PATH, encoding="utf-8"))
 check("state file matches the report", saved["drift_clean"] is True and saved["ok"] is True)
+
+print("== a coverage gap makes the round's drift unclean ==")
+
+
+def runner_gap(args):
+    if args[:1] == ["tools.check_kb_coverage"]:
+        return 1, "  SOB2       no CodeNodes   D:/WorkSpace/x\n⚠️ kb coverage 1 gap(s) across 1 card(s)/project(s)"
+    return runner_clean(args)
+
+
+rep_gap = kb.run_round(runner=runner_gap)
+check("a KB coverage gap → drift not clean", not rep_gap["drift"]["kb_coverage"]["clean"]
+      and not rep_gap["drift_clean"])
+check("...and it names the gap in the state the monitor reads", "SOB2" in rep_gap["drift"]["kb_coverage"]["tail"])
 
 print("== drift ตัดสินตามถ้อยคำจริง ไม่ใช่ rc อย่างเดียว ==")
 

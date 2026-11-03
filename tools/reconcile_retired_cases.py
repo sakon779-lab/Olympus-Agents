@@ -53,33 +53,44 @@ except Exception:
 MIN_SUITES = 5
 
 
+_SPEC_NAME = re.compile(r"(.+?)\.spec\.[cm]?[jt]sx?$")
+
+
+def suite_key(filename: str):
+    """The card key a suite file belongs to (`PLRS-9.robot`, `ONODE-8.spec.ts`), else None."""
+    base = os.path.basename(filename)
+    if base.endswith(".robot"):
+        return os.path.splitext(base)[0]
+    m = _SPEC_NAME.match(base)
+    return m.group(1) if m else None
+
+
+def suite_tc_ids(filename: str, text: str) -> set:
+    """The TC ids a suite defines — Robot: test names in column 1 open with the id; Playwright:
+    `test("TC-001 …")`. One reader for every tool that asks "which cases does this suite run"."""
+    if filename.endswith(".robot"):
+        return set(re.findall(r"^(TC-\d+)", text, re.MULTILINE))
+    return {x.upper() for x in re.findall(r"""\btest(?:\.only)?\(\s*[`'"]\s*(TC-\d+)""", text, re.I)}
+
+
 def _suites_on_disk(qa_repo: str) -> dict:
-    """{issue_key: {TC ids the suite defines}} for every .robot under tests/."""
+    """{issue_key: {TC ids the suite defines}} for every suite under tests/ — .robot and, since
+    3 Nov 2026, Playwright specs: reading only .robot reported every ONODE suite as "deleted"
+    (a real run would have retired 70+ green cases)."""
     root = os.path.join(qa_repo, "tests")
     if not os.path.isdir(root):
         raise SystemExit(f"❌ no tests/ directory under {qa_repo}")
     found = {}
-    for path in glob.glob(os.path.join(root, "**", "*.robot"), recursive=True):
-        key = os.path.splitext(os.path.basename(path))[0]
-        try:
-            text = io.open(path, encoding="utf-8").read()
-        except Exception:
-            text = ""
-        # Test names start in column 1; the house style opens them with the case id.
-        found[key] = set(re.findall(r"^(TC-\d+)", text, re.MULTILINE))
-    # A Playwright suite is a suite too: `test("TC-001 …", …)` in <KEY>.spec.ts. Reading only
-    # .robot reported every ONODE suite as "deleted" (3 Nov 2026) — a real run would have retired
-    # 70+ green cases.
-    for path in glob.glob(os.path.join(root, "**", "*.spec.*"), recursive=True):
-        m = re.match(r"(.+?)\.spec\.[cm]?[jt]sx?$", os.path.basename(path))
-        if not m:
+    paths = glob.glob(os.path.join(root, "**", "*.robot"), recursive=True) +         glob.glob(os.path.join(root, "**", "*.spec.*"), recursive=True)
+    for path in paths:
+        key = suite_key(path)
+        if not key:
             continue
         try:
             text = io.open(path, encoding="utf-8").read()
         except Exception:
             text = ""
-        found.setdefault(m.group(1), set()).update(
-            x.upper() for x in re.findall(r"""\btest(?:\.only)?\(\s*[`'"]\s*(TC-\d+)""", text, re.I))
+        found.setdefault(key, set()).update(suite_tc_ids(path, text))
     return found
 
 

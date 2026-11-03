@@ -97,6 +97,11 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     rc, out = runner(["tools.sync_ticket_status"])
     report["steps"]["status"] = {"ok": rc == 0, "tail": out[-400:]}
 
+    # code merged OUTSIDE the chain (SOB2's own session, a person's hand) has no code.merged
+    # event to ride on — every registered project's recent main is ingested here instead
+    rc, out = runner(["tools.sync_registered_code", str(LOOKBACK_H)])
+    report["steps"]["code"] = {"ok": rc == 0, "tail": out[-400:]}
+
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
     rc, out = runner(["tools.sync_ticket_status", "--check"])
     clean = rc == 0 and bool(re.search(r"postgres 0 stale, neo4j 0 stale", out))
@@ -113,6 +118,14 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     rc, out = runner(["tools.check_contract_drift"])
     clean = rc == 0 and _CONTRACT_CLEAN in out
     report["drift"]["contract"] = {"clean": clean, "tail": out[-400:]}
+
+    # does the KB know what has SHIPPED? Nobody on the chain's critical path reads CodeNodes,
+    # TestScripts or last_status, so when every way into them broke nothing failed (ONODE:
+    # 5 cards, all three empty, found only by asking a question). Delivered = git, not the KB.
+    from tools.check_kb_coverage import CLEAN_PHRASE as _COVERAGE_CLEAN
+    rc, out = runner(["tools.check_kb_coverage", QA_REPO])
+    clean = rc == 0 and _COVERAGE_CLEAN in out
+    report["drift"]["kb_coverage"] = {"clean": clean, "tail": out[-400:]}
 
     if with_probe:
         try:

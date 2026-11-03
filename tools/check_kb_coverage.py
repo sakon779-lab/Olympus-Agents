@@ -1,0 +1,150 @@
+# -*- coding: utf-8 -*-
+"""Does the KB know what has shipped? A delivered card must be visible in the graph.
+
+**Why (3 Nov 2026).** The chain never reads the KB's observational layer — CodeNodes, TestScripts,
+last_status — so when every path into it broke (a hand-kept two-project table for code, Robot-only
+suite and result syncs, a daemon dead since 26 Aug) nothing in the chain failed. ONODE shipped
+five cards with 0 CodeNodes, 0 TestScripts and last_status null on all 82 cases, and the only
+way to find out was to ask Apollo "what does changing passes.ts affect?" and get a confident
+"nothing". A layer nobody on the critical path reads has to be checked by someone on purpose.
+
+What "delivered" means here is decided by git, never by the KB itself:
+  - a suite on the QA repo's origin/main (tests/**/<KEY>.robot | <KEY>.spec.*) → each of its
+    TC ids must be a TestCase in the KB, automated (a TestScript implements it), with a verdict
+    (last_status) — Jenkins pushes Robot's, Artemis pushes Playwright's
+  - a project registered for code sync (DEV_REPO_URL_<PREFIX>, or a legacy pilot) that has
+    published at least one design contract → it must have CodeNodes under its clone
+
+    python -m tools.check_kb_coverage [QA_REPO]     # report only
+
+exit code (feedback: a crash is not a finding): 0 = no gaps · 1 = gaps · 2 = could not check
+"""
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.utils import force_utf8_output  # noqa: E402
+
+force_utf8_output()
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Apollo"
+
+# the tool's contract with run_kb_sync — it compares this exact text
+CLEAN_PHRASE = "kb coverage 0 gaps"
+DEFAULT_QA_REPO = os.getenv("KB_SYNC_QA_REPO", r"D:\WorkSpace\qa-automation-repo_Artemis")
+
+
+def _git(repo: str, args: list, timeout: int = 120) -> str:
+    r = subprocess.run(["git", "-C", repo] + args, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:3])}: {(r.stderr or r.stdout).strip()[:200]}")
+    return r.stdout
+
+
+def delivered_suites(qa_repo: str) -> dict:
+    """{KEY: {"file": path, "tcs": {TC ids}}} for every suite on the QA repo's origin/main —
+    read through git, so the clone's checked-out branch (often an agent's) does not matter."""
+    from tools.reconcile_retired_cases import suite_key, suite_tc_ids
+    _git(qa_repo, ["fetch", "--quiet", "origin", "main"])
+    out = {}
+    for path in _git(qa_repo, ["ls-tree", "-r", "--name-only", "origin/main", "tests"]).splitlines():
+        key = suite_key(path)
+        if not key or not re.match(r"^[A-Z][A-Z0-9]+-\d+$", key):
+            continue
+        text = _git(qa_repo, ["show", f"origin/main:{path}"])
+        tcs = suite_tc_ids(path, text)
+        if tcs:
+            out.setdefault(key, {"file": path, "tcs": set()})["tcs"].update(tcs)
+    return out
+
+
+def code_targets() -> dict:
+    """{PREFIX: clone path} for every project whose merged code should be in the graph."""
+    from a2a.choreography import _CODESYNC_LEGACY, _codesync_target
+    from core.contract_store import project_prefixes
+    targets = {p: path for p, (path, _epic) in _CODESYNC_LEGACY.items()}
+    for prefix in project_prefixes():
+        if prefix and prefix not in targets:
+            t = _codesync_target(f"{prefix}-1")
+            if t:
+                targets[prefix] = t[0]
+    return targets
+
+
+def scan(qa_repo: str) -> dict:
+    """{"suites": n, "gaps": [(KEY, what, detail)]}"""
+    from core.tools.neo4j_ops import get_neo4j_driver
+    suites = delivered_suites(qa_repo)
+    gaps = []
+    driver = get_neo4j_driver()
+    try:
+        with driver.session() as s:
+            for key in sorted(suites):
+                want = suites[key]["tcs"]
+                rows = {r["tc"]: r for r in s.run(
+                    "MATCH (tc:TestCase)-[:VALIDATES]->(:Ticket {id: $k}) "
+                    "RETURN tc.tc_id AS tc, tc.is_automated AS auto, tc.last_status AS st", k=key)}
+                no_case = sorted(want - set(rows))
+                no_script = sorted(t for t in want & set(rows) if not rows[t]["auto"])
+                no_verdict = sorted(t for t in want & set(rows) if rows[t]["auto"] and not rows[t]["st"])
+                if no_case:
+                    gaps.append((key, "no TestCase", no_case))
+                if no_script:
+                    gaps.append((key, "no TestScript", no_script))
+                if no_verdict:
+                    gaps.append((key, "no verdict", no_verdict))
+            for prefix, path in sorted(code_targets().items()):
+                designed = s.run("MATCH (t:Ticket) WHERE t.id STARTS WITH $p AND t.id ENDS WITH '-DESIGN' "
+                                 "RETURN count(t) AS n", p=f"{prefix}-").single()["n"]
+                if not designed:
+                    continue
+                n = s.run("MATCH (c:CodeNode) WHERE c.file_path STARTS WITH $root RETURN count(c) AS n",
+                          root=path).single()["n"]
+                if not n:
+                    gaps.append((prefix, "no CodeNodes", [path]))
+    finally:
+        driver.close()
+    return {"suites": len(suites), "gaps": gaps}
+
+
+_FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_test_pipeline <KEY> <csv>",
+        "no TestScript": "the suite never reached the graph — Artemis syncs it on a green run "
+                         "(tools/sync_test_pipeline for a .robot / sync_spec_pipeline for a spec)",
+        "no verdict": "no run of this suite reached the graph — Jenkins (Robot) or Artemis's "
+                      "run_project_checks (Playwright JSON) pushes results via tools/sync_test_results",
+        "no CodeNodes": "merged code never reached the graph — the code.merged autosync, or "
+                        "tools/sync_code_pipeline on the project's clone"}
+
+
+def report(res: dict) -> str:
+    gaps = res["gaps"]
+    lines = [f"suites on QA main: {res['suites']}"]
+    for key, what, detail in gaps:
+        shown = ", ".join(detail[:6]) + (f" (+{len(detail) - 6} more)" if len(detail) > 6 else "")
+        lines.append(f"  {key:<10} {what:<14} {shown}")
+    for what in sorted({g[1] for g in gaps}):
+        lines.append(f"  👉 {what}: {_FIX[what]}")
+    lines.append(CLEAN_PHRASE if not gaps else
+                 f"⚠️ kb coverage {len(gaps)} gap(s) across {len({g[0] for g in gaps})} card(s)/project(s)")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    qa_repo = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_QA_REPO
+    try:
+        res = scan(qa_repo)
+    except Exception as e:  # noqa: BLE001 — "could not check" is not "found a gap"
+        print(f"❌ could not check KB coverage: {str(e)[:300]}")
+        return 2
+    print(report(res))
+    return 0 if not res["gaps"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
