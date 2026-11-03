@@ -33,6 +33,12 @@ scripts:
 - run: python -m tools.check_contract_drift
   by: daemon
   for: contract on git == KB row, every card
+- run: python -m tools.check_kb_coverage
+  by: daemon
+  for: every suite on QA main has TestCase + TestScript + verdict, every project has CodeNodes
+- run: python -m tools.sync_registered_code
+  by: daemon
+  for: code merged outside the chain (e.g. SOB2's own session) reaches the graph
 - run: python -m tools.check_contract_mirror
   by: human
   for: every contract has its Jira subtask

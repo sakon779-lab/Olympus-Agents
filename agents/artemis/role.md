@@ -38,7 +38,7 @@ tools:
 scripts:
 - run: python -m tools.trigger_jenkins
   by: human
-  for: run the full regression on Jenkins
+  for: run the full regression on Jenkins (--job PLRS = Robot, --job ONODE = Playwright)
 - run: python tools/robot_ingestor.py
   by: human
   for: re-index Robot keywords for search_robot_syntax
