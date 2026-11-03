@@ -32,13 +32,13 @@ def _opener():
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
 
 
-def last_build(opener):
-    with opener.open(f"{BASE}/job/{JOB}/lastBuild/api/json?tree=number,building,result",
+def last_build(opener, job=None):
+    with opener.open(f"{BASE}/job/{job or JOB}/lastBuild/api/json?tree=number,building,result",
                      timeout=15) as r:
         return json.load(r)
 
 
-def trigger(opener):
+def trigger(opener, job=None, token=None):
     with opener.open(f"{BASE}/crumbIssuer/api/json", timeout=15) as r:
         crumb = json.load(r)
     # a job with parameters (SERVICE, PARALLEL_PROCESSES) answers /build with 400 "Nothing is
@@ -46,7 +46,7 @@ def trigger(opener):
     last = None
     for verb in ("build", "buildWithParameters"):
         req = urllib.request.Request(
-            f"{BASE}/job/{JOB}/{verb}?token={TRIGGER_TOKEN}", method="POST",
+            f"{BASE}/job/{job or JOB}/{verb}?token={token or TRIGGER_TOKEN}", method="POST",
             headers={crumb["crumbRequestField"]: crumb["crumb"]})
         try:
             with opener.open(req, timeout=15) as r:
@@ -56,6 +56,22 @@ def trigger(opener):
             if e.code != 400:
                 raise
     raise last
+
+
+def token_for(job: str):
+    """The trigger token of a job by its NAME: the known table, then JENKINS_TRIGGER_TOKEN_<PREFIX>."""
+    for prefix, (name, token) in JOBS.items():
+        if name == job:
+            return os.getenv(f"JENKINS_TRIGGER_TOKEN_{prefix}") or token
+    return None
+
+
+def queue(job: str, token: str = None) -> int:
+    """Queue one build of `job` — what core/ci calls for a project whose ci.kind is jenkins."""
+    token = token or token_for(job)
+    if not token:
+        raise RuntimeError(f"{job}: no trigger token (set it in the job and in jobs.groovy / .env)")
+    return trigger(_opener(), job=job, token=token)
 
 
 def main():

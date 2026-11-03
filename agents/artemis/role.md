@@ -39,6 +39,9 @@ scripts:
 - run: python -m tools.trigger_jenkins
   by: human
   for: run the full regression on Jenkins (--job PLRS = Robot, --job ONODE = Playwright)
+- run: python -m tools.run_regression <KEY>
+  by: human
+  for: the project's regression of record on the CI it declares (ci.kind jenkins | github-actions | none)
 - run: python tools/robot_ingestor.py
   by: human
   for: re-index Robot keywords for search_robot_syntax

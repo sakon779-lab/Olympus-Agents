@@ -386,15 +386,97 @@ def sync_playwright_results(json_path: str, source: str = "local",
                         started_at=meta["started_at"], duration_s=meta["duration_s"],
                         total=len(rows), passed=passed, failed=failed, skipped=skipped)
 
+
+# ── JUnit XML — the common report ──────────────────────────────────────────────────────────
+# Every e2e stack writes it (Playwright `junit`, pytest --junitxml, Jest/Vitest, Maestro
+# --format junit, Go, Gradle; Robot via --xunit) and every CI reads it (Jenkins, GitHub Actions,
+# GitLab). So a new stack or a new CI needs no new parser here: N stacks + M CIs, not N × M.
+# The richer native reports (Robot output.xml, Playwright JSON) stay — they carry more detail.
+def parse_junit_xml(xml_path: str) -> tuple:
+    """(rows, meta) from a JUnit XML report. The card key comes from the test's file, else its
+    suite, else its classname; the TC id from the test name."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(xml_path).getroot()
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    rows, total_time, started = [], 0.0, None
+    for suite in suites:
+        stamp = suite.get("timestamp")
+        if stamp and started is None:
+            try:
+                started = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+        for case in suite.findall("testcase"):
+            name = case.get("name", "")
+            where = case.get("file") or suite.get("file") or suite.get("name") or case.get("classname") or ""
+            issue_key = _issue_key_from_source(where) or _issue_key_from_source(case.get("classname") or "")
+            tc = re.search(r"(TC-\d+)", name)
+            tc_id = tc.group(1) if tc else None
+            failed = case.find("failure") if case.find("failure") is not None else case.find("error")
+            skipped = case.find("skipped") is not None
+            message = None
+            if failed is not None:
+                message = (failed.get("message") or failed.text or "").strip()
+                message = re.sub(r"\x1b\[[0-9;]*m", "", message)[:ERROR_MSG_LIMIT] or None
+            try:
+                dur = float(case.get("time") or 0)
+            except ValueError:
+                dur = 0.0
+            total_time += dur
+            rows.append({
+                "tc_uid": f"{issue_key}::{tc_id}" if (issue_key and tc_id) else None,
+                "tc_id": tc_id, "issue_key": issue_key, "test_name": name,
+                "status": "FAIL" if failed is not None else ("SKIP" if skipped else "PASS"),
+                "duration_s": round(dur, 2), "error_message": message,
+                "robot_file": where or None, "robot_lineno": None,
+            })
+    try:
+        root_time = float(root.get("time") or 0)
+    except ValueError:
+        root_time = 0.0
+    return rows, {"started_at": started or datetime.now(),
+                  "duration_s": round(root_time or total_time, 2)}
+
+
+def sync_junit_results(xml_path: str, source: str = "local",
+                       build_number: int = None, log_url: str = None) -> dict:
+    if not os.path.exists(xml_path):
+        return {"success": False, "error": f"File not found: {xml_path}"}
+    try:
+        rows, meta = parse_junit_xml(xml_path)
+    except Exception as e:  # noqa: BLE001 — a broken report writes nothing
+        return {"success": False, "error": f"Cannot parse JUnit XML: {e}"}
+    if not rows:
+        return {"success": False, "error": "No test cases found in the JUnit report"}
+    return _persist_run(rows, source=source, build_number=build_number, log_url=log_url,
+                        started_at=meta["started_at"], duration_s=meta["duration_s"],
+                        total=len(rows), passed=sum(r["status"] == "PASS" for r in rows),
+                        failed=sum(r["status"] == "FAIL" for r in rows),
+                        skipped=sum(r["status"] == "SKIP" for r in rows))
+
+
+def sync_any_results(path: str, **kw) -> dict:
+    """Pick the parser by the report itself: Playwright JSON, Robot output.xml, or JUnit XML."""
+    if path.lower().endswith(".json"):
+        return sync_playwright_results(path, **kw)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(2048)
+    except OSError as e:
+        return {"success": False, "error": str(e)}
+    if "<robot " in head or "<robot>" in head:
+        return sync_test_results(path, **kw)
+    return sync_junit_results(path, **kw)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Sync a test run (Robot output.xml / Playwright JSON) into Postgres + Neo4j")
-    parser.add_argument("xml_path", help="path to output.xml (Robot) or a Playwright JSON report")
+    parser.add_argument("xml_path", help="a run report: Robot output.xml, Playwright JSON, or JUnit XML (any stack)")
     parser.add_argument("--source", default="local", help="jenkins | local | artemis")
     parser.add_argument("--build", type=int, default=None, help="Jenkins build number")
     parser.add_argument("--log-url", default=None, help="link back to the build/log")
     args = parser.parse_args()
 
-    sync = sync_playwright_results if args.xml_path.lower().endswith(".json") else sync_test_results
-    r = sync(args.xml_path, source=args.source, build_number=args.build, log_url=args.log_url)
+    r = sync_any_results(args.xml_path, source=args.source, build_number=args.build,
+                         log_url=args.log_url)
     print(r)
     sys.exit(0 if r.get("success") else 1)

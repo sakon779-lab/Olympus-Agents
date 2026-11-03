@@ -308,8 +308,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   added by a PR — no Jenkins admin or token for anyone. `jenkins/playwright.Jenkinsfile` (param
   SERVICE) = npm ci → playwright → JUnit page + archived reports + `sync_test_results` (run id
   `jenkins-<service>-<n>`). `Olympus-ONODE-Regression` #1: 85/85, 82 linked. PLRS's Robot job is
-  still hand-configured. `python -m tools.trigger_jenkins --job ONODE|PLRS`. Planned: `ci.kind` in
-  project.json (jenkins | github-actions | gitlab-ci | none) with JUnit XML as the common report.
+  moving into jobs.groovy (qa#213). `python -m tools.trigger_jenkins --job ONODE|PLRS`.
+  **Not every team uses Jenkins:** `core/ci.py` reads `.olympus/project.json` `"ci": {"kind":
+  "jenkins"|"github-actions"|"none", "regression": <job | workflow file>}` and
+  `python -m tools.run_regression <KEY>` starts it — jenkins queues the job; github-actions runs
+  `gh workflow run` (self-hosted runner: a cloud runner cannot reach this machine's QA stack) and
+  `--collect` pulls the run's artifacts; none (= nothing declared) runs the QA repo's gates in
+  Olympus's own clone (`<qa>_Regression`, never an agent's) with no LLM. Every report goes through
+  `sync_test_results.sync_any_results`: Robot output.xml, Playwright JSON, or **JUnit XML** — the
+  report every stack and CI writes, so a new stack or CI needs no new parser. `evals/test_ci_regression.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
