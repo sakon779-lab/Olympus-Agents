@@ -303,6 +303,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   code.merged event) and (b) checks `tools/check_kb_coverage`: every suite on QA origin/main has
   TestCase + TestScript + last_status, every registered project with a published design has
   CodeNodes. A gap makes the round's drift unclean on /monitor.
+- **Regression of record = CI, jobs as code (since 3 Nov 2026).** QA repo `jenkins/jobs.groovy`
+  (Job DSL) defines the jobs; seed job `Olympus-Seed-Jobs` polls main and applies it, so a job is
+  added by a PR — no Jenkins admin or token for anyone. `jenkins/playwright.Jenkinsfile` (param
+  SERVICE) = npm ci → playwright → JUnit page + archived reports + `sync_test_results` (run id
+  `jenkins-<service>-<n>`). `Olympus-ONODE-Regression` #1: 85/85, 82 linked. PLRS's Robot job is
+  still hand-configured. `python -m tools.trigger_jenkins --job ONODE|PLRS`. Planned: `ci.kind` in
+  project.json (jenkins | github-actions | gitlab-ci | none) with JUnit XML as the common report.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
