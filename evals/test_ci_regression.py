@@ -122,6 +122,19 @@ check("...or from the classname (a pytest module)", by["test_tc_TC-004_rejects"]
 check("the failure message is kept", by["buy › TC-002 declined"]["error_message"] == "expected 402, got 500")
 check("the run's time and start come from the report", meta["duration_s"] == 2.5 and meta["started_at"].year == 2026)
 
+# Maestro's JUnit (measured on the real CLI, 3 Nov 2026): name = classname = the flow's name,
+# file = the yaml. "TC-001 settings opens" was taken for the CARD key "TC-001".
+MAESTRO = """<testsuites><testsuite name="Test Suite" device="olympus_pixel" tests="2" time="22">
+  <testcase name="ONODE-12 TC-001 buys a pass" classname="ONODE-12 TC-001 buys a pass" file="buy.yaml" time="11" status="SUCCESS"/>
+  <testcase name="TC-002 no card key" classname="TC-002 no card key" file="other.yaml" time="11" status="SUCCESS"/>
+</testsuite></testsuites>"""
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "maestro.xml")
+    open(p, "w", encoding="utf-8").write(MAESTRO)
+    mrows, _m = parse_junit_xml(p)
+check("Maestro: the card key rides in the flow name", mrows[0]["tc_uid"] == "ONODE-12::TC-001", mrows[0])
+check("...and a case id is never taken for a card key (unlinked, not mislinked)", mrows[1]["tc_uid"] is None, mrows[1])
+
 print("\n== 4. _ingest ==")
 import tools.sync_test_results as tsr  # noqa: E402
 

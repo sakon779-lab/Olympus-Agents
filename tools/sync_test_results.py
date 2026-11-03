@@ -107,8 +107,12 @@ def _issue_key_from_source(source_path: str) -> str:
     """ดึง SCRUM-XX จากชื่อไฟล์ .robot (convention: tests/SCRUM-30.robot)"""
     if not source_path:
         return None
-    m = re.search(r"([A-Z][A-Z0-9]+-\d+)", os.path.basename(str(source_path)))
-    return m.group(1) if m else None
+    # a case id (TC-001) has the same shape as a card key — never take it for one: Maestro puts
+    # the flow's name in classname, and "TC-001 settings opens" became the card "TC-001"
+    for m in re.finditer(r"([A-Z][A-Z0-9]+-\d+)", os.path.basename(str(source_path))):
+        if not m.group(1).startswith("TC-"):
+            return m.group(1)
+    return None
 
 
 def _collect_tests(suite, rows):
@@ -409,7 +413,8 @@ def parse_junit_xml(xml_path: str) -> tuple:
         for case in suite.findall("testcase"):
             name = case.get("name", "")
             where = case.get("file") or suite.get("file") or suite.get("name") or case.get("classname") or ""
-            issue_key = _issue_key_from_source(where) or _issue_key_from_source(case.get("classname") or "")
+            issue_key = (_issue_key_from_source(where) or _issue_key_from_source(case.get("classname") or "")
+                         or _issue_key_from_source(name))   # Maestro: the key rides in the flow name
             tc = re.search(r"(TC-\d+)", name)
             tc_id = tc.group(1) if tc else None
             failed = case.find("failure") if case.find("failure") is not None else case.find("error")
