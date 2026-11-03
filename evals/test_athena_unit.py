@@ -41,7 +41,7 @@ def make_row(case_id, **overrides):
         "PreRequisites": "Execute SQL: INSERT INTO users (id) VALUES (<dynamic_id>);",
         "Steps": "Call POST /api/v1/checkout with JSON {'user_id': <dynamic_id>}",
         "ExpectedResult": "HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}",
-        "Post-Assertions": "Execute SQL: SELECT count(*) FROM orders -> Expected: 1",
+        "Post-Assertions": "Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1",
         "Teardown": "Execute SQL: DELETE FROM users WHERE id = <dynamic_id>;",
     }
     row.update(overrides)

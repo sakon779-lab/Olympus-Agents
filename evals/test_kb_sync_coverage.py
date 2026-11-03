@@ -115,6 +115,18 @@ runner = dsrc.split("def _default_runner", 1)[1].split("\ndef ", 1)[0]
 check("PYTHONIOENCODING=utf-8 for the child", 'PYTHONIOENCODING="utf-8"' in runner and "env=env" in runner)
 check("its output decodes with errors='replace'", 'errors="replace"' in runner)
 
+print("\n== 5. the retired-case reconciler sees Playwright suites ==")
+from tools.reconcile_retired_cases import _suites_on_disk  # noqa: E402
+
+with tempfile.TemporaryDirectory() as qa:
+    os.makedirs(os.path.join(qa, "tests", "node_demo"))
+    open(os.path.join(qa, "tests", "node_demo", "ONODE-8.spec.ts"), "w", encoding="utf-8").write(SPEC)
+    open(os.path.join(qa, "tests", "PLRS-1.robot"), "w", encoding="utf-8").write("TC-001 x\n    Log  y\n")
+    suites = _suites_on_disk(qa)
+check("a spec's TC ids count as a suite on disk (else 70+ green cases read 'suite deleted')",
+      suites.get("ONODE-8") == {"TC-001", "TC-002"}, suites)
+check("...and .robot suites still do", suites.get("PLRS-1") == {"TC-001"}, suites)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

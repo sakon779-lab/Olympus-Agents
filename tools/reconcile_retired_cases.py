@@ -67,6 +67,19 @@ def _suites_on_disk(qa_repo: str) -> dict:
             text = ""
         # Test names start in column 1; the house style opens them with the case id.
         found[key] = set(re.findall(r"^(TC-\d+)", text, re.MULTILINE))
+    # A Playwright suite is a suite too: `test("TC-001 …", …)` in <KEY>.spec.ts. Reading only
+    # .robot reported every ONODE suite as "deleted" (3 Nov 2026) — a real run would have retired
+    # 70+ green cases.
+    for path in glob.glob(os.path.join(root, "**", "*.spec.*"), recursive=True):
+        m = re.match(r"(.+?)\.spec\.[cm]?[jt]sx?$", os.path.basename(path))
+        if not m:
+            continue
+        try:
+            text = io.open(path, encoding="utf-8").read()
+        except Exception:
+            text = ""
+        found.setdefault(m.group(1), set()).update(
+            x.upper() for x in re.findall(r"""\btest(?:\.only)?\(\s*[`'"]\s*(TC-\d+)""", text, re.I))
     return found
 
 

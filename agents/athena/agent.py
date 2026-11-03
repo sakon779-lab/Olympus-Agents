@@ -822,6 +822,36 @@ def _check_explicit_ids(row: dict, case_id: str) -> list:
             f"same ids."]
 
 
+_SELECT_RE = re.compile(r"\bSELECT\b.*?(?=;|\s->|$)", re.IGNORECASE | re.DOTALL)
+
+
+def _validate_parallel_safe(rows: list) -> list:
+    """Deterministic gate: a Post-Assertions query must be scoped to what THIS row created.
+
+    ONODE-8's rows checked `SELECT count(*) FROM passes WHERE plate = 'AB1234' -> 0` to prove a
+    rejected purchase wrote nothing — while three positive rows bought plate 'AB1234'. Run one at
+    a time it passed; fully parallel, the count was 3. A query keyed on a constant asks about the
+    whole shared database, not about this test. Key it on <dynamic_id> (`plate = 'P<dynamic_id>'`,
+    `txn_id = 'txn_<dynamic_id>'`), the way seeds and teardowns already are."""
+    errors = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        post = _normalize_cell(row.get("Post-Assertions")) or ""
+        if "execute sql" not in post.lower():
+            continue
+        unscoped = [q.strip() for q in _SELECT_RE.findall(post) if "<dynamic_id>" not in q]
+        if unscoped:
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            errors.append(
+                f"[{case_id}] Post-Assertions query is not scoped to this test: `{unscoped[0][:120]}`. "
+                f"The suite runs fully parallel on a shared database, so a WHERE on a constant "
+                f"(plate = 'AB1234', txn_id = 'txn_1') counts other tests' rows too. Give the "
+                f"values this row creates a <dynamic_id> (in Steps and in any Mock reply) and "
+                f"filter on it: `WHERE plate = 'P<dynamic_id>'`.")
+    return errors
+
+
 _EXACT_COUNT_RE = re.compile(r"'(?:marked|released|processed|updated|count|total)'\s*:\s*([1-9]\d*)")
 
 
@@ -1008,6 +1038,8 @@ def save_test_design(filename: str, content) -> str:
             error_contract = error_contract if isinstance(error_contract, list) else []
             # deterministic gate: this CSV is the acceptance layer — rows cite what they prove
             validation_errors = validation_errors + _validate_covers(filename, rows, contract)
+            # deterministic gate: a DB check asks about THIS test's rows, never the whole table
+            validation_errors = validation_errors + _validate_parallel_safe(rows)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right

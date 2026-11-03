@@ -11,6 +11,7 @@ which rule. Now each row carries `Covers` (core/test_obligations ids) and save r
   4. the column: optional in the row shape, written to the CSV, legacy 8-column CSV still valid,
      and tagging a delivered row with Covers is not an amendment
   5. Athena is handed the acceptance ids (and the unit ids to leave alone) up front
+  6. a Post-Assertions query is keyed on <dynamic_id> — ONODE-8 counted 'AB1234' in parallel
 
 No LLM, no network. Run: python evals/test_athena_covers.py
 """
@@ -150,6 +151,20 @@ finally:
 prompt = aa.SYSTEM_PROMPT
 check("the prompt's field rule and example carry Covers",
       "COVERS RULE" in prompt and '"Covers": "B1, W2"' in prompt)
+
+print("\n== 6. a DB check is scoped to this test (parallel-safe) ==")
+shared = {"CaseID": "TC-004", "Post-Assertions":
+          "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'AB1234' -> Expected: 0"}
+own = {"CaseID": "TC-005", "Post-Assertions":
+       "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0"}
+errs = aa._validate_parallel_safe([shared, own, {"CaseID": "TC-006", "Post-Assertions": "None"}])
+check("a constant-keyed query is refused (ONODE-8 'AB1234')",
+      len(errs) == 1 and errs[0].startswith("[TC-004]") and "plate = 'AB1234'" in errs[0], errs)
+check("a <dynamic_id>-keyed query and a row with no DB check pass", not any("TC-005" in e or "TC-006" in e for e in errs))
+two = {"CaseID": "TC-007", "Post-Assertions": "Execute SQL: SELECT count(*) FROM passes WHERE txn_id = "
+       "'txn_<dynamic_id>' -> Expected: 1; Execute SQL: SELECT status FROM passes -> Expected: 'ACTIVE'"}
+check("every query in the cell is judged, not just the first", len(aa._validate_parallel_safe([two])) == 1)
+check("save_test_design runs it", "_validate_parallel_safe(" in save)
 
 print()
 if FAILURES:

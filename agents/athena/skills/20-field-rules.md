@@ -38,6 +38,13 @@
      gets `Teardown: None`.
    - ✅ GOOD: `Execute SQL: DELETE FROM sessions WHERE id = <dynamic_id>; DELETE FROM reservations WHERE id = <dynamic_id>; DELETE FROM spots WHERE id = <dynamic_id>; DELETE FROM lots WHERE id = <dynamic_id>; DELETE FROM drivers WHERE id = <dynamic_id>; DELETE FROM owners WHERE id = <dynamic_id>;`
    - ❌ BAD: `TRUNCATE reservations RESTART IDENTITY CASCADE;` (nukes every parallel test's data)
+   - **SCOPED POST-ASSERTIONS RULE (parallel-ready, machine-checked)**: every Post-Assertions query
+     filters on a value THIS row created with `<dynamic_id>` — the suite runs fully parallel on a
+     shared database, so a WHERE on a constant counts other tests' rows. Put `<dynamic_id>` into the
+     values the row sends (a plate, a reference) and into any Mock reply it arms (a txn id), then
+     filter on them.
+   - ✅ GOOD: Steps `{'plate': 'P<dynamic_id>'}` · Post-Assertions `SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0`
+   - ❌ BAD: `SELECT count(*) FROM passes WHERE plate = 'AB1234'` (three other rows buy AB1234 at the same time)
    - **A USER THAT MUST LOG IN IS SEEDED THROUGH THE SIGN-UP ENDPOINT, NEVER BY SQL** — a session
      cookie is SIGNED with the app's secret. No INSERT can forge one, and a `password_hash` you
      invent cannot be logged in as, so a case that seeds a user by SQL and then calls a
