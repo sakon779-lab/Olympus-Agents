@@ -249,6 +249,16 @@ check("double-nested DSML envelope still parses to an action",
 check("...and its args are the REAL tool params, not {'action','args'}",
       bool(_got) and _got[0].get("args") == {"issue_key": "SCRUM-37"})
 
+# the value in the `string` attribute, the tag closed by a bare </DSML> — ONODE-10's Artemis
+# called read_file() with no file_path until its 50 steps were gone (3 Nov 2026)
+_ATTR = ("<" + _D + "DSML" + _D + " invoke name=\"read_file\">\n"
+         "<" + _D + "DSML" + _D + " parameter name=\"file_path\" string=\"tests/node_demo/ONODE-10.spec.ts\""
+         "</" + _D + "DSML" + _D + ">\n"
+         "</" + _D + "DSML" + _D + " invoke>")
+_got = extract_all_jsons(_ATTR)
+check("a DSML value carried in the string attribute is recovered",
+      bool(_got) and _got[0].get("args") == {"file_path": "tests/node_demo/ONODE-10.spec.ts"}, _got)
+
 # must not over-unwrap: a tool genuinely taking an `args` parameter keeps it
 _LEGIT = ('<tool_name>run_command</tool_name>'
           '<args>{"cmd": "pytest", "args": {"q": true}}</args>')

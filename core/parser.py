@@ -23,6 +23,11 @@ _DSML_INVOKE = re.compile(r'<[^>]*DSML[^>]*invoke\s+name="([^"]+)"\s*>(.*?)</[^>
                           re.DOTALL)
 _DSML_PARAM = re.compile(r'<[^>]*DSML[^>]*parameter\s+name="([^"]+)"[^>]*>(.*?)</[^>]*DSML[^>]*parameter>',
                          re.DOTALL)
+# A fourth shape: the VALUE in the `string` attribute and the tag never opened, closed by a bare
+# `</｜｜DSML｜｜>` —  <｜｜DSML｜｜ parameter name="file_path" string="tests/x.spec.ts"</｜｜DSML｜｜>
+# The parameter regex above never matched it, so the call ran with NO arguments; ONODE-10's
+# Artemis repeated `read_file()` missing file_path until all 50 steps were gone (3 Nov 2026).
+_DSML_PARAM_ATTR = re.compile(r'<[^<>]*DSML[^<>]*parameter\s+name="([^"]+)"\s+string="([^"]*)"\s*</[^<>]*DSML[^<>]*>')
 
 
 def _unwrap_action_envelope(tool, args):
@@ -56,6 +61,10 @@ def _dsml_to_action_json(text: str) -> str:
                 args[name] = json.loads(raw)
             except (ValueError, TypeError):
                 args[name] = raw
+        for name, value in _DSML_PARAM_ATTR.findall(body):
+            # "true"/"false" there is the usual type flag, not a value — nothing to recover
+            if name not in args and value not in ("true", "false"):
+                args[name] = value
         tool, args = _unwrap_action_envelope(tool, args)
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 

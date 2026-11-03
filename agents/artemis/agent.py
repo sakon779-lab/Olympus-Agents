@@ -359,7 +359,38 @@ def run_project_checks() -> str:
             f = m.group(1).replace("\\", "/").rsplit("/", 1)[-1]
             files[f] = files.get(f, 0) + 1
     ran = ", ".join(f"{f} ({n} line{'s' if n > 1 else ''})" for f, n in sorted(files.items()))
-    return format_gate_report(res) + (f"\nTest files the passing gates ran: {ran}" if ran else "")
+    report = format_gate_report(res) + (f"\nTest files the passing gates ran: {ran}" if ran else "")
+    if res.get("ok"):
+        report += _sync_changed_specs(workspace)
+    return report
+
+
+def _sync_changed_specs(workspace: str) -> str:
+    """Green specs this branch changed → TestScript nodes in the KB (tools/sync_test_pipeline).
+
+    run_robot_test has always synced its suite on a green run; a Playwright suite is run through
+    the repo's gates instead, and nothing synced it — every ONODE case read as NOT automated in
+    the KB while its spec was green on main (3 Nov 2026). Best-effort and loud, like the Robot
+    path: a failed sync never turns a green run red, and never reads as a success."""
+    from core.tools.git_ops import run_git_cmd
+    try:
+        changed = run_git_cmd("git diff --name-only origin/main", cwd=workspace).splitlines()
+        changed += run_git_cmd("git ls-files --others --exclude-standard", cwd=workspace).splitlines()
+    except Exception as e:  # noqa: BLE001
+        return f"\n🕸️ KB sync: ⚠️ skipped — cannot list this branch's changes ({str(e)[:120]})"
+    lines = []
+    for rel in sorted({c.strip().replace("\\", "/") for c in changed if c.strip()}):
+        m = re.match(rf"({TICKET_KEY})\.(?:spec|test)\.[cm]?[jt]sx?$", rel.rsplit("/", 1)[-1])
+        if not m or not os.path.isfile(os.path.join(workspace, rel)):
+            continue
+        try:
+            from tools.sync_test_pipeline import sync_spec_pipeline
+            res = sync_spec_pipeline(m.group(1), os.path.join(workspace, rel))
+            ok = res.get("success") if isinstance(res, dict) else bool(res)
+            lines.append(f"🕸️ KB sync {rel}: {'OK' if ok else '⚠️ DEGRADED — ' + str(res)[:160]}")
+        except Exception as se:  # noqa: BLE001
+            lines.append(f"🕸️ KB sync {rel}: ⚠️ DEGRADED — {str(se).splitlines()[0][:160]}")
+    return ("\n" + "\n".join(lines)) if lines else ""
 
 
 _TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)

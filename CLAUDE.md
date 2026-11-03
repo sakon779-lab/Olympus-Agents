@@ -288,6 +288,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   ONODE's QA stack has Postgres :5442 + MockServer :1087 (`SCHEMA_DB_ONODE`). `page.route` is not a
   stub for an API test: it only intercepts the browser, never the app server's own calls.
   `evals/test_spec_fidelity.py`.
+- **Every project reaches the KB (since 3 Nov 2026).** Code autosync on `code.merged` resolves the
+  repo from `DEV_REPO_URL_<PREFIX>` and reads Apollo's OWN clone (`<Repo>_Apollo`, binds CodeNodes to
+  the merged card); PLRS/SCRUM keep their old clone because CodeNode ids are absolute paths. A green
+  `run_project_checks` syncs the specs the branch changed into TestScript nodes
+  (`tools/sync_test_pipeline.sync_spec_pipeline`). `run_kb_sync.py` runs its children with UTF-8 I/O
+  — it had been dead since 26 Aug on a cp874 console. Playwright results do not reach
+  `TestCase.last_status` yet. `evals/test_kb_sync_coverage.py`.
+- **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
+  error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
+  needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
+  can write (ONODE-10: "drop the passes table during the call").
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

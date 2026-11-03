@@ -598,20 +598,51 @@ def on_deploy_done(event):
                        {"issue_key": key, "summary": str(res or "")[:300]})]
 
 
-# per-project app repo (Hephaestus workspace) for the auto code-sync — mirrors Hermes targets
-_CODESYNC_REPOS = {
+# The legacy pilots keep the clone and epic their code was first ingested from: CodeNode ids are
+# ABSOLUTE file paths, so reading PLRS from another clone would duplicate its whole graph. Every
+# other project reads Apollo's own clone and binds its code to the card that merged it.
+_CODESYNC_LEGACY = {
     "PLRS": (r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus", "PLRS-1"),
     "SCRUM": (r"D:\WorkSpace\payment_Hephaestus", "SCRUM-32"),
 }
 
 
+def _codesync_target(key: str):
+    """(repo_path, epic) for a merged card's project, or None when the project registers no repo.
+
+    Was a hand-kept table of two projects pointing at HEPHAESTUS's workspaces: ONODE (and every
+    project after PLRS) never reached the code graph — 0 CodeNodes for olympus-node-demo after
+    four merged cards (3 Nov 2026) — and the sync ran `git checkout main` in a workspace the
+    developer may be working in. Now: any project with DEV_REPO_URL_<PREFIX> (the same rule that
+    routes every agent), read from Apollo's OWN clone of it, which nobody else touches."""
+    prefix = key.split("-")[0].upper() if "-" in key else ""
+    if prefix in _CODESYNC_LEGACY:
+        return _CODESYNC_LEGACY[prefix]
+    from core.config import env_value
+    if not prefix or not env_value(f"DEV_REPO_URL_{prefix}"):
+        return None
+    return settings.workspace_for("Apollo", key), key
+
+
+def _refresh_clone(repo_path: str, key: str) -> None:
+    """Apollo's clone of the card's repo, at origin/main (cloned on first use)."""
+    import subprocess
+    from core.tools.git_ops import _get_auth_url
+    if not os.path.isdir(os.path.join(repo_path, ".git")):
+        os.makedirs(repo_path, exist_ok=True)
+        url = _get_auth_url(settings.repo_url_for(key, "Apollo"))
+        subprocess.run(["git", "clone", "--quiet", url, repo_path], capture_output=True, timeout=300)
+    subprocess.run(["git", "-C", repo_path, "fetch", "--quiet", "origin", "main"],
+                   capture_output=True, timeout=120)
+    subprocess.run(["git", "-C", repo_path, "checkout", "--quiet", "-B", "main", "origin/main"],
+                   capture_output=True, timeout=60)
+
+
 def on_code_merged_autosync(event):
     """Merged code → Apollo KB, hands-free (user-approved idea 2026-07-27: sync-after-merge,
-    event-driven). Runs in a daemon THREAD so Hermes's deploy isn't delayed; same coder:32b as
-    the chain (OLLAMA_NUM_PARALLEL covers the overlap)."""
+    event-driven). Runs in a daemon THREAD so Hermes's deploy isn't delayed."""
     key = _key(event)
-    prefix = key.split("-")[0].upper()
-    target = _CODESYNC_REPOS.get(prefix)
+    target = _codesync_target(key)
     if not target:
         return []
     repo_path, epic = target
@@ -619,10 +650,12 @@ def on_code_merged_autosync(event):
     def _sync():
         settings.CURRENT_AGENT_NAME = "Apollo"  # threading.local — set INSIDE the thread
         try:
-            import subprocess
-            subprocess.run(["git", "-C", repo_path, "checkout", "main"], capture_output=True,
-                           timeout=30)
-            subprocess.run(["git", "-C", repo_path, "pull"], capture_output=True, timeout=60)
+            if key.split("-")[0].upper() in _CODESYNC_LEGACY:   # the old behaviour, unchanged
+                import subprocess
+                subprocess.run(["git", "-C", repo_path, "checkout", "main"], capture_output=True, timeout=30)
+                subprocess.run(["git", "-C", repo_path, "pull"], capture_output=True, timeout=60)
+            else:
+                _refresh_clone(repo_path, key)
             from tools.sync_code_pipeline import run_recent_code_sync
             print(f"[autosync] {run_recent_code_sync(repo_path=repo_path, hours=24, epic_key=epic)}",
                   file=sys.stderr)

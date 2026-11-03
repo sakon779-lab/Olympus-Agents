@@ -1,0 +1,122 @@
+# -*- coding: utf-8 -*-
+"""Every project reaches the KB, not just the two that were written into a table (3 Nov 2026).
+
+Found on ONODE after four merged cards: tickets and CSV test cases were in the graph, but
+  - 0 CodeNodes — the merge autosync looked its repo up in a hand-kept {PLRS, SCRUM} table
+  - 0 TestScripts — only run_robot_test synced a suite; a Playwright suite never reached the KB,
+    so every case read as NOT automated while its spec was green on main
+  - the 30-minute daemon had been dead since 26 Aug — the child wrote cp874 on a Thai console,
+    one emoji raised 'charmap', and the UTF-8 decode of that output killed the round
+
+  1. _codesync_target: any registered project (DEV_REPO_URL_<PREFIX>) → Apollo's own clone;
+     PLRS/SCRUM keep their clone (CodeNode ids are absolute paths); unregistered → None
+  2. sync_spec_pipeline: `test("TC-001 …")` → one TestScript per case, keyed <KEY>::TC-001
+  3. Artemis syncs the specs its branch changed after the gates pass — and only those
+  4. the daemon's child runs with UTF-8 I/O and its output decodes with errors="replace"
+
+No network, no Neo4j. Run: python evals/test_kb_sync_coverage.py
+"""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:400])
+
+
+print("== 1. code autosync finds every registered project ==")
+import a2a.choreography as ch  # noqa: E402
+
+os.environ["DEV_REPO_URL_ZZT"] = "https://github.com/example/zz-tool.git"
+try:
+    t = ch._codesync_target("ZZT-7")
+    check("a registered project → Apollo's clone, bound to the merged card",
+          t is not None and t[0].endswith("zz-tool_Apollo") and t[1] == "ZZT-7", t)
+    check("PLRS keeps its legacy clone and epic (absolute CodeNode ids)",
+          ch._codesync_target("PLRS-12") == ch._CODESYNC_LEGACY["PLRS"])
+    check("an unregistered project → None (never a guess)", ch._codesync_target("NOPE-1") is None)
+finally:
+    os.environ.pop("DEV_REPO_URL_ZZT", None)
+src = open(os.path.join(ROOT, "a2a", "choreography.py"), encoding="utf-8").read()
+check("the old two-project table is gone", "_CODESYNC_REPOS" not in src)
+
+print("\n== 2. a Playwright spec becomes TestScripts ==")
+import tools.sync_test_pipeline as stp  # noqa: E402
+
+SPEC = '''import { test, expect } from "../../resources/playwright/fixtures";
+test.describe("X-1", () => {
+  test("TC-001 rejects an empty plate", async ({ api }) => {
+    expect((await api.post("/p", { data: {} })).status()).toBe(400);
+  });
+  test(`TC-002 buys a pass`, async ({ api }) => {
+    expect((await api.post("/p", { data: { plate: "A" } })).status()).toBe(201);
+  });
+  test("helper without a case id", async () => {});
+});
+'''
+written = {}
+orig_emb, orig_write = stp.get_text_embedding, stp._write_scripts
+stp.get_text_embedding = lambda text: [0.0] * 4
+stp._write_scripts = lambda key, path, scripts, valid: written.update(key=key, scripts=scripts, valid=valid) or {"success": True}
+try:
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "X-1.spec.ts")
+        open(p, "w", encoding="utf-8").write(SPEC)
+        res = stp.sync_spec_pipeline("X-1", p)
+    check("sync succeeds", res.get("success"), res)
+    check("one script per TC- test, both quote styles", written.get("valid") == ["TC-001", "TC-002"], written.get("valid"))
+    check("keyed <KEY>::TC-xxx like the CSV's TestCase", [s["tc_uid"] for s in written["scripts"]] == ["X-1::TC-001", "X-1::TC-002"])
+    check("each chunk is that test's own body", "empty plate" in written["scripts"][0]["chunk_text"]
+          and "buys a pass" not in written["scripts"][0]["chunk_text"])
+finally:
+    stp.get_text_embedding, stp._write_scripts = orig_emb, orig_write
+
+print("\n== 3. Artemis syncs the specs this branch changed, after a pass ==")
+settings.CURRENT_AGENT_NAME = "Artemis"
+import agents.artemis.agent as aa  # noqa: E402
+import core.tools.git_ops as go  # noqa: E402
+
+synced = []
+orig_git, orig_sync = go.run_git_cmd, stp.sync_spec_pipeline
+with tempfile.TemporaryDirectory() as ws:
+    os.makedirs(os.path.join(ws, "tests", "node_demo"))
+    for f in ("ONODE-8.spec.ts", "harness.spec.ts"):
+        open(os.path.join(ws, "tests", "node_demo", f), "w").write("x")
+    go.run_git_cmd = lambda cmd, cwd=None, **k: ("tests/node_demo/ONODE-8.spec.ts\ntest_designs/ONODE-8.csv"
+                                                 if "diff" in cmd else "tests/node_demo/harness.spec.ts")
+    stp.sync_spec_pipeline = lambda key, path: synced.append((key, os.path.basename(path))) or {"success": True}
+    try:
+        out = aa._sync_changed_specs(ws)
+    finally:
+        go.run_git_cmd, stp.sync_spec_pipeline = orig_git, orig_sync
+check("the card's changed spec is synced under its key", synced == [("ONODE-8", "ONODE-8.spec.ts")], synced)
+check("a spec with no card key (harness) is not", all(s[1] != "harness.spec.ts" for s in synced))
+check("...and the report says so", "KB sync tests/node_demo/ONODE-8.spec.ts: OK" in out, out)
+asrc = open(os.path.join(ROOT, "agents", "artemis", "agent.py"), encoding="utf-8").read()
+body = asrc.split("def run_project_checks", 1)[1].split("\ndef ", 1)[0]
+check("run_project_checks syncs only when the gates passed", 'if res.get("ok"):' in body
+      and body.index('if res.get("ok"):') < body.index("_sync_changed_specs("))
+
+print("\n== 4. the daemon's child speaks UTF-8 ==")
+dsrc = open(os.path.join(ROOT, "run_kb_sync.py"), encoding="utf-8").read()
+runner = dsrc.split("def _default_runner", 1)[1].split("\ndef ", 1)[0]
+check("PYTHONIOENCODING=utf-8 for the child", 'PYTHONIOENCODING="utf-8"' in runner and "env=env" in runner)
+check("its output decodes with errors='replace'", 'errors="replace"' in runner)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

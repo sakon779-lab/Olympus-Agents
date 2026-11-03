@@ -134,6 +134,90 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
         driver.close()
 
 
+
+def _write_scripts(issue_key: str, file_path: str, scripts: list, valid_tc_ids: list) -> dict:
+    """Upsert TestScript nodes (IMPLEMENTS → TestCase, is_automated) and drop the ones this file
+    no longer has — the same graph shape for every e2e stack (Robot, Playwright, …)."""
+    # 🕸️ Cypher: อัปเดตข้อมูล สร้าง property Tags และปรับ is_automated เป็น true
+    upsert_query = """
+    UNWIND $robot_scripts AS script
+
+    MATCH (tc:TestCase {tc_uid: script.tc_uid})-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
+
+    MERGE (ts:TestScript {tc_uid: script.tc_uid, file_path: script.file_path})
+    SET ts.tc_id = script.tc_id
+    SET ts.name = script.name,
+        ts.raw_text = script.chunk_text,
+        ts.embedding = script.embedding,
+        ts.tags = script.tags,         // 🏷️ เซฟ Tags ลง Graph
+        ts.is_automated = true,        // 🚩 ชูธงว่าสคริปต์นี้คือ Automation
+        tc.is_automated = true,        // 🚩 อัปเดตให้ TestCase ฝั่ง Design รู้ตัวว่าโดน Automate แล้ว
+        ts.updated_at = timestamp()
+
+    MERGE (ts)-[:IMPLEMENTS]->(tc)
+    """
+
+    # Cleanup: ถ้าโดนลบสคริปต์ทิ้ง ต้องปรับให้ TestCase กลับไปเป็น is_automated = false
+    cleanup_query = """
+    MATCH (ts:TestScript {file_path: $file_path})-[r:IMPLEMENTS]->(tc:TestCase)-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
+    WHERE NOT ts.tc_id IN $valid_tc_ids
+    SET tc.is_automated = false
+    DETACH DELETE ts
+    """
+
+    driver = get_neo4j_driver()
+    try:
+        with driver.session() as session:
+            session.run(upsert_query, issue_key=issue_key, robot_scripts=scripts)
+            result = session.run(cleanup_query, issue_key=issue_key, file_path=file_path,
+                                 valid_tc_ids=valid_tc_ids)
+            deleted_count = result.consume().counters.nodes_deleted
+
+        logger.info(f"✅ Synced {len(scripts)} script chunks for {issue_key}.")
+        return {"success": True,
+                "message": f"Successfully synced {len(scripts)} scripts. Deleted {deleted_count} stale."}
+    except Exception as e:
+        logger.error(f"❌ Neo4j Sync Error: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        driver.close()
+
+
+_SPEC_TEST = re.compile(r"""\btest(?:\.only)?\(\s*([`'"])(.*?)\1""")
+
+
+def sync_spec_pipeline(issue_key: str, spec_file_path: str) -> dict:
+    """A Playwright (or any `test("TC-001 …")`-style) spec → TestScript nodes, exactly like
+    sync_robot_pipeline does for a .robot suite. Without it every ONODE case read as NOT automated
+    in the KB although its spec was green on main (found 3 Nov 2026)."""
+    if not os.path.exists(spec_file_path):
+        return {"success": False, "error": f"File not found: {spec_file_path}"}
+    try:
+        with open(spec_file_path, encoding="utf-8") as f:
+            text = f.read()
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": str(e)}
+    hits = list(_SPEC_TEST.finditer(text))
+    scripts, valid = [], []
+    for n, m in enumerate(hits):
+        title = m.group(2)
+        tc = re.match(r"\s*(TC-\d+)", title, re.I)
+        if not tc:
+            continue
+        tc_id = tc.group(1).upper()
+        chunk = text[m.start(): hits[n + 1].start() if n + 1 < len(hits) else len(text)].strip()
+        embedding = get_text_embedding(chunk)
+        if not embedding:
+            return {"success": False, "error": f"Embedding failed for {tc_id} (embedding service "
+                                               f"unavailable?). Aborting sync — no partial data written."}
+        valid.append(tc_id)
+        scripts.append({"tc_uid": f"{issue_key}::{tc_id}", "tc_id": tc_id, "name": title,
+                        "file_path": spec_file_path, "chunk_text": chunk, "embedding": embedding,
+                        "tags": []})
+    if not scripts:
+        return {"success": False, "error": "No test titled 'TC-XXX …' found in the spec."}
+    return _write_scripts(issue_key, spec_file_path, scripts, valid)
+
 # =====================================================================
 # 2. 🤖 Pipeline สำหรับไฟล์ Robot Framework (.robot)
 # =====================================================================
@@ -217,49 +301,7 @@ def sync_robot_pipeline(issue_key: str, robot_file_path: str) -> dict:
     if not robot_scripts:
         return {"success": False, "error": "No valid TC-XXX found in Robot file."}
 
-    # 🕸️ Cypher: อัปเดตข้อมูล สร้าง property Tags และปรับ is_automated เป็น true
-    upsert_query = """
-    UNWIND $robot_scripts AS script
-
-    MATCH (tc:TestCase {tc_uid: script.tc_uid})-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
-
-    MERGE (ts:TestScript {tc_uid: script.tc_uid, file_path: script.file_path})
-    SET ts.tc_id = script.tc_id
-    SET ts.name = script.name,
-        ts.raw_text = script.chunk_text,
-        ts.embedding = script.embedding,
-        ts.tags = script.tags,         // 🏷️ เซฟ Tags ลง Graph
-        ts.is_automated = true,        // 🚩 ชูธงว่าสคริปต์นี้คือ Automation
-        tc.is_automated = true,        // 🚩 อัปเดตให้ TestCase ฝั่ง Design รู้ตัวว่าโดน Automate แล้ว
-        ts.updated_at = timestamp()
-
-    MERGE (ts)-[:IMPLEMENTS]->(tc)
-    """
-
-    # Cleanup: ถ้าโดนลบสคริปต์ทิ้ง ต้องปรับให้ TestCase กลับไปเป็น is_automated = false
-    cleanup_query = """
-    MATCH (ts:TestScript {file_path: $robot_file_path})-[r:IMPLEMENTS]->(tc:TestCase)-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
-    WHERE NOT ts.tc_id IN $valid_tc_ids
-    SET tc.is_automated = false
-    DETACH DELETE ts
-    """
-
-    driver = get_neo4j_driver()
-    try:
-        with driver.session() as session:
-            session.run(upsert_query, issue_key=issue_key, robot_scripts=robot_scripts)
-            result = session.run(cleanup_query, issue_key=issue_key, robot_file_path=robot_file_path,
-                                 valid_tc_ids=valid_tc_ids)
-            deleted_count = result.consume().counters.nodes_deleted
-
-        logger.info(f"✅ Synced {len(robot_scripts)} Robot Chunks for {issue_key}.")
-        return {"success": True,
-                "message": f"Successfully synced {len(robot_scripts)} scripts. Deleted {deleted_count} stale."}
-    except Exception as e:
-        logger.error(f"❌ Neo4j Sync Error: {e}")
-        return {"success": False, "error": str(e)}
-    finally:
-        driver.close()
+    return _write_scripts(issue_key, robot_file_path, robot_scripts, valid_tc_ids)
 
 
 # if __name__ == "__main__":

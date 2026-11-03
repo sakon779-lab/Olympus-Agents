@@ -49,8 +49,14 @@ QA_REPO = os.getenv("KB_SYNC_QA_REPO", r"D:\WorkSpace\qa-automation-repo_Artemis
 def _default_runner(args: list) -> tuple:
     """รัน tool เป็น subprocess (ตาม usage ที่ tool ประกาศเอง) → (rc, tail_of_output)"""
     import subprocess
-    r = subprocess.run([sys.executable, "-m"] + args, cwd=ROOT,
-                       capture_output=True, text=True, encoding="utf-8", timeout=1800)
+    # The child must WRITE UTF-8 too: on a Thai-locale Windows console its stdout is cp874, so
+    # the first emoji in a log line killed the Jira step ('charmap' codec can't encode '✅')
+    # and decoding that output as UTF-8 killed the round — the daemon then sat dead from
+    # 26 Aug to 3 Nov 2026 without anyone noticing. errors="replace": a log line is never fatal.
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    r = subprocess.run([sys.executable, "-m"] + args, cwd=ROOT, env=env,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=1800)
     out = ((r.stdout or "") + (r.stderr or "")).strip()
     return r.returncode, out[-2000:]
 
