@@ -390,6 +390,26 @@ def _missing_success_fields(happy: dict, expected_html, response) -> list:
     return [k for k in names if k not in body]
 
 
+def _is_happy_example(w) -> bool:
+    """Is this worked example a success the smoke may send and expect a 2xx for?"""
+    exp = w.get("expected") if isinstance(w, dict) else None
+    if not isinstance(exp, dict) or not exp:
+        return False  # expected: null / non-dict = an error/edge example, not a happy path
+    # "status" may be an HTTP code (error-wrapper example: {"status": 409, "body": ...}) OR a
+    # plain business field ({"status": "SOFT_LOCKED", ...} — PLRS-5). Only a numeric >= 400
+    # marks an error example; a string/2xx business status is still a happy path.
+    st = exp.get("status")
+    if isinstance(st, int) and st >= 400:
+        return False
+    # An error written bare — {"detail": "vehicle must be car or motorcycle"} — is an error too.
+    # ONODE-6 was a validation card whose every example was one: the smoke sent the first,
+    # got the 400 the contract promised, and halted a correct deploy (3 Nov 2026).
+    body = exp.get("body") if isinstance(exp.get("body"), dict) else exp
+    if "detail" in body and set(body) <= {"detail", "status"}:
+        return False
+    return True
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -455,18 +475,7 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # ONE happy-path call is enough for a deploy sanity: take the first non-error example (the seeded
     # owner_id:1 case) and check a 2xx. Ignoring the other examples keeps the smoke robust even if the
     # contract's later examples reference ids `setup` didn't seed — those are Artemis's to cover.
-    def _is_happy(w):
-        exp = w.get("expected")
-        if not isinstance(exp, dict) or not exp:
-            return False  # expected: null / non-dict = an error/edge example, not a happy path
-        # "status" may be an HTTP code (error-wrapper example: {"status": 409, "body": ...}) OR a
-        # plain business field ({"status": "SOFT_LOCKED", ...} — PLRS-5). Only a numeric >= 400
-        # marks an error example; a string/2xx business status is still a happy path.
-        st = exp.get("status")
-        if isinstance(st, int) and st >= 400:
-            return False
-        return True
-    happy = next((w for w in examples if _is_happy(w)), None)
+    happy = next((w for w in examples if _is_happy_example(w)), None)
     checked = 0
     try:
         if happy is not None:
