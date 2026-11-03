@@ -1,30 +1,30 @@
 *** 📘 PLAYWRIGHT SPEC EXAMPLE (structure to follow) ***
 ```ts
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../resources/playwright/fixtures';
 
+// SCRUM-26 rows: TC-001 stateless validation · TC-002 seeds + external stub + DB post-assertion
 test.describe('SCRUM-26 — reserve a parking spot', () => {
-  let lotId: number;
-
-  test.beforeEach(async ({ request }) => {
-    const res = await request.post('/lots', { data: { name: `Lot ${Date.now() % 100000}`, capacity: 1 } });
-    expect(res.status()).toBe(201);
-    lotId = (await res.json()).id;
+  test('TC-001 rejects an empty plate', async ({ api }) => {
+    const res = await api.post('/reservations', { data: { plate: '', lot_id: 1 } });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ detail: 'plate is required' });
   });
 
-  test.afterEach(async ({ request }) => {
-    await request.delete(`/lots/${lotId}`);
-  });
+  test('TC-002 reserves a spot and charges the deposit', async ({ api, db, mock, dynamicId }) => {
+    await db.exec(`INSERT INTO lots (id, name, capacity) VALUES (${dynamicId}, 'Lot ${dynamicId}', 1)`);
+    try {
+      await mock.arm('POST', '/charge', 200, { status: 'SUCCESS', txn_id: 'mock_txn_888' });
 
-  test('TC-001 reserves a free spot', async ({ request }) => {
-    const res = await request.post(`/lots/${lotId}/reservations`, { data: { plate: 'ABC-123' } });
-    expect(res.status()).toBe(201);
-    expect((await res.json()).status).toBe('CONFIRMED');
-  });
+      const res = await api.post('/reservations', { data: { plate: 'ABC-123', lot_id: dynamicId } });
+      expect(res.status()).toBe(201);
+      const body = await res.json();
+      expect(body).toMatchObject({ status: 'CONFIRMED', txn_id: 'mock_txn_888' });
 
-  test('TC-002 shows the lot as full on the page', async ({ page, request }) => {
-    await request.post(`/lots/${lotId}/reservations`, { data: { plate: 'ABC-123' } });
-    await page.goto(`/web/lots/${lotId}`);
-    await expect(page.getByTestId('availability')).toHaveText('0/1');
+      expect(await db.value(`SELECT count(*) FROM reservations WHERE lot_id = ${dynamicId}`)).toBe(1);
+      expect(await mock.received('POST', '/charge')).toHaveLength(1);
+    } finally {
+      await db.exec(`DELETE FROM reservations WHERE lot_id = ${dynamicId}; DELETE FROM lots WHERE id = ${dynamicId};`);
+    }
   });
 });
 ```

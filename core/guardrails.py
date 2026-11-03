@@ -260,6 +260,16 @@ _REG = [
        "Artemis once edited the expectations to match the app",
        {"Artemis": ("agents.artemis.agent:run_robot_test", "do NOT assert what the CSV says")},
        stacks=("robot-framework",)),
+    _g("tool.spec_fidelity", "tool",
+       "A Playwright spec must do what its CSV row says: every CaseID a test, no moved status, "
+       "every detail and body field, the row's SQL through `db`, its Post-Assertions read back, "
+       "its `Mock …` armed with `mock.arm(`. Warned on write, publishing refused until it does.",
+       "Playwright had no DB or mock helpers and no fidelity check — a stateful row could ship as "
+       "one HTTP call with the database never looked at (3 Nov 2026)",
+       {"Artemis": ("agents.artemis.agent:_check_spec_fidelity", ("db.value", "mock.arm("))},
+       stacks=("playwright",),
+       hooks={"before_tool": "core.guard_hooks:spec_fidelity_before",
+              "after_tool": "core.guard_hooks:spec_fidelity_after"}),
     _g("tool.retired_declarations", "tool",
        "A suite is refused while other suites still use fields/text this card retires.",
        "Jenkins #57 / #66: renamed fields broke five older suites in another repo",

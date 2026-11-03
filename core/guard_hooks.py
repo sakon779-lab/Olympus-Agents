@@ -243,3 +243,49 @@ def tdd_red_first_after(ctx):
             print("🔴 TDD: red observed — source writes are open")
     return Note(note) if note else None
 
+
+
+# ───────────────────────────────────────────────────────────── tool.spec_fidelity (Artemis, playwright)
+def _spec_problems(path: str) -> list:
+    import os
+    from core.config import settings
+    from agents.artemis.agent import _check_spec_fidelity
+    ws = settings.AGENT_WORKSPACE
+    full = path if os.path.isabs(path) else os.path.join(ws, path)
+    return _check_spec_fidelity(full, ws) if os.path.isfile(full) else []
+
+
+def _fidelity_report(problems: list) -> str:
+    shown = "\n".join(f"  - {p}" for p in problems[:15])
+    more = f"\n  … and {len(problems) - 15} more" if len(problems) > 15 else ""
+    return (f"{shown}{more}\n👉 Every CSV row becomes a test that does what the row says: its "
+            f"PreRequisites SQL through `db.exec`, its Post-Assertions through `db.value`/`db.rows`, "
+            f"its `Mock …` through `mock.arm(...)`, its Teardown through `db.exec` (the fixtures "
+            f"come from resources/playwright/fixtures.ts). If the app is what disagrees, the test "
+            f"stays red and that is the finding — never move the expectation.")
+
+
+def spec_fidelity_after(ctx):
+    """A spec just written is compared with its CSV row by row; the agent hears it at once."""
+    path = str((ctx.args or {}).get("file_path", ""))
+    if ctx.action not in ("write_file", "append_file") or not _SPEC_FILE.search(path):
+        return None
+    if path not in ctx.state.setdefault("specs", []):
+        ctx.state["specs"].append(path)
+    problems = _spec_problems(path)
+    if problems:
+        return Note(f"⚠️ This spec does not automate its CSV rows faithfully ({len(problems)}):\n"
+                    + _fidelity_report(problems))
+    return None
+
+
+def spec_fidelity_before(ctx):
+    """Publishing is refused while any spec this round wrote still disagrees with its CSV."""
+    if ctx.action not in _PUBLISH:
+        return None
+    problems = [p for s in ctx.state.get("specs", []) for p in _spec_problems(s)]
+    if not problems:
+        return None
+    print(f"⛔ SPEC FIDELITY — blocked {ctx.action} ({len(problems)} problem(s))")
+    return Block(f"❌ BLOCKED: '{ctx.action}' — the spec does not do what the CSV says "
+                 f"({len(problems)}):\n" + _fidelity_report(problems))

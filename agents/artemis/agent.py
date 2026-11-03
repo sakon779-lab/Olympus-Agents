@@ -52,7 +52,13 @@ def _csv_expectations(csv_path: str) -> dict:
             body_keys = set()
             for blob in re.findall(r"JSON contains\s*\{(.*?)\}", expected, re.S):
                 body_keys |= {k for k in re.findall(r"'(\w+)'\s*:", blob)}
+            pre, post, down = (row.get(k) or "" for k in ("PreRequisites", "Post-Assertions", "Teardown"))
             out[case_id] = {
+                # the row's world: SQL it seeds / checks / removes, external replies it arms
+                "sql_pre": "execute sql" in pre.lower(),
+                "sql_post": "execute sql" in post.lower(),
+                "sql_teardown": "execute sql" in down.lower(),
+                "mock": bool(re.search(r"\bMock\s+(GET|POST|PUT|PATCH|DELETE)\b", pre, re.I)),
                 "statuses": set(re.findall(r"HTTP\s+(\d{3})", expected)),
                 # a detail carrying a <placeholder> is not a literal the suite can contain
                 "details": [d for d in re.findall(r"'detail'\s*:\s*'([^']+)'", expected)
@@ -163,6 +169,75 @@ def _check_csv_fidelity(robot_path: str, workspace: str) -> list:
             if key not in robot_text:
                 problems.append(f"{case_id}: the CSV requires '{key}' in the response body "
                                 f"— the suite never looks at that field")
+    return problems
+
+
+_SPEC_CASE = re.compile(r"""\btest(?:\.only)?\(\s*[`'"]\s*(TC-\d+)""", re.I)
+
+
+def _spec_cases(spec_text: str) -> dict:
+    """{CaseID: body text} of a Playwright spec — each `test("TC-001 …", …)` up to the next."""
+    hits = list(_SPEC_CASE.finditer(spec_text))
+    return {m.group(1).upper(): spec_text[m.start(): hits[i + 1].start() if i + 1 < len(hits) else len(spec_text)]
+            for i, m in enumerate(hits)}
+
+
+def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
+    """The Playwright twin of _check_csv_fidelity — and the one place the row's WORLD is checked.
+
+    A spec is free-form TypeScript, so nothing forced a row's PreRequisites, Post-Assertions and
+    Teardown to become code: a stateful row could be "automated" as one HTTP call and a status
+    check, green, with the database never looked at and the external service never stubbed. Robot
+    had keywords for both (DatabaseLibrary, Arm Mock Expectation); Playwright had a sentence. The
+    helpers now live in the QA repo (resources/playwright/fixtures.ts: `db`, `mock`) and this
+    holds every case to its row: SQL in the row → the case uses `db`, a query in Post-Assertions →
+    it reads (`db.value` / `db.rows`), a `Mock …` in PreRequisites → it calls `mock.arm(`.
+    Plus the Robot checks: every CaseID automated, no moved status, every detail and body field."""
+    ticket = re.sub(r"\.(spec|test)\.[cm]?[jt]sx?$", "", os.path.basename(spec_path), flags=re.I)
+    csv_path = os.path.join(workspace, "test_designs", f"{ticket}.csv")
+    if not os.path.exists(csv_path):
+        return []
+    try:
+        with open(spec_path, encoding="utf-8") as f:
+            spec_text = f.read()
+        expectations = _csv_expectations(csv_path)
+    except Exception as e:                      # a parse failure must not block delivery
+        logger.warning(f"spec fidelity check skipped: {e}")
+        return []
+    cases = _spec_cases(spec_text)
+    # hooks (beforeEach/afterEach) serve every case in the file
+    shared = "\n".join(re.findall(r"test\.(?:before|after)Each\([\s\S]*?\n\s*\}\);", spec_text))
+
+    problems = []
+    for case_id, want in expectations.items():
+        body = cases.get(case_id)
+        if body is None:
+            problems.append(f"{case_id}: in the CSV but not in the spec — every CaseID must be a "
+                            f"test whose title starts with it")
+            continue
+        scope = body + "\n" + shared
+        got = set(re.findall(r"status\(\)\s*\)\s*\.toBe\(\s*(\d{3})", body))
+        if want["statuses"] and got and not (got & want["statuses"]):
+            problems.append(f"{case_id}: the CSV expects HTTP {'/'.join(sorted(want['statuses']))} "
+                            f"but the test asserts {'/'.join(sorted(got))} — and never the expected one")
+        for detail in want["details"]:
+            if detail not in spec_text:
+                problems.append(f"{case_id}: the CSV expects the error detail '{detail}' — that "
+                                f"string appears nowhere in the spec")
+        for key in sorted(want["body_keys"] - {"detail"}):
+            if key not in spec_text:
+                problems.append(f"{case_id}: the CSV requires '{key}' in the response body — the "
+                                f"spec never looks at that field")
+        if (want["sql_pre"] or want["sql_teardown"]) and "db." not in scope:
+            problems.append(f"{case_id}: the row seeds/cleans the database (Execute SQL) but the "
+                            f"test never uses the `db` fixture — its world is not set up")
+        if want["sql_post"] and not re.search(r"db\.(value|rows)\(", body):
+            problems.append(f"{case_id}: the row's Post-Assertions query the database but the test "
+                            f"never reads it (`db.value(...)` / `db.rows(...)`) — the HTTP answer "
+                            f"alone does not prove the row was stored")
+        if want["mock"] and "mock.arm(" not in scope:
+            problems.append(f"{case_id}: the row arms an external reply (Mock …) but the test never "
+                            f"calls `mock.arm(...)` — the app talks to an unstubbed service")
     return problems
 
 

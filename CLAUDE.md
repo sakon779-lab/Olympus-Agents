@@ -277,6 +277,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   optional in the row shape (no contract = nothing to judge), legacy 8-column CSVs stay valid,
   and amend-scope ignores it. Policy key `testing.covers` / `OLYMPUS_COVERS`.
   `evals/test_athena_covers.py`. Themis gate 2 does not read Covers yet.
+- **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
+  `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
+  `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the
+  request id, cleared after each test — never `/mockserver/reset`), `dynamicId`; addresses come from
+  the project's `playwright.config.ts` `use: { dbUrl, mockUrl }`, and suites run `fullyParallel`.
+  `tool.spec_fidelity` (`_check_spec_fidelity`, Artemis, playwright only) = the Robot CSV-fidelity
+  checks plus the row's world: `Execute SQL` → the test uses `db`, Post-Assertions → `db.value`/
+  `db.rows`, `Mock …` → `mock.arm(`. A Note on write, publishing blocked until it agrees.
+  ONODE's QA stack has Postgres :5442 + MockServer :1087 (`SCHEMA_DB_ONODE`). `page.route` is not a
+  stub for an API test: it only intercepts the browser, never the app server's own calls.
+  `evals/test_spec_fidelity.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

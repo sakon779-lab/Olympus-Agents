@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""A Playwright spec must do what its CSV row says — including the row's WORLD (3 Nov 2026).
+
+Robot had DatabaseLibrary, `Arm Mock Expectation` and a CSV-fidelity check; Playwright had a
+sentence in a skill. A stateful row could ship as one HTTP call and a status check — green, with
+the database never read and the external service never stubbed. Now:
+
+  1. _spec_cases reads `test("TC-001 …")` bodies
+  2. the Robot checks carry over: every CaseID, no moved status, every detail / body field
+  3. the row's world: SQL → `db`, Post-Assertions → `db.value`/`db.rows`, `Mock …` → `mock.arm(`
+  4. the guard: a Note on write, publishing blocked until the spec agrees, nothing else touched
+  5. the delivered ONODE-4 spec passes as it is (no false alarm on a real, faithful suite)
+
+No LLM, no network. Run: python evals/test_spec_fidelity.py
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Artemis"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:600])
+
+
+import agents.artemis.agent as aa  # noqa: E402
+
+HEADER = "CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown,Covers\n"
+CSV = HEADER + (
+    "TC-001,Negative,Verify 400 when plate empty,Mock: None,\"Call POST /passes with JSON {'plate': ''}\","
+    "\"HTTP 400 Bad Request. JSON contains {'detail': 'plate is required'}\",None,None,E1\n"
+    "TC-002,Positive,Verify pass bought,\"Mock POST /charge to return HTTP 200 with JSON {'status': 'SUCCESS'}\","
+    "\"Call POST /passes with JSON {'plate': 'P<dynamic_id>'}\","
+    "\"HTTP 201 Created. JSON contains {'txn_id': 'mock_txn_1', 'status': 'ACTIVE'}\","
+    "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 1,"
+    "Execute SQL: DELETE FROM passes WHERE plate = 'P<dynamic_id>';,B1\n")
+
+GOOD = '''import { test, expect } from "../../resources/playwright/fixtures";
+test.describe("X-1", () => {
+  test("TC-001 rejects an empty plate", async ({ api }) => {
+    const res = await api.post("/passes", { data: { plate: "" } });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ detail: "plate is required" });
+  });
+  test("TC-002 buys a pass", async ({ api, db, mock, dynamicId }) => {
+    try {
+      await mock.arm("POST", "/charge", 200, { status: "SUCCESS", txn_id: "mock_txn_1" });
+      const res = await api.post("/passes", { data: { plate: `P${dynamicId}` } });
+      expect(res.status()).toBe(201);
+      expect(await res.json()).toMatchObject({ txn_id: "mock_txn_1", status: "ACTIVE" });
+      expect(await db.value(`SELECT count(*) FROM passes WHERE plate = 'P${dynamicId}'`)).toBe(1);
+    } finally {
+      await db.exec(`DELETE FROM passes WHERE plate = 'P${dynamicId}'`);
+    }
+  });
+});
+'''
+SHALLOW = '''import { test, expect } from "@playwright/test";
+test("TC-001 rejects an empty plate", async ({ request }) => {
+  const res = await request.post("/passes", { data: { plate: "" } });
+  expect(res.status()).toBe(422);
+});
+test("TC-002 buys a pass", async ({ request }) => {
+  const res = await request.post("/passes", { data: { plate: "P1" } });
+  expect(res.status()).toBe(201);
+  expect((await res.json()).status).toBe("ACTIVE");
+});
+'''
+
+with tempfile.TemporaryDirectory() as ws:
+    os.makedirs(os.path.join(ws, "test_designs"))
+    os.makedirs(os.path.join(ws, "tests", "x"))
+    with open(os.path.join(ws, "test_designs", "X-1.csv"), "w", encoding="utf-8") as f:
+        f.write(CSV)
+    spec = os.path.join(ws, "tests", "x", "X-1.spec.ts")
+
+    def problems(text):
+        with open(spec, "w", encoding="utf-8") as f:
+            f.write(text)
+        return aa._check_spec_fidelity(spec, ws)
+
+    print("== 1. cases are read from the spec ==")
+    cases = aa._spec_cases(GOOD)
+    check("two cases, each its own body", sorted(cases) == ["TC-001", "TC-002"]
+          and "mock.arm" in cases["TC-002"] and "mock.arm" not in cases["TC-001"], sorted(cases))
+
+    print("\n== 2+3. the faithful spec passes; the shallow one is named ==")
+    check("a faithful spec has no problems", problems(GOOD) == [], problems(GOOD))
+    p = "\n".join(problems(SHALLOW))
+    check("a moved status is caught", "expects HTTP 400 but the test asserts 422" in p, p)
+    check("a missing detail is caught", "'plate is required'" in p, p)
+    check("an unread body field is caught", "'txn_id'" in p, p)
+    check("SQL in the row without `db` is caught", "TC-002: the row seeds/cleans the database" in p, p)
+    check("Post-Assertions never read back is caught", "TC-002: the row's Post-Assertions" in p, p)
+    check("a Mock in the row without mock.arm( is caught", "TC-002: the row arms an external reply" in p, p)
+    check("...and TC-001 (no world) is not held to db/mock", "TC-001: the row seeds" not in p, p)
+    p = "\n".join(problems(GOOD.replace("await db.value(", "await db.exec(")))
+    check("Post-Assertions through db.exec (no read) is not a read", "Post-Assertions" in p, p)
+    shared = GOOD.replace('    try {\n      await mock.arm("POST", "/charge", 200, { status: "SUCCESS", txn_id: "mock_txn_1" });\n', "    try {\n")
+    shared = shared.replace('test.describe("X-1", () => {\n', 'test.describe("X-1", () => {\n  test.beforeEach(async ({ mock }) => {\n    await mock.arm("POST", "/charge", 200, { status: "SUCCESS", txn_id: "mock_txn_1" });\n  });\n')
+    check("a stub armed in beforeEach serves the case", problems(shared) == [], problems(shared))
+    p = "\n".join(problems(GOOD.replace('test("TC-002', 'test("TC-099')))
+    check("a CSV case with no test is caught", "TC-002: in the CSV but not in the spec" in p, p)
+
+    print("\n== 4. the guard ==")
+    import core.guard_hooks as gh  # noqa: E402
+    from core.guard_runtime import Block, GuardCtx, Note  # noqa: E402
+
+    # the hook resolves a relative path against the agent's workspace; point it at this one
+    orig_sp = gh._spec_problems
+    gh._spec_problems = lambda path: aa._check_spec_fidelity(os.path.join(ws, path), ws)
+    state = {}
+    try:
+        problems(SHALLOW)
+        n = gh.spec_fidelity_after(GuardCtx("Artemis", "write_file", {"file_path": "tests/x/X-1.spec.ts"},
+                                            "playwright", state, {}, {"success": True}))
+        check("writing an unfaithful spec gets a Note at once", isinstance(n, Note) and "db.exec" in n.text, n)
+        b = gh.spec_fidelity_before(GuardCtx("Artemis", "git_commit", {"message": "x"}, "playwright", state, {}))
+        check("...and git_commit is BLOCKED", isinstance(b, Block) and "does not do what the CSV says" in b.message, b)
+        check("other actions pass", gh.spec_fidelity_before(GuardCtx("Artemis", "run_project_checks", {},
+                                                                     "playwright", state, {})) is None)
+        problems(GOOD)
+        check("once the spec agrees, git_commit goes through",
+              gh.spec_fidelity_before(GuardCtx("Artemis", "create_pr", {"title": "x"}, "playwright", state, {})) is None)
+        check("a .robot write is none of its business",
+              gh.spec_fidelity_after(GuardCtx("Artemis", "write_file", {"file_path": "tests/x/X-1.robot"},
+                                              "robot-framework", {}, {}, {"success": True})) is None)
+    finally:
+        gh._spec_problems = orig_sp
+
+print("\n== 5. the delivered ONODE-4 suite passes as it is ==")
+QA = r"D:\Project\qa-automation-repo"
+
+
+def _show(rel):
+    r = subprocess.run(["git", "-C", QA, "show", f"origin/main:{rel}"], capture_output=True, text=True,
+                       encoding="utf-8")
+    return r.stdout if r.returncode == 0 else None
+
+
+csv_text, spec_text = _show("test_designs/ONODE-4.csv"), _show("tests/node_demo/ONODE-4.spec.ts")
+if csv_text and spec_text:
+    with tempfile.TemporaryDirectory() as ws:
+        os.makedirs(os.path.join(ws, "test_designs"))
+        os.makedirs(os.path.join(ws, "tests", "node_demo"))
+        open(os.path.join(ws, "test_designs", "ONODE-4.csv"), "w", encoding="utf-8").write(csv_text)
+        sp = os.path.join(ws, "tests", "node_demo", "ONODE-4.spec.ts")
+        open(sp, "w", encoding="utf-8").write(spec_text)
+        got = aa._check_spec_fidelity(sp, ws)
+        check("ONODE-4.spec.ts (28 stateless rows) has no problems", got == [], got)
+else:
+    print("  SKIP no QA clone with ONODE-4 on origin/main")
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")
