@@ -306,6 +306,12 @@ _REG = [
        {"Athena": ("agents.athena.agent:save_test_design",
                    ("_validate_rows", "_validate_error_contract", "_validate_error_coverage",
                     "_validate_row_schema"))}),
+    _g("artifact.acceptance_covers", "artifact",
+       "Every CSV row cites the contract ids it proves (Covers). Save refuses a row citing only "
+       "unit ids (W/X), a third row on one error, and an E or B id no row covers. The repo may "
+       "relax it: .olympus/project.json \"testing\": {\"covers\": \"advisory\"}.",
+       "ONODE-4: 19 acceptance rows for 6 errors re-ran the developer's unit matrix over HTTP",
+       {"Athena": ("agents.athena.agent:_validate_covers", ("acceptance_review(", "unit layer"))}),
     _g("artifact.rules_as_code", "artifact",
        "Expected values are checked by executing the rules (or the worksheet) before rows save.",
        "arithmetic slips the model wrote and could not see",

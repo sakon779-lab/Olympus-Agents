@@ -68,7 +68,7 @@ csv_text = _rows_to_csv(rows)
 parsed = list(csv.reader(io.StringIO(csv_text)))
 check("header", parsed[0] == CSV_COLUMNS, str(parsed[0]))
 check("row count", len(parsed) == 3)
-check("all rows 8 cols", all(len(r) == 8 for r in parsed[1:]))
+check("all rows 9 cols (8 + Covers)", all(len(r) == 9 for r in parsed[1:]))
 check("double-quote payload intact",
       parsed[1][4] == "Call POST /api with JSON {'product_id': '<script>alert(\"xss\")</script>'}",
       repr(parsed[1][4]))
@@ -156,7 +156,7 @@ res = agent_mod.save_test_design("SCRUM-99", json.dumps(rows))
 check("save ok", res.startswith("✅") and "2 test cases" in res, res)
 with open(os.path.join(out_dir, "SCRUM-99.csv"), encoding="utf-8") as f:
     saved = list(csv.reader(f))
-check("saved file parses to 3 rows x 8 cols", len(saved) == 3 and all(len(r) == 8 for r in saved))
+check("saved file parses to 3 rows x 9 cols", len(saved) == 3 and all(len(r) == 9 for r in saved))
 
 res = agent_mod.save_test_design("SCRUM-98", '[{"CaseID": "TC-001"')
 check("save rejects broken array", res.startswith("❌") and "could not be parsed" in res, res)

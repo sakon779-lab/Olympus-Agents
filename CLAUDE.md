@@ -268,7 +268,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   or on a resumed branch carrying test changes; module-not-found counts as red). Both read the repo's
   `.olympus/project.json` `"testing": {"tdd": …, "obligations": …}` = `enforce` (default) |
   `advisory` | `off`; env `OLYMPUS_TDD` / `OLYMPUS_OBLIGATIONS` overrides on this machine.
-  Athena's side (CSV `Covers` column, refuse rows that only re-prove unit ids) is NOT built yet.
+- **Athena (since 3 Nov 2026):** the CSV has a 9th column `Covers` (the ids a row proves) and
+  `artifact.acceptance_covers` (`_validate_covers` → `core/test_obligations.acceptance_review`)
+  refuses at save: a row with no Covers, an unknown id, a row citing only unit ids (W/X — a W may
+  ride along on an E/B row), more than 2 rows on one E (`MAX_ROWS_PER_ERROR`), and an E or B no
+  row covers (env-gated E exempt). A contract with no business rules may cite W alone on up to 2
+  happy-path rows. Athena gets `brief(contract, "acceptance")` in her first message. Covers is
+  optional in the row shape (no contract = nothing to judge), legacy 8-column CSVs stay valid,
+  and amend-scope ignores it. Policy key `testing.covers` / `OLYMPUS_COVERS`.
+  `evals/test_athena_covers.py`. Themis gate 2 does not read Covers yet.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

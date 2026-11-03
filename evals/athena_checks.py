@@ -10,8 +10,9 @@ import io
 import re
 from typing import Dict, List
 
-EXPECTED_HEADER = ["CaseID", "TestType", "Description", "PreRequisites",
-                   "Steps", "ExpectedResult", "Post-Assertions", "Teardown"]
+# the header Athena writes — read from Athena, never copied: a copy here went stale the day
+# `Covers` was added (3 Nov 2026) and failed a correct CSV
+from agents.athena.agent import CSV_COLUMNS as EXPECTED_HEADER  # noqa: E402
 
 HTTP_STATUS_RE = re.compile(r"HTTP (\d{3})")
 

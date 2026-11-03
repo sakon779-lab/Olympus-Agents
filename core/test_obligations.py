@@ -103,6 +103,65 @@ def unit_coverage(contract: Optional[dict], test_texts: Iterable[str]) -> Dict[s
     return {"required": [o.id for o in req], "missing": [o for o in req if o.id not in cited]}
 
 
+# ─────────────────────────────────────────────────────────── the acceptance layer (QA's CSV)
+# How many acceptance rows may prove the SAME error. One is the rule (the deployed stack's
+# parsing / validation / serialization is proven by any one of them); the second is room for an
+# input that only exists at the HTTP boundary — "3" as a string, a malformed body — which a unit
+# test of the function cannot even express. ONODE-4's CSV had four rows each for E4 and E6.
+MAX_ROWS_PER_ERROR = 2
+# A contract with no business rules still needs a happy path over the real interface; without a
+# B id to cite, that many rows may cite worked examples (W) alone.
+MAX_HAPPY_PATH_ROWS = 2
+
+
+def covers_ids(cell) -> list:
+    """The ids in a CSV `Covers` cell — `E2`, `B1, W3`, `[E4][X8]` all read the same way."""
+    return list(dict.fromkeys(x.upper() for x in re.findall(r"\b[WEXB]\d+\b", str(cell or ""),
+                                                           re.IGNORECASE)))
+
+
+def acceptance_review(contract: Optional[dict], covers: Dict[str, str],
+                      exempt: Iterable[str] = ()) -> Dict[str, list]:
+    """Judge an acceptance suite by the ids its rows cite. `covers` = {case_id: Covers cell}.
+
+    {"uncited":   [case_id]                       a row that cites nothing,
+     "unknown":   [(case_id, [ids])]              ids the contract does not have,
+     "unit_only": [(case_id, [ids])]              a row that only re-proves the developer's layer,
+     "crowded":   [(id, [case_ids])]              one error proven by more than MAX_ROWS_PER_ERROR,
+     "missing":   [Obligation]}                   an acceptance id no row cites
+    Empty lists everywhere = the suite is the layer it should be. `exempt` ids are not required
+    (an error only an environment the QA stack does not run with can produce)."""
+    obs = {o.id: o for o in obligations(contract)}
+    out = {"uncited": [], "unknown": [], "unit_only": [], "crowded": [], "missing": []}
+    if not obs:
+        return out
+    no_rules = not any(o.acceptance and o.kind != "E" for o in obs.values())
+    happy, cited_by = 0, {}
+    for case, cell in covers.items():
+        ids = covers_ids(cell)
+        if not ids:
+            out["uncited"].append(case)
+            continue
+        unknown = [i for i in ids if i not in obs]
+        if unknown:
+            out["unknown"].append((case, unknown))
+        known = [i for i in ids if i in obs]
+        for i in known:
+            cited_by.setdefault(i, []).append(case)
+        if known and not any(obs[i].acceptance for i in known):
+            if no_rules and any(obs[i].kind == "W" for i in known) and happy < MAX_HAPPY_PATH_ROWS:
+                happy += 1
+                continue
+            out["unit_only"].append((case, known))
+    for oid, cases in cited_by.items():
+        if obs[oid].kind == "E" and len(cases) > MAX_ROWS_PER_ERROR:
+            out["crowded"].append((oid, cases))
+    exempt = set(exempt)
+    out["missing"] = [o for o in obs.values()
+                      if o.acceptance and o.id not in cited_by and o.id not in exempt]
+    return out
+
+
 def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str:
     """The list an agent is handed: its own layer's ids, one per line."""
     obs = [o for o in obligations(contract)
@@ -125,6 +184,17 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
                 "Ids come from the design contract. Every error (E) once over the real interface, "
                 "every business rule (B) at least once; the developer's unit tests already prove "
                 "every worked example (W) and edge case (X) exhaustively.")
+        unit_ids = [o.id for o in obligations(contract) if not o.acceptance]
+        if unit_ids:
+            shown = ", ".join(unit_ids[:40]) + (" …" if len(unit_ids) > 40 else "")
+            head += (f"\nUnit layer only — do NOT write a row whose Covers cites nothing but these: "
+                     f"{shown}. A W id may ride along on a row that proves a B or an E (it is the "
+                     f"data that row uses).")
+        head += (f"\nEvery row carries a `Covers` field with the id(s) it proves, e.g. \"E2\" or "
+                 f"\"B1, W3\". At most {MAX_ROWS_PER_ERROR} rows per error id — the second only "
+                 f"for an input that exists only at the HTTP boundary (a number sent as a string, "
+                 f"a malformed body). Save refuses a missing id, a row that cites only unit ids, "
+                 f"and a crowded error.")
     return head + "\n" + "\n".join(lines)
 
 

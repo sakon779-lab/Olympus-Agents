@@ -7,7 +7,17 @@
    - ✅ GOOD XSS: `'product_id': '<script>alert(1)</script>'`
 
 7. **TEST CASE FIELD RULES (CRITICAL)**:
-   - EVERY test case object MUST have EXACTLY these 8 fields: `CaseID`, `TestType`, `Description`, `PreRequisites`, `Steps`, `ExpectedResult`, `Post-Assertions`, `Teardown`
+   - EVERY test case object MUST have EXACTLY these 9 fields: `CaseID`, `TestType`, `Description`, `PreRequisites`, `Steps`, `ExpectedResult`, `Post-Assertions`, `Teardown`, `Covers`
+   - **COVERS RULE (machine-checked at save)**: `Covers` names the design-contract obligation id(s)
+     the row proves — the ids are listed in your task message (E = error, B = business rule; W =
+     worked example, X = edge case). Your CSV is the ACCEPTANCE layer: the developer's unit tests
+     already prove every W and X, id by id. So every row cites at least one E or B; a W may ride
+     along as the data the row uses. Every E and every B needs a row; one row per error is the
+     norm, a second only for an input that exists only at the HTTP boundary (a number sent as a
+     string, a malformed body) — never more.
+   - ✅ GOOD: `"Covers": "E2"` · `"Covers": "B1, W3"` (refund rule, shown with worked example 3)
+   - ❌ BAD: `"Covers": "W5"` (only a worked example — the unit tests already ran it) · four rows
+     all `"Covers": "E4"` for 0, 13, 1.5 and "3" (keep the "3" row, the boundary values are X ids)
    - **MULTI-STEP RULE**: If a test requires more than one API call (e.g., idempotency), write `Steps` as a JSON array of strings — one call per entry. `ExpectedResult` MUST then also be an array of the SAME length, giving the expected result of EACH call in order. NEVER show only the last call's result.
    - ✅ GOOD:
      "Steps": ["Call POST /api/v1/checkout with JSON {'user_id': <dynamic_id>, 'amount': 100}", "Call POST /api/v1/checkout with JSON {'user_id': <dynamic_id>, 'amount': 100} again (idempotency check)"],

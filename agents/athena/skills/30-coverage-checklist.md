@@ -2,7 +2,7 @@
 When the Jira ticket is vague or incomplete, you MUST proactively design test cases for every applicable category below.
 Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB write → skip rollback).
 
-1. **Boundary Values** — test 0, negative numbers, and maximum allowed values for every numeric/amount field. If Jira explicitly states the expected result for a boundary value (e.g., large amount → 201), follow Jira exactly and create ONE test case only — do NOT create both a Positive and Negative version for the same value.
+1. **Boundary Values** — the exhaustive boundary sweep (0, negatives, max, max+1) is the DEVELOPER'S unit layer when the contract lists it as an edge case (X) or worked example (W): do not re-run it here. At acceptance, a boundary earns a row only when it is the one row proving an error (E) or a rule (B). If Jira explicitly states the expected result for a boundary value (e.g., large amount → 201), follow Jira exactly and create ONE test case only — do NOT create both a Positive and Negative version for the same value.
 2. **Entity Not Found** — test with `<non_existent_integer_id>` placeholder for IDs that must not exist (user_id, product_id, order_id, etc.).
 3. **Entity Status** — test behaviour when entity is INACTIVE, SUSPENDED, DELETED, or in an unexpected state.
 4. **External Service Failures** — if an external API/payment gateway is involved, design separate test cases for:
@@ -15,7 +15,7 @@ Skip a category ONLY if it is clearly irrelevant to the feature (e.g., no DB wri
    - If the field accepts ANY non-empty string (e.g., a text echo or a value computed from free text) → a malicious string is a VALID input: expect the spec's normal success response (e.g., 200 with computed result), and assert the payload is NOT echoed back unescaped and nothing is executed.
    Example payload: `'; DROP TABLE users;--` or `<script>alert(1)</script>`
 7. **Transaction Rollback** — if the feature involves multiple DB writes, design a case where the operation fails mid-way (e.g., external service returns 5xx) and verify via SQL that NO partial data was committed.
-8. **Enumerated Error Contract** — if the ticket enumerates distinct invalid inputs (e.g., null value, missing field, empty string, whitespace-only), create ONE test case PER enumerated input, even when several share the same status code or message. They exercise different code paths (validation vs parsing) and are NOT duplicates.
+8. **Enumerated Error Contract** — every distinct error response (status + detail, one E id) gets ONE row here. When the ticket enumerates several invalid inputs for the same error (null, missing, empty, whitespace-only), the full enumeration is the developer's unit matrix; pick the input that best exercises the deployed stack and add at most one more, only for an input that exists only at the HTTP boundary (missing key vs JSON null, a number sent as the string "3"). The save refuses a third row for the same E id.
 
 *** 🌱 SELF-CONTAINED TESTS — SEED PREREQUISITES IN SETUP, CLEAN UP IN TEARDOWN ***
 Every test case MUST stand on its own: it creates the data it depends on, and removes it at the end,

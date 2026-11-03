@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""Athena's CSV is the ACCEPTANCE layer, and every row says what it proves (3 Nov 2026).
+
+ONODE-4: the developer's 43 unit tests cited every contract id; Athena's 28-row CSV then ran 19
+negative rows for 6 errors over HTTP — the same matrix again — and nothing said which row proved
+which rule. Now each row carries `Covers` (core/test_obligations ids) and save refuses:
+
+  1. acceptance_review: uncited rows, unknown ids, unit-only rows, crowded errors, missing E/B
+  2. a contract with no business rules still gets a happy path (W rows, capped)
+  3. _validate_covers: the messages, advisory / off, no contract = nothing to judge, env-gated E exempt
+  4. the column: optional in the row shape, written to the CSV, legacy 8-column CSV still valid,
+     and tagging a delivered row with Covers is not an amendment
+  5. Athena is handed the acceptance ids (and the unit ids to leave alone) up front
+
+No LLM, no network. Run: python evals/test_athena_covers.py
+"""
+import csv
+import io
+import os
+import sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Athena"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:500])
+
+
+import core.test_obligations as to  # noqa: E402
+
+CONTRACT = {
+    "ticket": "ONODE-4",
+    "worked_examples": [
+        {"input": {"vehicle": "car", "months_bought": 12, "months_used": 0}, "expected": {"refund": 14200}},
+        {"input": {"vehicle": "car", "months_bought": 6, "months_used": 6}, "expected": {"refund": 0}},
+    ],
+    "error_contract": [
+        {"condition": "vehicle missing", "status": 400, "body": {"detail": "vehicle is required"}},
+        {"condition": "months_bought not an integer 1..12", "status": 400,
+         "body": {"detail": "months_bought must be an integer from 1 to 12"}},
+    ],
+    "edge_cases": ["months_bought = 0, 13, 1.5", "months_used = 0 is valid"],
+    "business_rules": ["refund = max(0, paid - used_value - 200)", "used months are charged at the full rate"],
+}
+
+print("== 1. acceptance_review ==")
+check("covers_ids reads every form", to.covers_ids("E2") == ["E2"] and to.covers_ids("b1, w3") == ["B1", "W3"]
+      and to.covers_ids("[E4][X8]") == ["E4", "X8"] and to.covers_ids("") == [])
+good = {"TC-001": "B1, W1", "TC-002": "B2, W2", "TC-003": "E1", "TC-004": "E2", "TC-005": "E2"}
+r = to.acceptance_review(CONTRACT, good)
+check("a layered suite passes clean", not any(r.values()), r)
+r = to.acceptance_review(CONTRACT, dict(good, **{"TC-006": "W1", "TC-007": "X1", "TC-008": "",
+                                                "TC-009": "E2", "TC-010": "E9"}))
+check("a W-only row is unit_only", ("TC-006", ["W1"]) in r["unit_only"], r["unit_only"])
+check("an X-only row is unit_only", ("TC-007", ["X1"]) in r["unit_only"], r["unit_only"])
+check("an empty Covers is uncited", r["uncited"] == ["TC-008"], r["uncited"])
+check("a third row on E2 is crowded", r["crowded"] == [("E2", ["TC-004", "TC-005", "TC-009"])], r["crowded"])
+check("an id the contract lacks is unknown", ("TC-010", ["E9"]) in r["unknown"], r["unknown"])
+r = to.acceptance_review(CONTRACT, {"TC-001": "B1", "TC-002": "E1"})
+check("B2 and E2 uncovered are missing", [o.id for o in r["missing"]] == ["E2", "B2"], r["missing"])
+r = to.acceptance_review(dict(CONTRACT, test_layers={"W2": "both"}), {"TC-001": "W2", **good})
+check("an id the contract moves to 'both' is an acceptance id", not r["unit_only"] and not r["missing"], r)
+
+print("\n== 2. no business rules: a happy path may cite W alone (capped) ==")
+no_b = {k: v for k, v in CONTRACT.items() if k != "business_rules"}
+r = to.acceptance_review(no_b, {"TC-001": "W1", "TC-002": "W2", "TC-003": "E1", "TC-004": "E2"})
+check("two W-only rows are the happy path", not r["unit_only"], r)
+r = to.acceptance_review(no_b, {"TC-001": "W1", "TC-002": "W2", "TC-003": "W1", "TC-004": "E1", "TC-005": "E2"})
+check("...the third is unit_only", r["unit_only"] == [("TC-003", ["W1"])], r["unit_only"])
+check("an X row is never a happy path", to.acceptance_review(no_b, {"T": "X1", "E": "E1", "F": "E2"})["unit_only"])
+
+print("\n== 3. _validate_covers ==")
+import agents.athena.agent as aa  # noqa: E402
+
+os.environ["OLYMPUS_COVERS"] = "enforce"   # pinned: never ask a real clone what the project declares
+try:
+    rows = [{"CaseID": k, "Covers": v} for k, v in good.items()]
+    check("a layered CSV saves", aa._validate_covers("ONODE-4.csv", rows, CONTRACT) == [])
+    bad = rows + [{"CaseID": "TC-006", "Covers": "W1"}, {"CaseID": "TC-007", "Covers": "E2"},
+                  {"CaseID": "TC-008"}]
+    errs = aa._validate_covers("ONODE-4.csv", bad, CONTRACT)
+    joined = "\n".join(errs)
+    check("the unit-only row is refused, naming the layer", "[TC-006] Covers only ['W1']" in joined
+          and "unit layer" in joined, joined)
+    check("the crowded error is refused, naming its rows", "E2 is proven by 3 rows" in joined, joined)
+    check("the uncited row is refused", "no `Covers`: TC-008" in joined, joined)
+    errs = aa._validate_covers("ONODE-4.csv", [{"CaseID": "TC-001", "Covers": "B1"}], CONTRACT)
+    check("missing acceptance ids are named with their text",
+          any("[E1] vehicle missing" in e and "[B2]" in e for e in errs), errs)
+    gated = dict(CONTRACT, error_contract=CONTRACT["error_contract"] + [
+        {"condition": "SANDBOX_MODE=true", "status": 403, "body": {"detail": "sandbox only"}}])
+    check("an env-gated error is not required",
+          aa._validate_covers("ONODE-4.csv", rows, gated) == [], aa._validate_covers("ONODE-4.csv", rows, gated))
+    check("no contract → nothing to judge", aa._validate_covers("ONODE-4.csv", bad, None) == [])
+    os.environ["OLYMPUS_COVERS"] = "advisory"
+    check("advisory: reported, not refused", aa._validate_covers("ONODE-4.csv", bad, CONTRACT) == [])
+    os.environ["OLYMPUS_COVERS"] = "off"
+    check("off: not judged", aa._validate_covers("ONODE-4.csv", bad, CONTRACT) == [])
+finally:
+    os.environ.pop("OLYMPUS_COVERS", None)
+
+src = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()
+save = src.split("def save_test_design", 1)[1].split("\ndef ", 1)[0]
+check("save_test_design runs the gate before it writes",
+      "_validate_covers(" in save and save.index("_validate_covers(") < save.index("open(full_path"))
+
+print("\n== 4. the column ==")
+row = {"CaseID": "TC-001", "TestType": "Positive", "Description": "Verify refund", "PreRequisites": "Mock: None",
+       "Steps": "Call POST /passes/refund-quote with JSON {'vehicle': 'car'}",
+       "ExpectedResult": "HTTP 200 OK. JSON contains {'refund': 14200}", "Post-Assertions": "None",
+       "Teardown": "None"}
+check("a row without Covers is still a valid row shape", not any("Covers" in e for e in aa._validate_rows([row])),
+      aa._validate_rows([row]))
+out = list(csv.reader(io.StringIO(aa._rows_to_csv([dict(row, Covers="B1, W1")]))))
+check("the CSV carries Covers as its last column", out[0][-1] == "Covers" and out[1][-1] == "B1, W1", out)
+legacy = ("CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown\n"
+          "TC-001,Positive,d,Mock: None,s,HTTP 200 OK. JSON contains {'a': 1},None,None")
+check("a legacy 8-column CSV is still valid", aa._validate_csv(legacy) == [], aa._validate_csv(legacy))
+from core.artifact_diff import diff_by_key, rows_by_case_id  # noqa: E402
+
+d = diff_by_key(rows_by_case_id(aa._without_covers([row])),
+                rows_by_case_id(aa._without_covers([dict(row, Covers="B1")])))
+check("tagging a delivered row with Covers is not a modification", not d["modified"], d)
+
+print("\n== 5. the brief ==")
+b = to.brief(CONTRACT, "acceptance")
+check("the acceptance brief lists E and B", "[E1]" in b and "[B2]" in b and "[W1]" not in b, b)
+check("...names the unit ids to leave alone, and the Covers field",
+      "W1, W2, X1, X2" in b and "`Covers`" in b, b)
+orig = aa._load_contract
+aa._load_contract = lambda key: CONTRACT if key == "ONODE-4" else None
+try:
+    first = aa._initial_state("Design test cases for ONODE-4", "covers_eval", 5)["history"][1]["content"]
+    check("Athena's first message carries the acceptance ids", "[B1]" in first and "Covers" in first, first[-300:])
+    first = aa._initial_state("Design test cases for ZZ-9", "covers_eval2", 5)["history"][1]["content"]
+    check("...and a card with no contract gets no empty section", "Test obligations" not in first)
+finally:
+    aa._load_contract = orig
+prompt = aa.SYSTEM_PROMPT
+check("the prompt's field rule and example carry Covers",
+      "COVERS RULE" in prompt and '"Covers": "B1, W2"' in prompt)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -50,6 +50,7 @@ guardrails:
 - tool.branch_resume
 - tool.amend_scope
 - artifact.test_rows
+- artifact.acceptance_covers
 - artifact.rules_as_code
 consumes:
 - artifact: design_contract

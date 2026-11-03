@@ -35,7 +35,10 @@ logger = logging.getLogger("Athena")
 # ==============================================================================
 
 CSV_COLUMNS = ["CaseID", "TestType", "Description", "PreRequisites",
-               "Steps", "ExpectedResult", "Post-Assertions", "Teardown"]
+               "Steps", "ExpectedResult", "Post-Assertions", "Teardown", "Covers"]
+# `Covers` = the contract obligation ids a row proves (core/test_obligations). Optional in the
+# row shape — a card with no contract has nothing to cite — and judged by _validate_covers.
+OPTIONAL_COLUMNS = {"Covers"}
 VALID_TEST_TYPES = {"Positive", "Negative"}
 
 
@@ -129,7 +132,7 @@ def _validate_rows(rows: list) -> list:
     seen_ids = set()
     for i, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
-            errors.append(f"[row {i}] Not a JSON object — each test case must be an object with the 8 fields.")
+            errors.append(f"[row {i}] Not a JSON object — each test case must be an object with the fields {CSV_COLUMNS}.")
             continue
 
         case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
@@ -138,7 +141,8 @@ def _validate_rows(rows: list) -> list:
         if unknown:
             errors.append(f"[{case_id}] Unknown fields: {sorted(unknown)}. Allowed fields: {CSV_COLUMNS}")
 
-        missing = [c for c in CSV_COLUMNS if not _normalize_cell(row.get(c))]
+        missing = [c for c in CSV_COLUMNS
+                   if c not in OPTIONAL_COLUMNS and not _normalize_cell(row.get(c))]
         if missing:
             errors.append(f"[{case_id}] Missing/empty fields: {missing}")
             continue
@@ -433,7 +437,7 @@ def _validate_csv(content: str) -> list:
     import csv as csv_module
 
     errors = []
-    EXPECTED_COLS = 8
+    EXPECTED_COLS = (8, 9)   # 9 = with Covers
     VALID_TEST_TYPES = {"Positive", "Negative"}
     # column indices
     IDX_TEST_TYPE, IDX_EXPECTED = 1, 5
@@ -453,8 +457,8 @@ def _validate_csv(content: str) -> list:
     for i, row in enumerate(data_rows, start=2):
         case_id = row[0] if row else f"row{i}"
 
-        if len(row) != EXPECTED_COLS:
-            errors.append(f"[{case_id}] Has {len(row)} columns, expected {EXPECTED_COLS}.")
+        if len(row) not in EXPECTED_COLS:
+            errors.append(f"[{case_id}] Has {len(row)} columns, expected {' or '.join(map(str, EXPECTED_COLS))}.")
             continue  # skip further checks for malformed row
 
         test_type = row[IDX_TEST_TYPE].strip()
@@ -516,22 +520,75 @@ def _extract_status_details(expected: str):
     return status, details
 
 
-def _error_contract_for_file(filename: str) -> list:
-    """Best-effort fetch of THIS ticket's error_contract from the published design contract, keyed by
-    the Jira id in the filename (e.g. PLRS-5.csv → PLRS-5). Returns [] on any miss/failure — a KB or
-    network problem must never block saving a design."""
+def _contract_for_file(filename: str):
+    """Best-effort fetch of THIS ticket's published design contract, keyed by the Jira id in the
+    filename (e.g. PLRS-5.csv → PLRS-5). None on any miss/failure — a KB or network problem must
+    never block saving a design."""
     try:
         m = re.search(rf"({TICKET_KEY})", os.path.basename(filename))
         if not m:
-            return []
+            return None
         from core.tools.apollo_client import get_design_contract
         contract = get_design_contract(m.group(1))
-        if not isinstance(contract, dict):
-            return []
-        ec = contract.get("error_contract")
-        return ec if isinstance(ec, list) else []
+        return contract if isinstance(contract, dict) else None
     except Exception:
+        return None
+
+
+def _error_contract_for_file(filename: str) -> list:
+    """THIS ticket's error_contract ([] on any miss — see _contract_for_file)."""
+    ec = (_contract_for_file(filename) or {}).get("error_contract")
+    return ec if isinstance(ec, list) else []
+
+
+def _validate_covers(filename: str, rows: list, contract) -> list:
+    """Deterministic gate: the CSV is the ACCEPTANCE layer, and each row says which contract
+    obligations it proves in `Covers` (core/test_obligations). Refused: a row that cites nothing,
+    an id the contract does not have, a row that only re-proves the developer's unit layer (W/X),
+    an error proven by more than MAX_ROWS_PER_ERROR rows, and an acceptance id (E, B) no row cites.
+
+    Why: ONODE-4's CSV ran 19 negative rows for 6 errors — the validation matrix the developer's
+    43 unit tests had already proven, id by id — over HTTP on a deployed stack, while nothing said
+    which rows proved which rule. The repo may relax it: .olympus/project.json
+    "testing": {"covers": "advisory" | "off"}."""
+    from core.test_obligations import MAX_ROWS_PER_ERROR, acceptance_review, obligations, policy
+    ticket = os.path.basename(filename)[:-4] if filename.endswith(".csv") else filename
+    mode = policy(ticket, "covers")
+    if mode == "off" or not obligations(contract):
         return []
+    exempt = [f"E{i}" for i, e in enumerate(contract.get("error_contract") or [], 1)
+              if isinstance(e, dict) and _ENV_GATED_RE.search(str(e.get("condition") or ""))]
+    covers = {}
+    for i, row in enumerate(rows, 1):
+        if isinstance(row, dict):
+            covers[_normalize_cell(row.get("CaseID")) or f"row {i}"] = _normalize_cell(row.get("Covers"))
+    r = acceptance_review(contract, covers, exempt=exempt)
+    errors = []
+    if r["uncited"]:
+        errors.append(f"{len(r['uncited'])} row(s) have no `Covers`: {', '.join(r['uncited'][:12])}. "
+                      f"Every row names the contract id(s) it proves, e.g. \"Covers\": \"E2\" or "
+                      f"\"B1, W3\".")
+    for case, ids in r["unknown"]:
+        errors.append(f"[{case}] Covers cites {ids}, which this card's contract does not have.")
+    for case, ids in r["unit_only"]:
+        errors.append(f"[{case}] Covers only {ids} — the developer's unit layer, already proven "
+                      f"id by id in the dev repo. An acceptance row must prove an error (E) or a "
+                      f"business rule (B) over the deployed interface; drop this row, or re-aim it "
+                      f"at the B rule its data illustrates (\"B1, W3\").")
+    for oid, cases in r["crowded"]:
+        errors.append(f"{oid} is proven by {len(cases)} rows ({', '.join(cases)}); acceptance "
+                      f"proves each error at most {MAX_ROWS_PER_ERROR} times — once, plus one input "
+                      f"that exists only at the HTTP boundary (a number sent as a string, a "
+                      f"malformed body). The other variants are unit edge cases; drop those rows.")
+    if r["missing"]:
+        errors.append("Acceptance ids no row covers: " + "; ".join(
+            f"[{o.id}] {o.text[:120]}" for o in r["missing"][:12])
+            + ". Add a row for each (an E: one row asserting its status + detail; a B: one row "
+              "whose data shows the rule at work).")
+    if errors and mode == "advisory":
+        logger.warning("(advisory) Covers: " + " | ".join(errors)[:600])
+        return []
+    return errors
 
 
 def _validate_error_contract(rows: list, error_contract: list) -> list:
@@ -869,6 +926,11 @@ def _declared_amend_cases(ticket: str) -> list:
         return []
 
 
+def _without_covers(rows) -> list:
+    return [{k: v for k, v in r.items() if k != "Covers"} if isinstance(r, dict) else r
+            for r in (rows or [])]
+
+
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
@@ -886,7 +948,10 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
             return ""
         new_rows = rows if rows is not None else list(
             csv.DictReader(io.StringIO(final_content)))
-        d = diff_by_key(rows_by_case_id(prev), rows_by_case_id(new_rows))
+        # `Covers` is a label on the case, not the case: tagging a delivered row with the id it
+        # always proved does not rewrite it (and pre-Covers CSVs have no such column at all)
+        d = diff_by_key(rows_by_case_id(_without_covers(prev)),
+                        rows_by_case_id(_without_covers(new_rows)))
         problems = check_amend_scope(d, _declared_amend_cases(ticket))
     except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
         logger.warning(f"amend-scope check unavailable: {e}")
@@ -938,7 +1003,11 @@ def save_test_design(filename: str, content) -> str:
         if rows is not None:
             validation_errors = _validate_rows(rows)
             # deterministic gate: error rows must match the contract's error_contract verbatim
-            error_contract = _error_contract_for_file(filename)
+            contract = _contract_for_file(filename)
+            error_contract = (contract or {}).get("error_contract")
+            error_contract = error_contract if isinstance(error_contract, list) else []
+            # deterministic gate: this CSV is the acceptance layer — rows cite what they prove
+            validation_errors = validation_errors + _validate_covers(filename, rows, contract)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right
@@ -1233,7 +1302,8 @@ The action JSON MUST contain ONLY `filename`. Put ALL test cases in ONE {JSON_BL
     "Steps": "Call POST /api/v1/checkout with JSON {{'user_id': <dynamic_id>, 'product_id': 'PROD-01', 'amount': 1500.00}}",
     "ExpectedResult": "HTTP 201 Created. JSON contains {{'order_status': 'COMPLETED'}}",
     "Post-Assertions": "Execute SQL: SELECT count(*) FROM orders WHERE user_id = <dynamic_id> -> Expected: 1",
-    "Teardown": "Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;"
+    "Teardown": "Execute SQL: DELETE FROM orders WHERE user_id = <dynamic_id>; DELETE FROM users WHERE id = <dynamic_id>;",
+    "Covers": "B1, W2"
   }}
 ]
 {JSON_BLOCK_END}
@@ -1339,9 +1409,19 @@ def checkpoint_state(job_id: str) -> dict:
 
 def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     final_result = None  # สำหรับเก็บผลลัพธ์สุดท้ายส่งคืน Worker (เดิมตั้งก่อน try — ย้ายมาอยู่กับ state)
+    # TEST OBLIGATIONS: the acceptance ids this CSV must cite in `Covers`, and the unit ids it must
+    # not re-prove (core/test_obligations) — save_test_design holds the rows to the same list
+    _obl = ""
+    _km = re.search(rf"({TICKET_KEY})", task or "")
+    if _km:
+        try:
+            from core.test_obligations import brief as _obl_brief
+            _obl = _obl_brief(_load_contract(_km.group(1)), "acceptance")
+        except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
+            _obl = ""
     history = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": task}
+        {"role": "user", "content": task + (f"\n\n{_obl}" if _obl else "")}
     ]
 
     pr_created = False  # 🛡️ DoD gate: ห้าม task_complete จนกว่า create_pr จะสำเร็จจริง
