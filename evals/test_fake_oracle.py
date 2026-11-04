@@ -96,6 +96,28 @@ c["endpoints"][0]["success"] = {}
 check("...the same oracle with no declared success status -> flagged (1500 + 201)",
       lookup_table_oracle(c) is not None)
 
+print("== a mandated literal may have spaces (ONODE-16) ==")
+REASON = ('def expected(payload):\n'
+          '    out = []\n'
+          '    for p in payload.get("passes", []):\n'
+          '        if p.get("status") != "ACTIVE":\n'
+          '            continue\n'
+          '        if not str(p.get("txn_id", "")).strip():\n'
+          '            out.append({"pass_id": p["id"], "reason": "blank txn_id"})\n'
+          '        elif p.get("txn_id") not in [a["txn_id"] for a in payload.get("attempts", []) if a.get("outcome") == "SUCCESS"]:\n'
+          '            out.append({"pass_id": p["id"], "reason": "no successful payment attempt"})\n'
+          '    return {"suspicious": out}\n')
+c16 = {"endpoints": [{"method": "GET", "path": "/passes/reconciliation", "success": {"status": 200,
+        "body": 'object of {suspicious: list of {pass_id, reason: "blank txn_id" | "no successful payment attempt"}}'}}],
+       "rules_code": REASON,
+       "worked_examples": [{"input": {"passes": [{"id": 3, "status": "ACTIVE", "txn_id": " "},
+                                                 {"id": 4, "status": "ACTIVE", "txn_id": "TXN-C"}],
+                                      "attempts": [{"txn_id": "TXN-A", "outcome": "SUCCESS"}]},
+                            "expected": {"suspicious": [{"pass_id": 3, "reason": "blank txn_id"},
+                                                        {"pass_id": 4, "reason": "no successful payment attempt"}]}}]}
+check("reasons quoted (with spaces) in the endpoint's success spec are mandated → not flagged",
+      lookup_table_oracle(c16) is None)
+
 print("== a lookup table is still caught (PLRS-22 shape) ==")
 TABLE = '''
 def expected(payload):

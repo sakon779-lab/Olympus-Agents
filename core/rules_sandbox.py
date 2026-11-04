@@ -132,7 +132,11 @@ def _mandated_literals(contract: dict):
         if isinstance(ep, dict):
             specs.append(ep.get("success"))
     text = " ".join(str(v) for v in _leaves(specs, []) if isinstance(v, str))
-    literals = _re.findall(r'"([^"\s]{%d,})"' % _TRIVIAL_STR_LEN, text)
+    # a mandated literal may have spaces: ONODE-16's reason "no successful payment attempt" (the
+    # old [^"\s] skipped every multi-word value, and the oracle was refused 7 times for returning
+    # the very strings the endpoint spec quotes)
+    literals = [s.strip() for s in _re.findall(r'"([^"\n]{%d,120})"' % _TRIVIAL_STR_LEN, text)
+                if s.strip()]
     # the declared success STATUS is mandated the same way (ONODE-12 round 4: the oracle's
     # `return {"status": 201, ...}` read as a looked-up answer)
     for spec in specs:
