@@ -202,6 +202,22 @@ try:
 finally:
     ac.get_design_contract, ci.regression_now = orig_gdc, orig_reg
 
+print("\n== 6c. ONODE-17: a SCRIPT endpoint is not smoked as a URL ==")
+settings.CURRENT_AGENT_NAME = "Hermes"
+import agents.hermes.agent as hermes  # noqa: E402
+SCRIPT_C = {"endpoints": [{"method": "SCRIPT", "path": "api/scripts/quarantine_blank_txn_id.ts"}],
+            "worked_examples": [{"input": {}, "expected": {}}]}
+check("only HTTP endpoints are smoke/surface targets", hermes._http_endpoints(SCRIPT_C) == [])
+orig_gdc2 = ac.get_design_contract
+ac.get_design_contract = lambda key: SCRIPT_C
+try:
+    ok, rep = hermes._smoke_test("ONODE-17", {"url": "http://localhost:8006"}, ".")
+    check("...the smoke is skipped, saying why (no 'http://localhost:8006api/…')",
+          ok and "not HTTP" in rep, rep)
+finally:
+    ac.get_design_contract = orig_gdc2
+settings.CURRENT_AGENT_NAME = "Artemis"
+
 print("\n== 7. the QA build may call an http:// QA API (release builds refuse cleartext) ==")
 import core.mobile_deploy as md  # noqa: E402
 with tempfile.TemporaryDirectory() as app:

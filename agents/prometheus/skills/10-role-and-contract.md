@@ -51,6 +51,10 @@ Output ONE JSON object with EXACTLY these keys:
   were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
   a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must
   prove it), so narration filed there blocks the test design (ONODE-12 B18–B20).
+- **A card whose deliverable is not an HTTP route** (an operator script, a migration tool) still
+  lists it in `endpoints`, as `{"method": "SCRIPT", "path": "<repo path of the script>"}` — any
+  method other than an HTTP verb or SCRIPT is refused. The deploy smoke only calls HTTP endpoints;
+  a SCRIPT is proven by unit tests (put its items in the unit layer — QA has nothing to drive).
 - `performance` (optional — ONLY when the card asks for speed or load) — budgets QA proves with
   k6 on the deployed stack: `[{"endpoint": "POST /passes", "vus": 10, "duration": "30s",
   "p95_ms": 300, "max_error_rate": 0.01}]`. `endpoint` is one of this contract's endpoints;

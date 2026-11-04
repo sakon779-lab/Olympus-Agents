@@ -709,6 +709,10 @@ def _undeclared_example_fields(contract) -> list:
     return errors
 
 
+# what an endpoint may be: an HTTP route, or SCRIPT — a command an operator runs (ONODE-17)
+_ENDPOINT_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "SCRIPT")
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -727,6 +731,12 @@ def _validate_contract(contract) -> list:
         for i, ep in enumerate(eps):
             if not isinstance(ep, dict) or "method" not in ep or "path" not in ep:
                 errors.append(f"endpoints[{i}] must have both 'method' and 'path'.")
+            elif str(ep.get("method", "")).upper() not in _ENDPOINT_METHODS:
+                errors.append(
+                    f"endpoints[{i}].method {ep.get('method')!r} is neither an HTTP method nor "
+                    f"SCRIPT. A card whose deliverable is not an HTTP route (an operator script, a "
+                    f"migration tool) declares it as {{\"method\": \"SCRIPT\", \"path\": "
+                    f"\"<repo path of the script>\"}} — the deploy then skips its HTTP smoke.")
 
         # endpoints[0] IS the primary — the one the top-level `request` and `success` describe,
         # and the one Hermes's deploy smoke calls with the first happy worked_example. A card that

@@ -596,6 +596,9 @@ def _merge_athena_csv_pr(key: str) -> str:
 def on_testcsv_approved(event):
     """Test design cleared review — publish it, then the QA-design branch is verified."""
     key = _key(event)
+    if event.get("payload", {}).get("no_acceptance"):
+        logger.info(f"✅ testcsv.approved for {key} — no acceptance obligations, no test design to publish")
+        return []
     outcome = _merge_athena_csv_pr(key)
     logger.info(f"✅ testcsv.approved for {key} — test coverage verified by Themis | {outcome}")
     return []

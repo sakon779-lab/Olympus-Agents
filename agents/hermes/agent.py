@@ -312,6 +312,18 @@ def _is_route_missing(response) -> bool:
         return False        # an HTML 404 page came from a handler, so the route exists
 
 
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+
+
+def _http_endpoints(contract: dict) -> list:
+    """The contract's HTTP endpoints only. A card may deliver something that is not an HTTP route —
+    ONODE-17's operator script (method "SCRIPT", path "api/scripts/quarantine_blank_txn_id.ts");
+    smoking it as a URL built "http://localhost:8006api/scripts/…" and halted a correct deploy."""
+    return [ep for ep in (contract.get("endpoints") or [])
+            if isinstance(ep, dict) and str(ep.get("method", "")).upper() in HTTP_METHODS
+            and str(ep.get("path", "")).startswith("/")]
+
+
 def _surface_check(issue_key: str, cfg: dict) -> tuple:
     """Angle 1.5 — does the DEPLOYED app expose every endpoint the contract declares, by that METHOD?
 
@@ -335,9 +347,7 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
 
     session = make_session()
     problems, checked = [], 0
-    for ep in contract.get("endpoints") or []:
-        if not isinstance(ep, dict) or not ep.get("method") or not ep.get("path"):
-            continue
+    for ep in _http_endpoints(contract):
         method = str(ep["method"]).upper()
         path = re.sub(r"\{[^}]+\}", "1", str(ep["path"])).partition("?")[0]
         try:
@@ -419,10 +429,12 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     contract = get_design_contract(issue_key)
     if not contract:
         return True, "no design contract in Apollo — smoke test skipped"
-    endpoints = contract.get("endpoints") or []
+    endpoints = _http_endpoints(contract)
     examples = contract.get("worked_examples") or []
     if not endpoints or not examples:
-        return True, "contract has no endpoint/worked_examples — smoke test skipped"
+        return True, ("contract has no HTTP endpoint/worked_examples — smoke test skipped"
+                      if not (contract.get("endpoints") and not endpoints)
+                      else "the card's surface is not HTTP (e.g. an operator SCRIPT) — smoke test skipped")
 
     ep = endpoints[0]
     # A templated path ({id}, {booking_id}, …) resolves to 1 — the contract's setup convention
