@@ -177,6 +177,13 @@ _REG = [
        "Artemis opened a PR with a red suite after unfixable failures",
        {"Artemis": _turn("Artemis", "run_tool(")},
        hooks={"before_tool": "core.guard_hooks:tests_must_pass_before", "after_tool": "core.guard_hooks:tests_must_pass_after"}),
+    _g("completion.perf_budget", "completion",
+       "A card whose contract declares performance budgets is not published until a k6 run of a "
+       "script carrying every budget verbatim has passed in this round.",
+       "a latency number read by an agent is an opinion; k6's threshold verdict is not",
+       {"Artemis": _turn("Artemis", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:perf_budget_before",
+              "after_tool": "core.guard_hooks:perf_budget_after"}),
     _g("completion.blocked_is_not_pass", "completion",
        "A round that stopped without running the suite is reported as blocked, never as a pass.",
        "SCRUM-37: tests.passed recorded for a suite that never executed",
@@ -338,7 +345,7 @@ _REG = [
                         "_check_declared_field_types",
                         "_check_delegated_errors", "_check_htmx_wiring", "_check_smoke_pairing",
                         "_check_prose_statuses", "_check_html_literals",
-                        "_undeclared_example_fields"))}),
+                        "_undeclared_example_fields", "_check_performance"))}),
     _g("artifact.contract_covers_card", "artifact",
        "A contract missing the card's literals, or adding request fields the card never declared, "
        "is refused.",

@@ -44,6 +44,10 @@ Output ONE JSON object with EXACTLY these keys:
   were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
   a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must
   prove it), so narration filed there blocks the test design (ONODE-12 B18–B20).
+- `performance` (optional — ONLY when the card asks for speed or load) — budgets QA proves with
+  k6 on the deployed stack: `[{"endpoint": "POST /passes", "vus": 10, "duration": "30s",
+  "p95_ms": 300, "max_error_rate": 0.01}]`. `endpoint` is one of this contract's endpoints;
+  vus 1..200 (one machine, not a farm). A budget nobody asked for is a gate nobody needs — omit it.
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
   ⚠️ **STATE KEYS ARE EXPLICIT IN EVERY EXAMPLE — never null-vs-absent.** When the endpoint's
   outcome depends on DB state (a warning already sent? session already closed?), represent that

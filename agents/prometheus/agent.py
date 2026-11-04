@@ -627,6 +627,13 @@ def _check_prose_statuses(contract: dict) -> list:
     return problems
 
 
+def _check_performance(contract) -> list:
+    """The optional `performance` budgets are well-formed and name this card's endpoints
+    (core/perf_budget) — Artemis proves them with k6, so a malformed one is unprovable."""
+    from core.perf_budget import validate
+    return validate(contract)
+
+
 def _undeclared_example_fields(contract) -> list:
     """A success worked_example may only carry fields the success body declares.
 
@@ -818,6 +825,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_guarded(_check_smoke_pairing, contract))
     errors.extend(_guarded(_check_prose_statuses, contract))
     errors.extend(_guarded(_undeclared_example_fields, contract))
+    errors.extend(_guarded(_check_performance, contract))
 
     return errors
 

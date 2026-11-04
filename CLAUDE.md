@@ -350,6 +350,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   — OPEN again → reopened with a dated note — then one Ares sweep per opted-in project from its
   newest delivered card (`ARES_NIGHTLY_TOKEN_CAP`, `ARES_NIGHTLY=0` skips) and Aegis on each new
   finding. `evals/test_security_choreo.py`.
+- **Performance budgets = k6, owned by Artemis (since 4 Nov 2026).** A contract MAY carry
+  `"performance": [{"endpoint": "POST /passes", "vus": 10, "duration": "30s", "p95_ms": 300,
+  "max_error_rate": 0.01}]` (only when the card asks for speed; `core/perf_budget.validate` at
+  Prometheus's save — endpoint must be the card's, vus 1..200). Artemis gets `perf_budget.brief` in
+  his FIRST message (system prompts unchanged), writes `tests/<service>/perf/<KEY>.k6.js` with the
+  budgets as k6 thresholds verbatim, and `run_k6` runs it against `deploy.url` — refused before
+  running if a budget is missing or loosened (`script_problems`); k6's own threshold verdict
+  decides (exit 99 = crossed). `completion.perf_budget` blocks publishing until a run passed this
+  round; rewriting the script re-arms it. k6 v2.3.0 at `D:\Tools\k6\k6.exe` (`K6_BIN`).
+  `evals/test_perf_budget.py` runs real k6 against a throwaway local server.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

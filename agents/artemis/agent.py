@@ -435,6 +435,46 @@ def _is_test_file(path) -> bool:
     return bool(_TEST_FILE.search(str(path or "")))
 
 
+def run_k6(script_path: str) -> str:
+    """Run this card's k6 script against the project's deployed QA stack (deploy.url).
+
+    k6's own threshold verdict decides: thresholds are the contract's performance budgets
+    (core/perf_budget). The script must carry every budget verbatim before it may run — a script
+    that checks something weaker cannot produce a pass."""
+    from core import perf_budget as pb
+    from core.agent_context import get_issue_key
+    from core.roles import declared_project
+    workspace = settings.AGENT_WORKSPACE
+    full = script_path if os.path.isabs(script_path) else os.path.join(workspace, script_path)
+    if not os.path.isfile(full):
+        return f"❌ k6 script not found: {script_path}"
+    key = (get_issue_key() or "").upper()
+    contract = _load_contract_for(key) if key else None
+    problems = pb.script_problems(open(full, encoding="utf-8").read(), contract)
+    if problems:
+        return ("❌ k6 NOT RUN — the script does not carry the contract's budgets:\n- "
+                + "\n- ".join(problems))
+    deploy = (declared_project(key) or {}).get("deploy") or {}
+    base = deploy.get("url") if isinstance(deploy, dict) else None
+    if not base:
+        return (f"❌ k6 NOT RUN — {key or 'this card'}'s project declares no deploy.url in "
+                f".olympus/project.json; there is no QA stack to measure.")
+    res = pb.run(full, base)
+    lines = [f"  {'✅' if ok else '❌'} {metric}: {expr}"
+             for metric, t in res["thresholds"].items() for expr, ok in t.items()]
+    head = "⚡ k6 PASSED — every budget held" if res["ok"] else "⚡ k6 FAILED"
+    return f"{head} (exit {res.get('rc')}, target {base})\n" + "\n".join(lines) + \
+        ("" if res["ok"] else f"\n--- k6 output (tail) ---\n{res['output'][-1500:]}")
+
+
+def _load_contract_for(key: str):
+    try:
+        from core.tools.apollo_client import get_design_contract
+        return get_design_contract(key)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def run_robot_test(file_path: str) -> str:
     """Executes Robot Framework tests."""
     workspace = settings.AGENT_WORKSPACE
@@ -560,6 +600,7 @@ TOOLS = {
     "create_pr": create_pr,
     "run_robot_test": run_robot_test,
     "run_project_checks": run_project_checks,
+    "run_k6": run_k6,
     "install_package": install_package_wrapper,
     "search_robot_syntax": search_robot_syntax_wrapper
 }
@@ -739,9 +780,15 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     from core.roles import load_stack as _load_stack
     _st = _load_stack("Artemis", _stack) if _stack else None
     _routing = (_st.routing.format(svc=_svc, ik=_ik) if _st and _st.routing else "")
+    # performance budgets ride in the FIRST message, only for a card whose contract declares them
+    # (core/perf_budget) — the system prompts stay byte-identical for every other card
+    _perf = ""
+    if _ik:
+        from core import perf_budget as _pb
+        _perf = _pb.brief(_load_contract_for(_ik), _ik, _svc)
     history = [
         {"role": "system", "content": build_system_prompt(_stack)},
-        {"role": "user", "content": task + _routing}
+        {"role": "user", "content": task + _routing + _perf}
     ]
 
     final_result = None

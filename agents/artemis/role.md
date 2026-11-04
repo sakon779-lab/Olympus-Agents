@@ -33,6 +33,7 @@ tools:
 - create_pr
 - run_robot_test
 - run_project_checks
+- run_k6
 - install_package
 - search_robot_syntax
 scripts:
@@ -54,6 +55,7 @@ guardrails:
 - loop.same_failure_identity
 - loop.lookup_cap
 - completion.tests_must_pass
+- completion.perf_budget
 - completion.blocked_is_not_pass
 - tool.write_preserves_code
 - tool.robot_dryrun

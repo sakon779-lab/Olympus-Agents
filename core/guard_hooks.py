@@ -45,6 +45,40 @@ def tests_must_pass_before(ctx):
         f"NEVER open a PR with a failing suite.")
 
 
+def perf_budget_before(ctx):
+    """completion.perf_budget — a card whose contract declares performance budgets is not
+    published until a k6 run of a script carrying every budget has passed in this round."""
+    if ctx.action not in _PUBLISH or ctx.state.get("perf_passed"):
+        return None
+    from core import perf_budget as pb
+    from core.agent_context import get_issue_key
+    key = (get_issue_key() or "").upper()
+    if not key:
+        return None
+    try:
+        from core.tools.apollo_client import get_design_contract
+        rows = pb.budgets(get_design_contract(key))
+    except Exception:  # noqa: BLE001 — no contract readable = nothing to hold the card to
+        return None
+    if not rows:
+        return None
+    print(f"⛔ PERF BUDGET GATE — blocked {ctx.action} ({len(rows)} budget(s) unproven)")
+    return Block(f"❌ BLOCKED: '{ctx.action}' — {key}'s contract declares {len(rows)} performance "
+                 f"budget(s) and no k6 run has passed this round. Write the k6 script with the "
+                 f"budgets verbatim and run_k6 it until '⚡ k6 PASSED'. A budget the system cannot "
+                 f"meet is a finding: report it via task_complete — never loosen a threshold.")
+
+
+def perf_budget_after(ctx):
+    """run_k6 PASSED flips the gate; rewriting a k6 script flips it back (unverified again)."""
+    out = str((ctx.result or {}).get("output", ""))
+    if ctx.action == "run_k6":
+        ctx.state["perf_passed"] = out.lstrip().startswith("⚡ k6 PASSED")
+    elif ctx.action in ("write_file", "append_file") and str(ctx.args.get("file_path", "")).endswith(".k6.js"):
+        ctx.state["perf_passed"] = False
+    return None
+
+
 def tests_must_pass_after(ctx):
     """A pass flips the gate on; rewriting a suite file flips it off (unverified until re-run)."""
     out = str((ctx.result or {}).get("output", ""))
