@@ -540,7 +540,7 @@ def schema_changes_for(issue_key: str) -> list:
         return []
 
 
-def apply_schema_changes(issue_key: str, stmts, breaking_changes=None) -> tuple:
+def apply_schema_changes(issue_key: str, stmts, breaking_changes=None, uri: str = None) -> tuple:
     """Hermes deploy step: EXECUTE the contract's additive migrations against the live QA DB and
     COMMIT. Statements are idempotent by gate rule (IF NOT EXISTS), so re-deploys are safe.
     Returns (ok, report)."""
@@ -552,7 +552,8 @@ def apply_schema_changes(issue_key: str, stmts, breaking_changes=None) -> tuple:
         return False, "; ".join(errors)
     prefix = (issue_key or "").split("-")[0].upper()
     from core.config import env_value
-    uri = env_value(f"SCHEMA_DB_{prefix}")
+    # `uri` = another environment's database (core/environments: the security / perf stacks)
+    uri = uri or env_value(f"SCHEMA_DB_{prefix}")
     if not uri:
         return False, f"SCHEMA_DB_{prefix} not configured — cannot apply schema_changes"
     try:

@@ -50,6 +50,16 @@ def targets_for(issue_key: str) -> Dict:
     proj = declared_project(issue_key) or {}
     sec = proj.get("security") if isinstance(proj.get("security"), dict) else {}
     deploy = proj.get("deploy") if isinstance(proj.get("deploy"), dict) else {}
+    # the project's own SECURITY stack first (core/environments): the red team breaks things on
+    # purpose and must never do it on the stack the parallel functional suite runs on
+    sec_env = (proj.get("environments") or {}).get("security") if isinstance(proj.get("environments"), dict) else None
+    if isinstance(sec_env, dict) and sec_env.get("url"):
+        base = str(sec_env["url"]).rstrip("/")
+        host = (urlparse(base).hostname or "").lower()
+        if host not in _allowed_hosts():
+            raise Refused(f"{issue_key}: security environment {base} is not a local QA host")
+        return {"base": base, "mock": (sec_env.get("mock_url") or "").rstrip("/") or None,
+                "db": sec_env.get("db_url") or None}
     declared = sec.get("targets") or ([deploy["url"]] if deploy.get("url") else [])
     if not declared:
         raise Refused(f"{issue_key}: the project declares no security target and no QA deploy url — "
@@ -102,6 +112,11 @@ class Session:
     def __init__(self, issue_key: str, targets: Optional[Dict] = None):
         self.issue_key = issue_key
         self.t = targets or targets_for(issue_key)
+        if targets is None:          # a real session: never attack while a load test is measuring
+            from core.environments import wait_for_exclusive
+            note = wait_for_exclusive()
+            if note:
+                print(note)
         self.request_id = f"ares-{uuid.uuid4().hex[:12]}"
         self.max_probes = int(os.getenv("ARES_MAX_PROBES", "150"))
         self.max_burst = int(os.getenv("ARES_MAX_BURST", "20"))

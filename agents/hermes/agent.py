@@ -862,6 +862,19 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                     return (f"❌ Deployed the API, but the mobile app did not reach the emulator "
                             f"— QA has nothing to drive:\n{m_report}")
 
+            # 4e. ONE DEPLOYMENT PER KIND OF TEST (core/environments): the same merged code goes to
+            #     the declared security / perf stacks so the red team and load tests never touch
+            #     the stack the functional suite runs on. Reported, never blocking — the functional
+            #     deploy above already passed.
+            try:
+                from core import environments as _envs
+                for line in _envs.deploy_all(issue_key, ws, cfg["compose"], cfg["health_path"],
+                                             _contract.get("schema_changes"),
+                                             _contract.get("breaking_changes")):
+                    print(f"🧪 environment {line}")
+            except ValueError as e:
+                print(f"❌ environments: {e}")
+
             # 5. signal Artemis (via Apollo KB)
             from core.tools.apollo_client import record_deploy_signal
             sig = record_deploy_signal(issue_key, cfg["url"], status="deployed")

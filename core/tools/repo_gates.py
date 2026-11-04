@@ -89,6 +89,14 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False) 
     # สภาพแวดล้อมที่รันได้
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
     results = []
+    # the functional gates never run beside an exclusive (performance) run on this machine
+    try:
+        from core.environments import wait_for_exclusive
+        note = wait_for_exclusive()
+        if note:
+            print(note)
+    except Exception:  # noqa: BLE001 — a lock that cannot be read never blocks a gate
+        pass
     for i, g in enumerate(gates):
         name = g.get("name") or f"gate-{i + 1}"
         cond = g.get("if_exists")

@@ -376,6 +376,20 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   so an API card's QA round skips the Maestro gate; the regression of record runs all
   (`all_gates=True`). Maestro's JUnit (`results/maestro/*.xml`) reaches the KB like Playwright's.
   `evals/test_mobile_stacks.py`.
+- **One deployment per kind of test (since 4 Nov 2026, `core/environments.py`).** Functional
+  (many atomic tests in parallel), security (breaks things on purpose) and performance (measures
+  time) never share a stack. `.olympus/project.json` `"environments": {"security": {...},
+  "perf": {..., "exclusive": true}}` — each `{project, url, mock_url, db_url, env, health_path}`;
+  `env` goes to `docker compose` as variables (the compose file reads its ports and settings from
+  them). Hermes deploys the merged code to every declared environment after the functional
+  deploy (schema_changes applied to each env's `db_url`; reported, never blocking). Ares targets
+  `security` (`targets_for`), `run_k6` targets `perf`. An exclusive run holds a machine-wide lock
+  (`environments.exclusive`); the functional gates (`run_repo_gates`) and the red team
+  (`Session`) wait for it. No environments declared = everything on `deploy` as before.
+  `evals/test_environments.py`. Related: a contract that keeps state across requests must
+  declare `shared_state` (how the parallel QA suite stays independent of it — ONODE-15's breaker
+  was opened by the suite's own tests), and a finding is checked for attacker reachability
+  (`security.attacker_reachable`).
 - **Performance budgets = k6, owned by Artemis (since 4 Nov 2026).** A contract MAY carry
   `"performance": [{"endpoint": "POST /passes", "vus": 10, "duration": "30s", "p95_ms": 300,
   "max_error_rate": 0.01}]` (only when the card asks for speed; `core/perf_budget.validate` at

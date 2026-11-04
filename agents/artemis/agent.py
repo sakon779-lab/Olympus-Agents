@@ -494,12 +494,19 @@ def run_k6(script_path: str) -> str:
     if problems:
         return ("❌ k6 NOT RUN — the script does not carry the contract's budgets:\n- "
                 + "\n- ".join(problems))
+    # the project's own PERF stack when it declares one (core/environments) — a load test on the
+    # functional stack measures the other tests as much as the code, and disturbs them
+    from core import environments as envs
+    perf = envs.env_for(key, "perf") if key else None
     deploy = (declared_project(key) or {}).get("deploy") or {}
-    base = deploy.get("url") if isinstance(deploy, dict) else None
+    base = (perf or {}).get("url") or (deploy.get("url") if isinstance(deploy, dict) else None)
     if not base:
         return (f"❌ k6 NOT RUN — {key or 'this card'}'s project declares no deploy.url in "
                 f".olympus/project.json; there is no QA stack to measure.")
-    res = pb.run(full, base)
+    with envs.exclusive("perf") as held:
+        if not held:
+            return "❌ k6 NOT RUN — another exclusive run held the machine for 30 minutes"
+        res = pb.run(full, base)
     lines = [f"  {'✅' if ok else '❌'} {metric}: {expr}"
              for metric, t in res["thresholds"].items() for expr, ok in t.items()]
     head = "⚡ k6 PASSED — every budget held" if res["ok"] else "⚡ k6 FAILED"
