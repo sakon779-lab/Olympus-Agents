@@ -132,7 +132,13 @@ def _mandated_literals(contract: dict):
         if isinstance(ep, dict):
             specs.append(ep.get("success"))
     text = " ".join(str(v) for v in _leaves(specs, []) if isinstance(v, str))
-    return _re.findall(r'"([^"\s]{%d,})"' % _TRIVIAL_STR_LEN, text)
+    literals = _re.findall(r'"([^"\s]{%d,})"' % _TRIVIAL_STR_LEN, text)
+    # the declared success STATUS is mandated the same way (ONODE-12 round 4: the oracle's
+    # `return {"status": 201, ...}` read as a looked-up answer)
+    for spec in specs:
+        if isinstance(spec, dict) and isinstance(spec.get("status"), int):
+            literals.append(spec["status"])
+    return literals
 
 
 def lookup_table_oracle(contract: dict):

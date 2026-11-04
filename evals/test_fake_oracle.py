@@ -83,6 +83,19 @@ c["endpoints"][0]["success"] = {"status": 201}
 check("...without the spec mandating THB/ACTIVE those two still count as answers -> flagged",
       lookup_table_oracle(c) is not None)
 
+print("== the declared success status is mandated too (ONODE-12 round 4) ==")
+STATUS_CODE = COMPUTED.replace('return {"vehicle"', 'return {"http": 201, "vehicle"')
+c = onode12(STATUS_CODE)
+c["success"] = {}
+for w in c["worked_examples"]:
+    if "price" in w["expected"]:
+        w["expected"]["http"] = 201
+check("price 1500 + success status 201 declared on the endpoint -> not flagged",
+      lookup_table_oracle(c) is None)
+c["endpoints"][0]["success"] = {}
+check("...the same oracle with no declared success status -> flagged (1500 + 201)",
+      lookup_table_oracle(c) is not None)
+
 print("== a lookup table is still caught (PLRS-22 shape) ==")
 TABLE = '''
 def expected(payload):
