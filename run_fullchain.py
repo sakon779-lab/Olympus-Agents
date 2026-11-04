@@ -7,6 +7,8 @@ http://localhost:8100/monitor lights up live as the chain drives itself.
 
     python run_fullchain.py SCRUM-37                    # full chain (from Prometheus)
     python run_fullchain.py SCRUM-37 design.approved   # resume: skip Prometheus+Themis, run Athena+Hephaestus
+    python run_fullchain.py SCRUM-37 --why "TC-014 red: the CHECK never reached the DB"
+                                                       # a design revision, with its reason
 
 The optional 2nd arg is the ENTRY EVENT — where to start the chain. Resuming only works
 when the artifacts the later stages read already exist (e.g. design.approved needs the
@@ -47,8 +49,23 @@ ENTRY_POINTS = {
 }
 
 if __name__ == "__main__":
-    key = sys.argv[1] if len(sys.argv) > 1 else "SCRUM-37"
-    entry = sys.argv[2] if len(sys.argv) > 2 else "design.requested"
+    # --why "<reason>": a revision a PERSON asks for carries its reason into the round, the same
+    # way Themis's gaps do. Without it Prometheus got a bare "design ONODE-12", re-read its own
+    # published contract and copied the very paragraph the revision was meant to change.
+    why = None
+    argv = list(sys.argv[1:])
+    if "--why" in argv:
+        i = argv.index("--why")
+        why = argv[i + 1] if i + 1 < len(argv) else None
+        del argv[i:i + 2]
+        if not why:
+            print("❌ --why needs the reason as its argument", flush=True)
+            sys.exit(2)
+    key = argv[0] if len(argv) > 0 else "SCRUM-37"
+    entry = argv[1] if len(argv) > 1 else "design.requested"
+    if why and entry != "design.requested":
+        print("❌ --why only applies to the design.requested entry", flush=True)
+        sys.exit(2)
     if entry not in ENTRY_POINTS:
         print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)
         sys.exit(2)
@@ -64,7 +81,11 @@ if __name__ == "__main__":
     base_threads = threading.active_count()  # baseline before any handler runs
     print(f"🚀 Full chain: {key} | entry = {entry} | run_id = {run_id} | "
           f"Redis store = {BUS.store.name} | base threads = {base_threads}", flush=True)
-    BUS.emit(make_event(entry, {"issue_key": key, "run_id": run_id}))
+    payload = {"issue_key": key, "run_id": run_id}
+    if why:
+        payload.update({"gaps": [why], "summary": "a revision requested by a person",
+                        "requested_by": "a human reviewer"})
+    BUS.emit(make_event(entry, payload))
 
     # Handlers run in daemon threads; a long agent run (72B, minutes) emits NO events while
     # working, so quiesce on THREAD activity, not event count. Exit only when no handler

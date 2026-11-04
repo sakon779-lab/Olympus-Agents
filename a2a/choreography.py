@@ -69,7 +69,8 @@ def on_design_requested(event):
     # the gaps rather than from a blank page, which is the whole point of having a reviewer.
     if payload.get("gaps"):
         gaps = "\n".join(f"  - {g}" for g in payload["gaps"])
-        task += (f"\n\nTHIS IS A REVISION. Themis REJECTED the previous contract: "
+        who = payload.get("requested_by") or "Themis"
+        task += (f"\n\nTHIS IS A REVISION. {who} REJECTED the previous contract: "
                  f"{payload.get('summary', '')}\n{gaps}\n"
                  f"Read the ticket and the published contract, then save + publish a version "
                  f"that closes every gap above.")

@@ -124,6 +124,17 @@ def _appears_verbatim(value, src: str) -> bool:
     return _re.search(r"(?<![\w.])%s(?![\w.])" % _re.escape(str(value)), src) is not None
 
 
+def _mandated_literals(contract: dict):
+    """Quoted string literals in the contract's response spec (`success`, each endpoint's
+    `success`) — the values the contract obliges every success answer to carry verbatim."""
+    specs = [contract.get("success")]
+    for ep in contract.get("endpoints") or []:
+        if isinstance(ep, dict):
+            specs.append(ep.get("success"))
+    text = " ".join(str(v) for v in _leaves(specs, []) if isinstance(v, str))
+    return _re.findall(r'"([^"\s]{%d,})"' % _TRIVIAL_STR_LEN, text)
+
+
 def lookup_table_oracle(contract: dict):
     """Return {"keys": [...], "answers": [...]} when rules_code is a lookup table, else None."""
     src = contract.get("rules_code")
@@ -153,6 +164,16 @@ def lookup_table_oracle(contract: dict):
     answers -= {e.get("body", {}).get("detail")
                 for e in (contract.get("error_contract") or [])
                 if isinstance(e, dict) and isinstance(e.get("body"), dict)}
+    # …and so is a declared error's STATUS: a rule that must answer 402 for a decline has to spell
+    # 402 out. ONODE-12: an oracle that computed every branch from the gateway body was refused 13
+    # times for "looking up" 402 / 502 — the very codes its error_contract declares.
+    answers -= {e.get("status") for e in (contract.get("error_contract") or [])
+                if isinstance(e, dict) and isinstance(e.get("status"), int)}
+    # …and so is a literal the response spec itself fixes (`currency: always the literal "THB"`,
+    # `status: "ACTIVE"`): a constant the contract mandates is not an answer looked up per input.
+    # Only the success/endpoint spec counts — a value merely mentioned in a business rule is not
+    # mandated output, so a per-plate driver name stays a finding.
+    answers -= set(_mandated_literals(contract))
 
     # An html_contains ANCHOR is the same kind of thing as a declared error detail: the page is
     # required to render that exact text, so the rule has no choice but to return it verbatim and

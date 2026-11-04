@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""Fake-oracle detector (core/rules_sandbox.lookup_table_oracle) — both directions.
+
+It must catch a rules_code that LOOKS UP its answers keyed on the example inputs (PLRS-22's
+per-plate table), and it must NOT refuse a rule that computes every branch and only spells out
+what the contract itself obliges it to return (ONODE-12: refused 13 times for 402 / 502 / "THB" /
+"ACTIVE", Prometheus ran out of steps and the card's DB backstop never got designed).
+"""
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.rules_sandbox import lookup_table_oracle
+
+FAILURES = []
+
+
+def check(name, condition):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+
+
+# --- ONODE-12 shape: a computed rule that branches on enums and returns mandated literals ---
+COMPUTED = '''
+def expected(payload):
+    gw = payload.get("gateway_status")
+    if gw != "SUCCESS":
+        return {"status": 402, "body": {"detail": "payment declined"}}
+    txn = payload.get("gateway_txn_id")
+    if not isinstance(txn, str) or txn.strip() == "":
+        return {"status": 502, "body": {"detail": "payment gateway unavailable"}}
+    rate = 1500 if payload.get("vehicle") == "car" else 600
+    price = rate * payload["months"]
+    return {"vehicle": payload["vehicle"], "months": payload["months"], "price": price,
+            "currency": "THB", "txn_id": txn, "status": "ACTIVE"}
+'''
+
+
+def onode12(rules_code=COMPUTED):
+    def happy(txn):
+        return {"input": {"vehicle": "car", "months": 1, "gateway_status": "SUCCESS",
+                          "gateway_txn_id": txn},
+                "expected": {"vehicle": "car", "months": 1, "price": 1500, "currency": "THB",
+                             "txn_id": txn, "status": "ACTIVE"}}
+    return {
+        "ticket": "ONODE-12",
+        "endpoints": [{"method": "POST", "path": "/passes", "success": {
+            "status": 201,
+            "body": 'object of {price: number, currency: "THB", status: "ACTIVE"}'}}],
+        "success": {"fields": {"currency": 'always the literal string "THB"',
+                               "status": 'always the literal string "ACTIVE"'}},
+        "error_contract": [
+            {"status": 402, "condition": "declined", "body": {"detail": "payment declined"}},
+            {"status": 502, "condition": "gateway down",
+             "body": {"detail": "payment gateway unavailable"}},
+        ],
+        "rules_code": rules_code,
+        "worked_examples": [
+            happy("txn_1"), happy(" txn_1 "),
+            {"input": {"vehicle": "car", "months": 1, "gateway_status": "DECLINED"},
+             "expected": {"status": 402, "body": {"detail": "payment declined"}}},
+            {"input": {"vehicle": "car", "months": 1, "gateway_status": "SUCCESS",
+                       "gateway_txn_id": ""},
+             "expected": {"status": 502, "body": {"detail": "payment gateway unavailable"}}},
+        ],
+    }
+
+
+print("== a computed rule is not a table (ONODE-12) ==")
+check("enum branches + declared error codes + mandated literals -> not flagged",
+      lookup_table_oracle(onode12()) is None)
+
+c = onode12()
+c["success"] = {}
+c["endpoints"][0]["success"] = {"status": 201}
+check("...without the spec mandating THB/ACTIVE those two still count as answers -> flagged",
+      lookup_table_oracle(c) is not None)
+
+print("== a lookup table is still caught (PLRS-22 shape) ==")
+TABLE = '''
+def expected(payload):
+    if payload.get("plate") == "KK1234":
+        return {"driver": "Somchai Jaidee", "fee": 340}
+    if payload.get("plate") == "BB5678":
+        return {"driver": "Malee Srisuk", "fee": 125}
+    return None
+'''
+table = {
+    "ticket": "PLRS-X",
+    "endpoints": [{"method": "GET", "path": "/sessions/{plate}",
+                   "success": {"status": 200, "body": "object of {driver: string, fee: number}"}}],
+    "error_contract": [{"status": 404, "body": {"detail": "session not found"}}],
+    "business_rules": ['the driver of plate "KK1234" is "Somchai Jaidee"'],
+    "rules_code": TABLE,
+    "worked_examples": [
+        {"input": {"plate": "KK1234"}, "expected": {"driver": "Somchai Jaidee", "fee": 340}},
+        {"input": {"plate": "BB5678"}, "expected": {"driver": "Malee Srisuk", "fee": 125}},
+    ],
+}
+hit = lookup_table_oracle(table)
+check("per-plate answer table -> flagged", hit is not None and "KK1234" in hit["keys"])
+check("a value quoted in a business rule is NOT exempt (only the response spec mandates output)",
+      hit is not None and "Somchai Jaidee" in hit["answers"])
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")
