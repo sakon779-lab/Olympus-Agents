@@ -846,6 +846,22 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             #     because nothing automated ever points at the sandbox.
             print(_deploy_sandbox(issue_key, ws))
 
+            # 4d. A MOBILE APP CARD: the API above is what the app talks to; now build the app
+            #     against it and install it on the emulator Maestro drives (core/mobile_deploy).
+            #     Only an app that declares deploy.android — every other card skips this.
+            try:
+                from core import mobile_deploy
+                from core.tools.project_manifest import load_manifest
+                mcfg = mobile_deploy.config(load_manifest(ws, issue_key))
+            except ValueError as e:
+                return f"⛔ Deploy refused: {e}"
+            if mcfg:
+                m_ok, m_report = mobile_deploy.build_and_install(ws, mcfg)
+                print(f"{'✅' if m_ok else '❌'} {m_report}")
+                if not m_ok:
+                    return (f"❌ Deployed the API, but the mobile app did not reach the emulator "
+                            f"— QA has nothing to drive:\n{m_report}")
+
             # 5. signal Artemis (via Apollo KB)
             from core.tools.apollo_client import record_deploy_signal
             sig = record_deploy_signal(issue_key, cfg["url"], status="deployed")

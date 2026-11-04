@@ -98,7 +98,7 @@ def _run_locally(issue_key: str) -> str:
     if os.path.isfile(os.path.join(ws, "package.json")):
         _run(["npm", "ci", "--no-audit", "--no-fund"], cwd=ws, timeout=600, shell=os.name == "nt")
     started = time.time()
-    res = run_repo_gates(ws, timeout=1800)
+    res = run_repo_gates(ws, timeout=1800, all_gates=True)
     report = format_gate_report(res)
     return report + "\n" + _ingest(os.path.join(ws, "results"), source="olympus", since=started)
 

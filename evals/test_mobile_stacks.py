@@ -112,6 +112,46 @@ check("Metro / expo start are refused as never-returning", tc.is_blocking("npx e
 check("maestro is an Artemis stack with a routing note naming one flow per CaseID",
       "maestro" in list_stacks("Artemis") and "<CaseID>.yaml" in load_stack("Artemis", "maestro").routing)
 
+print("\n== 5. a gate scoped to a path runs only when the branch touches it (real git) ==")
+import json  # noqa: E402
+import subprocess  # noqa: E402
+from core.tools.repo_gates import run_repo_gates  # noqa: E402
+
+
+def git(cwd, *a):
+    subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True,
+                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    bare, ws = os.path.join(tmp, "qa.git"), os.path.join(tmp, "qa")
+    git(tmp, "init", "-q", "--bare", "--initial-branch=main", bare)
+    git(tmp, "clone", "-q", bare, ws)
+    os.makedirs(os.path.join(ws, ".olympus"))
+    gates = {"gates": [{"name": "api-e2e", "run": "exit 0"},
+                       {"name": "mobile-e2e", "run": "exit 7", "when_changed": "tests/x_mobile/"}]}
+    open(os.path.join(ws, ".olympus", "gates.json"), "w").write(json.dumps(gates))
+    git(ws, "add", ".")
+    git(ws, "commit", "-q", "-m", "init")
+    git(ws, "push", "-q", "origin", "main")
+    git(ws, "checkout", "-q", "-b", "feature/X-1")
+    os.makedirs(os.path.join(ws, "tests", "x"))
+    open(os.path.join(ws, "tests", "x", "X-1.spec.ts"), "w").write("// api card")
+    r = run_repo_gates(ws)
+    st = {x["name"]: x["status"] for x in r["results"] if x["name"] in ("api-e2e", "mobile-e2e")}
+    check("an API card's branch → the Maestro gate is skipped", st == {"api-e2e": "passed", "mobile-e2e": "skipped"}, st)
+    os.makedirs(os.path.join(ws, "tests", "x_mobile", "X-2"))
+    open(os.path.join(ws, "tests", "x_mobile", "X-2", "TC-001.yaml"), "w").write("appId: x")
+    r = run_repo_gates(ws)
+    st = {x["name"]: x["status"] for x in r["results"] if x["name"] == "mobile-e2e"}
+    check("a branch with a mobile flow → the Maestro gate runs (and its red counts)", st == {"mobile-e2e": "failed"}, st)
+    git(ws, "checkout", "-q", "-f", "main")
+    git(ws, "clean", "-fdq")
+    r = run_repo_gates(ws, all_gates=True)
+    st = {x["name"]: x["status"] for x in r["results"] if x["name"] == "mobile-e2e"}
+    check("the regression of record (all_gates) runs it on main", st == {"mobile-e2e": "failed"}, st)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

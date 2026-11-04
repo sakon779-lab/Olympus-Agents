@@ -422,12 +422,16 @@ def _sync_run_results(workspace: str, since: float) -> str:
     stale file from an earlier run is never re-reported as today's verdict. Best-effort and loud."""
     import glob
     lines = []
-    for path in sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json"))):
+    # Playwright's JSON report, and the JUnit XML a Maestro gate writes (results/maestro/<svc>.xml)
+    reports = (sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json")))
+               + sorted(glob.glob(os.path.join(workspace, "results", "maestro", "*.xml"))))
+    for path in reports:
         try:
             if os.path.getmtime(path) < since:
                 continue
-            from tools.sync_test_results import sync_playwright_results
-            r = sync_playwright_results(path, source="artemis")
+            from tools.sync_test_results import sync_any_results, sync_playwright_results
+            r = (sync_playwright_results(path, source="artemis") if path.endswith(".json")
+                 else sync_any_results(path, source="artemis"))
             lines.append(f"🕸️ results {os.path.basename(path)}: " + (
                 str(r.get("status")) if r.get("success") else f"⚠️ DEGRADED — {str(r.get('error'))[:160]}"))
         except Exception as e:  # noqa: BLE001

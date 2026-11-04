@@ -368,6 +368,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   form is `Screen shows ['…']` — it covers a declared API error by showing its `detail` verbatim
   (the device never sees a status). `tool.flow_fidelity` (maestro only) = one flow per row,
   launchApp, every screen text asserted; warned on write, publishing refused until it agrees.
+  **Hermes builds the app** when the card's app declares `deploy.android` (`core/mobile_deploy`):
+  after the API deploy + smoke it runs `npm install` → `expo prebuild --platform android` →
+  `gradlew assembleRelease` with `EXPO_PUBLIC_API_URL` baked in (release = JS bundled, no Metro)
+  → boots the AVD headless if no emulator runs → `adb install -r` → package listed. A gate may
+  carry `"when_changed": "<path>"` (`repo_gates`): it runs only when the branch touches that path,
+  so an API card's QA round skips the Maestro gate; the regression of record runs all
+  (`all_gates=True`). Maestro's JUnit (`results/maestro/*.xml`) reaches the KB like Playwright's.
   `evals/test_mobile_stacks.py`.
 - **Performance budgets = k6, owned by Artemis (since 4 Nov 2026).** A contract MAY carry
   `"performance": [{"endpoint": "POST /passes", "vus": 10, "duration": "30s", "p95_ms": 300,

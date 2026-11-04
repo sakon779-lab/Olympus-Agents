@@ -45,9 +45,36 @@ def load_gates(workspace: str):
     return gates
 
 
-def run_repo_gates(workspace: str, timeout: int = 300) -> dict:
+def _changed_under(workspace: str, prefix: str):
+    """True/False: does this branch change anything under `prefix` vs origin/main (committed or
+    not)? None when git cannot answer — the caller then runs the gate (fail safe, never skip)."""
+    try:
+        def git(*a):
+            r = subprocess.run(["git", *a], cwd=workspace, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+            if r.returncode != 0:
+                raise RuntimeError(r.stderr)
+            return r.stdout
+        out = git("diff", "--name-only", "origin/main...HEAD") + git("status", "--porcelain",
+                                                                      "--untracked-files=all")
+    except Exception:  # noqa: BLE001
+        return None
+    want = prefix.replace("\\", "/").lstrip("./")
+    for line in out.splitlines():
+        path = line.strip().split()[-1].replace("\\", "/") if line.strip() else ""
+        if path.startswith(want):
+            return True
+    return False
+
+
+def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False) -> dict:
     """Run every declared gate in `workspace`. Returns
-    {"ok": bool, "declared": bool, "results": [{"name", "status": passed|failed|skipped, "output"}]}"""
+    {"ok": bool, "declared": bool, "results": [{"name", "status": passed|failed|skipped, "output"}]}
+
+    A gate may carry `"when_changed": "<path>"`: it then runs only when the branch changes
+    something under that path — the QA repo's Maestro suite needs an emulator with the app on it,
+    which an API card's round never has. `all_gates=True` (the regression of record, on main where
+    nothing is "changed") runs them all."""
     try:
         gates = load_gates(workspace)
     except ValueError as e:
@@ -67,6 +94,11 @@ def run_repo_gates(workspace: str, timeout: int = 300) -> dict:
         cond = g.get("if_exists")
         if cond and not os.path.exists(os.path.join(workspace, cond)):
             results.append({"name": name, "status": "skipped", "output": f"{cond} does not exist yet"})
+            continue
+        scope = g.get("when_changed")
+        if scope and not all_gates and _changed_under(workspace, scope) is False:
+            results.append({"name": name, "status": "skipped",
+                             "output": f"this branch changes nothing under {scope}"})
             continue
         try:
             r = subprocess.run(g["run"], shell=True, cwd=workspace, env=env, capture_output=True,
