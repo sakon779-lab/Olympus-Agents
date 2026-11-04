@@ -80,6 +80,14 @@ _OPEN_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9]*\s+[^<>]*?=[^<>]*?>")
 # The third ExpectedResult form: a database rule refusing a direct write (see
 # _validate_constraint_rows) — "SQL rejected by constraint 'passes_txn_id_not_blank'".
 _SQL_REJECTED_RE = re.compile(r"SQL rejected by constraint '([A-Za-z_]\w*)'", re.IGNORECASE)
+_HTTP_CALL_RE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/|\bcall\b", re.IGNORECASE)
+
+
+def _is_direct_sql(steps) -> bool:
+    """Steps that are ONLY a database statement — no HTTP call anywhere (PLRS-87's Steps start
+    with a SELECT to find an id and THEN call the API; that is an API row)."""
+    return (isinstance(steps, str) and steps.lstrip().lower().startswith("execute sql")
+            and not _HTTP_CALL_RE.search(steps))
 _SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
 # SQL ที่หลุดไปอยู่ใน query string ของ Steps (?from=NOW()&to=NOW()+INTERVAL '1 hour') — PLRS-24
 _SQL_IN_URL_RE = re.compile(r"[?&][\w\[\]]+=[^&\s]*(?:NOW\s*\(\s*\)|INTERVAL\s*'|CURRENT_(?:DATE|TIMESTAMP))",
@@ -159,11 +167,22 @@ def _validate_rows(rows: list) -> list:
         # `HTML contains [...]` — there is no JSON body to index (PLRS-47).
         is_html = "HTML contains" in expected
         is_sql = _SQL_REJECTED_RE.search(expected)
-        if is_sql and "execute sql" not in (_normalize_cell(row.get("Steps")) or "").lower():
+        steps_text = _normalize_cell(row.get("Steps"))
+        steps_text = steps_text if isinstance(steps_text, str) else ""
+        # a row whose Steps are a direct SQL write makes no HTTP call, so there is no JSON to
+        # contain. ONODE-12 TC-014 got past this check for three rounds by writing "JSON contains
+        # {...} is NOT expected here" into its prose — the words were present, the meaning absent.
+        if _is_direct_sql(steps_text) and not is_sql:
+            errors.append(f"[{case_id}] Steps are a direct 'Execute SQL' write — there is no HTTP "
+                          f"response, so the ExpectedResult is exactly \"SQL rejected by constraint "
+                          f"'<name>'\" with the constraint the contract declares in schema_changes. "
+                          f"Got: '{expected[:80]}'")
+        if is_sql and "execute sql" not in steps_text.lower():
             errors.append(f"[{case_id}] ExpectedResult says 'SQL rejected by constraint' but the "
                           f"Steps are not an 'Execute SQL: …' statement — the row must run the very "
                           f"write the constraint refuses, directly against the database.")
-        if "JSON contains" not in expected and not is_html and not is_sql:
+        if ("JSON contains" not in expected and not is_html and not is_sql
+                and not _is_direct_sql(steps_text)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card, or \"SQL rejected by "
                           f"constraint '<name>'\" for a database rule the contract declares in "
@@ -985,6 +1004,12 @@ def _validate_row_schema(filename: str, rows: list) -> list:
             case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
             for col in ("PreRequisites", "Teardown", "Post-Assertions"):
                 errors += check_sql(_normalize_cell(row.get(col)), f"[{case_id}] {col}", schema)
+            # a database-rule row's Steps ARE its SQL (ONODE-12 TC-014 inserted into a `currency`
+            # column passes does not have — it would fail on the wrong error and prove nothing).
+            # API-call Steps are left alone: their bodies are not SQL.
+            steps = _normalize_cell(row.get("Steps"))
+            if _is_direct_sql(steps):
+                errors += check_sql(steps, f"[{case_id}] Steps", schema)
             # each row is its OWN batch: its seeds must create every FK parent they reference
             errors += check_fk_completeness(_normalize_cell(row.get("PreRequisites")),
                                             f"[{case_id}] PreRequisites", fk_map)

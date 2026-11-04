@@ -63,6 +63,19 @@ errs = ath._validate_rows([row(INSERT, "the INSERT fails on the CHECK constraint
 check("prose with no form -> still refused, and the message names the new form",
       any("SQL rejected by constraint" in e for e in errs), errs)
 
+SMUGGLED = row(INSERT, "SQL execution fails with a CHECK constraint violation on passes.txn_id; no "
+                       "row is inserted. JSON contains {'detail': 'payment gateway unavailable'} is "
+                       "NOT expected here — this is a direct DB insert, not an API call.")
+errs = ath._validate_rows([SMUGGLED])
+check("ONODE-12 TC-014 as delivered three rounds running (the words 'JSON contains' in prose) -> refused",
+      any("direct 'Execute SQL' write" in e for e in errs), errs)
+
+API_AFTER_SQL = row("Execute SQL: SELECT id FROM payment_methods WHERE user_id = '<dynamic_id>' LIMIT 1; "
+                    "then Call POST /web/profile/payment-methods/{id}/set-default with form data {}",
+                    "HTTP 200 OK. HTML contains ['Visa •••• 4242']")
+check("PLRS-87 shape (a SELECT to find an id, THEN an API call) is an API row, not a DB-rule row",
+      not any("direct 'Execute SQL' write" in e for e in ath._validate_rows([API_AFTER_SQL])))
+
 print("== Athena/Themis: the name must be one the contract declares ==")
 check("declared constraint -> clear", ath._validate_constraint_rows([GOOD], CONTRACT) == [])
 errs = ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_txn_check'")],
