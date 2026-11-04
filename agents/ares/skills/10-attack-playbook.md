@@ -19,10 +19,13 @@
      objects where a string is expected, numbers as strings, booleans, arrays, SQL / script
      payloads — and look for 500s, stack traces and database error text in the body (information
      disclosure is a finding on its own).
-4. **Confirm before you record.** A 500 or an odd body is a lead, not a finding. Show the impact:
+4. **Record the moment it is confirmed — before the next attack.** A hole you confirmed and did
+   not record is lost when your steps run out (ONODE-8's round 2 found the empty-txn_id pass and
+   ended without it). Use `probe(..., stub=...)` so one attack costs one step.
+5. **Confirm before you record.** A 500 or an odd body is a lead, not a finding. Show the impact:
    the row that should not exist (`query_db`), the data that should not be visible, the price that
    should not be possible.
-5. **Record it as replayable steps** with `record_finding`. The steps are re-run from scratch
+6. **Record it as replayable steps** with `record_finding`. The steps are re-run from scratch
    before anything is stored; if they do not reproduce, the finding is refused — fix the steps or
    drop the hunch. Each request step needs an `expect` that shows the hole (the status and/or a
    body fragment an attacker should NOT get); a `sql` step with `expect.value` proves a side effect.

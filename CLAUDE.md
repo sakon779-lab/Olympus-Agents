@@ -57,7 +57,7 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 | Athena | `agents/athena/agent.py` | Test case design → CSV | 25 |
 | Artemis | `agents/artemis/agent.py` | Robot Framework test execution | 50 |
 | Hephaestus | `agents/hephaestus/agent.py` | Developer (stack from the repo): code → commit → push → PR | 75 |
-| Ares | `agents/ares/agent.py` | Red team: attacks a card's QA deployment, records only replayable findings | 40 |
+| Ares | `agents/ares/agent.py` | Red team: attacks a card's QA deployment, records only replayable findings | 60 |
 
 ### Core Infrastructure (`core/`)
 

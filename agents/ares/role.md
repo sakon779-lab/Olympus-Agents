@@ -12,7 +12,7 @@ duties:
 - Never touch anything but the declared QA target; never flood it.
 entry: agents.ares.agent:run_ares_task
 budget:
-  max_steps: 40
+  max_steps: 60
 skills:
 - 10-attack-playbook.md
 tools:

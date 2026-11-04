@@ -68,10 +68,19 @@ def get_attack_surface(issue_key: str = None) -> str:
     return "\n".join(lines)[:12000]
 
 
-def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int = 1) -> str:
-    """One request (or a short burst) to the declared QA target."""
+def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int = 1,
+          stub: Dict = None) -> str:
+    """One request (or a short burst) to the declared QA target — optionally arming the external
+    service's answer first, so one attack is one step (round 2 spent half its 40 steps arming)."""
     s = _session()
+    armed = ""
+    if stub:
+        armed = s.arm(stub.get("method", "POST"), stub["path"], stub.get("status", 200),
+                      stub.get("body")) + " · "
     res = s.request(method, path, body, headers, repeat)
+    if armed and len(res) == 1:
+        return (f"[SUCCESS] {armed}{method.upper()} {path} → {res[0]['status']} "
+                f"{json.dumps(res[0]['headers'])}\n{res[0]['body']}\n(probes left: {s.max_probes - s.used})")
     if len(res) == 1:
         r = res[0]
         return (f"[SUCCESS] {method.upper()} {path} → {r['status']} {json.dumps(r['headers'])}\n"
@@ -174,9 +183,10 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
 1. `get_attack_surface(issue_key=None)` — every shipped endpoint, request shape, rule and declared
    error of the project, the card under attack first. Call it once, first.
 2. `ask_apollo(question)` — the knowledge base: code behind an endpoint, what changed, past issues.
-3. `probe(method, path, body=None, headers=None, repeat=1)` — one request (or a burst of up to 20)
-   to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw string to
-   send malformed input).
+3. `probe(method, path, body=None, headers=None, repeat=1, stub=None)` — one request (or a burst
+   of up to 20) to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw
+   string to send malformed input). `stub` arms the external service FIRST, in the same step:
+   {"method": "POST", "path": "/charge", "status": 200, "body": {"status": "DECLINED"}}.
 4. `arm_stub(method, path, status, body=None)` — make the external service (e.g. the payment
    gateway at "/charge") answer your own following requests with this status/body. Arming the
    same method+path again REPLACES the previous answer. Stubs match your session's X-Request-Id,
@@ -263,6 +273,11 @@ def _turn(st: dict) -> dict:
             out = run_tool("Ares", action, args, execute_tool_dynamic, step=step,
                            max_steps=max_steps)["output"]
         print(f"📄 Result: {out[:240]}")
+        left = max_steps - (step + 1)
+        if left <= 5:
+            # round 2 confirmed a hole and ran out of steps attacking the next thing
+            out += (f"\n⏳ {left} step(s) left — record every hole you have CONFIRMED now with "
+                    f"record_finding, then task_complete. Start no new attack.")
         history.append({"role": "assistant", "content": content})
         history.append({"role": "user", "content": f"Tool Output ({action}): {out}"})
     except Done as d:
@@ -278,7 +293,7 @@ def _turn(st: dict) -> dict:
     return st
 
 
-def run_ares_task(task: str, max_steps: int = 40, job_id: str = None, resume: bool = False):
+def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bool = False):
     """A red-team round. The card key in `task` picks the project and its declared target."""
     global _SESSION
     settings.CURRENT_AGENT_NAME = "Ares"
