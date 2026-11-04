@@ -93,6 +93,11 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
     """Deploy the merged code to every declared extra environment. One report line each; a
     failure is reported, never hidden — and never blocks the functional deploy that already passed."""
     from core.schema_gate import apply_schema_changes
+    # a NEW environment has an empty database: it needs every table the delivered cards created,
+    # not only this card's — every statement is idempotent by gate rule, so the whole history is
+    # replayed oldest first on every deploy
+    history = _schema_history(issue_key)
+    schema_stmts = history + [s for s in (schema_stmts or []) if s not in history]
     lines = []
     for kind, e in environments(issue_key).items():
         ok, log = _up(workspace, compose, e)
@@ -108,6 +113,21 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
             schema = f" · schema: {s_rep[:120]}" if s_ok else f" · ❌ schema: {s_rep[:200]}"
         lines.append(f"✅ {kind} ({e['project']}) @ {e['url']}{schema}")
     return lines
+
+
+def _schema_history(issue_key: str) -> List[str]:
+    """Every delivered contract's schema_changes, oldest card first (what main's schema IS)."""
+    try:
+        from core.contract_store import delivered_contracts
+        rows = delivered_contracts(issue_key.split("-")[0])
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for _key, contract, _when in reversed(rows):           # delivered_contracts is newest-first
+        for s in (contract or {}).get("schema_changes") or []:
+            if isinstance(s, str) and s.strip() and s not in out:
+                out.append(s)
+    return out
 
 
 @contextmanager

@@ -76,13 +76,21 @@ try:
     orig_up, orig_healthy = envs._up, envs._healthy
     import core.schema_gate as sg  # noqa: E402
     orig_apply = sg.apply_schema_changes
+    orig_hist = envs._schema_history
+    envs._schema_history = lambda key: ["CREATE TABLE IF NOT EXISTS passes (id serial)"]
     envs._up = lambda ws, compose, e: calls.append(("up", e["project"], e.get("env", {}).get("APP_PORT"))) or (True, "")
     envs._healthy = lambda url, timeout_s=150: calls.append(("health", url)) or True
-    sg.apply_schema_changes = lambda key, stmts, breaking=None, uri=None: calls.append(("schema", uri)) or (True, "applied 1")
+    applied = []
+    sg.apply_schema_changes = lambda key, stmts, breaking=None, uri=None: (
+        calls.append(("schema", uri)) or applied.append(list(stmts)) or (True, "applied"))
     try:
         lines = envs.deploy_all("ONODE-1", "ws", "docker-compose.qa.yml", "/health", ["ALTER TABLE x ADD COLUMN IF NOT EXISTS y int"])
     finally:
         envs._up, envs._healthy, sg.apply_schema_changes = orig_up, orig_healthy, orig_apply
+        envs._schema_history = orig_hist
+    check("a new environment's empty database gets the delivered history FIRST, then this card's",
+          applied and applied[0] == ["CREATE TABLE IF NOT EXISTS passes (id serial)",
+                                     "ALTER TABLE x ADD COLUMN IF NOT EXISTS y int"], applied)
     check("each environment: compose up with its own ports, health, schema to ITS database",
           ("up", "onode_sec", "8016") in calls and ("up", "onode_perf", "8026") in calls
           and ("health", "http://localhost:8016/health") in calls
