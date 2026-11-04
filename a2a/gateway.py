@@ -258,7 +258,7 @@ def security_stats():
                     cur.execute("SELECT status, severity, COUNT(*) FROM security_findings GROUP BY 1, 2")
                     findings = [{"status": s, "severity": v, "n": n} for s, v, n in cur.fetchall()]
                     cur.execute("SELECT id, severity, status, title, fix_card FROM security_findings "
-                                "WHERE status <> 'closed' ORDER BY array_position(ARRAY['critical','high',"
+                                "WHERE status NOT IN ('closed', 'false_positive') ORDER BY array_position(ARRAY['critical','high',"
                                 "'medium','low','info'], severity), found_at DESC LIMIT 5")
                     latest = [dict(zip(("id", "severity", "status", "title", "fix_card"), r))
                               for r in cur.fetchall()]
