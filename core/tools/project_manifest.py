@@ -36,8 +36,12 @@ MANIFEST_FILE = os.path.join(".olympus", "project.json")
 _DEPLOY_KEYS = ("project", "compose", "url", "health_path", "mock_url")
 
 
-def load_manifest(workspace: str) -> dict:
-    """manifest ของ repo, {} เมื่อไม่ประกาศ, raise ValueError เมื่อไฟล์อ่านไม่ออก"""
+def load_manifest(workspace: str, issue_key: str = None) -> dict:
+    """manifest ของ repo, {} เมื่อไม่ประกาศ, raise ValueError เมื่อไฟล์อ่านไม่ออก
+
+    A repo with several apps (`"apps"`) answers as the CARD's app: see for_card. The card is
+    `issue_key`, else the run's context (core.agent_context) — every existing reader of a key
+    (stack, toolchain, qa, deploy, ci, testing, security) becomes app-aware without changing."""
     path = os.path.join(workspace or "", MANIFEST_FILE)
     if not os.path.exists(path):
         return {}
@@ -48,7 +52,67 @@ def load_manifest(workspace: str) -> dict:
         raise ValueError(f"{MANIFEST_FILE} is unreadable: {e}")
     if not isinstance(data, dict):
         raise ValueError(f"{MANIFEST_FILE}: top level must be an object")
-    return data
+    return for_card(data, issue_key)
+
+
+# ── Several apps in one repo (monorepo) ────────────────────────────────────────────────────────
+#   "apps": {
+#     "api":    {"root": ".",       "stack": {"app": "node-ts",      "e2e": "playwright"}},
+#     "mobile": {"root": "mobile/", "stack": {"app": "react-native", "e2e": "maestro"},
+#                "toolchain": {...}, "qa": {"service": "node_demo_mobile"}, "deploy": {...}}
+#   },
+#   "default_app": "api"
+# An app entry is a PARTIAL manifest laid over the top level (one level deep: an object key
+# merges, anything else replaces). The card's app is the design contract's `app` field — the
+# designer chooses it from this list; before a contract exists the default app answers.
+
+def app_names(data: dict) -> list:
+    apps = data.get("apps")
+    if apps is None:
+        return []
+    if not isinstance(apps, dict) or not apps or not all(isinstance(v, dict) for v in apps.values()):
+        raise ValueError(f"{MANIFEST_FILE}: \"apps\" must be an object of app objects")
+    return list(apps)
+
+
+def _card_app(data: dict, issue_key: str) -> str:
+    names = app_names(data)
+    default = data.get("default_app") or names[0]
+    if default not in names:
+        raise ValueError(f"{MANIFEST_FILE}: default_app {default!r} is not one of {names}")
+    chosen = None
+    if issue_key:
+        try:
+            from core.contract_store import contract_from_git
+            chosen = (contract_from_git(issue_key) or {}).get("app")
+        except Exception:  # noqa: BLE001 — no readable contract yet = the default app
+            chosen = None
+    if chosen and chosen not in names:
+        raise ValueError(f"{issue_key}: the contract's app {chosen!r} is not one of {names} "
+                         f"declared in {MANIFEST_FILE}")
+    return chosen or default
+
+
+def for_card(data: dict, issue_key: str = None) -> dict:
+    """`data` as seen by one card: unchanged without `apps`, else the card's app laid over it."""
+    if not isinstance(data, dict) or "apps" not in data:
+        return data
+    if issue_key is None:
+        try:
+            from core.agent_context import get_issue_key
+            issue_key = get_issue_key()
+        except Exception:  # noqa: BLE001
+            issue_key = None
+    name = _card_app(data, issue_key)
+    merged = {k: v for k, v in data.items() if k not in ("apps", "default_app")}
+    for k, v in data["apps"][name].items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k] = {**merged[k], **v}
+        else:
+            merged[k] = v
+    merged["app"] = name
+    merged["apps_declared"] = app_names(data)
+    return merged
 
 
 def deploy_overrides(workspace: str) -> dict:

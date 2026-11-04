@@ -257,6 +257,9 @@ def _declared_stacks(issue_key: str) -> Dict:
         except ValueError:
             logger.warning(f"{ws}: .olympus/project.json is not valid JSON — stack not declared")
             data = {}
+        # a monorepo answers as THIS card's app (core/tools/project_manifest.for_card)
+        from core.tools.project_manifest import for_card
+        data = for_card(data, key)
         st = data.get("stack") if isinstance(data, dict) else None
         if isinstance(st, dict):
             found = {k: v for k, v in st.items() if isinstance(v, str) and v}

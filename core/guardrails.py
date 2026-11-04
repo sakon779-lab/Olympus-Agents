@@ -345,7 +345,8 @@ _REG = [
                         "_check_declared_field_types",
                         "_check_delegated_errors", "_check_htmx_wiring", "_check_smoke_pairing",
                         "_check_prose_statuses", "_check_html_literals",
-                        "_undeclared_example_fields", "_check_performance"))}),
+                        "_undeclared_example_fields", "_check_performance",
+                        "_check_app"))}),
     _g("artifact.contract_covers_card", "artifact",
        "A contract missing the card's literals, or adding request fields the card never declared, "
        "is refused.",

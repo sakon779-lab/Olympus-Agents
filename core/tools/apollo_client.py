@@ -47,6 +47,15 @@ def publish_design_contract(issue_key: str) -> str:
     contract, git_line = _contract_to_publish(issue_key)
     if contract is None:
         return git_line
+    # the contract on git just changed: readers in this process (the chain) must not answer from
+    # a cache — its `app` decides which stack every later agent works in (monorepo)
+    try:
+        from core.contract_store import forget
+        from core.roles import forget_declared
+        forget(issue_key)
+        forget_declared(issue_key)
+    except Exception:  # noqa: BLE001
+        pass
 
     from core.tools.knowledge_ops import save_knowledge
 

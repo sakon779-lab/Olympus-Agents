@@ -826,6 +826,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_guarded(_check_prose_statuses, contract))
     errors.extend(_guarded(_undeclared_example_fields, contract))
     errors.extend(_guarded(_check_performance, contract))
+    errors.extend(_guarded(_check_app, contract))
 
     return errors
 
@@ -1651,10 +1652,48 @@ def checkpoint_state(job_id: str) -> dict:
     return _checkpoint_state("prometheus", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
 
 
+def _apps_brief(task: str) -> str:
+    """A repo with several apps (monorepo): the designer picks the card's app — every later agent
+    works in that app's stack. '' for a single-app repo (the prompt stays as it was)."""
+    m = re.search(TICKET_KEY, str(task or "").upper())
+    if not m:
+        return ""
+    try:
+        from core.roles import declared_project
+        apps = declared_project(m.group(0)).get("apps_declared") or []
+    except Exception:  # noqa: BLE001
+        return ""
+    if len(apps) < 2:
+        return ""
+    return (f"\n\n📱 This project's repo holds several apps: {apps}. Set the contract's top-level "
+            f"\"app\" to the ONE this card changes (a card that needs two apps is two cards). "
+            f"files_to_touch must lie under that app's root; Hephaestus, Athena, Artemis and Hermes "
+            f"work in that app's stack.")
+
+
+def _check_app(contract) -> list:
+    """With several apps declared, `app` is required and must be one of them."""
+    if not isinstance(contract, dict):
+        return []
+    key = str(contract.get("ticket") or "").upper()
+    try:
+        from core.roles import declared_project
+        apps = declared_project(key).get("apps_declared") or [] if key else []
+    except Exception:  # noqa: BLE001
+        return []
+    if len(apps) < 2:
+        return []
+    app = contract.get("app")
+    if app not in apps:
+        return [f"this repo declares several apps {apps}: set top-level \"app\" to the one this "
+                f"card changes (got {app!r})."]
+    return []
+
+
 def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     history = [
         {"role": "system", "content": build_system_prompt(_stack_for_task("Prometheus", task))},
-        {"role": "user", "content": task},
+        {"role": "user", "content": task + _apps_brief(task)},
     ]
     contract_saved = False
     contract_published = False

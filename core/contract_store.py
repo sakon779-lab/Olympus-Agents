@@ -157,6 +157,14 @@ def _load(text: str, what: str):
 
 
 # ─────────────────────────────────────────────────────────────── reads through git
+def forget(issue_key: str) -> None:
+    """Drop the cached git copy of a card's contract — called right after it is published, so a
+    reader in the same process (the chain) sees the new one, its `app` included, at once."""
+    key = _key(issue_key)
+    for k in [k for k in _FROM_GIT_CACHE if k[1] == key]:
+        _FROM_GIT_CACHE.pop(k, None)
+
+
 def contract_from_git(issue_key: str, base_branch: str = "main"):
     """dict or None — the NEWEST copy on the project's git: the card's in-flight branch
     (feature/<KEY>-hephaestus-*, ahead of main) when there is one, else origin/main.

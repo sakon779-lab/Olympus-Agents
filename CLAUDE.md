@@ -350,6 +350,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   — OPEN again → reopened with a dated note — then one Ares sweep per opted-in project from its
   newest delivered card (`ARES_NIGHTLY_TOKEN_CAP`, `ARES_NIGHTLY=0` skips) and Aegis on each new
   finding. `evals/test_security_choreo.py`.
+- **Several apps in one repo (monorepo, since 4 Nov 2026).** `.olympus/project.json` may declare
+  `"apps": {"api": {"root": ".", "stack": {...}}, "mobile": {"root": "mobile/", "stack":
+  {"app": "react-native", "e2e": "maestro"}, "qa": {...}, "toolchain": {...}}}` + `"default_app"`.
+  An app entry is a PARTIAL manifest laid over the top level one level deep
+  (`project_manifest.for_card`), so every reader — stack_for, toolchain, qa.service, deploy, ci,
+  testing, security — answers as the CARD's app with no change of its own. The card's app = its
+  contract's `app` (Prometheus is told the apps and `_check_app` requires one); no contract yet =
+  `default_app`. Publishing a contract drops the cached git copy + declaration
+  (`contract_store.forget`, `roles.forget_declared`) so later agents in the same chain see the new
+  app. A single-app repo is untouched. `evals/test_monorepo.py` proves ONODE's real manifest
+  rewritten as apps answers an API card identically.
 - **Performance budgets = k6, owned by Artemis (since 4 Nov 2026).** A contract MAY carry
   `"performance": [{"endpoint": "POST /passes", "vus": 10, "duration": "30s", "p95_ms": 300,
   "max_error_rate": 0.01}]` (only when the card asks for speed; `core/perf_budget.validate` at
