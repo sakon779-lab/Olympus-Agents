@@ -154,6 +154,38 @@ def on_design_approved_athena(event):
     return []
 
 
+_LOCKFILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
+              "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock")
+
+
+def _ordered_patch(ws: str, base: str) -> str:
+    """The patch the reviewer reads, SOURCE FIRST. The cap cuts from the end, and git orders files
+    by path — a 600-line package-lock.json or a long test file used to fill the cap before the
+    source, and gate 3 rejected ONODE-14 and ONODE-15 as "source hunks truncated, cannot verify"
+    (a whole Hephaestus round each). Lockfiles stay in the --stat (the reviewer still sees they
+    changed) but their hunks are machine output nobody reviews line by line."""
+    names = [n.strip() for n in run_git_cmd(f"git diff --name-only {base}...HEAD", cwd=ws, timeout=30,
+                                            check=False).splitlines() if n.strip()]
+    try:
+        from core.toolchain import active
+        tc = active(workspace=ws, agent="Hephaestus")
+    except Exception:  # noqa: BLE001
+        tc = None
+
+    def rank(path: str) -> int:
+        if path.rsplit("/", 1)[-1] in _LOCKFILES:
+            return 9
+        kind = tc.classify(path) if tc else ""
+        return {"source": 0, "test": 1}.get(kind, 2)
+    parts = []
+    for path in sorted(names, key=lambda p: (rank(p), p)):
+        if rank(path) == 9:
+            parts.append(f"diff --git a/{path} b/{path}\n… (lockfile — hunks omitted, see --stat)\n")
+            continue
+        parts.append(run_git_cmd(f'git diff {base}...HEAD -- "{path}"', cwd=ws, timeout=30, check=False))
+    return "\n".join(p for p in parts if p)
+
+
 def _hephaestus_diff(key: str) -> str:
     """Best-effort: the diff Hephaestus just pushed (its feature branch vs the base branch).
 
@@ -175,7 +207,7 @@ def _hephaestus_diff(key: str) -> str:
                 continue
             stat = run_git_cmd(f"git diff --stat {base}...HEAD", cwd=ws, timeout=30, check=False).strip()
             if stat:
-                patch = run_git_cmd(f"git diff {base}...HEAD", cwd=ws, timeout=30, check=False)
+                patch = _ordered_patch(ws, base)
                 changes = f"branch {branch} vs {base}:\n{stat}\n\n{patch}"
                 if len(changes) > _DIFF_CAP:
                     changes = changes[:_DIFF_CAP] + "\n… (diff truncated)"
