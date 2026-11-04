@@ -87,6 +87,29 @@ def _run(cmd, cwd, env, timeout) -> Tuple[int, str]:
     return r.returncode, ((r.stdout or "") + (r.stderr or ""))[-3000:]
 
 
+def _allow_cleartext_for_qa(app: str, api_url: str) -> str:
+    """A RELEASE build refuses plain http:// (Android 9+), and the QA stack is http on the host
+    (10.0.2.2). ONODE-14: every call the app made failed before it left the device; no result and
+    no error ever rendered, and it read as an app defect. The QA build — only it, only when its
+    API is http — gets usesCleartextTraffic in the GENERATED manifest (prebuild output, never
+    committed); the app's own config stays https-only for real use."""
+    if not api_url.lower().startswith("http://"):
+        return ""
+    path = os.path.join(app, "android", "app", "src", "main", "AndroidManifest.xml")
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return ""
+    if "usesCleartextTraffic" in text:
+        return ""
+    patched = text.replace("<application ", '<application android:usesCleartextTraffic="true" ', 1)
+    if patched == text:
+        return ""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(patched)
+    return "http allowed for the QA API"
+
+
 def build_and_install(workspace: str, cfg: Dict) -> Tuple[bool, str]:
     """(ok, report). Every failure names the step it happened in."""
     app = os.path.join(workspace, cfg["app_dir"])
@@ -101,6 +124,9 @@ def build_and_install(workspace: str, cfg: Dict) -> Tuple[bool, str]:
     if rc:
         return False, f"android: expo prebuild failed\n{out}"
     steps.append("prebuild")
+    note = _allow_cleartext_for_qa(app, cfg["api_url"])
+    if note:
+        steps.append(note)
     gradlew = os.path.join(app, "android", "gradlew.bat" if os.name == "nt" else "gradlew")
     rc, out = _run([gradlew, "assembleRelease", "--no-daemon", "-q"], os.path.join(app, "android"),
                    env, 3000)

@@ -507,6 +507,21 @@ def run_k6(script_path: str) -> str:
         ("" if res["ok"] else f"\n--- k6 output (tail) ---\n{res['output'][-1500:]}")
 
 
+def _round_verdict(summary, status, ran_green: bool) -> str:
+    """The round's result as the chain must read it: a pass only when the latest suite run passed
+    and the agent did not itself report blocked/failed. Anything else is prefixed ⛔ — the chain's
+    _ok() reads a leading ⛔ as a failure (ONODE-14: status "blocked", 11/12 flows red, recorded
+    as tests.passed because the summary never used the word BLOCKED)."""
+    summary = str(summary or "")
+    said = str(status or "").strip().lower()
+    if summary.lstrip().startswith("⛔"):
+        return summary
+    if not ran_green or said in ("blocked", "failed", "fail", "red", "stopped"):
+        why = "its latest suite run did not pass" if not ran_green else f"it reported status '{said}'"
+        return f"⛔ NOT A PASS — {why}: {summary}"
+    return summary
+
+
 def _load_contract_for(key: str):
     try:
         from core.tools.apollo_client import get_design_contract
@@ -991,6 +1006,15 @@ def _turn(st: dict) -> dict:
                 if re.match(r"\s*(⛔\s*)?BLOCKED\b", str(result_summary), re.IGNORECASE) \
                         and not str(result_summary).lstrip().startswith("⛔"):
                     result_summary = f"⛔ {result_summary}"
+                # ...and wording is not evidence. ONODE-14: Artemis ended with status "blocked" and
+                # a summary that never said BLOCKED (11 of 12 flows red, nothing published) — the
+                # chain read tests.passed and ran the red team on it. The round passed only if its
+                # LATEST suite run passed (the tests-must-pass gate's own state) and it did not
+                # itself say otherwise.
+                from core.guard_runtime import guard_state as _guard_state
+                result_summary = _round_verdict(
+                    result_summary, args.get("status"),
+                    bool(_guard_state("completion.tests_must_pass").get("passed")))
                 final_result = result_summary
                 step_outputs.append(f"Task Completed: {result_summary}")
                 break

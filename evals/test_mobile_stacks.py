@@ -152,6 +152,32 @@ with tempfile.TemporaryDirectory() as tmp:
     st = {x["name"]: x["status"] for x in r["results"] if x["name"] == "mobile-e2e"}
     check("the regression of record (all_gates) runs it on main", st == {"mobile-e2e": "failed"}, st)
 
+print("\n== 6. ONODE-14: an Artemis round is a pass only on evidence ==")
+import a2a.choreography as ch  # noqa: E402
+v = art._round_verdict("11 of 12 flows red; not committed", "blocked", ran_green=False)
+check("status blocked + red latest run → ⛔, and the chain reads it as a failure",
+      v.startswith("⛔") and not ch._ok(v), v)
+v = art._round_verdict("all flows green, PR opened", None, ran_green=False)
+check("no word of failure, but the latest run did not pass → still ⛔", v.startswith("⛔"), v)
+v = art._round_verdict("all green", "blocked", ran_green=True)
+check("green run but the agent says blocked → ⛔", v.startswith("⛔"), v)
+check("green run, nothing said against it → a pass", ch._ok(art._round_verdict("all green, PR #5", "done", True)))
+
+print("\n== 7. the QA build may call an http:// QA API (release builds refuse cleartext) ==")
+import core.mobile_deploy as md  # noqa: E402
+with tempfile.TemporaryDirectory() as app:
+    mdir = os.path.join(app, "android", "app", "src", "main")
+    os.makedirs(mdir)
+    mf = os.path.join(mdir, "AndroidManifest.xml")
+    open(mf, "w").write('<manifest><application android:name=".MainApplication"></application></manifest>')
+    check("http API → usesCleartextTraffic added to the generated manifest",
+          md._allow_cleartext_for_qa(app, "http://10.0.2.2:8006") and
+          'android:usesCleartextTraffic="true"' in open(mf).read())
+    check("...once", md._allow_cleartext_for_qa(app, "http://10.0.2.2:8006") == "")
+    open(mf, "w").write('<manifest><application android:name=".MainApplication"></application></manifest>')
+    check("https API → the manifest is left alone",
+          md._allow_cleartext_for_qa(app, "https://qa.example.test") == "" and "Cleartext" not in open(mf).read())
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

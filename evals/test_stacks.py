@@ -138,7 +138,10 @@ check("the block message names the stack's runner", any(
 check("after 'Repo gates: PASSED' the commit ran", executed[2:3] == ["git_commit"], executed)
 check("re-writing the spec invalidated the pass: git_push blocked",
       executed[3:] == ["write_file"] and "git_push" not in executed, executed)
-check("round completed", out == "PLRS-9 automated", out)
+# the spec was rewritten after the green run and never re-run: the round ENDS, but it is not a
+# pass — the chain must read it as one that failed (ONODE-14: a red round recorded as tests.passed)
+check("round completed, and reported as NOT a pass (its last suite run was invalidated)",
+      out.startswith("⛔ NOT A PASS") and "PLRS-9 automated" in out, out)
 os.environ.pop("ARTEMIS_STACK")
 
 print()

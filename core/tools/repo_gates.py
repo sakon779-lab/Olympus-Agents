@@ -100,13 +100,17 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False) 
             results.append({"name": name, "status": "skipped",
                              "output": f"this branch changes nothing under {scope}"})
             continue
+        # a gate may declare its own budget ("timeout_s"): a device suite (Maestro relaunches the
+        # app per flow) needs minutes where a unit run needs seconds — ONODE-14's 12 flows hit the
+        # flat 300 s on every attempt, and a timeout reads as a red suite
+        g_timeout = max(int(g.get("timeout_s") or 0), timeout)
         try:
             r = subprocess.run(g["run"], shell=True, cwd=workspace, env=env, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                               text=True, encoding="utf-8", errors="replace", timeout=g_timeout)
             out = ((r.stdout or "") + (r.stderr or "")).strip()
             status = "passed" if r.returncode == 0 else "failed"
         except subprocess.TimeoutExpired:
-            out, status = f"timed out after {timeout}s", "failed"
+            out, status = f"timed out after {g_timeout}s", "failed"
         except OSError as e:
             out, status = str(e), "failed"
         # `output` is the tail a report shows; `ran` keeps enough of it to say WHICH test files a

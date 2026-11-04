@@ -79,6 +79,12 @@ def reset():
     _LOCAL.state = {}
 
 
+def guard_state(gid: str) -> Dict[str, Any]:
+    """A copy of one guardrail's per-run state (e.g. completion.tests_must_pass → {"passed": …}) —
+    for the loop's own verdict at task_complete, which must rest on evidence, not wording."""
+    return dict(_state().get(gid) or {})
+
+
 # ─────────────────────────────────────────────────────────────── the runner
 def active_hooks(agent: str, point: str, stack: Optional[str]):
     """(guardrail id, hook function) for `point`, in role order, filtered by stack."""
