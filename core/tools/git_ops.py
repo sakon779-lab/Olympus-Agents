@@ -499,6 +499,23 @@ def git_commit(message: str) -> str:
             return "⚠️ Nothing to commit."
 
         run_git_cmd("git add .", cwd=workspace)
+        # 🛡️ The design contract is Prometheus's (he commits it through commit_and_push_paths,
+        # never through here). ONODE-12: Themis gate 3 said the diff "only touched contract
+        # files", Hephaestus answered by restoring the contract to origin/main's copy — which
+        # deleted the schema_changes the whole round existed for — and the PR merged that way, so
+        # the deploy applied nothing. A developer changing the spec he is built against is never
+        # a fix; he raises it and the designer revises.
+        from core.contract_store import contract_dir_rel
+        cdir = contract_dir_rel()
+        staged = run_git_cmd("git diff --cached --name-only", cwd=workspace, check=False)
+        touched = [p for p in staged.splitlines() if p.strip().replace("\\", "/").startswith(cdir + "/")]
+        if touched:
+            run_git_cmd(f'git reset -q -- "{cdir}"', cwd=workspace, check=False)
+            return ("❌ Commit Refused: the design contract is not yours to change — "
+                    f"{', '.join(touched[:4])} belong to Prometheus (tool.contract_read_only). Undo "
+                    f'your edit with `git checkout HEAD -- "{cdir}"` and build to the contract as '
+                    "it is. If the contract itself is wrong, say so in task_complete — the "
+                    "designer revises it.")
         run_git_cmd(f'git commit -m "{message}"', cwd=workspace)
         return f"✅ Committed: {message}"
     except Exception as e:

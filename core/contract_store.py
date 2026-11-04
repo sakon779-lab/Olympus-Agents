@@ -85,6 +85,11 @@ def contract_path_in(workspace: str, issue_key: str) -> str:
     return os.path.join(contract_dir_in(workspace), f"{_key(issue_key)}.json")
 
 
+def contract_dir_rel() -> str:
+    """repo-relative posix path of the contracts folder (no trailing slash)."""
+    return "/".join(_SUBDIR)
+
+
 def contract_rel(issue_key: str) -> str:
     """repo-relative posix path — the form `git show <ref>:<path>` wants."""
     return "/".join((*_SUBDIR, f"{_key(issue_key)}.json"))
