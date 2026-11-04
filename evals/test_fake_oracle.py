@@ -122,6 +122,24 @@ check("per-plate answer table -> flagged", hit is not None and "KK1234" in hit["
 check("a value quoted in a business rule is NOT exempt (only the response spec mandates output)",
       hit is not None and "Somchai Jaidee" in hit["answers"])
 
+print("\n== the banned-construct scan is ONE function, everywhere (ONODE-20) ==")
+from core.config import settings  # noqa: E402
+settings.CURRENT_AGENT_NAME = "Prometheus"
+import agents.athena.agent as ath  # noqa: E402
+import agents.prometheus.agent as pro  # noqa: E402
+RATE = ('def expected(payload):\n'
+        '    if payload.get("attempts", 0) > 5:\n'
+        '        return {"status": 429, "body": {"detail": "too many requests"}}\n'
+        '    return {"ok": True}\n')
+c = {"rules_code": RATE, "worked_examples": [
+    {"input": {"attempts": 6}, "expected": {"status": 429, "body": {"detail": "too many requests"}}}]}
+check("Prometheus: a 429 detail 'too many requests' is a string, not an import",
+      not any("forbidden" in e for e in pro._check_worked_examples(c)))
+check("Athena: the same rule passes her scan too", not any("forbidden" in e for e in ath._run_rules_check(RATE, [])))
+check("...and a real `import requests` is still refused by both",
+      any("forbidden" in e for e in pro._check_worked_examples({**c, "rules_code": "import requests\n" + RATE}))
+      and any("forbidden" in e for e in ath._run_rules_check("import requests\n" + RATE, [])))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

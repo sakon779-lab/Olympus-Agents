@@ -369,11 +369,6 @@ def _validate_worksheet(response_text: str) -> list:
     return errors
 
 
-_RULES_BANNED = ("import os", "import sys", "import subprocess", "import socket", "import shutil",
-                 "__import__", "open(", "exec(", "eval(", "compile(", "input(", "globals(",
-                 "requests", "urllib", "pathlib")
-
-
 def _extract_rules_block(text: str) -> str:
     """คืน ```python block สุดท้ายจาก response (rules-as-code) — ว่าง = ไม่มี"""
     blocks = re.findall(r"```python\s*\n(.*?)```", text, re.DOTALL)
@@ -409,11 +404,13 @@ def _run_rules_check(rules_code: str, rows: list) -> list:
     """Rules-as-code: exec โค้ดกฎที่ model เขียนจาก ticket แล้วใช้เป็น authority ตรวจทุก row.
     generic 100% — กฎถูกเขียนใหม่จาก ticket ทุกครั้ง ไม่มี business rule ในระบบ
     คืน list ของ error strings (ว่าง = ผ่าน)"""
-    lowered = rules_code.lower()
-    for banned in _RULES_BANNED:
-        if banned in lowered:
-            return [f"rules code contains forbidden construct '{banned}' — the rules function must "
-                    f"be pure computation (no imports except re/math, no I/O)."]
+    # the ONE shared scan (core.rules_sandbox.first_banned) — a raw substring scan here refused
+    # a string the contract requires ("too many requests", ONODE-20) while Themis accepted it
+    from core.rules_sandbox import first_banned
+    banned = first_banned(rules_code)
+    if banned:
+        return [f"rules code contains forbidden construct '{banned.strip()}' — the rules function "
+                f"must be pure computation (no imports except re/math, no I/O)."]
 
     namespace = {}
     try:

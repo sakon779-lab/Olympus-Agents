@@ -842,11 +842,15 @@ def _check_worked_examples(contract: dict) -> list:
         # ไม่มี rules_code — ตรวจไม่ได้ (feature ที่ไม่ได้คำนวณผล ไม่ต้องมีก็ได้)
         return []
 
-    lowered = rules_code.lower()
-    for banned in _RULES_BANNED:
-        if banned in lowered:
-            return [f"rules_code contains forbidden construct '{banned}' — must be pure computation "
-                    f"(no imports except re/math, no I/O)."]
+    # the ONE shared scan (core.rules_sandbox.first_banned: comments and strings blanked first).
+    # This file kept its own raw substring scan after the shared one was fixed, so a 429 detail
+    # "too many requests" was "forbidden construct 'requests'" — ONODE-20's design was refused 11
+    # times and died at max steps on a string the contract REQUIRES the rule to return.
+    from core.rules_sandbox import first_banned
+    banned = first_banned(rules_code)
+    if banned:
+        return [f"rules_code contains forbidden construct '{banned.strip()}' — must be pure "
+                f"computation (no imports except re/math, no I/O)."]
 
     ns = {}
     try:
