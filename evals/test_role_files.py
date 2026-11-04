@@ -41,7 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASS = FAIL = 0
 ENTRY_EVENTS = {"design.requested", "code.merged"}          # started by a human / watcher / webhook
 TERMINAL_EVENTS = {"tests.passed", "tests.failed"}
-TERMINAL_ARTIFACTS = {"test_results", "knowledge", "test_suite"}   # delivered to people / Jenkins
+TERMINAL_ARTIFACTS = {"test_results", "knowledge", "test_suite", "security_findings"}   # delivered to people / Jenkins
 
 
 def check(name, cond, extra=""):

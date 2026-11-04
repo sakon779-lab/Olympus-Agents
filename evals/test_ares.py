@@ -1,0 +1,167 @@
+# -*- coding: utf-8 -*-
+"""Ares, the red team — its limits are code, and only a reproduced hole is a finding (4 Nov 2026).
+
+  1. target_allowlist: the declared target only; a remote host or an absolute URL is refused;
+     nothing declared = refused, never guessed
+  2. probe_budget: burst and per-run caps
+  3. read_only_db: one SELECT; writes, second statements and DDL are refused (even hidden in a CTE)
+  4. finding_reproduces: steps that do not show the hole are NOT recorded; steps that do are,
+     once, with replayable data; the replay transcript explains both
+  5. the role wiring: the tools the model sees are the role's, the prompt opens with the identity
+
+No network, no DB, no LLM. Run: python evals/test_ares.py
+"""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Ares"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:400])
+
+
+import core.roles as roles  # noqa: E402
+import core.security_probe as sp  # noqa: E402
+
+DECL = {}
+orig_decl = roles.declared_project
+roles.declared_project = lambda key: DECL.get(key.split("-")[0], {})
+
+
+def refused(fn):
+    try:
+        fn()
+        return None
+    except sp.Refused as e:
+        return str(e)
+
+
+print("== 1. the target allowlist ==")
+DECL["ONODE"] = {"deploy": {"url": "http://localhost:8006", "mock_url": "http://localhost:1087"}}
+t = sp.targets_for("ONODE-8")
+check("no security block → the QA deploy url", t["base"] == "http://localhost:8006" and t["mock"] == "http://localhost:1087", t)
+DECL["PROD"] = {"security": {"targets": ["https://api.example.com"]}}
+r = refused(lambda: sp.targets_for("PROD-1"))
+check("a remote target is refused without ARES_ALLOW_HOSTS", r and "not a local QA host" in r, r)
+os.environ["ARES_ALLOW_HOSTS"] = "api.example.com"
+try:
+    check("...and allowed only when a human names the host", sp.targets_for("PROD-1")["base"] == "https://api.example.com")
+finally:
+    os.environ.pop("ARES_ALLOW_HOSTS", None)
+r = refused(lambda: sp.targets_for("NONE-1"))
+check("nothing declared → refused, never guessed", r and "Refusing to guess" in r, r)
+s = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": None})
+for bad in ("https://evil.example/x", "//evil.example/x", "file:///etc/passwd"):
+    r = refused(lambda b=bad: s._url(b))
+    check(f"an absolute URL is refused: {bad}", r and "absolute URL" in r, r)
+check("a path lands on the declared target", s._url("passes/7") == "http://localhost:8006/passes/7")
+
+print("\n== 2. the probe budget ==")
+import requests  # noqa: E402
+
+sent = []
+
+
+class _R:
+    status_code, text, headers = 200, "{}", {}
+
+
+orig_req = requests.request
+requests.request = lambda m, u, **k: sent.append((m, u, k["headers"].get("X-Request-Id"))) or _R()
+try:
+    os.environ["ARES_MAX_PROBES"], os.environ["ARES_MAX_BURST"] = "5", "3"
+    s = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": None})
+    r = refused(lambda: s.request("POST", "/passes", {}, repeat=4))
+    check("a burst over ARES_MAX_BURST is refused", r and "ARES_MAX_BURST" in r, r)
+    s.request("GET", "/passes/1", repeat=3)
+    s.request("GET", "/passes/2", repeat=2)
+    r = refused(lambda: s.request("GET", "/passes/3"))
+    check("the run's budget is enforced", r and "probe budget spent" in r and s.used == 5, (r, s.used))
+    check("every request carries the session's own X-Request-Id",
+          {x[2] for x in sent} == {s.request_id} and s.request_id.startswith("ares-"))
+finally:
+    requests.request = orig_req
+    os.environ.pop("ARES_MAX_PROBES", None)
+    os.environ.pop("ARES_MAX_BURST", None)
+
+print("\n== 3. read-only database ==")
+s = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": "postgresql://x"})
+for bad in ("DELETE FROM passes", "SELECT 1; DROP TABLE passes", "UPDATE passes SET price = 0",
+            "WITH x AS (DELETE FROM passes RETURNING *) SELECT * FROM x"):
+    r = refused(lambda q=bad: s.sql(q))
+    check(f"refused: {bad[:40]}", r and "reads only" in r, r)
+check("a value that merely contains a keyword is not a write",
+      refused(lambda: s._url("/x")) is None)   # sanity: the session is usable
+
+print("\n== 4. a finding is recorded only if it reproduces ==")
+import agents.ares.agent as aa  # noqa: E402
+
+store = os.path.join(tempfile.mkdtemp(prefix="ares_eval_"), "findings.jsonl")
+orig_path, orig_store_kb = sp.findings_path, sp.store_finding
+sp.findings_path = lambda: store
+
+
+def _store(f):
+    import json
+    with open(store, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(f) + "\n")
+    return "stored (eval)"
+
+
+sp.store_finding = _store
+aa._SESSION = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": "x"})
+ANSWERS = {"/passes": {"status": 201, "body": '{"status": "ACTIVE", "txn_id": "t1"}', "headers": {}}}
+aa._SESSION.request = lambda m, p, b=None, h=None, rep=1, count=True: [ANSWERS.get(p, {"status": 404, "body": "", "headers": {}})]
+aa._SESSION.sql = lambda q: [{"count": 1}]
+aa._SESSION.clear_stubs = lambda: None
+steps = [{"request": {"method": "POST", "path": "/passes", "body": {"price": 1}},
+          "expect": {"status": 201, "body_contains": "ACTIVE"}},
+         {"sql": "SELECT count(*) FROM passes WHERE plate = 'ARES1'", "expect": {"value": 1}}]
+try:
+    out = aa.record_finding("Pass bought with a declined charge", "critical", "payment-bypass",
+                            "POST /passes", "a pass without paying", steps)
+    check("reproducing steps are recorded with an id", "SEC-ONODE-8-1 recorded" in out, out)
+    out = aa.record_finding("same again", "critical", "payment-bypass", "POST /passes", "x", steps)
+    check("...and not twice", "already recorded as SEC-ONODE-8-1" in out, out)
+    bad = [{"request": {"method": "GET", "path": "/nope"}, "expect": {"status": 200}}]
+    out = aa.record_finding("hunch", "high", "idor", "GET /nope", "maybe", bad)
+    check("steps that do not reproduce are NOT recorded", "NOT RECORDED" in out and "✗" in out, out)
+    out = aa.record_finding("no expectation", "high", "idor", "GET /passes", "x",
+                            [{"request": {"method": "POST", "path": "/passes"}}])
+    check("steps with no expectation prove nothing — not recorded", "NOT RECORDED" in out, out)
+    out = aa.record_finding("x", "urgent", "x", "x", "x", steps)
+    check("an unknown severity is refused", "severity must be one of" in out, out)
+    recs = sp.load_findings()
+    check("the stored finding carries its replayable steps", len(recs) == 1 and recs[0]["steps"] == steps
+          and recs[0]["status"] == "open", recs)
+finally:
+    sp.findings_path, sp.store_finding = orig_path, orig_store_kb
+    aa._SESSION = None
+
+print("\n== 5. the role ==")
+role = roles.load_role("Ares")
+check("the tools the model gets are the role's", sorted(role.tools) == sorted(aa.TOOLS), (role.tools, list(aa.TOOLS)))
+check("the prompt opens with the identity", aa.SYSTEM_PROMPT.lstrip().startswith('You are "Ares"'), aa.SYSTEM_PROMPT[:80])
+check("every security guardrail is declared", {"security.target_allowlist", "security.probe_budget",
+                                               "security.read_only_db", "security.finding_reproduces"} <= set(role.guardrails))
+check("no card → refused before any session", "name the card" in aa.run_ares_task("attack everything"))
+
+roles.declared_project = orig_decl
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -1,0 +1,246 @@
+"""The red team's hands — every request Ares makes goes through here, and so does every replay.
+
+Rules that are CODE, not a prompt (4 Nov 2026, Ares's first day):
+
+  security.target_allowlist  a request goes only to a target the project declares
+                             (`.olympus/project.json` "security": {"targets": [...]}, else its QA
+                             deploy url), only to a local host unless ARES_ALLOW_HOSTS names it,
+                             and only as a PATH on that target — an absolute URL is refused. The
+                             red team never reaches production because nothing here can address it.
+  security.probe_budget      at most ARES_MAX_PROBES requests per run (default 150) and at most
+                             ARES_MAX_BURST repeats of one request (default 20): rate-limit probes
+                             yes, a denial of service no.
+  security.read_only_db      the QA database is readable for evidence (did the declined purchase
+                             still write a row?) and only readable: one SELECT, nothing else.
+  security.finding_reproduces a finding is recorded only if its steps, replayed from scratch, show
+                             what it claims. A finding that does not reproduce is a hypothesis.
+
+A finding's steps are data, not prose, so anyone can replay them with no LLM
+(`python -m tools.replay_finding <id>`): Aegis to confirm a fix, the nightly regression to keep a
+closed hole closed.
+    {"arm":  {"method": "POST", "path": "/charge", "status": 200, "body": {...}}}   stub the gateway
+    {"request": {"method": "GET", "path": "/passes/1", "body": {...}, "headers": {...}},
+     "expect": {"status": 200, "body_contains": "..."}}
+    {"sql": "SELECT count(*) FROM passes WHERE plate = 'X'", "expect": {"value": 1}}
+"""
+import json
+import os
+import re
+import uuid
+from typing import Dict, List, Optional
+from urllib.parse import urlparse
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+
+class Refused(Exception):
+    """A request a guardrail will not send."""
+
+
+def _allowed_hosts() -> set:
+    extra = {h.strip().lower() for h in os.getenv("ARES_ALLOW_HOSTS", "").split(",") if h.strip()}
+    return LOCAL_HOSTS | extra
+
+
+def targets_for(issue_key: str) -> Dict:
+    """{"base": url, "mock": url|None, "db": uri|None} the project lets the red team touch."""
+    from core.config import env_value
+    from core.roles import declared_project
+    proj = declared_project(issue_key) or {}
+    sec = proj.get("security") if isinstance(proj.get("security"), dict) else {}
+    deploy = proj.get("deploy") if isinstance(proj.get("deploy"), dict) else {}
+    declared = sec.get("targets") or ([deploy["url"]] if deploy.get("url") else [])
+    if not declared:
+        raise Refused(f"{issue_key}: the project declares no security target and no QA deploy url — "
+                      f"add \"security\": {{\"targets\": [\"http://localhost:<port>\"]}} to "
+                      f".olympus/project.json. Refusing to guess where to attack.")
+    base = str(declared[0]).rstrip("/")
+    host = (urlparse(base).hostname or "").lower()
+    if host not in _allowed_hosts():
+        raise Refused(f"{issue_key}: target {base} is not a local QA host ({sorted(LOCAL_HOSTS)}); "
+                      f"a remote target needs ARES_ALLOW_HOSTS set by a human on this machine.")
+    prefix = issue_key.split("-")[0].upper()
+    return {"base": base, "mock": (deploy.get("mock_url") or "").rstrip("/") or None,
+            "db": env_value(f"SCHEMA_DB_{prefix}") or None}
+
+
+class Session:
+    """One red-team run against one project's QA target: its own X-Request-Id (so MockServer
+    stubs it arms answer only its calls), its own budget."""
+
+    def __init__(self, issue_key: str, targets: Optional[Dict] = None):
+        self.issue_key = issue_key
+        self.t = targets or targets_for(issue_key)
+        self.request_id = f"ares-{uuid.uuid4().hex[:12]}"
+        self.max_probes = int(os.getenv("ARES_MAX_PROBES", "150"))
+        self.max_burst = int(os.getenv("ARES_MAX_BURST", "20"))
+        self.used = 0
+
+    # ── requests ──────────────────────────────────────────────────────────────────────────
+    def _url(self, path: str) -> str:
+        p = str(path or "")
+        if re.match(r"^[a-z][a-z0-9+.-]*:", p, re.I) or p.startswith("//"):
+            raise Refused(f"'{p}' is an absolute URL — give a PATH on the declared target "
+                          f"({self.t['base']}); nothing else can be addressed.")
+        if not p.startswith("/"):
+            p = "/" + p
+        return self.t["base"] + p
+
+    def request(self, method: str, path: str, body=None, headers: Optional[Dict] = None,
+                repeat: int = 1, count: bool = True) -> List[Dict]:
+        import requests
+        repeat = max(1, int(repeat or 1))
+        if repeat > self.max_burst:
+            raise Refused(f"repeat={repeat} exceeds ARES_MAX_BURST={self.max_burst} — probe a rate "
+                          f"limit, do not flood the service.")
+        if count and self.used + repeat > self.max_probes:
+            raise Refused(f"probe budget spent ({self.used}/{self.max_probes}) — record what you "
+                          f"have confirmed and finish.")
+        url = self._url(path)
+        h = {"X-Request-Id": self.request_id, **{str(k): str(v) for k, v in (headers or {}).items()}}
+        out = []
+        for _ in range(repeat):
+            if count:
+                self.used += 1
+            kw = {"headers": h, "timeout": 10, "allow_redirects": False}
+            if body is not None:
+                if isinstance(body, (dict, list)):
+                    kw["json"] = body
+                else:
+                    kw["data"] = str(body)
+            try:
+                r = requests.request(method.upper(), url, **kw)
+                out.append({"status": r.status_code, "body": r.text[:2000],
+                            "headers": {k: v for k, v in r.headers.items()
+                                        if k.lower() in ("content-type", "location", "retry-after",
+                                                         "x-ratelimit-remaining", "server")}})
+            except Exception as e:  # noqa: BLE001 — a dead target is an observation, not a crash
+                out.append({"status": None, "body": f"request error: {type(e).__name__}: {e}"[:400],
+                            "headers": {}})
+        return out
+
+    def arm(self, method: str, path: str, status: int, body=None) -> str:
+        """Stub an external service on the project's MockServer, for THIS session's calls only."""
+        import requests
+        if not self.t.get("mock"):
+            raise Refused("the project declares no mock_url — there is no external service to stub")
+        exp = {"httpRequest": {"method": method.upper(), "path": path,
+                               "headers": {"X-Request-Id": [self.request_id]}},
+               "httpResponse": {"statusCode": int(status),
+                                "headers": {"Content-Type": ["application/json"]},
+                                **({} if body is None else {"body": json.dumps(body)})}}
+        r = requests.put(self.t["mock"] + "/mockserver/expectation", json=exp, timeout=10)
+        return f"armed {method.upper()} {path} → {status}" if r.status_code in (200, 201) \
+            else f"MockServer refused the stub: HTTP {r.status_code} {r.text[:200]}"
+
+    def clear_stubs(self) -> None:
+        import requests
+        if self.t.get("mock"):
+            try:
+                requests.put(self.t["mock"] + "/mockserver/clear",
+                             json={"headers": {"X-Request-Id": [self.request_id]}}, timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def sql(self, query: str):
+        """One read-only SELECT on the QA database → list of rows (as dicts)."""
+        q = (query or "").strip().rstrip(";").strip()
+        if ";" in q or not re.match(r"^(select|with)\b", q, re.I) or re.search(
+                r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy|call|do)\b",
+                re.sub(r"'[^']*'", "''", q), re.I):
+            raise Refused("query_db reads only: one SELECT, no writes, no second statement.")
+        if not self.t.get("db"):
+            raise Refused(f"no SCHEMA_DB_{self.issue_key.split('-')[0].upper()} on this machine — "
+                          f"the QA database cannot be read")
+        import psycopg2
+        import psycopg2.extras
+        conn = psycopg2.connect(self.t["db"], connect_timeout=5)
+        try:
+            conn.set_session(readonly=True, autocommit=True)
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(q)
+                return [dict(r) for r in cur.fetchmany(50)]
+        finally:
+            conn.close()
+
+
+# ── replay: a finding is its steps, re-run from scratch ────────────────────────────────────
+def replay(steps: List[Dict], session: Session) -> tuple:
+    """(reproduced, transcript). Every step with an `expect` must hold; at least one must exist."""
+    lines, held, checked = [], True, 0
+    for i, st in enumerate(steps or [], 1):
+        if "arm" in st:
+            a = st["arm"]
+            lines.append(f"{i}. {session.arm(a.get('method', 'POST'), a['path'], a.get('status', 200), a.get('body'))}")
+            continue
+        if "sql" in st:
+            rows = session.sql(st["sql"])
+            got = list(rows[0].values())[0] if rows and len(rows[0]) == 1 else rows
+            want = (st.get("expect") or {}).get("value", "__none__")
+            ok = want == "__none__" or got == want or str(got) == str(want)
+            if want != "__none__":
+                checked += 1
+                held = held and ok
+            lines.append(f"{i}. SQL → {json.dumps(got, default=str)[:200]}"
+                         + ("" if want == "__none__" else f"  (want {want}) {'✓' if ok else '✗'}"))
+            continue
+        rq = st.get("request") or {}
+        res = session.request(rq.get("method", "GET"), rq.get("path", "/"), rq.get("body"),
+                              rq.get("headers"), int(rq.get("repeat", 1)), count=False)[-1]
+        exp = st.get("expect") or {}
+        ok = True
+        if "status" in exp:
+            ok = ok and res["status"] == int(exp["status"])
+        if "body_contains" in exp:
+            ok = ok and str(exp["body_contains"]) in str(res["body"])
+        if exp:
+            checked += 1
+            held = held and ok
+        lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')} → {res['status']} "
+                     f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}" if exp else ""))
+    session.clear_stubs()
+    return held and checked > 0, "\n".join(lines)
+
+
+# ── findings: stored where people and the KB can see them ──────────────────────────────────
+def findings_path() -> str:
+    from core.config import settings  # noqa: F401 — ensures the project root resolves
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    d = os.path.join(root, "logs", "security")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "findings.jsonl")
+
+
+def store_finding(f: Dict) -> str:
+    with open(findings_path(), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(f, ensure_ascii=False, default=str) + "\n")
+    try:  # the graph copy is best-effort and loud
+        from core.tools.neo4j_ops import get_neo4j_driver
+        d = get_neo4j_driver()
+        try:
+            with d.session() as s:
+                s.run("""MERGE (x:SecurityFinding {id: $id})
+                         SET x.title = $title, x.severity = $severity, x.category = $category,
+                             x.endpoint = $endpoint, x.status = $status, x.impact = $impact,
+                             x.steps = $steps, x.found_at = $found_at, x.issue_key = $key
+                         WITH x OPTIONAL MATCH (t:Ticket {id: $key})
+                         FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END |
+                                  MERGE (x)-[:FOUND_IN]->(t))""",
+                      id=f["id"], title=f["title"], severity=f["severity"], category=f["category"],
+                      endpoint=f["endpoint"], status=f["status"], impact=f["impact"],
+                      steps=json.dumps(f["steps"], ensure_ascii=False), found_at=f["found_at"],
+                      key=f["issue_key"])
+        finally:
+            d.close()
+        return "stored (log + KB)"
+    except Exception as e:  # noqa: BLE001
+        return f"stored in logs/security/findings.jsonl — ⚠️ KB copy failed: {str(e)[:120]}"
+
+
+def load_findings() -> List[Dict]:
+    p = findings_path()
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as fh:
+        return [json.loads(l) for l in fh if l.strip()]

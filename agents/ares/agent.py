@@ -1,0 +1,310 @@
+"""Ares — the red team. Attacks a card's QA deployment and records only what it can replay.
+
+Every request goes through core/security_probe.py (target allowlist, probe budget, read-only DB,
+replay-before-record); this file is the loop and the tool surface the model sees.
+"""
+import json
+import logging
+import os
+import re
+import sys
+import uuid
+from datetime import datetime
+from typing import Any, Dict
+
+import core.network_fix  # noqa: F401
+from core.config import settings
+from core.llm_client import LLMQueryError, query_qwen_with_retry
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.ticket_key import TICKET_KEY
+from core.tool_result import is_success_output
+from core import security_probe as sp
+
+logger = logging.getLogger("Ares")
+
+_SESSION: "sp.Session | None" = None      # one per run — its request id scopes its stubs
+_RECORDED: list = []                      # findings recorded in this run (for the summary)
+
+
+def _session() -> "sp.Session":
+    if _SESSION is None:
+        raise sp.Refused("no target session — run Ares through run_ares_task(<KEY>)")
+    return _SESSION
+
+
+# ==============================================================================
+# 🛠️ TOOLS
+# ==============================================================================
+def get_attack_surface(issue_key: str = None) -> str:
+    """Everything the project ships (contracts on main) + this card's contract, as the model reads it."""
+    s = _session()
+    key = (issue_key or s.issue_key).strip().upper()
+    from core.contract_store import contract_from_git, delivered_contracts
+    contracts = {k: c for k, c, _t in delivered_contracts(key)}
+    card = contract_from_git(key)
+    if card:
+        contracts[key] = card
+    if not contracts:
+        return f"[ERROR] no design contract found for {key} or its project — nothing to map"
+    lines = [f"🎯 Target: {s.t['base']}  (stub server: {s.t.get('mock') or 'none'} · "
+             f"db: {'readable' if s.t.get('db') else 'not available'}) · probes left: "
+             f"{s.max_probes - s.used}", f"The card under attack: {key}", ""]
+    for k in sorted(contracts, key=lambda x: (x != key, x)):
+        c = contracts[k]
+        lines.append(f"## {k}{'  ← THIS CARD' if k == key else ''}: {c.get('summary', '')}")
+        for ep in c.get("endpoints") or []:
+            if isinstance(ep, dict):
+                lines.append(f"- {ep.get('method', '?')} {ep.get('path', '?')}  request: "
+                             f"{json.dumps(ep.get('request', c.get('request')), ensure_ascii=False)[:400]}")
+        for i, r in enumerate(c.get("business_rules") or [], 1):
+            lines.append(f"  B{i}. {str(r)[:220]}")
+        for i, e in enumerate(c.get("error_contract") or [], 1):
+            if isinstance(e, dict):
+                lines.append(f"  E{i}. {str(e.get('condition'))[:140]} → {e.get('status')} "
+                             f"{json.dumps(e.get('body'), ensure_ascii=False)[:120]}")
+        if c.get("schema_changes"):
+            lines.append(f"  tables: {' | '.join(str(x)[:160] for x in c['schema_changes'])}")
+        lines.append("")
+    return "\n".join(lines)[:12000]
+
+
+def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int = 1) -> str:
+    """One request (or a short burst) to the declared QA target."""
+    s = _session()
+    res = s.request(method, path, body, headers, repeat)
+    if len(res) == 1:
+        r = res[0]
+        return (f"[SUCCESS] {method.upper()} {path} → {r['status']} {json.dumps(r['headers'])}\n"
+                f"{r['body']}\n(probes left: {s.max_probes - s.used})")
+    statuses = [r["status"] for r in res]
+    return (f"[SUCCESS] {method.upper()} {path} ×{len(res)} → statuses {statuses}\nlast body: "
+            f"{res[-1]['body'][:800]}\n(probes left: {s.max_probes - s.used})")
+
+
+def arm_stub(method: str, path: str, status: int, body=None) -> str:
+    """Make the external service (MockServer) answer YOUR next calls this way."""
+    return "[SUCCESS] " + _session().arm(method, path, status, body)
+
+
+def query_db(sql: str) -> str:
+    """One read-only SELECT on the QA database — evidence of side effects."""
+    rows = _session().sql(sql)
+    return "[SUCCESS] " + json.dumps(rows, ensure_ascii=False, default=str)[:3000]
+
+
+def record_finding(title: str, severity: str, category: str, endpoint: str, impact: str,
+                   steps: list) -> str:
+    """Replay `steps` from scratch; store the finding only if they reproduce it."""
+    s = _session()
+    severity = str(severity or "").lower().strip()
+    if severity not in sp.SEVERITIES:
+        return f"[ERROR] severity must be one of {sp.SEVERITIES}"
+    if not isinstance(steps, list) or not steps:
+        return "[ERROR] steps must be a non-empty list of replayable steps (see the tool description)"
+    for f in sp.load_findings():
+        if f.get("issue_key") == s.issue_key and f.get("status") == "open" and \
+                f.get("endpoint") == endpoint and f.get("category") == category:
+            return f"[SUCCESS] already recorded as {f['id']} — not stored twice"
+    try:
+        reproduced, transcript = sp.replay(steps, s)
+    except sp.Refused as e:
+        return f"[ERROR] replay refused: {e}"
+    if not reproduced:
+        return ("[ERROR] ❌ NOT RECORDED — the steps did not reproduce what they claim (every "
+                "`expect` must hold, and at least one must exist). A finding that does not "
+                f"reproduce is a hypothesis. Replay:\n{transcript}")
+    n = 1 + sum(1 for f in sp.load_findings() if f.get("issue_key") == s.issue_key)
+    finding = {"id": f"SEC-{s.issue_key}-{n}", "issue_key": s.issue_key, "title": title,
+               "severity": severity, "category": category, "endpoint": endpoint,
+               "impact": impact, "steps": steps, "status": "open",
+               "found_at": datetime.now().isoformat(timespec="seconds"),
+               "target": s.t["base"], "replay": transcript}
+    where = sp.store_finding(finding)
+    _RECORDED.append(finding)
+    return f"[SUCCESS] 🔴 {finding['id']} recorded ({severity}) — reproduced on replay; {where}"
+
+
+from core.tools.apollo_client import ask_apollo  # noqa: E402
+
+TOOLS = {
+    "get_attack_surface": get_attack_surface,
+    "ask_apollo": ask_apollo,
+    "probe": probe,
+    "arm_stub": arm_stub,
+    "query_db": query_db,
+    "record_finding": record_finding,
+}
+
+from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
+
+
+def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if tool_name not in TOOLS:
+        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
+    try:
+        raw = str(TOOLS[tool_name](**(args or {})))
+        return {"success": is_success_output(raw), "output": raw}
+    except sp.Refused as e:
+        return {"success": False, "output": f"⛔ REFUSED: {e}"}
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "output": f"Error executing {tool_name}: {e}"}
+
+
+# ==============================================================================
+# 🧠 SYSTEM PROMPT
+# ==============================================================================
+def _load_skills() -> dict:
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+    out = {}
+    for f in os.listdir(d):
+        if f.endswith(".md"):
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                out[f] = fh.read().replace("\r\n", "\n").strip()
+    return out
+
+
+_SKILLS = _load_skills()
+
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Ares")
+
+SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
+
+*** 🛠️ TOOLS ***
+1. `get_attack_surface(issue_key=None)` — every shipped endpoint, request shape, rule and declared
+   error of the project, the card under attack first. Call it once, first.
+2. `ask_apollo(question)` — the knowledge base: code behind an endpoint, what changed, past issues.
+3. `probe(method, path, body=None, headers=None, repeat=1)` — one request (or a burst of up to 20)
+   to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw string to
+   send malformed input).
+4. `arm_stub(method, path, status, body=None)` — make the external service (e.g. the payment
+   gateway at "/charge") answer your own following requests with this status/body.
+5. `query_db(sql)` — one read-only SELECT on the QA database.
+6. `record_finding(title, severity, category, endpoint, impact, steps)` — store a CONFIRMED hole.
+   `steps` is a list replayed from scratch before anything is stored:
+     {"arm": {"method": "POST", "path": "/charge", "status": 200, "body": {"status": "DECLINED"}}}
+     {"request": {"method": "POST", "path": "/passes", "body": {...}},
+      "expect": {"status": 201, "body_contains": "ACTIVE"}}
+     {"sql": "SELECT count(*) FROM passes WHERE plate = 'X1'", "expect": {"value": 1}}
+   Every `expect` must hold on replay. Put a value only YOUR steps create in anything you query
+   (e.g. a unique plate), so the evidence is yours alone.
+7. `task_complete(summary)` — finish: what you attacked, what held, what you recorded.
+
+*** ⚠️ PROTOCOL ***
+One action per turn, as strict JSON, and wait for its result:
+{ "action": "probe", "args": { "method": "GET", "path": "/passes/1" } }
+"""
+
+
+# ==============================================================================
+# 🧭 THE LOOP (core/loop_graph.py — same runtime as every agent)
+# ==============================================================================
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
+
+_STATE_KEYS = ("history", "no_action_turns", "max_no_action")
+_EXTRA_KEYS = ()
+
+
+def checkpoint_state(job_id: str) -> dict:
+    return _checkpoint_state("ares", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+    history = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task}]
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    _advance = True
+    try:
+        print(f"\n🔄 Thinking (Step {step + 1})...")
+        from core.history_trim import compact_history
+        history = compact_history(history, agent="Ares")
+        try:
+            content = query_qwen_with_retry(history, agent="Ares", think=False)
+        except LLMQueryError as e:
+            raise Halt(f"LLM query failed after retries: {e}")
+        print(f"🤖 Ares: {content[:120]}...")
+        tool_calls = _extract_all_jsons(sanitize_json_input(content))
+        if not tool_calls:
+            history.append({"role": "assistant", "content": content})
+            no_action_turns += 1
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the round")
+                raise Done(f"❌ Stalled: {no_action_turns} turns with no action JSON. Last reply:\n{content[:1500]}")
+            history.append({"role": "user", "content": (
+                "No action JSON found. Call exactly one tool, or finish with "
+                '{"action": "task_complete", "args": {"summary": "..."}}.')})
+            raise Next()
+        no_action_turns = 0
+        call = tool_calls[0]                       # one action per turn — extras are not run
+        action, args = call.get("action"), call.get("args", {}) or {}
+        if action == "task_complete":
+            raise Done(args.get("summary", "Done"))
+        if action not in TOOLS:
+            out = f"❌ Error: Tool '{action}' not found."
+        else:
+            print(f"🔧 Executing: {action}")
+            out = run_tool("Ares", action, args, execute_tool_dynamic, step=step,
+                           max_steps=max_steps)["output"]
+        print(f"📄 Result: {out[:240]}")
+        history.append({"role": "assistant", "content": content})
+        history.append({"role": "user", "content": f"Tool Output ({action}): {out}"})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
+    return st
+
+
+def run_ares_task(task: str, max_steps: int = 40, job_id: str = None, resume: bool = False):
+    """A red-team round. The card key in `task` picks the project and its declared target."""
+    global _SESSION
+    settings.CURRENT_AGENT_NAME = "Ares"
+    m = re.search(rf"({TICKET_KEY})", task or "")
+    if not m:
+        return "⛔ Ares refused: name the card to attack (e.g. 'Attack ONODE-8')."
+    key = m.group(1)
+    try:
+        _SESSION = sp.Session(key)
+    except sp.Refused as e:
+        return f"⛔ Ares refused: {e}"
+    _RECORDED.clear()
+    job_id = job_id or f"ares_{uuid.uuid4().hex[:8]}"
+    print(f"🔴 Ares → {key} at {_SESSION.t['base']} (budget {_SESSION.max_probes} probes)")
+    final = _run_loop(agent="ares", job_id=job_id, max_steps=max_steps, task=task,
+                      state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      resume_hint=f"run_ares_task(task, job_id={job_id!r}, resume=True)")
+    _SESSION.clear_stubs()
+    rec = "\n".join(f"  🔴 {f['id']} [{f['severity']}] {f['title']}" for f in _RECORDED) or "  (none)"
+    tail = f"\n\nFindings recorded this round ({len(_RECORDED)}, probes used {_SESSION.used}):\n{rec}"
+    if "refused" in final:
+        return final["refused"]
+    if final.get("done"):
+        return str(final.get("result")) + tail
+    if final.get("halted"):
+        return None
+    return "❌ Ares ran out of steps." + tail
+
+
+if __name__ == "__main__":
+    print(run_ares_task(" ".join(sys.argv[1:]) or "Attack ONODE-8"))

@@ -57,6 +57,7 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 | Athena | `agents/athena/agent.py` | Test case design → CSV | 25 |
 | Artemis | `agents/artemis/agent.py` | Robot Framework test execution | 50 |
 | Hephaestus | `agents/hephaestus/agent.py` | Developer (stack from the repo): code → commit → push → PR | 75 |
+| Ares | `agents/ares/agent.py` | Red team: attacks a card's QA deployment, records only replayable findings | 40 |
 
 ### Core Infrastructure (`core/`)
 
@@ -317,6 +318,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Olympus's own clone (`<qa>_Regression`, never an agent's) with no LLM. Every report goes through
   `sync_test_results.sync_any_results`: Robot output.xml, Playwright JSON, or **JUnit XML** — the
   report every stack and CI writes, so a new stack or CI needs no new parser. `evals/test_ci_regression.py`.
+- **Ares, the red team (since 4 Nov 2026).** `python run_ares.py <KEY>` attacks the card's QA
+  deployment (target = `.olympus/project.json` `security.targets`, else `deploy.url`; local hosts
+  only unless `ARES_ALLOW_HOSTS`). Every request goes through `core/security_probe.py`: paths only
+  (an absolute URL is refused), `ARES_MAX_PROBES` (150) per run and `ARES_MAX_BURST` (20), a
+  read-only single-SELECT `query_db`, MockServer stubs scoped to its own X-Request-Id. A finding
+  is stored (`logs/security/findings.jsonl` + `(SecurityFinding)-[:FOUND_IN]->(Ticket)`) only if
+  its steps replay from scratch and show the hole; `python -m tools.replay_finding <id|KEY|--open>`
+  replays with no LLM (Aegis's verification, a nightly security regression). Not wired into the
+  choreography yet. Aegis (blue team: mitigations via Prometheus, resilience tests, verify by
+  replay) is next. `evals/test_ares.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

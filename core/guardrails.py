@@ -27,7 +27,7 @@ Kinds
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus")
+LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus", "Ares")
 
 
 @dataclass(frozen=True)
@@ -270,6 +270,25 @@ _REG = [
        stacks=("playwright",),
        hooks={"before_tool": "core.guard_hooks:spec_fidelity_before",
               "after_tool": "core.guard_hooks:spec_fidelity_after"}),
+    # ── security: the red team's rules, enforced where its requests are made ─────────────
+    _g("security.target_allowlist", "tool",
+       "A red-team request goes only to the target the project declares (security.targets, else its "
+       "QA url), only to a local host unless ARES_ALLOW_HOSTS names it, and only as a path.",
+       "4 Nov 2026: an attacking agent must be unable to address production, not merely told not to",
+       {"Ares": ("core.security_probe:Session._url", ("absolute URL",)),
+        }),
+    _g("security.probe_budget", "tool",
+       "At most ARES_MAX_PROBES requests per run and ARES_MAX_BURST repeats of one request.",
+       "probing a rate limit is a test; flooding the QA stack is an outage",
+       {"Ares": ("core.security_probe:Session.request", ("ARES_MAX_BURST", "probe budget spent"))}),
+    _g("security.read_only_db", "tool",
+       "The red team reads the QA database for evidence with one SELECT and nothing else.",
+       "evidence of a side effect needs a read; a write would manufacture the evidence",
+       {"Ares": ("core.security_probe:Session.sql", ("reads only", "readonly=True"))}),
+    _g("security.finding_reproduces", "artifact",
+       "A finding is stored only if its steps, replayed from scratch, show what it claims.",
+       "a finding that does not reproduce is a hypothesis, and a fix cannot be verified against it",
+       {"Ares": ("agents.ares.agent:record_finding", ("sp.replay(", "NOT RECORDED"))}),
     _g("tool.retired_declarations", "tool",
        "A suite is refused while other suites still use fields/text this card retires.",
        "Jenkins #57 / #66: renamed fields broke five older suites in another repo",
