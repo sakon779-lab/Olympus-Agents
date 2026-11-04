@@ -637,6 +637,27 @@ def on_deploy_done(event):
                        {"issue_key": key, "summary": str(res or "")[:300]})]
 
 
+def on_tests_failed(event):
+    """QA red on a deployment whose code is already MERGED (gate 3 auto-merges before QA runs) —
+    main itself may be broken. Nobody listened to this event: ONODE-15's breaker turned the whole
+    API regression red on main, and the only trace was a log line. Now the card says so where
+    people look (a Jira comment), with Artemis's own words. No automatic revert — a person or the
+    next round decides whether the code, the tests or the environment is wrong."""
+    key = _key(event)
+    summary = str(event.get("payload", {}).get("summary") or "").strip()
+    try:
+        from core.tools.jira_ops import add_issue_comment
+        add_issue_comment(key, "🔴 QA is RED on the deployed QA environment after this card was "
+                               "merged — main may be broken for every card that follows.\n\n"
+                               f"Artemis:\n{summary[:1500] or '(no summary)'}\n\n"
+                               "Decide: a code fix (new card / revision), a test fix, or an "
+                               "environment fix. Nothing was reverted automatically.")
+        logger.warning(f"🔴 {key}: tests.failed — commented on the card")
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"🔴 {key}: tests.failed and the card could not be told: {e}")
+    return []
+
+
 # ── Red / blue team ──────────────────────────────────────────────────────────────────────────
 # Ares and Aegis run as their OWN process, not in a handler thread: the run id and issue key are
 # process-wide globals (core/agent_context), and both agents tag a fresh run when they start — in
@@ -799,6 +820,7 @@ CHOREOGRAPHY = {
     "code.rejected": [on_code_rejected],
     "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
+    "tests.failed": [on_tests_failed],                                # Themis: red after merge
     "tests.passed": [on_tests_passed_ares],                           # red team (per-card policy)
     "security.finding": [on_security_finding],                        # blue team
 }

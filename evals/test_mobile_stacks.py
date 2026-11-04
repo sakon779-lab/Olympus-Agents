@@ -165,6 +165,18 @@ check("green run, nothing said against it → a pass", ch._ok(art._round_verdict
 # ONODE-15: Artemis HALTED on the run's token cap (every gate red) and returned None
 check("a halted round (None) is not a success", not ch._ok(None) and not ch._ok(""))
 check("a '⏸️ HALTED' result is not a success", not ch._ok("⏸️ HALTED at step 20: token cap"))
+# ...and a red QA after merge is no longer a dead end (nobody listened to tests.failed)
+import core.tools.jira_ops as jo  # noqa: E402
+posted = []
+orig_comment = jo.add_issue_comment
+jo.add_issue_comment = lambda key, text: posted.append((key, text)) or True
+try:
+    out = ch.on_tests_failed({"payload": {"issue_key": "ONODE-15", "summary": "ONODE-8 suite: 503 x8"}})
+    check("tests.failed → the card gets a comment with Artemis's words, nothing reverted",
+          out == [] and posted and posted[0][0] == "ONODE-15" and "503 x8" in posted[0][1], posted)
+    check("tests.failed is wired in CHOREOGRAPHY", ch.on_tests_failed in ch.CHOREOGRAPHY["tests.failed"])
+finally:
+    jo.add_issue_comment = orig_comment
 
 print("\n== 7. the QA build may call an http:// QA API (release builds refuse cleartext) ==")
 import core.mobile_deploy as md  # noqa: E402

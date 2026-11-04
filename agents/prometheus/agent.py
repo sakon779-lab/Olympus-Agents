@@ -627,6 +627,41 @@ def _check_prose_statuses(contract: dict) -> list:
     return problems
 
 
+_SHARED_STATE_RE = re.compile(
+    r"circuit[ -]?breaker|rate[ -]?limit|throttl|process[ -]wide|singleton|global counter|"
+    r"in-memory (?:cache|counter)|shared (?:counter|state)|lockout", re.IGNORECASE)
+
+
+def _check_shared_state(contract) -> list:
+    """State one request leaves for the NEXT (a breaker, a rate limiter, a lockout, an in-memory
+    counter) must say how the parallel QA suite stays independent of it.
+
+    ONODE-15's process-wide circuit breaker counted every gateway failure; the API suite's own
+    tests mock gateway failures in parallel, opened it, and every other test got 503 — the whole
+    regression went red on main. The contract never had to answer "what does this do to the tests
+    running beside each other?". Now it does: `shared_state: [{"what", "qa_isolation"}]`."""
+    if not isinstance(contract, dict):
+        return []
+    text = json.dumps({k: contract.get(k) for k in ("summary", "business_rules", "edge_cases",
+                                                    "error_contract", "files_to_touch")},
+                      ensure_ascii=False)
+    m = _SHARED_STATE_RE.search(text)
+    if not m:
+        return []
+    rows = contract.get("shared_state")
+    ok = isinstance(rows, list) and rows and all(
+        isinstance(r, dict) and str(r.get("what") or "").strip() and str(r.get("qa_isolation") or "").strip()
+        for r in rows)
+    if ok:
+        return []
+    return [f"the contract keeps state across requests ('{m.group(0)}') but has no `shared_state` "
+            f"entry saying how the PARALLEL QA suite stays independent of it. Add "
+            f"\"shared_state\": [{{\"what\": \"<the state>\", \"qa_isolation\": \"<how>\"}}] — e.g. "
+            f"the QA deployment sets its threshold out of the suite's reach (an env var in the QA "
+            f"compose) and the behaviour itself is proven by unit tests, or the state is keyed so "
+            f"one test cannot move another's (ONODE-15: the suite opened its own breaker, 503 everywhere)."]
+
+
 def _check_performance(contract) -> list:
     """The optional `performance` budgets are well-formed and name this card's endpoints
     (core/perf_budget) — Artemis proves them with k6, so a malformed one is unprovable."""
@@ -827,6 +862,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_guarded(_undeclared_example_fields, contract))
     errors.extend(_guarded(_check_performance, contract))
     errors.extend(_guarded(_check_app, contract))
+    errors.extend(_guarded(_check_shared_state, contract))
 
     return errors
 

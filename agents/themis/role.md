@@ -46,6 +46,7 @@ listens:
   code.ready: on_code_ready_review
   code.reviewed: on_code_reviewed
   code.approved: on_code_approved
+  tests.failed: on_tests_failed
 emits:
 - design.approved
 - design.rejected

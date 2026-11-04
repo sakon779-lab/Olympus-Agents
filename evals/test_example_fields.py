@@ -81,6 +81,18 @@ check("...the same literal in `notes` satisfies the card gate", _check_card_lite
 ids = [o.id for o in obligations(c)]
 check("...and `notes` creates no test obligation", ids and not any("txn_id" in o.text and o.id.startswith("B") and "fraudulent" in o.text for o in obligations(c)), ids)
 
+print("\n== state across requests must say how the parallel QA suite stays independent (ONODE-15) ==")
+from agents.prometheus.agent import _check_shared_state  # noqa: E402
+c = {"summary": "POST /passes: timeout + process-wide circuit breaker on the gateway",
+     "business_rules": ["after 5 consecutive gateway failures the circuit breaker opens for 30s"]}
+check("a circuit breaker with no shared_state → refused, naming it", bool(_check_shared_state(c)))
+c["shared_state"] = [{"what": "the breaker", "qa_isolation": "QA compose sets the threshold to 1000000; unit tests prove it"}]
+check("...with shared_state {what, qa_isolation} → accepted", _check_shared_state(c) == [])
+c["shared_state"] = [{"what": "the breaker"}]
+check("...an entry with no qa_isolation is still refused", bool(_check_shared_state(c)))
+check("a card with no cross-request state is untouched",
+      _check_shared_state({"summary": "quote a pass price", "business_rules": ["price = rate * months"]}) == [])
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

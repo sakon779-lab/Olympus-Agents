@@ -40,6 +40,13 @@ Output ONE JSON object with EXACTLY these keys:
   - anything that needs an environment the QA stack does not run with
   - a closing condition run by a tool, not by the API (`python -m tools.replay_finding …`) → `unit`, or better `notes`
   `"test_layers": {"E4": "unit", "B8": "unit"}`. ONODE-10 left both at their defaults; QA was forced to design "drop the passes table during the call" on a shared, parallel database, and the round died there. Move an id to `both` when a unit-layer item ALSO needs proof over the real interface.
+- `shared_state` (REQUIRED when the card keeps state one request leaves for the next — a circuit
+  breaker, a rate limiter, a lockout, an in-memory counter or cache): `[{"what": "the breaker in
+  paymentGateway.ts", "qa_isolation": "QA compose sets PAYMENT_GATEWAY_BREAKER_THRESHOLD=1000000;
+  the breaker itself is proven by unit tests with a fake clock"}]`. The QA suite runs in PARALLEL
+  on one deployment: tests that make the gateway fail on purpose would trip a process-wide breaker
+  for every other test (ONODE-15: the whole regression went 503). Say how they stay independent —
+  the QA deployment's setting, or state keyed per caller — and keep the behaviour in unit tests.
 - `notes` (optional) — a list of plain sentences for people: what the card's quoted strings
   were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
   a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must
