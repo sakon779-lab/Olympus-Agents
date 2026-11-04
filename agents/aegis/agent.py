@@ -98,6 +98,15 @@ def open_fix_card(finding_id: str, summary: str, description: str) -> str:
     f = _finding(finding_id)
     if f.get("fix_card"):
         return f"[SUCCESS] {f['id']} already has fix card {f['fix_card']} — not opened twice"
+    # a finding recorded before Ares checked reachability is checked here: it needs a stubbed
+    # dependency failure and shows the service refusing work → resilience, not a hole to fix
+    if any(isinstance(st, dict) and "arm" in st for st in f.get("steps") or []) \
+            and sp.proves_unavailability(f.get("steps")) \
+            and f.get("precondition") != sp.ATTACKER:
+        return (f"[ERROR] ❌ NO CARD — {f['id']} shows the service refusing work (5xx/429) after a "
+                f"stubbed dependency answered badly. No outside attacker controls that dependency, "
+                f"and failing closed when it fails is resilience. Triage it `info` with that reason "
+                f"(SEC-ONODE-15-1 / ONODE-20).")
     body = (description.rstrip() + "\n\n"
             f"หลักฐานจาก red team / Evidence ({f['id']}, severity {f['severity']}):\n"
             + "\n".join("  " + json.dumps(st, ensure_ascii=False) for st in f["steps"]) + "\n"

@@ -7,6 +7,14 @@
    passes `typeof === 'string'`", not "validation issue".
 3. **Triage honestly** with `triage_finding`: severity by real impact and how reachable it is (an
    attacker on the internet vs. a misbehaving partner vs. an insider), with one line of why.
+   **Walk the steps and name who performs each one.** A request: anyone. An `arm` step: whoever
+   controls that dependency — never an outside attacker. The finding's `precondition` says what
+   the replay without the `arm` steps showed (`attacker` / `dependency_misbehaves`). A finding
+   whose effect needs the dependency to fail and whose impact is the service refusing work is not
+   a vulnerability: triage it `info` with that reason and open NO card (SEC-ONODE-15-1: a breaker
+   opening after five stubbed gateway 500s was triaged high and became a fix card for a breaker
+   doing its job). A `dependency_misbehaves` finding that hands out value (a pass without a
+   charge) IS real — the fix is to stop trusting the dependency's answer.
 4. **Design the defense in layers** — each layer is something a test can prove:
    - **Prevent** — refuse at the boundary: the exact rule (e.g. "txn_id must be a non-empty
      string of ≤ 64 chars", "the gateway's echoed amount must equal the price").

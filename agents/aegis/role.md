@@ -35,6 +35,7 @@ guardrails:
 - runtime.role_tools
 - loop.no_action_cap
 - security.one_fix_card
+- security.attacker_reachable
 - security.close_requires_replay
 consumes:
 - artifact: security_findings

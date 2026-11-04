@@ -257,6 +257,40 @@ def replay(steps: List[Dict], session: Session) -> tuple:
     return verdict, f"(this replay's {{{{run}}}} = {run})\n" + "\n".join(lines)
 
 
+# ── who can perform the steps? ─────────────────────────────────────────────────────────────
+ATTACKER, DEPENDENCY = "attacker", "dependency_misbehaves"
+
+
+def reachability(steps: List[Dict], session: "Session") -> tuple:
+    """(ATTACKER | DEPENDENCY, why). A replay proves the EFFECT; it does not prove an attacker can
+    cause it. `arm` steps make a dependency answer the way the finding needs — something no real
+    attacker controls. So the steps are replayed once more WITHOUT them: still OPEN → requests
+    anyone can send cause it (ATTACKER); not → it needs the dependency to misbehave (DEPENDENCY).
+    Steps with no `arm` are attacker-only by construction."""
+    if not any(isinstance(st, dict) and "arm" in st for st in steps or []):
+        return ATTACKER, "no step arms a dependency"
+    bare = [st for st in steps if not (isinstance(st, dict) and "arm" in st)]
+    verdict, _ = replay(bare, session)
+    if verdict == OPEN:
+        return ATTACKER, "it still reproduces with every `arm` step removed"
+    return DEPENDENCY, (f"without the `arm` steps the replay is {verdict.upper()} — the effect "
+                        f"needs the dependency to answer as the stub did")
+
+
+def proves_unavailability(steps: List[Dict]) -> bool:
+    """Is what the finding SHOWS the service refusing work? The last request's expected status
+    is 5xx or 429 (SEC-ONODE-15-1: 503 'temporarily unavailable')."""
+    reqs = [st for st in steps or [] if isinstance(st, dict) and "request" in st]
+    if not reqs:
+        return False
+    status = (reqs[-1].get("expect") or {}).get("status")
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        return False
+    return status == 429 or 500 <= status <= 599
+
+
 # ── findings: stored where people and the KB can see them ──────────────────────────────────
 def findings_path() -> str:
     from core.config import settings  # noqa: F401 — ensures the project root resolves

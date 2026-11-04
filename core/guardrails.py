@@ -312,6 +312,14 @@ _REG = [
        "A finding is stored only if its steps, replayed from scratch, show what it claims.",
        "a finding that does not reproduce is a hypothesis, and a fix cannot be verified against it",
        {"Ares": ("agents.ares.agent:record_finding", ("sp.replay(", "NOT RECORDED"))}),
+    _g("security.attacker_reachable", "artifact",
+       "A finding is replayed again WITHOUT its `arm` steps: if it needs a dependency to misbehave "
+       "it is labelled so, and if what it shows is the service refusing work (5xx/429) it is not "
+       "recorded at all — failing closed when a dependency fails is resilience.",
+       "SEC-ONODE-15-1: five stubbed gateway 500s opened the circuit breaker, recorded as a high "
+       "DoS; no attacker controls the gateway (false positive, ONODE-20 opened for nothing)",
+       {"Ares": ("agents.ares.agent:record_finding", ("sp.reachability(", "proves_unavailability")),
+        "Aegis": ("agents.aegis.agent:open_fix_card", ("proves_unavailability", "NO CARD"))}),
     _g("security.one_fix_card", "artifact",
        "A finding gets one fix card; asking again returns the first one.",
        "a defense split over several cards is a defense nobody can verify as one",

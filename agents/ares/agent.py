@@ -127,10 +127,24 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
         return (f"[ERROR] ❌ NOT RECORDED — replay was {verdict.upper()}: every `expect` must hold "
                 "(and at least one must exist). A finding that does not reproduce is a "
                 f"hypothesis. Replay:\n{transcript}")
+    # WHO can perform these steps? A replay proves the effect, not that an attacker can cause it.
+    # Arming a stub is controlling a dependency — no real attacker can make the payment gateway
+    # answer 500. SEC-ONODE-15-1 "proved" a DoS that way: the breaker opened after five stubbed
+    # 500s, which is exactly what a breaker is for (false positive; ONODE-20 opened for nothing).
+    precondition, why = sp.reachability(steps, s)
+    if precondition == sp.DEPENDENCY and sp.proves_unavailability(steps):
+        return ("[ERROR] ❌ NOT RECORDED — the effect needs the dependency to FAIL (it disappears "
+                "when the `arm` steps are removed) and what it shows is the service refusing work "
+                "(5xx/429). Failing closed when a dependency fails is resilience behaviour, not a "
+                "vulnerability. Record an availability finding only when requests ANYONE can send "
+                f"cause it on their own. {why}")
     n = 1 + sum(1 for f in sp.load_findings() if f.get("issue_key") == s.issue_key)
     finding = {"id": f"SEC-{s.issue_key}-{n}", "issue_key": s.issue_key, "title": title,
                "severity": severity, "category": category, "endpoint": endpoint,
                "impact": impact, "steps": steps, "status": "open",
+               # attacker = requests anyone can send cause it; dependency_misbehaves = it needs
+               # a dependency to answer wrongly (a trust-boundary bug, e.g. SEC-ONODE-8-1)
+               "precondition": precondition,
                "found_at": datetime.now().isoformat(timespec="seconds"),
                "target": s.t["base"], "replay": transcript}
     where = sp.store_finding(finding)

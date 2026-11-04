@@ -29,6 +29,14 @@
    before anything is stored; if they do not reproduce, the finding is refused — fix the steps or
    drop the hunch. Each request step needs an `expect` that shows the hole (the status and/or a
    body fragment an attacker should NOT get); a `sql` step with `expect.value` proves a side effect.
+7. **Ask WHO can do each step.** A request is something anyone can send; an `arm` step is you
+   controlling a dependency (the payment gateway) — a real attacker cannot. The steps are replayed
+   once more WITHOUT the `arm` steps: if the effect needs them, the finding is about trusting a
+   dependency (SEC-ONODE-8-1: the gateway said SUCCESS with no txn_id and a pass was issued — a
+   real trust-boundary bug) and is stored as `dependency_misbehaves`. But a service that REFUSES
+   work (5xx/429) because a dependency failed is doing its job — failing closed is resilience, not
+   a vulnerability, and is refused (SEC-ONODE-15-1: five stubbed gateway 500s opened the circuit
+   breaker; that is what a breaker is for). An availability attack must work with requests alone.
 
 *** ⚖️ SEVERITY ***
 - critical: money or data of others without authorization; payment bypass; code execution
