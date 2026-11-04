@@ -129,9 +129,37 @@ def _unused_branch_name(workspace: str, branch: str) -> str:
     return candidate
 
 
+def _catch_up_with_base(workspace: str, base_branch: str) -> str:
+    """Bring a RESUMED branch up to date with origin/<base> by a merge (never a rebase: the
+    branch is pushed and its PR is open, so its history must not be rewritten).
+
+    ONODE-12: Artemis resumed a branch cut before the CSV it implements was corrected on main
+    (qa#220). His workspace still held the old CSV, so the fidelity gate compared the spec with
+    the wrong rows, found nothing, and a stale assertion went green. A conflict is never
+    resolved here — the merge is aborted and the agent is told which files collide."""
+    behind = run_git_cmd(f"git rev-list --count HEAD..origin/{base_branch}",
+                         cwd=workspace, check=False).strip()
+    if not behind.isdigit() or int(behind) == 0:
+        return ""
+    try:
+        run_git_cmd(f"git merge --no-edit origin/{base_branch}", cwd=workspace)
+        return (f"🔀 Merged {behind} new commit(s) from origin/{base_branch} into this branch — "
+                f"files the card depends on (its CSV, its contract) may have changed since the "
+                f"last round; read them again before trusting what you wrote then.")
+    except Exception:
+        conflicts = run_git_cmd("git diff --name-only --diff-filter=U", cwd=workspace,
+                                check=False).strip().replace("\n", ", ")
+        run_git_cmd("git merge --abort", cwd=workspace, check=False)
+        return (f"⚠️ This branch is {behind} commit(s) behind origin/{base_branch} and merging "
+                f"them conflicts in: {conflicts or 'unknown files'}. The branch was left as it "
+                f"was. Resolve it deliberately (git_pull from {base_branch}) before you rely on "
+                f"any file main has changed.")
+
+
 def _resume_brief(workspace: str, branch: str, base_branch: str) -> str:
     """What the agent reads instead of the code it would otherwise rewrite from scratch."""
-    log = run_git_cmd(f"git log --oneline --no-decorate origin/{base_branch}..HEAD",
+    # --no-merges: the catch-up merge from base is not work of this card
+    log = run_git_cmd(f"git log --oneline --no-decorate --no-merges origin/{base_branch}..HEAD",
                       cwd=workspace, check=False).strip()
     stat = run_git_cmd(f"git diff --stat origin/{base_branch}...HEAD",
                        cwd=workspace, check=False).strip()
@@ -377,6 +405,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
             run_git_cmd("git clean -fd -e .venv", cwd=agent_workspace, check=False)
             logger.info(f"🌿 Creating/Resetting {feature_branch} from {start_point}")
             run_git_cmd(f"git checkout -B {feature_branch} {start_point}", cwd=agent_workspace)
+        catch_up = _catch_up_with_base(agent_workspace, base_branch) if resumed else ""
         # ---------------------------------------------------------
 
         # =========================================================
@@ -482,6 +511,8 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
             ready += "\n" + "\n".join(setup_notes)
         if resumed:
             ready += "\n\n" + _resume_brief(agent_workspace, feature_branch, base_branch)
+            if catch_up:
+                ready += "\n" + catch_up
         return ready
 
     except Exception as e:

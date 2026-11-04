@@ -209,5 +209,20 @@ git_setup_workspace("RSM-4", agent_name="hephaestus", job_id="design")
 check("an OPEN PR's name is live work — kept", current_branch() == "feature/RSM-4-hephaestus-design",
       current_branch())
 
+print("\n== 9. a resumed branch catches up with main (ONODE-12, 4 Nov 2026) ==")
+# Artemis resumed a branch cut before the CSV it implements was fixed on main; his workspace kept
+# the old CSV and the fidelity gate checked the spec against the wrong rows
+set_issue_key("RSM-1")
+r11 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new9")
+own = {"feature/RSM-1-hephaestus-manual_old0": "zero.py", "feature/RSM-1-hephaestus-manual_old1": "a.py"}
+check("resumed an earlier round's branch (behind main)", "RESUMED" in r11 and current_branch() in own,
+      current_branch())
+check("main's newer file is in the workspace now", os.path.exists(os.path.join(ws, "CHANGELOG.md")))
+check("the brief says what was merged", "Merged 1 new commit" in r11, r11[-300:])
+check("the branch's own work is intact",
+      os.path.exists(os.path.join(ws, "src", own.get(current_branch(), "?"))))
+check("main is no longer ahead of the branch",
+      git(ws, "rev-list", "--count", "HEAD..origin/main") == "0")
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
