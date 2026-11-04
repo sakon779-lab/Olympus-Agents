@@ -586,12 +586,13 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
         from agents.athena.agent import (_acceptance_errors, _validate_covers,
                                          _validate_error_contract, _validate_error_coverage,
                                          _validate_parallel_safe, _validate_row_schema,
-                                         _validate_rows)
+                                         _validate_rows, _validate_constraint_rows)
         errors = list(_validate_rows(rows)) + list(_validate_row_schema(f"{issue_key}.csv", rows))
         # the same acceptance-layer rules Athena's save enforces — two gates that disagree leave
         # the designer no CSV that passes both (ONODE-10)
         errors += list(_validate_covers(f"{issue_key}.csv", rows, contract))
         errors += list(_validate_parallel_safe(rows))
+        errors += list(_validate_constraint_rows(rows, contract))
         # The error-path checks were missing here, so the reviewer never saw them: a CSV that
         # covers NO declared error (PLRS-22 — seven cases, all Positive) reached APPROVE because
         # coverage was left to the advisory LLM, which by design cannot block. Both checks are

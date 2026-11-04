@@ -45,6 +45,13 @@
      filter on them.
    - ✅ GOOD: Steps `{'plate': 'P<dynamic_id>'}` · Post-Assertions `SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0`
    - ❌ BAD: `SELECT count(*) FROM passes WHERE plate = 'AB1234'` (three other rows buy AB1234 at the same time)
+   - **DATABASE RULE ROW (machine-checked)**: a business rule the contract enforces IN THE DATABASE
+     (an `ADD CONSTRAINT <name> CHECK …` in its `schema_changes`) is proven by writing the forbidden
+     row straight into the deployed database and watching it refused — no API call. `Steps` is the
+     `Execute SQL: INSERT …` (values keyed on `<dynamic_id>`); `ExpectedResult` is exactly
+     `SQL rejected by constraint '<name>'` with the name the contract declares; Post-Assertions
+     prove nothing landed. Never write `JSON contains` into such a row — there is no response.
+   - ✅ GOOD: Steps `Execute SQL: INSERT INTO passes (…, plate, txn_id, …) VALUES (…, 'P<dynamic_id>', '', …)` · ExpectedResult `SQL rejected by constraint 'passes_txn_id_not_blank'` · Post-Assertions `Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0`
    - **A USER THAT MUST LOG IN IS SEEDED THROUGH THE SIGN-UP ENDPOINT, NEVER BY SQL** — a session
      cookie is SIGNED with the app's secret. No INSERT can forge one, and a `password_hash` you
      invent cannot be logged in as, so a case that seeds a user by SQL and then calls a

@@ -77,6 +77,9 @@ _REL_TT_RE = re.compile(r"\bat\s+(?:time\s+)?NOW\s*\(", re.IGNORECASE)
 # A bare `<div>` or a closing `</div>` is harmless as a token; it is the ATTRIBUTES that make an
 # exact match a hostage to whatever classes the template author adds later.
 _OPEN_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9]*\s+[^<>]*?=[^<>]*?>")
+# The third ExpectedResult form: a database rule refusing a direct write (see
+# _validate_constraint_rows) — "SQL rejected by constraint 'passes_txn_id_not_blank'".
+_SQL_REJECTED_RE = re.compile(r"SQL rejected by constraint '([A-Za-z_]\w*)'", re.IGNORECASE)
 _SERIAL_ID_RE = re.compile(r"'(?:id|\w+_id)'\s*:\s*\d+")  # 'id'/'*_id' เท่านั้น — กัน false-positive คีย์อย่าง 'paid'
 # SQL ที่หลุดไปอยู่ใน query string ของ Steps (?from=NOW()&to=NOW()+INTERVAL '1 hour') — PLRS-24
 _SQL_IN_URL_RE = re.compile(r"[?&][\w\[\]]+=[^&\s]*(?:NOW\s*\(\s*\)|INTERVAL\s*'|CURRENT_(?:DATE|TIMESTAMP))",
@@ -155,9 +158,16 @@ def _validate_rows(rows: list) -> list:
         # A [WEB] card's endpoints answer a rendered page / htmx fragment, so it asserts
         # `HTML contains [...]` — there is no JSON body to index (PLRS-47).
         is_html = "HTML contains" in expected
-        if "JSON contains" not in expected and not is_html:
+        is_sql = _SQL_REJECTED_RE.search(expected)
+        if is_sql and "execute sql" not in (_normalize_cell(row.get("Steps")) or "").lower():
+            errors.append(f"[{case_id}] ExpectedResult says 'SQL rejected by constraint' but the "
+                          f"Steps are not an 'Execute SQL: …' statement — the row must run the very "
+                          f"write the constraint refuses, directly against the database.")
+        if "JSON contains" not in expected and not is_html and not is_sql:
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
-                          f"(or 'HTML contains [...]' for a /web/* card). Got: '{expected[:80]}'")
+                          f"(or 'HTML contains [...]' for a /web/* card, or \"SQL rejected by "
+                          f"constraint '<name>'\" for a database rule the contract declares in "
+                          f"schema_changes). Got: '{expected[:80]}'")
 
         # A FULL OPENING TAG IS NOT AN ANCHOR. PLRS-104 asserted '<select name="vehicle_id">' and
         # the page renders '<select name="vehicle_id" class="select select-bordered" disabled>' —
@@ -468,9 +478,11 @@ def _validate_csv(content: str) -> list:
             errors.append(f"[{case_id}] TestType='{test_type}' is invalid. Must be 'Positive' or 'Negative'.")
 
         # 'HTML contains [...]' is the [WEB]-card form — see _validate_rows for why
-        if "JSON contains" not in expected and "HTML contains" not in expected:
+        if ("JSON contains" not in expected and "HTML contains" not in expected
+                and not _SQL_REJECTED_RE.search(expected)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
-                          f"(or 'HTML contains [...]' for a /web/* card). Got: '{expected[:80]}'")
+                          f"(or 'HTML contains [...]' for a /web/* card, or \"SQL rejected by "
+                          f"constraint '<name>'\"). Got: '{expected[:80]}'")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
@@ -838,6 +850,36 @@ def _check_explicit_ids(row: dict, case_id: str) -> list:
 _SELECT_RE = re.compile(r"\bSELECT\b.*?(?=;|\s->|$)", re.IGNORECASE | re.DOTALL)
 
 
+def _validate_constraint_rows(rows: list, contract) -> list:
+    """Deterministic gate: a "SQL rejected by constraint '<name>'" row names a constraint the
+    contract really declares in schema_changes.
+
+    A database rule (ONODE-12 B10: passes.txn_id may not be blank) is only proven by writing the
+    forbidden row straight into the DEPLOYED database and watching it refused — a unit test cannot
+    say whether the constraint ever reached that database, which is exactly how it did not.
+    Before this form existed the only way through was to smuggle the words "JSON contains {...}"
+    into prose (TC-014). The name ties the row to the contract: an invented constraint, or one
+    the deploy never applies, is refused here rather than going red against QA."""
+    from core.schema_gate import _ADD_CHECK_RE
+    declared = set()
+    for s in (contract or {}).get("schema_changes") or []:
+        m = _ADD_CHECK_RE.match(s) if isinstance(s, str) else None
+        if m:
+            declared.add(m.group(2).lower())
+    errors = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        m = _SQL_REJECTED_RE.search(_normalize_cell(row.get("ExpectedResult")) or "")
+        if m and m.group(1).lower() not in declared:
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            errors.append(
+                f"[{case_id}] ExpectedResult expects the constraint '{m.group(1)}' to refuse the "
+                f"write, but the contract's schema_changes declare "
+                f"{sorted(declared) or 'no constraint'} — name one the deploy actually applies.")
+    return errors
+
+
 def _validate_parallel_safe(rows: list) -> list:
     """Deterministic gate: a Post-Assertions query must be scoped to what THIS row created.
 
@@ -1053,6 +1095,8 @@ def save_test_design(filename: str, content) -> str:
             validation_errors = validation_errors + _validate_covers(filename, rows, contract)
             # deterministic gate: a DB check asks about THIS test's rows, never the whole table
             validation_errors = validation_errors + _validate_parallel_safe(rows)
+            # deterministic gate: a constraint row names a constraint the deploy really applies
+            validation_errors = validation_errors + _validate_constraint_rows(rows, contract)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right —

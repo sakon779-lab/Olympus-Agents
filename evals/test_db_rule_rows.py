@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""A database rule is proven by a refused direct write — Athena can design it, Artemis must name it.
+
+ONODE-12 B10 (passes.txn_id may not be blank, a CHECK the deploy applies): the CSV had no honest way
+to say "the database refuses this INSERT". Round 1 smuggled the words "JSON contains {...}" into
+prose to get past the validator; round 2 Athena refused to cheat and blocked the whole CSV. The
+form `SQL rejected by constraint '<name>'` is the honest one, tied to the contract's
+schema_changes by name, and Artemis's spec must assert that name — a bare `.rejects.toThrow()`
+passes on any typo.
+"""
+import os
+import sys
+import tempfile
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Athena"
+import agents.athena.agent as ath  # noqa: E402
+import agents.artemis.agent as art  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name + (f"  [{detail}]" if detail and not condition else ""))
+    if not condition:
+        FAILURES.append(name)
+
+
+NAME = "passes_txn_id_not_blank"
+CONTRACT = {"schema_changes": [
+    f"ALTER TABLE passes ADD CONSTRAINT {NAME} CHECK (length(btrim(txn_id)) > 0) NOT VALID;"]}
+
+
+def row(steps, expected):
+    return {"CaseID": "TC-014", "TestType": "Negative",
+            "Description": "Verify the database refuses a pass with a blank txn_id",
+            "PreRequisites": "None", "Steps": steps, "ExpectedResult": expected,
+            "Post-Assertions": "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0",
+            "Teardown": "Execute SQL: DELETE FROM passes WHERE plate = 'P<dynamic_id>'",
+            "Covers": "B10"}
+
+
+INSERT = ("Execute SQL: INSERT INTO passes (vehicle, months, plate, price, currency, txn_id, status) "
+          "VALUES ('car', 1, 'P<dynamic_id>', 1500, 'THB', '', 'ACTIVE')")
+GOOD = row(INSERT, f"SQL rejected by constraint '{NAME}'")
+
+print("== Athena: the form is accepted, and only in its honest shape ==")
+errs = ath._validate_rows([GOOD])
+check("a direct INSERT expecting the named constraint -> valid row", errs == [], errs)
+errs = ath._validate_rows([row("Call POST /passes with JSON {'plate': 'P<dynamic_id>'}",
+                               f"SQL rejected by constraint '{NAME}'")])
+check("the form on an API call (no Execute SQL step) -> refused",
+      any("Execute SQL" in e for e in errs), errs)
+errs = ath._validate_rows([row(INSERT, "the INSERT fails on the CHECK constraint")])
+check("prose with no form -> still refused, and the message names the new form",
+      any("SQL rejected by constraint" in e for e in errs), errs)
+
+print("== Athena/Themis: the name must be one the contract declares ==")
+check("declared constraint -> clear", ath._validate_constraint_rows([GOOD], CONTRACT) == [])
+errs = ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_txn_check'")],
+                                     CONTRACT)
+check("an invented name -> refused, listing what IS declared",
+      len(errs) == 1 and NAME in errs[0], errs)
+check("a contract with no constraint -> the row is refused",
+      ath._validate_constraint_rows([GOOD], {"schema_changes": []}) != [])
+
+print("== Artemis: the spec must assert the rejection by name ==")
+HEADER = "CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown,Covers\n"
+CSV = HEADER + (f"TC-014,Negative,Verify the DB refuses a blank txn_id,None,\"{INSERT}\","
+                f"SQL rejected by constraint '{NAME}',"
+                "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0,"
+                "Execute SQL: DELETE FROM passes WHERE plate = 'P<dynamic_id>',B10\n")
+
+
+def spec(assertion):
+    return ('import { test, expect } from "../../resources/playwright/fixtures";\n'
+            'test("TC-014 the database refuses a blank txn_id", async ({ db, dynamicId }) => {\n'
+            '  try {\n'
+            f'    {assertion}\n'
+            "    expect(await db.value(`SELECT count(*) FROM passes WHERE plate = 'P${dynamicId}'`)).toBe(0);\n"
+            '  } finally {\n'
+            "    await db.exec(`DELETE FROM passes WHERE plate = 'P${dynamicId}'`);\n"
+            '  }\n'
+            '});\n')
+
+
+with tempfile.TemporaryDirectory() as ws:
+    os.makedirs(os.path.join(ws, "test_designs"))
+    os.makedirs(os.path.join(ws, "tests", "x"))
+    with open(os.path.join(ws, "test_designs", "X-1.csv"), "w", encoding="utf-8") as f:
+        f.write(CSV)
+    path = os.path.join(ws, "tests", "x", "X-1.spec.ts")
+    insert = "await expect(db.exec(`INSERT INTO passes (txn_id, plate) VALUES ('', 'P${dynamicId}')`))"
+
+    def problems(text):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return art._check_spec_fidelity(path, ws)
+
+    got = problems(spec(insert + f".rejects.toThrow(/{NAME}/);"))
+    check("the spec asserts the named rejection -> faithful", got == [], got)
+    got = problems(spec(insert + ".rejects.toThrow();"))
+    check("a bare rejects.toThrow() -> named as unfaithful", any(NAME in p for p in got), got)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

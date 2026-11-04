@@ -65,6 +65,8 @@ def _csv_expectations(csv_path: str) -> dict:
                 "details": [d for d in re.findall(r"'detail'\s*:\s*'([^']+)'", expected)
                             if "<" not in d],
                 "body_keys": body_keys,
+                # a database rule the row proves by a refused direct write
+                "constraints": re.findall(r"SQL rejected by constraint '(\w+)'", expected, re.I),
             }
     return out
 
@@ -239,6 +241,12 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
         if want["mock"] and "mock.arm(" not in scope:
             problems.append(f"{case_id}: the row arms an external reply (Mock …) but the test never "
                             f"calls `mock.arm(...)` — the app talks to an unstubbed service")
+        for name in want.get("constraints", []):
+            if name not in body:
+                problems.append(f"{case_id}: the CSV expects the constraint '{name}' to refuse the "
+                                f"write — the test never names it, so ANY database error (a typo, "
+                                f"a missing column) would pass. Assert the rejection carries it: "
+                                f"`await expect(db.exec(...)).rejects.toThrow(/{name}/)`")
     return problems
 
 
