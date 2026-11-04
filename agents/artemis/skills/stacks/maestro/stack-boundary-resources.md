@@ -1,0 +1,3 @@
+4. **CONFIGURATION**: The appId and any shared values come from the project's `tests/<service>/config.yaml`. Never hardcode a host, a port or a device id in a flow — the app was built against the QA stack by Hermes, and the gate picks the device.
+5. **DYNAMIC VALUES**: When the CSV mentions `<dynamic_id>`, generate it in the flow — `- evalScript: ${output.dyn = String(Date.now() % 100000000)}` once, then use `${output.dyn}` (e.g. `inputText: "P${output.dyn}"`). Never a constant: flows may run while other suites use the same QA stack.
+6. **ELEMENTS**: find elements by the `testID`s the contract's `ui` section names (`id: "buy-pass-button"`). Text is for ASSERTING what the user sees (`assertVisible: "payment declined"`), not for finding buttons.

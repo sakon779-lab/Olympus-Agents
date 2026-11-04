@@ -77,6 +77,18 @@ your final summary.
    - ✅ GOOD (Error): HTTP 400 Bad Request. JSON contains {'detail': 'amount is required'}
    - ❌ BAD (missing JSON): HTTP 400 Bad Request  ← NEVER do this, Artemis cannot verify response body
 
+4a. **MOBILE APP CARDS ASSERT THE SCREEN — USE `Screen shows [...]`.** A card whose contract
+   names a mobile `app` (its `ui` section lists screens and testIDs) is tested on a device: QA
+   drives the app with Maestro, taps by testID and reads what is ON the screen. There is no HTTP
+   response to read, so the row shape is:
+   - **Steps**: what a person does, by testID — `Tap 'vehicle-car'; enter '3' in 'months-input';
+     tap 'quote-button'` (the testIDs come from the contract's `ui`, verbatim).
+   - **ExpectedResult**: `Screen shows ['<text>', '<text>']` — every text that must be visible,
+     verbatim. An API error the screen displays is its `detail` string exactly as the contract
+     declares it: `Screen shows ['months must be an integer from 1 to 12']` — that row covers
+     that error.
+   - **Post-Assertions / Teardown**: `None` unless the screen's action writes data (then the SQL,
+     keyed on `<dynamic_id>`, as for any row).
 4b. **[WEB] CARDS ANSWER IN HTML, NOT JSON — USE `HTML contains [...]` (PLRS-47 playbook).**
    A card whose endpoints live under `/web/*` returns a rendered page or an htmx fragment. There is
    no JSON body to index, so `JSON contains {...}` is meaningless there — writing it makes Artemis

@@ -1,0 +1,2 @@
+1. **ZERO HALLUCINATION**: Use only Maestro commands (`launchApp`, `tapOn`, `inputText`, `eraseText`, `assertVisible`, `assertNotVisible`, `scrollUntilVisible`, `evalScript`, `runFlow`, `waitForAnimationToEnd`, `extendedWaitUntil`). Find elements by `id:` (the contract's testIDs); assert what the CSV says the screen shows, verbatim.
+2. **SEQUENCE**: `git_setup_workspace` -> `read_file` (CSV, the project's config.yaml) -> `write_file` (one flow per row) -> `run_project_checks`.

@@ -1,0 +1,7 @@
+- ✅ **append_file is for ADDING a new export to an existing module** (send ONLY the new code) — never repeat the imports or a component the file already exports.
+   - 🔁 **CHANGING AN EXISTING COMPONENT**: `replace_function` and `move_functions` read Python syntax trees and do NOT work on `.tsx` files. For a one-line change use `edit_file`; for anything larger, `read_file` the whole file and `write_file` it back COMPLETE — every existing export kept.
+   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based) — do NOT lengthen the anchor into multiple lines.
+   - 📦 **DEPENDENCIES (package.json)**:
+     - ✅ Add a package with `run_command("npx expo install <name>")` — it picks the version that matches the app's Expo SDK (a plain `npm install` of a native module often does not). A test-only tool: `npm install -D <name>`. In a monorepo app folder, run it with the app's prefix as the toolchain's commands do.
+     - 🚫 NEVER `write_file` `package-lock.json`, and never hand-edit versions in it.
+     - Only add a dependency the card needs — every new package ships in the app.

@@ -1,0 +1,6 @@
+*** 🤖 HOLISTIC TEST IMPLEMENTATION (THE 4 PHASES - MUST FOLLOW) ***
+Every CSV row becomes ONE flow file named after its CaseID, whose `name:` starts with the card key and the CaseID. A flow drives the app the way a person would; the API and database behind it are the deployed QA stack.
+1. **ARRANGE** — `launchApp` with `clearState: true` (every flow starts from a fresh app, never from another flow's screen). A value the row marks `<dynamic_id>` is generated once with `evalScript` (see the resources rules).
+2. **ACT** — perform the row's Steps in order: `tapOn: {id: "<testID>"}`, `inputText: "…"`, `eraseText`, `scrollUntilVisible`. Wait for what the app is loading with `extendedWaitUntil: {visible: {id: "…"}, timeout: 10000}` — never a fixed sleep.
+3. **ASSERT** — the row's ExpectedResult is `Screen shows ['…', '…']`: every listed text becomes an `assertVisible: "<text>"` exactly as written (the API's `detail` strings included). A text the row says must NOT appear becomes `assertNotVisible`.
+4. **TEARDOWN** — a flow leaves nothing behind on the device (the next flow clears state anyway). Data the app created through the API is the QA stack's business; a row that needs it removed says so in its Teardown, and that is done by the gate's cleanup, not by the flow.

@@ -67,8 +67,44 @@ def _csv_expectations(csv_path: str) -> dict:
                 "body_keys": body_keys,
                 # a database rule the row proves by a refused direct write
                 "constraints": re.findall(r"SQL rejected by constraint '(\w+)'", expected, re.I),
+                # a mobile row: the texts the person must see on the device
+                "screen": [s.strip() for blob in re.findall(r"Screen shows\s*\[(.*?)\]", expected,
+                                                            re.S | re.I)
+                           for s in re.findall(r"""['"](.*?)['"]""", blob) if s.strip()],
             }
     return out
+
+
+def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
+    """Maestro twin of _check_spec_fidelity: one flow per CSV row, named <CaseID>.yaml, that
+    launches the app fresh and asserts every text the row says the screen shows, verbatim.
+    [] when the card has no CSV (nothing to judge)."""
+    key = os.path.basename(os.path.normpath(flow_dir)).upper()
+    csv_path = os.path.join(workspace, "test_designs", f"{key}.csv")
+    if not os.path.isfile(csv_path):
+        return []
+    want = _csv_expectations(csv_path)
+    flows = {}
+    if os.path.isdir(flow_dir):
+        for f in os.listdir(flow_dir):
+            if f.lower().endswith((".yaml", ".yml")):
+                with open(os.path.join(flow_dir, f), encoding="utf-8") as fh:
+                    flows[os.path.splitext(f)[0].upper()] = fh.read()
+    problems = []
+    for case_id, w in want.items():
+        body = flows.get(case_id)
+        if body is None:
+            problems.append(f"{case_id}: in the CSV but no flow {case_id}.yaml — every row is one flow")
+            continue
+        if not re.search(r"launchApp", body):
+            problems.append(f"{case_id}: the flow never launches the app (launchApp, clearState: true)")
+        for text in w.get("screen", []):
+            if text not in body or "assertVisible" not in body:
+                problems.append(f"{case_id}: the CSV says the screen shows '{text}' — the flow never "
+                                f"asserts it (assertVisible: \"{text}\")")
+    for extra in sorted(set(flows) - set(want)):
+        problems.append(f"{extra}: a flow with no CSV row — the CSV is the command, not a hint")
+    return problems
 
 
 def _robot_section(robot_text: str, header: str) -> dict:

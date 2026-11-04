@@ -1,0 +1,23 @@
+label: Maestro (mobile UI flows)
+# no stack-only tools: each flow is a file (write_file) and the run of record is the QA repo's
+# declared gates (run_project_checks -> `maestro test` on the emulator Hermes installed the app
+# on), reported as JUnit like every other stack.
+tools: []
+toolchain:
+  language: YAML
+  runner: maestro
+  test: maestro test
+  test_markers: [maestro test]
+  results: exit-code
+  setup: []
+  local_dirs: [.venv/, node_modules/]
+  fence: yaml
+vars:
+  suite_path: tests/<service>/<KEY>/<CaseID>.yaml
+routing: |-
+
+
+  *** 📁 PROJECT ROUTING — FOLLOW EXACTLY (this ticket = '{svc}' project) ***
+  - Write ONE Maestro flow per CSV row: tests/{svc}/{ik}/<CaseID>.yaml (e.g. tests/{svc}/{ik}/TC-001.yaml).
+  - Every flow starts with the project's appId — read it from tests/{svc}/config.yaml.
+  - Read the test design CSV from: test_designs/{ik}.csv

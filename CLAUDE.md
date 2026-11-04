@@ -361,6 +361,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (`contract_store.forget`, `roles.forget_declared`) so later agents in the same chain see the new
   app. A single-app repo is untouched. `evals/test_monorepo.py` proves ONODE's real manifest
   rewritten as apps answers an API card identically.
+- **Mobile stacks (since 4 Nov 2026).** Hephaestus `react-native` (Expo; jest + React Native
+  Testing Library; every element QA touches carries a `testID`; no Metro/emulator/build — Hermes
+  builds) and Artemis `maestro` (one flow `tests/<svc>/<KEY>/<CaseID>.yaml` per CSV row, elements
+  by testID, run of record = the QA repo's gates → `maestro test` → JUnit). Athena's mobile row
+  form is `Screen shows ['…']` — it covers a declared API error by showing its `detail` verbatim
+  (the device never sees a status). `tool.flow_fidelity` (maestro only) = one flow per row,
+  launchApp, every screen text asserted; warned on write, publishing refused until it agrees.
+  `evals/test_mobile_stacks.py`.
 - **Performance budgets = k6, owned by Artemis (since 4 Nov 2026).** A contract MAY carry
   `"performance": [{"endpoint": "POST /passes", "vus": 10, "duration": "30s", "p95_ms": 300,
   "max_error_rate": 0.01}]` (only when the card asks for speed; `core/perf_budget.validate` at

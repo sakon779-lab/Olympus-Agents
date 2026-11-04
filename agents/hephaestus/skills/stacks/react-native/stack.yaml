@@ -1,0 +1,35 @@
+label: React Native · Expo
+tools: []
+
+# What the LOOP needs to know about this stack (core/toolchain.py). The paths assume the app's own
+# root; an app that lives in a monorepo folder (ONODE: mobile/) overrides them in its app entry of
+# .olympus/project.json — e.g. {"test": "npm --prefix mobile test --", "source_roots":
+# ["mobile/src", "mobile/app"], "setup": ["npm --prefix mobile install --no-audit --no-fund"]}.
+toolchain:
+  language: TypeScript
+  runner: jest
+  test: npx jest
+  test_markers: [jest, npm test, npm run test]
+  results: jest
+  source_roots: [src, app, components, lib]
+  code_exts: [.ts, .tsx, .js, .jsx]
+  test_files: ["*.test.*", "*.spec.*", "__tests__/*", "*/__tests__/*", "tests/*", "*/tests/*"]
+  setup: ["npm install --no-audit --no-fund"]
+  local_dirs: [node_modules/, .expo/, android/, ios/]
+  blocking: [expo start, npx expo start, npm start, npm run start, npm run android, npm run ios,
+             npm run web, expo run, react-native start, metro]
+  infra_files: [package-lock.json]
+  fence: tsx
+  example_source: src/screens/HomeScreen.tsx
+  example_code: |-
+    import { Text, View } from "react-native";
+
+    export function HomeScreen() {
+      return (
+        <View testID="home-screen">
+          <Text testID="home-title">Hello World</Text>
+        </View>
+      );
+    }
+  example_print: console.log("Hello World");
+  probe: {file: tests/_probe.mjs, run: node tests/_probe.mjs}

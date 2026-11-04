@@ -80,6 +80,8 @@ _OPEN_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9]*\s+[^<>]*?=[^<>]*?>")
 # The third ExpectedResult form: a database rule refusing a direct write (see
 # _validate_constraint_rows) — "SQL rejected by constraint 'passes_txn_id_not_blank'".
 _SQL_REJECTED_RE = re.compile(r"SQL rejected by constraint '([A-Za-z_]\w*)'", re.IGNORECASE)
+# The mobile form: what the person sees on the device — "Screen shows ['4500 THB', 'Car']".
+_SCREEN_SHOWS_RE = re.compile(r"Screen shows\s*\[", re.IGNORECASE)
 _HTTP_CALL_RE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/|\bcall\b", re.IGNORECASE)
 
 
@@ -181,12 +183,15 @@ def _validate_rows(rows: list) -> list:
             errors.append(f"[{case_id}] ExpectedResult says 'SQL rejected by constraint' but the "
                           f"Steps are not an 'Execute SQL: …' statement — the row must run the very "
                           f"write the constraint refuses, directly against the database.")
-        if ("JSON contains" not in expected and not is_html and not is_sql
+        # a mobile app card's row asserts what the person SEES on the device (Maestro drives it)
+        is_screen = bool(_SCREEN_SHOWS_RE.search(expected))
+        if ("JSON contains" not in expected and not is_html and not is_sql and not is_screen
                 and not _is_direct_sql(steps_text)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
-                          f"(or 'HTML contains [...]' for a /web/* card, or \"SQL rejected by "
-                          f"constraint '<name>'\" for a database rule the contract declares in "
-                          f"schema_changes). Got: '{expected[:80]}'")
+                          f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
+                          f"for a mobile app card, or \"SQL rejected by constraint '<name>'\" for a "
+                          f"database rule the contract declares in schema_changes). "
+                          f"Got: '{expected[:80]}'")
 
         # A FULL OPENING TAG IS NOT AN ANCHOR. PLRS-104 asserted '<select name="vehicle_id">' and
         # the page renders '<select name="vehicle_id" class="select select-bordered" disabled>' —
@@ -498,10 +503,11 @@ def _validate_csv(content: str) -> list:
 
         # 'HTML contains [...]' is the [WEB]-card form — see _validate_rows for why
         if ("JSON contains" not in expected and "HTML contains" not in expected
-                and not _SQL_REJECTED_RE.search(expected)):
+                and not _SQL_REJECTED_RE.search(expected) and not _SCREEN_SHOWS_RE.search(expected)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
-                          f"(or 'HTML contains [...]' for a /web/* card, or \"SQL rejected by "
-                          f"constraint '<name>'\"). Got: '{expected[:80]}'")
+                          f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
+                          f"for a mobile app card, or \"SQL rejected by constraint '<name>'\"). "
+                          f"Got: '{expected[:80]}'")
 
         if case_id in seen_ids:
             errors.append(f"[{case_id}] Duplicate CaseID.")
@@ -546,6 +552,10 @@ def _extract_status_details(expected: str):
     details = {detail} if detail else set()
     # HTML contains ['Lot not found']  /  html_contains ["…", "…"]
     m = re.search(r"(?:HTML|html)[ _]contains\s*\[(.*?)\]", expected, re.DOTALL)
+    if m:
+        details |= {s.strip() for s in re.findall(r"""['"](.*?)['"]""", m.group(1)) if s.strip()}
+    # the mobile form: Screen shows ['months must be an integer from 1 to 12']
+    m = re.search(r"Screen shows\s*\[(.*?)\]", expected, re.DOTALL | re.IGNORECASE)
     if m:
         details |= {s.strip() for s in re.findall(r"""['"](.*?)['"]""", m.group(1)) if s.strip()}
     return status, details
@@ -781,6 +791,10 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
             for (r_st, r_val), _cond in required.items():
                 if r_st == status and r_val in expected_raw:
                     covered.add((r_st, r_val))
+        elif _SCREEN_SHOWS_RE.search(expected_raw):
+            # a mobile row sees the API's message as TEXT on the device and never its status code:
+            # it covers every declared error whose detail it shows verbatim
+            covered |= {k for k in required if k[1] in details}
 
     missing = [(k, cond) for k, cond in required.items() if k not in covered]
     if not missing:

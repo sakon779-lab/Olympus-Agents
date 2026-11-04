@@ -273,6 +273,16 @@ _REG = [
        "Artemis once edited the expectations to match the app",
        {"Artemis": ("agents.artemis.agent:run_robot_test", "do NOT assert what the CSV says")},
        stacks=("robot-framework",)),
+    _g("tool.flow_fidelity", "tool",
+       "Maestro flows must do what the CSV says: one <CaseID>.yaml per row, launching the app, "
+       "asserting every text the row's `Screen shows [...]` names. Warned on write, publishing "
+       "refused until they do.",
+       "a mobile suite is as easy to ship green-and-wrong as a web one (ONODE-12: a stale "
+       "assertion went 107/107)",
+       {"Artemis": ("agents.artemis.agent:_check_flow_fidelity", ("assertVisible", "launchApp"))},
+       stacks=("maestro",),
+       hooks={"before_tool": "core.guard_hooks:flow_fidelity_before",
+              "after_tool": "core.guard_hooks:flow_fidelity_after"}),
     _g("tool.spec_fidelity", "tool",
        "A Playwright spec must do what its CSV row says: every CaseID a test, no moved status, "
        "every detail and body field, the row's SQL through `db`, its Post-Assertions read back, "

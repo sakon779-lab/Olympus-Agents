@@ -60,6 +60,7 @@ guardrails:
 - tool.write_preserves_code
 - tool.robot_dryrun
 - tool.spec_fidelity
+- tool.flow_fidelity
 - tool.no_push_protected
 - tool.no_push_uncommitted
 - tool.no_empty_pr

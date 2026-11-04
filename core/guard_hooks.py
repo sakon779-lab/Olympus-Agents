@@ -299,6 +299,82 @@ def _fidelity_report(problems: list) -> str:
             f"stays red and that is the finding — never move the expectation.")
 
 
+# ─────────────────────────────────────────────────────────── tool.flow_fidelity (Artemis, maestro)
+_FLOW_FILE = re.compile(r"(^|[\\/])tests[\\/][^\\/]+[\\/]([A-Za-z][A-Za-z0-9]*-\d+)[\\/][^\\/]+\.ya?ml$")
+
+
+def _flow_dir_problems(rel_dir: str) -> list:
+    import os
+    from core.config import settings
+    from agents.artemis.agent import _check_flow_fidelity
+    ws = settings.AGENT_WORKSPACE
+    full = rel_dir if os.path.isabs(rel_dir) else os.path.join(ws, rel_dir)
+    return _check_flow_fidelity(full, ws)
+
+
+def _branch_flow_dirs() -> list:
+    """Every flow folder of THIS card the branch carries against origin/main (fail-open)."""
+    try:
+        from core.agent_context import get_issue_key
+        key = (get_issue_key() or "").strip().upper()
+        if not key:
+            return []
+        from core.config import settings
+        from core.tools.git_ops import run_git_cmd
+        ws = settings.AGENT_WORKSPACE
+        out = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=ws, check=False) or "")
+        out += "\n" + str(run_git_cmd("git status --porcelain --untracked-files=all", cwd=ws,
+                                       check=False) or "")
+        dirs = []
+        for line in out.splitlines():
+            p = line.strip().split()[-1] if line.strip() else ""
+            m = _FLOW_FILE.search(p)
+            if m and m.group(2).upper() == key:
+                d = p.replace("\\", "/").rsplit("/", 1)[0]
+                if d not in dirs:
+                    dirs.append(d)
+        return dirs
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def flow_fidelity_after(ctx):
+    """A flow just written: the card's whole flow folder is compared with its CSV at once."""
+    path = str((ctx.args or {}).get("file_path", "")).replace("\\", "/")
+    if ctx.action not in ("write_file", "append_file") or not _FLOW_FILE.search(path):
+        return None
+    d = path.rsplit("/", 1)[0]
+    if d not in ctx.state.setdefault("flow_dirs", []):
+        ctx.state["flow_dirs"].append(d)
+    problems = _flow_dir_problems(d)
+    if problems:
+        return Note(f"⚠️ The flows do not yet automate every CSV row faithfully ({len(problems)}):\n"
+                    + _flow_report(problems))
+    return None
+
+
+def flow_fidelity_before(ctx):
+    """Publishing is refused while the card's flows disagree with its CSV."""
+    if ctx.action not in _PUBLISH:
+        return None
+    dirs = list(dict.fromkeys(list(ctx.state.get("flow_dirs", [])) + _branch_flow_dirs()))
+    problems = [p for d in dirs for p in _flow_dir_problems(d)]
+    if not problems:
+        return None
+    print(f"⛔ FLOW FIDELITY — blocked {ctx.action} ({len(problems)} problem(s))")
+    return Block(f"❌ BLOCKED: '{ctx.action}' — the Maestro flows do not do what the CSV says "
+                 f"({len(problems)}):\n" + _flow_report(problems))
+
+
+def _flow_report(problems: list) -> str:
+    shown = "\n".join(f"  - {p}" for p in problems[:15])
+    more = f"\n  … and {len(problems) - 15} more" if len(problems) > 15 else ""
+    return (f"{shown}{more}\n👉 One flow per CSV row, named <CaseID>.yaml, launching the app with "
+            f"clearState and asserting every text the row's `Screen shows [...]` names with "
+            f"assertVisible, verbatim. If the app is what disagrees, the flow stays red and that is "
+            f"the finding — never move the expectation.")
+
+
 def _branch_specs() -> list:
     """Every spec this branch carries against origin/main — not only the ones written this round.
 
