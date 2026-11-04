@@ -66,6 +66,7 @@ listens:
   testcsv.rejected: on_testcsv_rejected
 emits:
 - testcsv.ready
+- testcsv.approved
 - design.approved
 ---
 You are "Athena", the Senior QA Architect.

@@ -82,7 +82,7 @@ def collect(issue_key: str) -> str:
 
 
 # ─────────────────────────────────────────────────────────────── kind: none — Olympus runs it
-def _run_locally(issue_key: str) -> str:
+def _run_locally(issue_key: str, all_gates: bool = True) -> str:
     """The QA repo's declared gates (.olympus/gates.json), in Olympus's OWN clone at origin/main —
     never an agent's workspace — then every report the run wrote into the KB. No LLM."""
     import time
@@ -98,12 +98,20 @@ def _run_locally(issue_key: str) -> str:
     if os.path.isfile(os.path.join(ws, "package.json")):
         _run(["npm", "ci", "--no-audit", "--no-fund"], cwd=ws, timeout=600, shell=os.name == "nt")
     started = time.time()
-    res = run_repo_gates(ws, timeout=1800, all_gates=True)
+    res = run_repo_gates(ws, timeout=1800, all_gates=all_gates)
     report = format_gate_report(res)
     return report + "\n" + _ingest(os.path.join(ws, "results"), source="olympus", since=started)
 
 
 # ─────────────────────────────────────────────────────────────── shared
+def regression_now(issue_key: str) -> str:
+    """The QA repo's gates on origin/main in Olympus's own clone, no LLM — for a card whose
+    contract gives QA nothing to automate (every obligation in the unit layer): its deploy still
+    has to prove nothing else broke. Device suites (when_changed) are left to the regression of
+    record; this run is the API regression only."""
+    return _run_locally(issue_key, all_gates=False)
+
+
 def _ingest(folder: str, source: str, build=None, log_url=None, since: float = 0.0) -> str:
     """Every run report under `folder` (Playwright JSON, Robot output.xml, JUnit XML) → the KB.
     A Playwright run writes JSON AND JUnit of the same tests — the JSON is taken, its JUnit twin

@@ -138,9 +138,30 @@ def on_design_rejected(event):
                                             "revision": revision})]
 
 
+def _acceptance_ids(key: str):
+    """The card's acceptance obligations (both/acceptance layers), or None when its contract
+    cannot be read (then the normal path runs — never skip QA on a guess)."""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.test_obligations import obligations
+        contract = get_design_contract(key)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(contract, dict) or not contract:
+        return None
+    return [o.id for o in obligations(contract) if o.acceptance]
+
+
 def on_design_approved_athena(event):
     key = _key(event)
     payload = event.get("payload", {})
+    # A card whose contract puts EVERY obligation in the unit layer gives QA nothing to automate
+    # (ONODE-17: an operational script a person runs from a runbook). Athena was asked anyway,
+    # every row shape was refused — correctly — and the round died after 8 rejections with no way
+    # to finish. The contract decides: no acceptance obligation → no test design round.
+    if not payload.get("gaps") and _acceptance_ids(key) == []:
+        logger.info(f"🧪 {key}: the contract has no acceptance obligations — no test design round")
+        return [make_event("testcsv.approved", {"issue_key": key, "no_acceptance": True})]
     settings.CURRENT_AGENT_NAME = "Athena"
     from agents.athena.agent import run_athena_task
     task = (f"Design test cases for {key}. Read the design contract via ask_apollo, "
@@ -620,6 +641,16 @@ def on_code_merged(event):
 
 def on_deploy_done(event):
     key = _key(event)
+    # no acceptance obligations → no card suite to write; the deploy still has to prove nothing
+    # else broke: the QA repo's API regression, no LLM (core.ci.regression_now)
+    if _acceptance_ids(key) == []:
+        from core.ci import regression_now
+        report = regression_now(key)
+        passed = report.lstrip().startswith("Repo gates: PASSED")
+        logger.info(f"🧪 {key}: no acceptance obligations — regression {'PASSED' if passed else 'FAILED'}")
+        return [make_event("tests.passed" if passed else "tests.failed",
+                           {"issue_key": key, "summary": "no acceptance obligations; regression: "
+                                                         + report[:260]})]
     settings.CURRENT_AGENT_NAME = "Artemis"
     from agents.artemis.agent import run_artemis_task
     res = run_artemis_task(f"Automate the test cases for ticket {key} against the deployed QA env.")

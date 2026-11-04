@@ -178,6 +178,30 @@ try:
 finally:
     jo.add_issue_comment = orig_comment
 
+print("\n== 6b. ONODE-17: a card with no acceptance obligations skips QA design, still runs the regression ==")
+import core.tools.apollo_client as ac  # noqa: E402
+import core.ci as ci  # noqa: E402
+orig_gdc, orig_reg = ac.get_design_contract, ci.regression_now
+ac.get_design_contract = lambda key: {"business_rules": ["the script moves blank rows"],
+                                      "test_layers": {"B1": "unit"}}
+ci.regression_now = lambda key: "Repo gates: PASSED\n- node_demo-e2e: passed"
+try:
+    check("every obligation in the unit layer → no acceptance ids", ch._acceptance_ids("ONODE-17") == [])
+    out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-17"}})
+    check("...Athena is not asked: testcsv.approved, marked no_acceptance",
+          [(e["type"], e["payload"].get("no_acceptance")) for e in out] == [("testcsv.approved", True)], out)
+    out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-17"}})
+    check("...after deploy the API regression runs with no LLM → tests.passed",
+          [e["type"] for e in out] == ["tests.passed"] and "no acceptance" in out[0]["payload"]["summary"], out)
+    ci.regression_now = lambda key: "Repo gates: FAILED\n- node_demo-e2e: failed"
+    check("...a red regression → tests.failed",
+          [e["type"] for e in ch.on_deploy_done({"payload": {"issue_key": "ONODE-17"}})] == ["tests.failed"])
+    ac.get_design_contract = lambda key: None
+    check("an unreadable contract → None (the normal path runs, QA is never skipped on a guess)",
+          ch._acceptance_ids("ONODE-17") is None)
+finally:
+    ac.get_design_contract, ci.regression_now = orig_gdc, orig_reg
+
 print("\n== 7. the QA build may call an http:// QA API (release builds refuse cleartext) ==")
 import core.mobile_deploy as md  # noqa: E402
 with tempfile.TemporaryDirectory() as app:
