@@ -903,7 +903,12 @@ def _validate_parallel_safe(rows: list) -> list:
                 f"The suite runs fully parallel on a shared database, so a WHERE on a constant "
                 f"(plate = 'AB1234', txn_id = 'txn_1') counts other tests' rows too. Give the "
                 f"values this row creates a <dynamic_id> (in Steps and in any Mock reply) and "
-                f"filter on it: `WHERE plate = 'P<dynamic_id>'`.")
+                f"filter on it: `WHERE plate = 'P<dynamic_id>'`. A value that must break a LENGTH "
+                f"bound still can — <dynamic_id> is an integer of at least one digit, so pad it "
+                f"past the bound: 'LONG<dynamic_id>XXXXXX' is over 10 characters for every id "
+                f"(ONODE-12 TC-011). Or, when the request is refused by validation before any "
+                f"write, there is nothing to count — write `None` in Post-Assertions (and "
+                f"Teardown) instead of a query.")
     return errors
 
 

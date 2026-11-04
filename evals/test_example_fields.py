@@ -66,6 +66,21 @@ prose = copy.deepcopy(bad)
 prose["success"]["body"] = {"<unchanged>": "x", "X-Request-Id (header)": "y"}
 check("not identifiers (PLRS-59 middleware) -> skipped", _undeclared_example_fields(prose) == [])
 
+print("== a narrated card literal goes to `notes`, not business_rules (ONODE-12 B18-B20) ==")
+from agents.prometheus.agent import _check_card_literals  # noqa: E402
+from core.test_obligations import obligations  # noqa: E402
+
+card = 'The replay saw the response body `{"txn_id":""}` and a 201.'
+c = copy.deepcopy(GOOD)
+c["business_rules"] = ["txn_id must be a non-empty string"]
+msg = _check_card_literals(c, card)
+check("a missing narrated literal is reported, and the advice names `notes`",
+      len(msg) == 1 and "`notes`" in msg[0] and "obligation" in msg[0], msg)
+c["notes"] = ['The card quotes `{"txn_id":""}` as the fraudulent response body - evidence only.']
+check("...the same literal in `notes` satisfies the card gate", _check_card_literals(c, card) == [])
+ids = [o.id for o in obligations(c)]
+check("...and `notes` creates no test obligation", ids and not any("txn_id" in o.text and o.id.startswith("B") and "fraudulent" in o.text for o in obligations(c)), ids)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

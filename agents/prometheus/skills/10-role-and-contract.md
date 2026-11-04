@@ -38,7 +38,12 @@ Output ONE JSON object with EXACTLY these keys:
   - an error only a fault can cause — "the database raises", "an unexpected exception", a disk or network failure inside the app → `"E4": "unit"`
   - a rule about the code's structure or its tests — "the database is injected so unit tests can fake it", "no query is made for an invalid id" → `"B8": "unit"`
   - anything that needs an environment the QA stack does not run with
+  - a closing condition run by a tool, not by the API (`python -m tools.replay_finding …`) → `unit`, or better `notes`
   `"test_layers": {"E4": "unit", "B8": "unit"}`. ONODE-10 left both at their defaults; QA was forced to design "drop the passes table during the call" on a shared, parallel database, and the round died there. Move an id to `both` when a unit-layer item ALSO needs proof over the real interface.
+- `notes` (optional) — a list of plain sentences for people: what the card's quoted strings
+  were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
+  a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must
+  prove it), so narration filed there blocks the test design (ONODE-12 B18–B20).
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
   ⚠️ **STATE KEYS ARE EXPLICIT IN EVERY EXAMPLE — never null-vs-absent.** When the endpoint's
   outcome depends on DB state (a warning already sent? session already closed?), represent that

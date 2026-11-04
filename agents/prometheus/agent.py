@@ -1462,8 +1462,13 @@ def _check_card_literals(contract: dict, description: str) -> list:
             f"{missing}. Each one is something the delivery must contain — a button caption, an "
             f"error string, a JSON field, a path. Put it in the section that owns it "
             f"(error_contract / business_rules / edge_cases / worked_examples / htmx_wiring), or, "
-            f"if the card was merely narrating rather than specifying, say so explicitly in a "
-            f"business rule that names the string. Do not silently deliver less than the card asks."]
+            f"if the card was merely narrating rather than specifying (evidence, a quoted bug "
+            f"body, an example of the old behaviour), say so in `notes` — a list of plain "
+            f"sentences that names the string; notes are read by people and are never a test "
+            f"obligation. Do NOT put narration in business_rules: every business rule is an "
+            f"obligation QA must prove with a test case (ONODE-12: three narration rules no "
+            f"test could cover blocked the whole test design). Do not silently deliver less "
+            f"than the card asks."]
 
 
 _REQUEST_BODY_HEADING = re.compile(r"request\s+(?:body|payload)", re.I)
