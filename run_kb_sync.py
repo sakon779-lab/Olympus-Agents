@@ -142,6 +142,40 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     return report
 
 
+SECURITY_NIGHTLY_HOUR = int(os.getenv("SECURITY_NIGHTLY_HOUR", "2"))   # local hour, -1 = never
+_NIGHTLY_MARK = os.path.join(ROOT, "logs", "security", "nightly_last.txt")
+
+
+def maybe_start_security_nightly(now=None, spawn=None) -> bool:
+    """Once a day, at/after SECURITY_NIGHTLY_HOUR, start tools.security_nightly in its own process
+    and return at once — a red-team sweep takes minutes and must not hold up the next sync round.
+    The day is marked BEFORE starting, so a crashing nightly is not restarted every 30 minutes."""
+    now = now or datetime.now()
+    if SECURITY_NIGHTLY_HOUR < 0 or now.hour < SECURITY_NIGHTLY_HOUR:
+        return False
+    today = now.strftime("%Y-%m-%d")
+    try:
+        if open(_NIGHTLY_MARK, encoding="utf-8").read().strip() == today:
+            return False
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(_NIGHTLY_MARK), exist_ok=True)
+    with open(_NIGHTLY_MARK, "w", encoding="utf-8") as f:
+        f.write(today)
+    if spawn is None:
+        import subprocess
+
+        def spawn():
+            log = open(os.path.join(ROOT, "logs", "security", f"nightly_{today}.out"), "w",
+                       encoding="utf-8", errors="replace")
+            subprocess.Popen([sys.executable, "-m", "tools.security_nightly"], cwd=ROOT,
+                             stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    spawn()
+    print(f"🛡️ security nightly started ({today})", flush=True)
+    return True
+
+
 def main(once: bool = False):
     from core.daemon_lock import acquire, holder, release
     if not acquire("kb_sync"):
@@ -172,6 +206,10 @@ def main(once: bool = False):
                 print(f"❌ round failed: {e}", flush=True)
             if once:
                 return
+            try:
+                maybe_start_security_nightly()
+            except Exception as e:                              # noqa: BLE001
+                print(f"❌ security nightly not started: {e}", flush=True)
             time.sleep(INTERVAL_S)
     finally:
         release("kb_sync")

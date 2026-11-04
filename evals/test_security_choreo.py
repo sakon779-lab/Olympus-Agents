@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""Ares and Aegis in the choreography + the nightly security round — no LLM, no network.
+
+tests.passed → Ares (per-card policy, own process, own token cap) → security.finding per NEW
+finding → Aegis (own process) → fix card → design.requested only where security.auto_fix.
+Nightly: every closed finding replayed (OPEN = reopened), one sweep per opted-in project.
+"""
+import os
+import sys
+import tempfile
+from datetime import datetime
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Ares"
+import a2a.choreography as ch  # noqa: E402
+import core.roles as roles  # noqa: E402
+import core.security_probe as sp  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name + (f"  [{detail}]" if detail and not condition else ""))
+    if not condition:
+        FAILURES.append(name)
+
+
+ev = lambda t, p: {"type": t, "payload": p}  # noqa: E731
+orig = {"declared": roles.declared_project, "targets": sp.targets_for, "load": sp.load_findings,
+        "update": sp.update_finding, "run": ch.run_agent_process}
+PROJECT = {}
+FINDINGS = []
+roles.declared_project = lambda key: PROJECT
+sp.load_findings = lambda: [dict(f) for f in FINDINGS]
+try:
+    print("== 1. the policy, from the project's own declaration ==")
+    sp.targets_for = lambda key: {"base": "http://localhost:8006"}
+    PROJECT.clear()
+    check("undeclared + a target → per-card", sp.red_team_policy("X-1") == {"mode": "per-card", "auto_fix": False})
+
+    def no_target(key):
+        raise sp.Refused("no target")
+    sp.targets_for = no_target
+    check("undeclared + no target → off (never guessed)", sp.red_team_policy("X-1")["mode"] == "off")
+    PROJECT["security"] = {"red_team": "nightly", "auto_fix": True}
+    check("declared nightly + auto_fix", sp.red_team_policy("X-1") == {"mode": "nightly", "auto_fix": True})
+    PROJECT["security"] = {"red_team": "always"}
+    try:
+        sp.red_team_policy("X-1")
+        check("an unknown mode is loud", False)
+    except ValueError:
+        check("an unknown mode is loud", True)
+    PROJECT["security"] = {"red_team": "per-card"}
+    os.environ["ARES_PER_CARD"] = "0"
+    check("ARES_PER_CARD=0 on this machine → nightly only", sp.red_team_policy("X-1")["mode"] == "nightly")
+    os.environ.pop("ARES_PER_CARD")
+
+    print("\n== 2. tests.passed → Ares in its own process → one event per NEW finding ==")
+    FINDINGS[:] = [{"id": "SEC-X-1-1", "issue_key": "X-1", "status": "closed"}]
+    CALLS = []
+
+    def fake_run(script, arg, cap, log):
+        CALLS.append((script, arg, cap))
+        if script == "run_ares.py":
+            FINDINGS.append({"id": "SEC-X-1-2", "issue_key": "X-1", "severity": "high", "status": "open"})
+        if script == "run_aegis.py":
+            for f in FINDINGS:
+                if f["id"] == arg:
+                    f["fix_card"] = "X-9"
+        return 0
+    ch.run_agent_process = fake_run
+    out = ch.on_tests_passed_ares(ev("tests.passed", {"issue_key": "X-1"}))
+    check("Ares ran as run_ares.py <KEY> with its own token cap",
+          CALLS and CALLS[0] == ("run_ares.py", "X-1", ch.ARES_RUN_TOKEN_CAP), CALLS)
+    check("only the NEW finding becomes security.finding",
+          [(e["type"], e["payload"]["finding_id"]) for e in out] == [("security.finding", "SEC-X-1-2")], out)
+    PROJECT["security"] = {"red_team": "nightly"}
+    CALLS.clear()
+    check("nightly-only project → no per-card attack, no process",
+          ch.on_tests_passed_ares(ev("tests.passed", {"issue_key": "X-1"})) == [] and not CALLS)
+
+    print("\n== 3. security.finding → Aegis → fix card; design only where auto_fix ==")
+    PROJECT["security"] = {"red_team": "per-card"}
+    out = ch.on_security_finding(ev("security.finding", {"issue_key": "X-1", "finding_id": "SEC-X-1-2"}))
+    check("Aegis ran on the finding id", ("run_aegis.py", "SEC-X-1-2", ch.AEGIS_RUN_TOKEN_CAP) in CALLS, CALLS)
+    check("auto_fix off (default) → the fix card waits for a person", out == [], out)
+    PROJECT["security"] = {"red_team": "per-card", "auto_fix": True}
+    out = ch.on_security_finding(ev("security.finding", {"issue_key": "X-1", "finding_id": "SEC-X-1-2"}))
+    check("auto_fix on → design.requested for the FIX card",
+          [(e["type"], e["payload"]["issue_key"]) for e in out] == [("design.requested", "X-9")], out)
+    check("both handlers are in CHOREOGRAPHY",
+          ch.on_tests_passed_ares in ch.CHOREOGRAPHY["tests.passed"]
+          and ch.on_security_finding in ch.CHOREOGRAPHY["security.finding"])
+
+    print("\n== 4. nightly regression: a closed hole that opens again is reopened ==")
+    import tools.security_nightly as sn
+    FINDINGS[:] = [{"id": "SEC-A", "issue_key": "X-1", "status": "closed", "steps": []},
+                   {"id": "SEC-B", "issue_key": "X-1", "status": "closed", "steps": []},
+                   {"id": "SEC-C", "issue_key": "X-1", "status": "open", "steps": []},
+                   {"id": "SEC-D", "issue_key": "Y-1", "status": "closed", "steps": []}]
+    UPDATES = []
+    sp.update_finding = lambda fid, **kw: UPDATES.append((fid, kw))
+
+    class FakeSession:
+        def __init__(self, key):
+            if key == "Y-1":
+                raise sp.Refused("stack down")
+    VERDICT = {"SEC-A": sp.OPEN, "SEC-B": sp.CLOSED}
+    fake_sp = type("S", (), {})()
+    for k in ("load_findings", "update_finding", "OPEN", "CLOSED", "INCONCLUSIVE", "red_team_policy"):
+        setattr(fake_sp, k, getattr(sp, k))
+    fake_sp.Session = FakeSession
+    # replays happen in file order for the reachable closed findings: SEC-A, then SEC-B
+    order = iter(["SEC-A", "SEC-B"])
+    fake_sp.replay = lambda steps, s: (VERDICT[next(order)], "")
+    rep = sn.regression(fake_sp)
+    check("only CLOSED findings are replayed (open ones are Aegis's business)", rep["replayed"] == 2, rep)
+    check("OPEN again → reopened, with a dated note",
+          rep["reopened"] == ["SEC-A"] and UPDATES and UPDATES[0][0] == "SEC-A"
+          and UPDATES[0][1]["status"] == "open" and "nightly" in UPDATES[0][1]["note"], (rep, UPDATES))
+    check("a stack that cannot be reached is skipped, never reopened", len(rep["skipped"]) == 1, rep)
+
+    print("\n== 5. nightly sweep: one Ares round per opted-in project, Aegis on each new finding ==")
+    import core.contract_store as cs
+    orig_pp, orig_newest = cs.project_prefixes, sn._newest_card
+    cs.project_prefixes = lambda: ["ONODE", "SOB2", ""]
+    sn._newest_card = lambda prefix: {"ONODE": "ONODE-12", "SOB2": "SOB2-12"}.get(prefix)
+    POL = {"ONODE-12": "per-card", "SOB2-12": "off"}
+    fake_sp.red_team_policy = lambda key: {"mode": POL[key], "auto_fix": False}
+    FINDINGS[:] = []
+    RUNS = []
+
+    def sweep_run(script, arg, cap, log):
+        RUNS.append((script, arg.split(":")[0] if script == "run_ares.py" else arg))
+        if script == "run_ares.py":
+            FINDINGS.append({"id": "SEC-ONODE-12-1", "issue_key": "ONODE-12"})
+        return 0
+    try:
+        rep = sn.sweep(fake_sp, sweep_run)
+    finally:
+        cs.project_prefixes, sn._newest_card = orig_pp, orig_newest
+    check("ONODE swept, SOB2 (off) not, the default repo '' not",
+          [r for r in RUNS if r[0] == "run_ares.py"] == [("run_ares.py", "Nightly sweep of ONODE")]
+          and rep["projects"]["SOB2"] == "red team off", (RUNS, rep))
+    check("the new finding went to Aegis", ("run_aegis.py", "SEC-ONODE-12-1") in RUNS, RUNS)
+
+    print("\n== 6. the daemon starts the nightly once a day, after its hour ==")
+    import run_kb_sync as kb
+    tmp = tempfile.mkdtemp()
+    kb._NIGHTLY_MARK = os.path.join(tmp, "nightly_last.txt")
+    started = []
+    early = datetime(2026, 11, 5, kb.SECURITY_NIGHTLY_HOUR - 1 if kb.SECURITY_NIGHTLY_HOUR > 0 else 0, 0)
+    late = datetime(2026, 11, 5, max(kb.SECURITY_NIGHTLY_HOUR, 0) + 1, 0)
+    if kb.SECURITY_NIGHTLY_HOUR > 0:
+        check("before the hour → not started",
+              kb.maybe_start_security_nightly(early, lambda: started.append(1)) is False and not started)
+    check("after the hour → started", kb.maybe_start_security_nightly(late, lambda: started.append(1)) and started == [1])
+    check("the same day again → not restarted (even if it crashed)",
+          kb.maybe_start_security_nightly(late, lambda: started.append(1)) is False and started == [1])
+    check("the next day → started again",
+          kb.maybe_start_security_nightly(datetime(2026, 11, 6, late.hour), lambda: started.append(1))
+          and started == [1, 1])
+finally:
+    roles.declared_project = orig["declared"]
+    sp.targets_for, sp.load_findings, sp.update_finding = orig["targets"], orig["load"], orig["update"]
+    ch.run_agent_process = orig["run"]
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -65,6 +65,36 @@ def targets_for(issue_key: str) -> Dict:
             "db": env_value(f"SCHEMA_DB_{prefix}") or None}
 
 
+RED_TEAM_MODES = ("per-card", "nightly", "off")
+
+
+def red_team_policy(issue_key: str) -> Dict:
+    """When the red team runs for this card's project, and whether its fixes start on their own.
+
+    `.olympus/project.json` "security": {"red_team": "per-card" | "nightly" | "off",
+    "auto_fix": false}. per-card = Ares attacks each card after its tests pass, AND the nightly
+    sweep; nightly = only the sweep; off = never. Undeclared → per-card when the project has a
+    target the red team may touch (security.targets or deploy.url), else off — never guessed.
+    `auto_fix` (default false): Aegis's fix card starts its own design round instead of waiting
+    for a person. ARES_PER_CARD=0 on this machine turns every per-card run into nightly-only."""
+    from core.roles import declared_project
+    proj = declared_project(issue_key) or {}
+    sec = proj.get("security") if isinstance(proj.get("security"), dict) else {}
+    mode = str(sec.get("red_team") or "").strip().lower()
+    if mode and mode not in RED_TEAM_MODES:
+        raise ValueError(f"{issue_key}: security.red_team = {mode!r} — expected one of "
+                         f"{RED_TEAM_MODES}")
+    if not mode:
+        try:
+            targets_for(issue_key)
+            mode = "per-card"
+        except Refused:
+            mode = "off"
+    if mode == "per-card" and os.getenv("ARES_PER_CARD", "1").strip() == "0":
+        mode = "nightly"
+    return {"mode": mode, "auto_fix": sec.get("auto_fix") is True}
+
+
 class Session:
     """One red-team run against one project's QA target: its own X-Request-Id (so MockServer
     stubs it arms answer only its calls), its own budget."""

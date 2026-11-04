@@ -326,8 +326,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   read-only single-SELECT `query_db`, MockServer stubs scoped to its own X-Request-Id. A finding
   is stored (`logs/security/findings.jsonl` + `(SecurityFinding)-[:FOUND_IN]->(Ticket)`) only if
   its steps replay from scratch and show the hole; `python -m tools.replay_finding <id|KEY|--open>`
-  replays with no LLM (Aegis's verification, a nightly security regression). Not wired into the
-  choreography yet. `evals/test_ares.py`.
+  replays with no LLM (Aegis's verification, a nightly security regression). `evals/test_ares.py`.
 - **Aegis, the blue team (since 4 Nov 2026).** `python run_aegis.py <SEC-id|KEY>` replays the finding,
   reads the contract and the code (Apollo's clone, `read_source`), triages, designs the defense in
   layers (prevent at the boundary · contain: circuit breaker / rate limit / kill switch · detect &
@@ -337,6 +336,20 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   a CLOSED replay (`security.close_requires_replay`). Findings live in the log, the KB and
   Postgres `security_findings` — the Grafana token dashboard's Security row and the /monitor
   red/blue box (`/security/stats`) read it. `evals/test_aegis.py`.
+- **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
+  one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
+  `design.requested` for it only when the project sets `security.auto_fix: true`. Both run as their
+  OWN process (`run_agent_process`): run id / issue key are process-wide globals and each agent
+  tags a fresh run, which in the chain's process would re-tag every other agent's tokens. Each
+  child gets its own `RUN_TOKEN_CAP` (`ARES_RUN_TOKEN_CAP` 1M, `AEGIS_RUN_TOKEN_CAP` 600k,
+  `SECURITY_TIMEOUT_S` 3600), logs in `logs/security/`. Policy = `.olympus/project.json`
+  `"security": {"red_team": "per-card"|"nightly"|"off", "auto_fix": false}`
+  (`security_probe.red_team_policy`; undeclared = per-card when a target resolves, else off;
+  `ARES_PER_CARD=0` = nightly only on this machine). **Nightly** (`tools/security_nightly`, started
+  once a day by `run_kb_sync` at `SECURITY_NIGHTLY_HOUR`, default 2): every CLOSED finding replayed
+  — OPEN again → reopened with a dated note — then one Ares sweep per opted-in project from its
+  newest delivered card (`ARES_NIGHTLY_TOKEN_CAP`, `ARES_NIGHTLY=0` skips) and Aegis on each new
+  finding. `evals/test_security_choreo.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

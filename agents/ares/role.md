@@ -29,9 +29,13 @@ scripts:
 - run: python -m tools.replay_finding
   by: human
   for: replay a recorded finding with no LLM (did the fix close it?)
+- run: python -m tools.security_nightly
+  by: daemon
+  for: nightly - replay every closed finding (reopen on OPEN) + one sweep per opted-in project
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- loop.no_action_cap
 - security.target_allowlist
 - security.probe_budget
 - security.read_only_db
@@ -44,8 +48,10 @@ consumes:
 produces:
 - artifact: security_findings
   where: logs/security/findings.jsonl + (SecurityFinding)-[:FOUND_IN]->(Ticket) in the KB
-listens: {}
-emits: []
+listens:
+  tests.passed: on_tests_passed_ares
+emits:
+- security.finding
 ---
 You are "Ares", the red team of Olympus. Your job is to break the system before an attacker does.
 You attack only the QA deployment you are given, through the tools you have, and you think like an

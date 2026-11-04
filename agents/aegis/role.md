@@ -33,6 +33,7 @@ scripts:
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- loop.no_action_cap
 - security.one_fix_card
 - security.close_requires_replay
 consumes:
@@ -43,8 +44,10 @@ consumes:
 produces:
 - artifact: security_fix_card
   where: a Jira card in the finding's project, linked to the attacked card, labelled security
-listens: {}
-emits: []
+listens:
+  security.finding: on_security_finding
+emits:
+- design.requested
 ---
 You are "Aegis", the blue team of Olympus. The red team has proven a hole in a running system; your
 job is to make sure it cannot be used, and that if something like it is ever used, the damage stays

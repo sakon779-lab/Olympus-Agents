@@ -599,6 +599,82 @@ def on_deploy_done(event):
                        {"issue_key": key, "summary": str(res or "")[:300]})]
 
 
+# ── Red / blue team ──────────────────────────────────────────────────────────────────────────
+# Ares and Aegis run as their OWN process, not in a handler thread: the run id and issue key are
+# process-wide globals (core/agent_context), and both agents tag a fresh run when they start — in
+# the chain's process that would re-tag every other agent's token rows mid-run. A child also gets
+# its own RUN_TOKEN_CAP (the per-round budget the user asked for) and dies cleanly on a timeout.
+ARES_RUN_TOKEN_CAP = int(os.getenv("ARES_RUN_TOKEN_CAP", "1000000"))
+AEGIS_RUN_TOKEN_CAP = int(os.getenv("AEGIS_RUN_TOKEN_CAP", "600000"))
+SECURITY_TIMEOUT_S = int(os.getenv("SECURITY_TIMEOUT_S", "3600"))
+
+
+def run_agent_process(script: str, arg: str, token_cap: int, log_name: str) -> int:
+    """`python <script> <arg>` from the repo root with its own token cap; output → logs/security."""
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    log_dir = os.path.join(root, "logs", "security")
+    os.makedirs(log_dir, exist_ok=True)
+    env = dict(os.environ, RUN_TOKEN_CAP=str(token_cap), PYTHONIOENCODING="utf-8")
+    log_path = os.path.join(log_dir, log_name)
+    with open(log_path, "w", encoding="utf-8", errors="replace") as out:
+        try:
+            r = subprocess.run([sys.executable, os.path.join(root, script), arg], cwd=root, env=env,
+                               stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               timeout=SECURITY_TIMEOUT_S)
+            return r.returncode
+        except subprocess.TimeoutExpired:
+            logger.error(f"⏱️ {script} {arg}: no answer in {SECURITY_TIMEOUT_S}s — killed ({log_path})")
+            return -1
+
+
+def on_tests_passed_ares(event):
+    """The red team attacks a card once its functional tests pass on the deployed QA stack —
+    after, not alongside: Artemis's suite and Ares's probes would share the database and the mock.
+    Every NEW finding Ares records (each one already replayed) is handed to the blue team."""
+    key = _key(event)
+    from core import security_probe as sp
+    try:
+        policy = sp.red_team_policy(key)
+    except ValueError as e:
+        logger.error(f"🔴 {key}: {e} — red team skipped")
+        return []
+    if policy["mode"] != "per-card":
+        logger.info(f"🔴 {key}: red team is {policy['mode']} for this project — no per-card attack")
+        return []
+    before = {f.get("id") for f in sp.load_findings()}
+    rc = run_agent_process("run_ares.py", key, ARES_RUN_TOKEN_CAP, f"ares_{key}.log")
+    new = [f for f in sp.load_findings() if f.get("id") not in before]
+    logger.info(f"🔴 {key}: Ares exited {rc}, {len(new)} new finding(s)")
+    return [make_event("security.finding", {"issue_key": key, "finding_id": f["id"],
+                                            "severity": f.get("severity")}) for f in new]
+
+
+def on_security_finding(event):
+    """The blue team takes a fresh finding: triage, the layered defense, ONE fix card. The card
+    starts its own design round only where the project says so (security.auto_fix) — otherwise a
+    person reads it first; it is a new piece of work, not a continuation of this one."""
+    payload = event.get("payload", {})
+    fid, key = payload.get("finding_id"), _key(event)
+    if not fid:
+        return []
+    from core import security_probe as sp
+    run_agent_process("run_aegis.py", fid, AEGIS_RUN_TOKEN_CAP, f"aegis_{fid}.log")
+    f = next((x for x in sp.load_findings() if x.get("id") == fid), {})
+    card = f.get("fix_card")
+    if not card:
+        logger.warning(f"🛡️ {fid}: Aegis opened no fix card (see logs/security/aegis_{fid}.log)")
+        return []
+    try:
+        auto = sp.red_team_policy(key)["auto_fix"]
+    except ValueError:
+        auto = False
+    logger.info(f"🛡️ {fid}: fix card {card} — {'design starts now' if auto else 'waits for a person'}")
+    if not auto:
+        return []
+    return [make_event("design.requested", {"issue_key": card, "finding_id": fid})]
+
+
 # The legacy pilots keep the clone and epic their code was first ingested from: CodeNode ids are
 # ABSOLUTE file paths, so reading PLRS from another clone would duplicate its whole graph. Every
 # other project reads Apollo's own clone and binds its code to the card that merged it.
@@ -685,6 +761,8 @@ CHOREOGRAPHY = {
     "code.rejected": [on_code_rejected],
     "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
+    "tests.passed": [on_tests_passed_ares],                           # red team (per-card policy)
+    "security.finding": [on_security_finding],                        # blue team
 }
 
 
