@@ -76,6 +76,22 @@ API_AFTER_SQL = row("Execute SQL: SELECT id FROM payment_methods WHERE user_id =
 check("PLRS-87 shape (a SELECT to find an id, THEN an API call) is an API row, not a DB-rule row",
       not any("direct 'Execute SQL' write" in e for e in ath._validate_rows([API_AFTER_SQL])))
 
+print("== a stub must be on a path the project's contracts say the app calls (ONODE-15) ==")
+orig_pct = ath._project_contract_text
+ath._project_contract_text = lambda fn, c: ('POST /passes calls the payment gateway: POST '
+                                            '{PAYMENT_GATEWAY_URL}/charge with JSON body')
+mrow = lambda p: dict(GOOD, CaseID="TC-007", PreRequisites=f"Mock POST {p} to return HTTP 200 with JSON {{'status': 'SUCCESS'}}")
+try:
+    errs = ath._validate_mock_paths("ONODE-15.csv", [mrow("/external/payment/charge")], {"ticket": "ONODE-15"})
+    check("ONODE-15's /external/payment/charge (a PLRS habit) → refused", len(errs) == 1 and "/external/payment/charge" in errs[0], errs)
+    check("the declared /charge → accepted", ath._validate_mock_paths("ONODE-15.csv", [mrow("/charge")], {"ticket": "ONODE-15"}) == [])
+    check("no card contract (SCRUM-30) → no judgement", ath._validate_mock_paths("SCRUM-30.csv", [mrow("/x")], None) == [])
+    ath._project_contract_text = lambda fn, c: "no external call declared here"
+    check("contracts that declare no {X_URL}/path → no judgement",
+          ath._validate_mock_paths("X-1.csv", [mrow("/anything")], {"ticket": "X-1"}) == [])
+finally:
+    ath._project_contract_text = orig_pct
+
 print("== Athena/Themis: the name must be one the contract declares ==")
 check("declared constraint -> clear", ath._validate_constraint_rows([GOOD], CONTRACT) == [])
 errs = ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_txn_check'")],

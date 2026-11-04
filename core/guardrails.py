@@ -371,12 +371,13 @@ _REG = [
        "contracts that were self-consistent and described a different feature",
        {"Prometheus": _turn("Prometheus", ("_check_card_literals", "_check_request_surface"))}),
     _g("artifact.test_rows", "artifact",
-       "save_test_design validates rows, error-contract coverage, schema, parallel-safe DB checks "
-       "and amend scope before saving.",
+       "save_test_design validates rows, error-contract coverage, schema, parallel-safe DB checks, "
+       "constraint names, mock paths the app is declared to call, and amend scope before saving.",
        "error rows that did not match the contract verbatim (72b ignored the prose rule)",
        {"Athena": ("agents.athena.agent:save_test_design",
                    ("_validate_rows", "_validate_error_contract", "_validate_error_coverage",
-                    "_validate_row_schema", "_validate_parallel_safe"))}),
+                    "_validate_row_schema", "_validate_parallel_safe",
+                    "_validate_constraint_rows", "_validate_mock_paths"))}),
     _g("artifact.acceptance_covers", "artifact",
        "Every CSV row cites the contract ids it proves (Covers). Save refuses a row citing only "
        "unit ids (W/X), a third row on one error, and an E or B id no row covers. The repo may "

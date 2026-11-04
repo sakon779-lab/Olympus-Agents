@@ -880,6 +880,56 @@ def _check_explicit_ids(row: dict, case_id: str) -> list:
 _SELECT_RE = re.compile(r"\bSELECT\b.*?(?=;|\s->|$)", re.IGNORECASE | re.DOTALL)
 
 
+_MOCK_RE = re.compile(r"\bMock\s+(GET|POST|PUT|PATCH|DELETE)\s+(/[^\s'\"),]+)", re.IGNORECASE)
+
+
+def _project_contract_text(filename: str, contract) -> str:
+    """Every contract of the card's project (delivered on main) + this card's own, as one text."""
+    m = re.search(rf"({TICKET_KEY})", os.path.basename(filename))
+    parts = [json.dumps(contract, ensure_ascii=False)] if contract else []
+    if m:
+        try:
+            from core.contract_store import delivered_contracts
+            for _k, c, _w in delivered_contracts(m.group(1).split("-")[0]):
+                parts.append(json.dumps(c, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
+    return "\n".join(parts)
+
+
+def _validate_mock_paths(filename: str, rows: list, contract) -> list:
+    """Deterministic gate: a `Mock METHOD /path` stubs a call the APP makes, so the path must be
+    one the project's contracts say it calls.
+
+    ONODE-15's CSV stubbed `/external/payment/charge` in six rows (a PLRS habit); ONODE's app calls
+    `{PAYMENT_GATEWAY_URL}/charge` (ONODE-8's contract). Artemis automated the real path and noted
+    the CSV is wrong — but the wrong CSV stayed on main, and a stub on a path nobody calls proves
+    nothing. Fail-open: no contract text to compare with → no judgement."""
+    # judge only where the project DECLARES its external calls ("{PAYMENT_GATEWAY_URL}/charge"):
+    # a project whose contracts never name one (SCRUM-30 has no contract at all) gives nothing to
+    # compare with, and a guess there would refuse rows that work
+    if not contract:
+        return []
+    text = _project_contract_text(filename, contract)
+    if not re.search(r"\{[A-Z][A-Z0-9_]*_URL\}/", text):
+        return []
+    errors, seen = [], set()
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        for method, path in _MOCK_RE.findall(_normalize_cell(row.get("PreRequisites")) or ""):
+            if path in text or (method.upper(), path) in seen:
+                continue
+            seen.add((method.upper(), path))
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            errors.append(
+                f"[{case_id}] stubs {method.upper()} {path}, a path no contract of this project says "
+                f"the app calls — the stub would match nothing and the row would test the stub's "
+                f"absence. Use the external path the contracts declare (read the card's and the "
+                f"delivered contracts' external-call rules).")
+    return errors
+
+
 def _validate_constraint_rows(rows: list, contract) -> list:
     """Deterministic gate: a "SQL rejected by constraint '<name>'" row names a constraint the
     contract really declares in schema_changes.
@@ -1138,6 +1188,8 @@ def save_test_design(filename: str, content) -> str:
             validation_errors = validation_errors + _validate_parallel_safe(rows)
             # deterministic gate: a constraint row names a constraint the deploy really applies
             validation_errors = validation_errors + _validate_constraint_rows(rows, contract)
+            # deterministic gate: a stub is on a path the app is declared to call
+            validation_errors = validation_errors + _validate_mock_paths(filename, rows, contract)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right —
