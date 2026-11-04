@@ -92,6 +92,23 @@ try:
     check("the run's budget is enforced", r and "probe budget spent" in r and s.used == 5, (r, s.used))
     check("every request carries the session's own X-Request-Id",
           {x[2] for x in sent} == {s.request_id} and s.request_id.startswith("ares-"))
+    os.environ["ARES_MAX_PROBES"] = "10"
+    s2 = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": "http://m", "db": None})
+    sent.clear()
+    s2.request("POST", "/passes", {}, headers={"X-Request-Id": "mine", "x-request-id": "also"})
+    check("a caller's own X-Request-Id is replaced (its stubs would never answer it — ONODE-8 round 1)",
+          sent[-1][2] == s2.request_id, sent[-1])
+    puts = []
+    orig_put = requests.put
+    requests.put = lambda u, json=None, timeout=None: puts.append((u.rsplit("/", 1)[-1], json)) or _R()
+    try:
+        s2.arm("POST", "/charge", 200, {"status": "DECLINED"})
+    finally:
+        requests.put = orig_put
+    check("arming clears this session's previous answer on that method+path first (MockServer "
+          "answers with the FIRST armed — the stale SUCCESS bought a pass)",
+          [p[0] for p in puts] == ["clear", "expectation"]
+          and puts[0][1] == {"method": "POST", "path": "/charge", "headers": {"X-Request-Id": [s2.request_id]}}, puts)
 finally:
     requests.request = orig_req
     os.environ.pop("ARES_MAX_PROBES", None)

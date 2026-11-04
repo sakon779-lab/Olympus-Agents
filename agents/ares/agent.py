@@ -178,7 +178,10 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw string to
    send malformed input).
 4. `arm_stub(method, path, status, body=None)` — make the external service (e.g. the payment
-   gateway at "/charge") answer your own following requests with this status/body.
+   gateway at "/charge") answer your own following requests with this status/body. Arming the
+   same method+path again REPLACES the previous answer. Stubs match your session's X-Request-Id,
+   which every probe sends for you — do not send your own (it is replaced), or the app would reach
+   the gateway with an id no stub answers and you would read the 502 as a finding.
 5. `query_db(sql)` — one read-only SELECT on the QA database.
 6. `record_finding(title, severity, category, endpoint, impact, steps)` — store a CONFIRMED hole.
    `steps` is a list replayed from scratch before anything is stored:

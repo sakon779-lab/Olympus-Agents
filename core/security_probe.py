@@ -98,7 +98,11 @@ class Session:
             raise Refused(f"probe budget spent ({self.used}/{self.max_probes}) — record what you "
                           f"have confirmed and finish.")
         url = self._url(path)
-        h = {"X-Request-Id": self.request_id, **{str(k): str(v) for k, v in (headers or {}).items()}}
+        # the session's X-Request-Id is what its stubs answer to: a caller-supplied one would make
+        # the app reach the gateway with an id no stub knows (ONODE-8's first round: 502 on every
+        # purchase after the model "chose" its own id). It always wins.
+        h = {str(k): str(v) for k, v in (headers or {}).items() if str(k).lower() != "x-request-id"}
+        h["X-Request-Id"] = self.request_id
         out = []
         for _ in range(repeat):
             if count:
@@ -125,8 +129,12 @@ class Session:
         import requests
         if not self.t.get("mock"):
             raise Refused("the project declares no mock_url — there is no external service to stub")
-        exp = {"httpRequest": {"method": method.upper(), "path": path,
-                               "headers": {"X-Request-Id": [self.request_id]}},
+        # a new answer REPLACES the old one: MockServer keeps every expectation and answers with
+        # the first armed, so "now the gateway declines" kept answering SUCCESS (ONODE-8's first
+        # round recorded a declined charge that bought a pass — it was the stale stub)
+        match = {"method": method.upper(), "path": path, "headers": {"X-Request-Id": [self.request_id]}}
+        requests.put(self.t["mock"] + "/mockserver/clear", json=match, timeout=10)
+        exp = {"httpRequest": match,
                "httpResponse": {"statusCode": int(status),
                                 "headers": {"Content-Type": ["application/json"]},
                                 **({} if body is None else {"body": json.dumps(body)})}}
