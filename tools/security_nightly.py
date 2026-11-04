@@ -65,11 +65,23 @@ def _newest_card(prefix: str):
     return rows[0][0] if rows else None
 
 
-def sweep(sp=None, run=None) -> dict:
-    """One Ares round per opted-in project, then Aegis on each new finding."""
+def _reachable(sp, card) -> bool:
+    """Any HTTP answer from the project's target = up. A stack that is off at 02:00 (the machine
+    slept, the project is parked) must not cost a red-team round that can only see errors."""
+    import requests
+    try:
+        requests.get(sp.targets_for(card)["base"] + "/", timeout=5)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def sweep(sp=None, run=None, reachable=None) -> dict:
+    """One Ares round per opted-in project whose target answers, then Aegis on each new finding."""
     from core import security_probe as _sp
     from core.contract_store import project_prefixes
     sp = sp or _sp
+    reachable = reachable or (lambda card: _reachable(sp, card))
     if run is None:
         from a2a.choreography import run_agent_process as run
     aegis_cap = int(os.getenv("AEGIS_RUN_TOKEN_CAP", "600000"))
@@ -86,6 +98,9 @@ def sweep(sp=None, run=None) -> dict:
             continue
         if mode == "off":
             out["projects"][prefix] = "red team off"
+            continue
+        if not reachable(card):
+            out["projects"][prefix] = "target does not answer — skipped, no tokens spent"
             continue
         before = {f.get("id") for f in sp.load_findings()}
         task = (f"Nightly sweep of {prefix}: attack every endpoint its delivered contracts declare, "

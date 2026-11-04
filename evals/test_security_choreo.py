@@ -144,13 +144,17 @@ try:
             FINDINGS.append({"id": "SEC-ONODE-12-1", "issue_key": "ONODE-12"})
         return 0
     try:
-        rep = sn.sweep(fake_sp, sweep_run)
+        rep = sn.sweep(fake_sp, sweep_run, reachable=lambda card: True)
+        check("ONODE swept, SOB2 (off) not, the default repo '' not",
+              [r for r in RUNS if r[0] == "run_ares.py"] == [("run_ares.py", "Nightly sweep of ONODE")]
+              and rep["projects"]["SOB2"] == "red team off", (RUNS, rep))
+        check("the new finding went to Aegis", ("run_aegis.py", "SEC-ONODE-12-1") in RUNS, RUNS)
+        RUNS.clear()
+        rep = sn.sweep(fake_sp, sweep_run, reachable=lambda card: False)
+        check("a target that does not answer → no Ares round, no tokens",
+              not RUNS and "does not answer" in rep["projects"]["ONODE"], (RUNS, rep))
     finally:
         cs.project_prefixes, sn._newest_card = orig_pp, orig_newest
-    check("ONODE swept, SOB2 (off) not, the default repo '' not",
-          [r for r in RUNS if r[0] == "run_ares.py"] == [("run_ares.py", "Nightly sweep of ONODE")]
-          and rep["projects"]["SOB2"] == "red team off", (RUNS, rep))
-    check("the new finding went to Aegis", ("run_aegis.py", "SEC-ONODE-12-1") in RUNS, RUNS)
 
     print("\n== 6. the daemon starts the nightly once a day, after its hour ==")
     import run_kb_sync as kb
