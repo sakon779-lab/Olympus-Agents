@@ -12,6 +12,15 @@ REJECT if:
 APPROVE when the change implements exactly the contract — endpoints, rules, boundaries, and
 error handling — and nothing out of scope.
 
+A change that revises ONLY the design contract (the context says so under SCOPE) is a legitimate
+round: the code the contract describes was delivered by an earlier PR and is already on the
+branch — the MACHINE-VERIFIED lines are read from that code. Judge whether the delivered code
+satisfies the REVISED contract; "the diff touches no source file" is not a gap by itself. A
+`schema_changes` statement is applied to the database by the deploy, never by a source file.
+NEVER ask the developer to revert, restore or edit the contract — it is the designer's file, and
+a developer's commit of it is refused (ONODE-12: that request deleted the very schema change the round was for).
+If the contract itself is wrong, say so in `gaps` as a contract problem.
+
 Gap discipline:
 - Walk the contract requirement by requirement, but write into `gaps` ONLY what the change
   VIOLATES or fails to implement. A satisfied requirement is never a gap — do not record

@@ -873,8 +873,19 @@ def review_code(issue_key: str, changes: str) -> dict:
                    + "\n- ".join(verified[:20]) + "\n\n")
     # cap via the same knob as the code.ready event — an honest reviewer REJECTs a diff it cannot
     # fully see, so a hardcoded 6000 turned every real [WEB] diff into "cannot verify" (PLRS-103)
+    # a contract-only diff is a design revision of code an earlier PR delivered — say so in
+    # words the reviewer cannot miss (ONODE-12 round 3: rejected as "implements nothing", and the
+    # developer "fixed" it by reverting the contract)
+    import re as _re
+    from core.contract_store import contract_dir_rel
+    changed = _re.findall(r"^diff --git a/(\S+) b/", changes, _re.M)
+    scope = ""
+    if changed and all(f.startswith(contract_dir_rel() + "/") for f in changed):
+        scope = ("SCOPE: this change revises ONLY the design contract "
+                 f"({', '.join(changed[:4])}); the code it describes is already on the branch from an "
+                 "earlier PR. Judge that code against the REVISED contract.\n\n")
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
-           f"{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
+           f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
 
 
