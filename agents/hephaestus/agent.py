@@ -1078,6 +1078,7 @@ def _turn(st: dict) -> dict:
 
         step_outputs = []
         task_finished = False
+        completion_summary = ""
 
         for tool_call in unique_tools:
             action = tool_call.get("action")
@@ -1295,6 +1296,7 @@ def _turn(st: dict) -> dict:
                     continue
                 else:
                     task_finished = True
+                    completion_summary = str(args.get('summary') or 'Done')
                     step_outputs.append(f"Task Completed: {args.get('summary', 'Done')}")
                     break
 
@@ -1610,7 +1612,7 @@ def _turn(st: dict) -> dict:
                               f"a row without a green test run — round is determined; ending "
                               f"early for finalize. Last guard: "
                               f"{str(result_for_ai).splitlines()[0][:160]}")
-                        raise _Done(None)
+                        raise _Done(f"❌ FAILED: {consecutive_write_rejects} write-guard rejections in a row")
                 else:
                     consecutive_write_rejects = 0
 
@@ -1621,7 +1623,7 @@ def _turn(st: dict) -> dict:
                 _p = progress.record(str(result_for_ai))
                 if _p and _p[0] == "stop":
                     print(_p[1])
-                    raise _Done(None)
+                    raise _Done(str(_p[1]) if str(_p[1]).lstrip().startswith("❌") else f"❌ {_p[1]}")
                 if _p and _p[0] == "warn":
                     print(_p[1])
                     result_for_ai += _p[1]
@@ -1761,7 +1763,7 @@ def _turn(st: dict) -> dict:
                               f"({intervention_count}/{max_interventions}) — round is "
                               f"determined; ending early for finalize. Last error class: "
                               f"{distilled.splitlines()[0][:160] if distilled else 'see log'}")
-                        raise _Done(None)
+                        raise _Done(f"❌ FAILED: intervention cap reached ({intervention_count}/{max_interventions})")
 
             # --- ✅ RESTORED: Batching Detector Logic ---
             if len(unique_tools) > 1:
@@ -1791,7 +1793,9 @@ def _turn(st: dict) -> dict:
             # --- Check Finish ---
         if task_finished:
             print("\n✅ MISSION ACCOMPLISHED.")
-            raise _Done(None)
+            # a real result, never None: None is what a HALTED round returns, and the chain reads
+            # None as "not done" (ONODE-16's finished round was skipped by gate 3 for that reason)
+            raise _Done(f"✅ MISSION ACCOMPLISHED: {completion_summary or 'Done'}")
 
         # Append to history
         history.append({"role": "assistant", "content": content})

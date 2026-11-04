@@ -91,8 +91,11 @@ drive("Apollo", "agents.apollo.agent", "run_apollo_task", "ask_guru",
       ['{"action": "task_complete", "args": {"summary": "apollo ok"}}'], "apollo ok")
 
 print("\n######## Artemis ########")
+# the round resumes and completes — but it never ran a passing suite, so its result says so
+# (_round_verdict, ONODE-14): the chain must not read a test round that tested nothing as a pass
 drive("Artemis", "agents.artemis.agent", "run_artemis_task", "list_files",
-      ['{"action": "task_complete", "args": {"summary": "artemis ok"}}'], "artemis ok")
+      ['{"action": "task_complete", "args": {"summary": "artemis ok"}}'],
+      lambda r: str(r).startswith("⛔ NOT A PASS") and "artemis ok" in str(r))
 
 print("\n######## Athena ########")
 # create_pr on turn 1 flips pr_created — the DoD gate must still be open after resume
