@@ -109,8 +109,13 @@ Output ONE JSON object with EXACTLY these keys:
   owner" but `owners` has no amount column — PLRS-26), you MUST declare the migration here as a list
   of **ADDITIVE-ONLY** SQL statements. Rules:
   - Allowed: `ALTER TABLE x ADD COLUMN IF NOT EXISTS col TYPE ...`, `CREATE TABLE IF NOT EXISTS ...`,
-    `CREATE INDEX ...`. FORBIDDEN: DROP / RENAME / retype — those break already-delivered cards and
-    need a human decision.
+    `CREATE INDEX ...`, and a database-level rule as
+    `ALTER TABLE x ADD CONSTRAINT x_col_check CHECK (<rule>) NOT VALID` — `NOT VALID` is required:
+    every new write is checked, rows already in the live table are not (they may break the rule —
+    cleaning them and `VALIDATE CONSTRAINT` is a runbook step, not a deploy step); Hermes skips it
+    when a constraint of that name already exists. A DB rule goes HERE, never into a `migrations/`
+    file: nothing runs such a file, so the rule silently never reaches the database (ONODE-12).
+    FORBIDDEN: DROP / RENAME / retype — those break already-delivered cards and need a human decision.
   - `ADD COLUMN` must use `IF NOT EXISTS` (deploys re-run; must no-op) and a `NOT NULL` column must
     carry a `DEFAULT` (existing live rows cannot be backfilled by ALTER alone).
   - Example: `["ALTER TABLE owners ADD COLUMN IF NOT EXISTS subscription_fee INTEGER NOT NULL DEFAULT 300"]`

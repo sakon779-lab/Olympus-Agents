@@ -429,10 +429,18 @@ _ADDITIVE_RE = re.compile(
     # stay forbidden.) It is still a real decision — PLRS-106 dropped UNIQUE on drivers.email
     # because a card that relied on it would break — so the contract must justify it in
     # breaking_changes, which validate_schema_changes enforces separately.
-    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b)",
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b"
+    # ADD CONSTRAINT … CHECK … NOT VALID narrows what NEW writes may store and leaves every
+    # existing row alone, so nothing delivered breaks and the deploy cannot crash on old data
+    # (validate_schema_changes requires the NOT VALID). ONODE-12: the blue team's DB backstop
+    # `CHECK (length(btrim(txn_id)) > 0)` had no way in — the gate refused it, Prometheus moved it to
+    # a migrations/ file nothing runs, and the deployed table never got it (Artemis TC-014 red).
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+CHECK\b)",
     re.IGNORECASE)
 _DROP_CONSTRAINT_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b", re.IGNORECASE)
+_ADD_CHECK_RE = re.compile(
+    r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+CONSTRAINT\s+([A-Za-z_]\w*)\s+CHECK\b", re.IGNORECASE)
 _ADD_COLUMN_RE = re.compile(
     r"ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)",
     re.IGNORECASE)
@@ -478,6 +486,13 @@ def validate_schema_changes(stmts, breaking_changes=None) -> list:
                     f"table accepts, so nothing fails loudly — a card that relied on it just "
                     f"starts passing data it used to reject, and no test anywhere notices. "
                     f"Offending: {s.strip()[:160]}")
+        if _ADD_CHECK_RE.match(s) and not re.search(r"\bNOT\s+VALID\s*;?\s*$", s, re.IGNORECASE):
+            errors.append(
+                f"schema_changes: ADD CONSTRAINT … CHECK must end with NOT VALID — the live table "
+                f"may already hold rows that break the rule (ONODE-12: the red team's own replays "
+                f"left passes with txn_id ''), and validating them would crash the deploy. NOT "
+                f"VALID checks every new write; cleaning the old rows and VALIDATE CONSTRAINT is a "
+                f"runbook step. Offending: {s.strip()[:160]}")
         if "ADD COLUMN" in s.upper() and "IF NOT EXISTS" not in s.upper():
             errors.append(
                 f"schema_changes: ADD COLUMN must use 'ADD COLUMN IF NOT EXISTS' so the deploy "
@@ -544,12 +559,21 @@ def apply_schema_changes(issue_key: str, stmts, breaking_changes=None) -> tuple:
         import psycopg2
         conn = psycopg2.connect(uri, connect_timeout=5)
         try:
+            skipped = []
             with conn.cursor() as cur:
                 for s in stmts:
+                    # Postgres has no ADD CONSTRAINT IF NOT EXISTS: a re-deploy would crash on the
+                    # constraint the first deploy added — so an existing one by name is skipped
+                    m = _ADD_CHECK_RE.match(s)
+                    if m:
+                        cur.execute("SELECT 1 FROM pg_constraint WHERE conname = %s", (m.group(2),))
+                        if cur.fetchone():
+                            skipped.append(m.group(2))
+                            continue
                     cur.execute(s)
             conn.commit()
-            return True, f"applied {len(stmts)} schema change(s): " + " | ".join(
-                s.strip()[:80] for s in stmts)
+            return True, f"applied {len(stmts) - len(skipped)} schema change(s): " + " | ".join(
+                s.strip()[:80] for s in stmts) + (f" (already present: {', '.join(skipped)})" if skipped else "")
         finally:
             conn.close()
     except Exception as e:

@@ -135,6 +135,76 @@ finally:
     sg.load_live_schema = orig_load
     sg.schema_changes_for = orig_changes
 
+print("== ADD CONSTRAINT … CHECK … NOT VALID (ONODE-12: the DB backstop had no way in) ==")
+CHECK_OK = ("ALTER TABLE passes ADD CONSTRAINT passes_txn_id_not_blank "
+            "CHECK (length(btrim(txn_id)) > 0) NOT VALID;")
+CHECK_NO_NV = ("ALTER TABLE passes ADD CONSTRAINT passes_txn_id_not_blank "
+               "CHECK (length(btrim(txn_id)) > 0);")
+check("CHECK … NOT VALID is accepted", sg.validate_schema_changes([CHECK_OK]) == [])
+errs = sg.validate_schema_changes([CHECK_NO_NV])
+check("CHECK without NOT VALID is refused, and the reason says NOT VALID",
+      len(errs) == 1 and "NOT VALID" in errs[0])
+check("ADD CONSTRAINT UNIQUE stays refused (not additive-safe)",
+      sg.validate_schema_changes(
+          ["ALTER TABLE passes ADD CONSTRAINT passes_plate_uq UNIQUE (plate) NOT VALID;"]) != [])
+
+
+class _FakeCursor:
+    def __init__(self, present):
+        self.present, self.executed, self._row = present, [], None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        if sql.startswith("SELECT 1 FROM pg_constraint"):
+            self._row = (1,) if params[0] in self.present else None
+            return
+        self.executed.append(sql)
+
+    def fetchone(self):
+        return self._row
+
+
+class _FakeConn:
+    def __init__(self, present):
+        self.cur = _FakeCursor(present)
+
+    def cursor(self):
+        return self.cur
+
+    def commit(self):
+        pass
+
+    def close(self):
+        pass
+
+
+import types
+import core.config as _cfg
+
+_orig_env, _orig_pg = _cfg.env_value, sys.modules.get("psycopg2")
+try:
+    _cfg.env_value = lambda name, *a, **k: "postgresql://fake" if name == "SCHEMA_DB_ONODE" else None
+    for present, label in ((set(), "first deploy"), ({"passes_txn_id_not_blank"}, "re-deploy")):
+        conn = _FakeConn(present)
+        sys.modules["psycopg2"] = types.SimpleNamespace(connect=lambda *a, **k: conn)
+        ok, report = sg.apply_schema_changes("ONODE-12", [CHECK_OK])
+        if present:
+            check(f"{label}: the existing constraint is skipped, not re-added (no crash)",
+                  ok and conn.cur.executed == [] and "already present: passes_txn_id_not_blank" in report)
+        else:
+            check(f"{label}: the constraint is executed", ok and conn.cur.executed == [CHECK_OK])
+finally:
+    _cfg.env_value = _orig_env
+    if _orig_pg is None:
+        sys.modules.pop("psycopg2", None)
+    else:
+        sys.modules["psycopg2"] = _orig_pg
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
