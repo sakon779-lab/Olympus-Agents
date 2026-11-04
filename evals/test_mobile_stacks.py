@@ -162,6 +162,9 @@ check("no word of failure, but the latest run did not pass → still ⛔", v.sta
 v = art._round_verdict("all green", "blocked", ran_green=True)
 check("green run but the agent says blocked → ⛔", v.startswith("⛔"), v)
 check("green run, nothing said against it → a pass", ch._ok(art._round_verdict("all green, PR #5", "done", True)))
+# ONODE-15: Artemis HALTED on the run's token cap (every gate red) and returned None
+check("a halted round (None) is not a success", not ch._ok(None) and not ch._ok(""))
+check("a '⏸️ HALTED' result is not a success", not ch._ok("⏸️ HALTED at step 20: token cap"))
 
 print("\n== 7. the QA build may call an http:// QA API (release builds refuse cleartext) ==")
 import core.mobile_deploy as md  # noqa: E402

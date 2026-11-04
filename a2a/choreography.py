@@ -46,7 +46,13 @@ _DIFF_CAP = settings.THEMIS_GATE3_DIFF_CAP
 
 
 def _ok(result: str) -> bool:
+    """Did the agent's round deliver? A round that ended with NO result is not a success: every
+    agent returns None when its loop HALTED (token cap, LLM outage, kill — resumable, not done).
+    ONODE-15: Artemis halted at step 20 on the run's token cap with every gate red, returned None,
+    and None read as "no failure marker" — tests.passed, and the red team ran on it."""
     r = (result or "").strip()
+    if not r or r.startswith("⏸️"):
+        return False
     return not r.startswith(("Error", "Failed", "❌", "⛔"))
 
 
