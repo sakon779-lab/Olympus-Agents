@@ -152,10 +152,10 @@ def repeat_call_before(ctx):
     g = _repeat_guard(ctx)
     if not g.would_repeat(ctx.action, ctx.args):
         return None
-    directive = g.record(ctx.action, ctx.args, "(skipped — known answer)")
+    message = g.skip_message(ctx.action, ctx.args)
     ctx.state["guard"] = g.to_state()
     print(f"🔁 Skipped repeat call: {ctx.action}")
-    return Block(directive)
+    return Block(message)
 
 
 def repeat_call_after(ctx):

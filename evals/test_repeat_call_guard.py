@@ -95,6 +95,30 @@ import a2a.choreography as ch2
 check("_ok() treats the informational result as fine (chain continues)",
       ch2._ok("ℹ️ NOTHING TO DELIVER — cases already delivered on main"))
 
+print("== ONODE-12: a save with DIFFERENT detached content is a different call ==")
+g3 = RepeatedCallGuard()
+head = "x" * 400                       # the part a 300-char cut used to keep
+for i in range(3):
+    args_i = {"filename": "ONODE-12.csv", "content": head + f"row-set {i}"}
+    g3.record("save_test_design", args_i, f"CSV Validation Failed ({i + 3} error(s))")
+fixed = {"filename": "ONODE-12.csv", "content": head + "row-set fixed"}
+check("a 4th save with new content (differing after 300 chars) is NOT skipped",
+      not g3.would_repeat("save_test_design", fixed))
+same = {"filename": "ONODE-12.csv", "content": head + "row-set 2"}
+g3.record("save_test_design", same, "CSV Validation Failed (5 error(s))")
+g3.record("save_test_design", same, "CSV Validation Failed (5 error(s))")
+check("the SAME content sent again and again is skipped",
+      g3.would_repeat("save_test_design", same))
+msg = g3.skip_message("save_test_design", same)
+check("the skip message is never empty and repeats the last answer",
+      "NOT RUN" in msg and "5 error(s)" in msg)
+import core.guard_hooks as gh2  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+ctx = SimpleNamespace(action="save_test_design", args=same, state={"guard": g3.to_state()})
+blocked = gh2.repeat_call_before(ctx)
+check("the guard hook's Block carries that message (Athena saw four blank results)",
+      blocked is not None and "5 error(s)" in blocked.message)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -170,24 +170,31 @@ class RepeatedCallGuard:
     def __init__(self, limit: int = 3):
         self.limit = limit
         self.seen = {}
+        self.last = {}    # "action|args" -> the last real answer that call got
 
     def to_state(self) -> dict:
         """Plain-JSON form for the loop checkpoint (core/loop_graph.py)."""
-        return {"limit": self.limit, "seen": dict(self.seen)}
+        return {"limit": self.limit, "seen": dict(self.seen), "last": dict(self.last)}
 
     @classmethod
     def from_state(cls, d: dict):
         g = cls(int((d or {}).get("limit", 3)))
         g.seen = dict((d or {}).get("seen") or {})
+        g.last = dict((d or {}).get("last") or {})
         return g
 
     @staticmethod
     def _sig(action, args, result) -> str:
         import json as _json
+        import hashlib as _hl
+        # the WHOLE args, hashed: a detached CSV / file body rides in args["content"], and a cut at
+        # 300 chars made two saves of DIFFERENT content one call (ONODE-12: Athena's 4th corrected
+        # CSV was skipped as a repeat of three earlier, different ones)
         try:
-            a = _json.dumps(args, sort_keys=True, ensure_ascii=False)[:300]
+            raw = _json.dumps(args, sort_keys=True, ensure_ascii=False)
         except Exception:
-            a = str(args)[:300]
+            raw = str(args)
+        a = _hl.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
         # ผลลัพธ์ยาวๆ ต่างกันแค่ timestamp/ตัวเลขเล็กน้อยไม่ควรนับเป็นคนละอย่าง — ตัดหัวมาพอ
         return f"{action}|{a}|{' '.join(str(result or '').split())[:200]}"
 
@@ -195,6 +202,7 @@ class RepeatedCallGuard:
         """คืนข้อความสั่งการเมื่อ call เดิม+ผลเดิมซ้ำถึงเพดาน ไม่งั้นคืน '' """
         sig = self._sig(action, args, result)
         self.seen[sig] = self.seen.get(sig, 0) + 1
+        self.last[sig.rsplit("|", 1)[0]] = str(result or "")[:1500]
         n = self.seen[sig]
         if n < self.limit:
             return ""
@@ -204,6 +212,18 @@ class RepeatedCallGuard:
                 f"👉 Take the next REAL step of the task with what you already know. If you "
                 f"believe you are blocked, say so via your completion action and name what is "
                 f"missing — do not spend the rest of the round on this call.")
+
+    def skip_message(self, action: str, args: dict) -> str:
+        """What a SKIPPED call hands back — never empty. ONODE-12: the skip returned record()'s
+        below-the-limit "" and Athena saw four blank results, which read as a broken tool."""
+        prefix = self._sig(action, args, "").rsplit("|", 1)[0]
+        n = sum(c for s, c in self.seen.items() if s.startswith(prefix + "|"))
+        last = self.last.get(prefix, "")
+        return (f"🔁 NOT RUN — `{action}` with exactly these arguments has already run {n} times; "
+                f"running it again cannot give a different answer.\n"
+                + (f"Its last answer was:\n{last}\n" if last else "")
+                + "👉 Change what you send (fix what that answer names) or take the next real step. "
+                  "If you are blocked, say so via your completion action and name what is missing.")
 
     def would_repeat(self, action: str, args: dict, result_hint: str = "") -> bool:
         """เคยเจอ (action,args) นี้แล้วถึงเพดานหรือยัง — ใช้ตัดสินว่าจะข้ามการรันซ้ำไหม"""
