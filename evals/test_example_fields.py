@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""A success worked_example carries the response BODY — only fields the body declares.
+
+ONODE-12 round 5: the oracle put the HTTP code in `"status": 201`, so the body's own `status`
+("ACTIVE") was renamed `"status_field"` — a field the API never returns. Themis gate 1, Athena and
+gate 3 all passed it; Hermes's smoke caught it after the merge. Narrow by design: probed against
+the 56 delivered contracts, a broad form flagged 8 legitimate ones (pages, multi-endpoint cards).
+"""
+import copy
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Prometheus"
+from agents.prometheus.agent import _undeclared_example_fields, _validate_contract  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name + (f"  [{detail}]" if detail and not condition else ""))
+    if not condition:
+        FAILURES.append(name)
+
+
+GOOD = {
+    "endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "object"}}],
+    "success": {"status": 201, "body": {"id": "serial", "price": "computed", "currency": "THB",
+                                        "status": "always \"ACTIVE\""}},
+    "worked_examples": [
+        {"input": {"months": 1}, "expected": {"price": 1500, "currency": "THB", "status": "ACTIVE"}},
+        {"input": {"months": 0}, "expected": {"status": 400, "detail": "months must be 1-12"}},
+    ],
+}
+
+print("== the body as declared passes ==")
+check("declared fields only (error example skipped) -> clear", _undeclared_example_fields(GOOD) == [])
+
+print("== ONODE-12 round 5 is refused ==")
+bad = copy.deepcopy(GOOD)
+bad["worked_examples"][0]["expected"] = {"status": 201, "price": 1500, "currency": "THB",
+                                         "status_field": "ACTIVE"}
+errs = _undeclared_example_fields(bad)
+check("renamed body field + HTTP code in the body's status -> refused, naming both",
+      len(errs) == 1 and "status_field" in errs[0] and "status=201" in errs[0], errs)
+check("...and it is part of the save-time structure checks",
+      any("status_field" in e for e in _validate_contract(bad)))
+
+print("== where the declaration is not a plain field list, it stays quiet ==")
+multi = copy.deepcopy(bad)
+multi["endpoints"].append({"method": "GET", "path": "/passes/{id}"})
+check("two endpoints (an example may describe the other one) -> skipped",
+      _undeclared_example_fields(multi) == [])
+page = copy.deepcopy(bad)
+page["success"]["body"] = {"html_contains": ["ACTIVE"]}
+check("a page body -> skipped", _undeclared_example_fields(page) == [])
+prose = copy.deepcopy(bad)
+prose["success"]["body"] = {"<unchanged>": "x", "X-Request-Id (header)": "y"}
+check("not identifiers (PLRS-59 middleware) -> skipped", _undeclared_example_fields(prose) == [])
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

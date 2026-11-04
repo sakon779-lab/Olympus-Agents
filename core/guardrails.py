@@ -329,13 +329,14 @@ _REG = [
                         "_check_schema", "_check_endpoint_compat"))}),
     _g("artifact.contract_structure", "artifact",
        "The contract's structure checks (files_to_touch, field types, delegated errors, htmx, "
-       "smoke pairing, prose statuses, html literals) must pass.",
+       "smoke pairing, prose statuses, html literals, success-example fields) must pass.",
        "each one is a downstream agent that once built on a wrong contract",
        {"Prometheus": ("agents.prometheus.agent:_validate_contract",
                        ("_check_files_to_touch", "_check_files_to_touch_language",
                         "_check_declared_field_types",
                         "_check_delegated_errors", "_check_htmx_wiring", "_check_smoke_pairing",
-                        "_check_prose_statuses", "_check_html_literals"))}),
+                        "_check_prose_statuses", "_check_html_literals",
+                        "_undeclared_example_fields"))}),
     _g("artifact.contract_covers_card", "artifact",
        "A contract missing the card's literals, or adding request fields the card never declared, "
        "is refused.",

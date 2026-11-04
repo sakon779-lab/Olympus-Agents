@@ -627,6 +627,46 @@ def _check_prose_statuses(contract: dict) -> list:
     return problems
 
 
+def _undeclared_example_fields(contract) -> list:
+    """A success worked_example may only carry fields the success body declares.
+
+    ONODE-12 round 5: the oracle put the HTTP code in `"status": 201`, the body's own `status`
+    field ("ACTIVE") then had nowhere to go, so it became `"status_field": "ACTIVE"` — a field the
+    API never returns. Themis, Athena and gate 3 all passed it; only Hermes's smoke caught it,
+    after the merge. `expected` is the response BODY; the HTTP status is never one of its keys."""
+    if not isinstance(contract, dict):
+        return []
+    # Only where the declaration is unambiguous: ONE endpoint whose success body is a structured
+    # object. Multi-endpoint cards, pages (html_contains) and prose bodies keep examples that
+    # describe other endpoints or rendered state — probed against the 56 delivered contracts,
+    # the broad form flagged 8 of them, none a real defect.
+    eps = contract.get("endpoints") or []
+    body = (contract.get("success") or {}).get("body") if isinstance(contract.get("success"), dict) else None
+    if len(eps) != 1 or not isinstance(body, dict) or "html_contains" in body:
+        return []
+    declared = set(body)
+    if not all(re.fullmatch(r"[A-Za-z_]\w*", k) for k in declared):
+        return []        # not a field list (PLRS-59: '<unchanged>', a header)
+    errors = []
+    for i, w in enumerate(contract.get("worked_examples") or [], 1):
+        exp = w.get("expected") if isinstance(w, dict) else None
+        if not isinstance(exp, dict) or "detail" in exp or "html_contains" in exp \
+                or isinstance(exp.get("body"), dict):
+            continue     # an error example / a page / an {status, body} error shape
+        extra = sorted(k for k in exp if k not in declared)
+        st = exp.get("status")
+        if isinstance(st, int) and 100 <= st <= 599 and "status" in declared:
+            extra = sorted(set(extra) | {f"status={st} (an HTTP code in the body's own status field)"})
+        if extra:
+            errors.append(
+                f"worked_examples[{i}].expected carries {extra}, which the success body never "
+                f"declares (declared: {sorted(declared)}). `expected` is the response BODY exactly "
+                f"as the API returns it — the HTTP status is not one of its keys, and a body field "
+                f"keeps its declared name (a body `status` holds its own value, e.g. \"ACTIVE\"; "
+                f"never rename it to dodge a clash).")
+    return errors
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -777,6 +817,7 @@ def _validate_contract(contract) -> list:
     errors.extend(_guarded(_check_htmx_wiring, contract))
     errors.extend(_guarded(_check_smoke_pairing, contract))
     errors.extend(_guarded(_check_prose_statuses, contract))
+    errors.extend(_guarded(_undeclared_example_fields, contract))
 
     return errors
 
