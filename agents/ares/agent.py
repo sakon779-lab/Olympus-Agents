@@ -114,14 +114,19 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
         if f.get("issue_key") == s.issue_key and f.get("status") == "open" and \
                 f.get("endpoint") == endpoint and f.get("category") == category:
             return f"[SUCCESS] already recorded as {f['id']} — not stored twice"
+    if any("sql" in st and "{{run}}" not in str(st.get("sql")) for st in steps if isinstance(st, dict)):
+        return ("[ERROR] ❌ NOT RECORDED — a `sql` step judges rows by a value the steps create, so "
+                "that value must be fresh on every replay: put {{run}} in it (e.g. plate "
+                "\"Z{{run}}\" and the same in the query). A constant drifts — every replay adds "
+                "another row and the count stops meaning anything.")
     try:
-        reproduced, transcript = sp.replay(steps, s)
+        verdict, transcript = sp.replay(steps, s)
     except sp.Refused as e:
         return f"[ERROR] replay refused: {e}"
-    if not reproduced:
-        return ("[ERROR] ❌ NOT RECORDED — the steps did not reproduce what they claim (every "
-                "`expect` must hold, and at least one must exist). A finding that does not "
-                f"reproduce is a hypothesis. Replay:\n{transcript}")
+    if verdict != sp.OPEN:
+        return (f"[ERROR] ❌ NOT RECORDED — replay was {verdict.upper()}: every `expect` must hold "
+                "(and at least one must exist). A finding that does not reproduce is a "
+                f"hypothesis. Replay:\n{transcript}")
     n = 1 + sum(1 for f in sp.load_findings() if f.get("issue_key") == s.issue_key)
     finding = {"id": f"SEC-{s.issue_key}-{n}", "issue_key": s.issue_key, "title": title,
                "severity": severity, "category": category, "endpoint": endpoint,
@@ -199,8 +204,10 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
      {"request": {"method": "POST", "path": "/passes", "body": {...}},
       "expect": {"status": 201, "body_contains": "ACTIVE"}}
      {"sql": "SELECT count(*) FROM passes WHERE plate = 'X1'", "expect": {"value": 1}}
-   Every `expect` must hold on replay. Put a value only YOUR steps create in anything you query
-   (e.g. a unique plate), so the evidence is yours alone.
+   Every `expect` must hold on replay. Anything you query must be keyed on a value the steps
+   create with `{{run}}` in it — replaced by a fresh token on EVERY replay — e.g. plate
+   "Z{{run}}" in the request and `WHERE plate = 'Z{{run}}'` in the sql (keep the plate ≤ 10
+   chars). A constant is refused: each replay would add another row.
 7. `task_complete(summary)` — finish: what you attacked, what held, what you recorded.
 
 *** ⚠️ PROTOCOL ***

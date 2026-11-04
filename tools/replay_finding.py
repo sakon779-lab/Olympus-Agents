@@ -9,7 +9,7 @@
 This is what Aegis runs to confirm a fix and what a nightly security regression runs to keep a
 closed hole closed. It changes nothing: replaying only reads the verdict.
 
-exit code: 0 = every replayed finding is closed · 1 = at least one still open · 2 = could not run
+exit code: 0 = every replayed finding is closed · 1 = at least one still open · 2 = could not run, or INCONCLUSIVE (some evidence still holds — never a pass)
 """
 import os
 import sys
@@ -38,17 +38,20 @@ def main() -> int:
     if not picked:
         print(f"no finding matches '{arg}'")
         return 2
-    still_open = 0
+    still_open = unclear = 0
+    label = {sp.OPEN: "🔴 STILL OPEN", sp.CLOSED: "🟢 CLOSED", sp.INCONCLUSIVE: "🟡 INCONCLUSIVE"}
     for f in picked:
         try:
-            reproduced, transcript = sp.replay(f["steps"], sp.Session(f["issue_key"]))
+            verdict, transcript = sp.replay(f["steps"], sp.Session(f["issue_key"]))
         except Exception as e:  # noqa: BLE001
             print(f"❌ {f['id']}: could not replay — {str(e)[:200]}")
             return 2
-        still_open += reproduced
-        print(f"{'🔴 STILL OPEN' if reproduced else '🟢 CLOSED'}  {f['id']} [{f['severity']}] {f['title']}")
+        still_open += verdict == sp.OPEN
+        unclear += verdict == sp.INCONCLUSIVE
+        print(f"{label[verdict]}  {f['id']} [{f['severity']}] {f['title']}")
         print("   " + transcript.replace("\n", "\n   "))
-    return 1 if still_open else 0
+    # INCONCLUSIVE is never a pass: half the evidence still holding is not "fixed"
+    return 1 if still_open else (2 if unclear else 0)
 
 
 if __name__ == "__main__":

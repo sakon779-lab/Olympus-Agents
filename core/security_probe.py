@@ -174,10 +174,20 @@ class Session:
 
 
 # ── replay: a finding is its steps, re-run from scratch ────────────────────────────────────
+OPEN, CLOSED, INCONCLUSIVE = "open", "closed", "inconclusive"
+
+
 def replay(steps: List[Dict], session: Session) -> tuple:
-    """(reproduced, transcript). Every step with an `expect` must hold; at least one must exist."""
-    lines, held, checked = [], True, 0
-    for i, st in enumerate(steps or [], 1):
+    """(verdict, transcript): OPEN = every expectation still holds (the hole is there) · CLOSED =
+    none does (the fix holds) · INCONCLUSIVE = some do — never read as closed.
+
+    `{{run}}` anywhere in the steps becomes a value fresh to THIS replay (6 hex chars). Evidence
+    keyed on a constant is not repeatable: SEC-ONODE-8-1 counted plate 'ZEMPTY9', every replay
+    bought another, the count drifted to 2 and the replay said CLOSED over a hole still open."""
+    run = uuid.uuid4().hex[:6].upper()
+    steps = json.loads(json.dumps(steps or [], ensure_ascii=False).replace("{{run}}", run))
+    lines, results = [], []
+    for i, st in enumerate(steps, 1):
         if "arm" in st:
             a = st["arm"]
             lines.append(f"{i}. {session.arm(a.get('method', 'POST'), a['path'], a.get('status', 200), a.get('body'))}")
@@ -188,8 +198,7 @@ def replay(steps: List[Dict], session: Session) -> tuple:
             want = (st.get("expect") or {}).get("value", "__none__")
             ok = want == "__none__" or got == want or str(got) == str(want)
             if want != "__none__":
-                checked += 1
-                held = held and ok
+                results.append(ok)
             lines.append(f"{i}. SQL → {json.dumps(got, default=str)[:200]}"
                          + ("" if want == "__none__" else f"  (want {want}) {'✓' if ok else '✗'}"))
             continue
@@ -203,12 +212,19 @@ def replay(steps: List[Dict], session: Session) -> tuple:
         if "body_contains" in exp:
             ok = ok and str(exp["body_contains"]) in str(res["body"])
         if exp:
-            checked += 1
-            held = held and ok
+            results.append(ok)
         lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')} → {res['status']} "
                      f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}" if exp else ""))
     session.clear_stubs()
-    return held and checked > 0, "\n".join(lines)
+    if not results:
+        verdict = INCONCLUSIVE           # nothing was claimed, nothing can be judged
+    elif all(results):
+        verdict = OPEN
+    elif not any(results):
+        verdict = CLOSED
+    else:
+        verdict = INCONCLUSIVE
+    return verdict, f"(this replay's {{{{run}}}} = {run})\n" + "\n".join(lines)
 
 
 # ── findings: stored where people and the KB can see them ──────────────────────────────────

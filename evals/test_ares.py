@@ -142,12 +142,27 @@ sp.store_finding = _store
 aa._SESSION = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": "x"})
 ANSWERS = {"/passes": {"status": 201, "body": '{"status": "ACTIVE", "txn_id": "t1"}', "headers": {}}}
 aa._SESSION.request = lambda m, p, b=None, h=None, rep=1, count=True: [ANSWERS.get(p, {"status": 404, "body": "", "headers": {}})]
-aa._SESSION.sql = lambda q: [{"count": 1}]
+QUERIES = []
+aa._SESSION.sql = lambda q: QUERIES.append(q) or [{"count": 1}]
 aa._SESSION.clear_stubs = lambda: None
-steps = [{"request": {"method": "POST", "path": "/passes", "body": {"price": 1}},
+steps = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{{run}}", "price": 1}},
           "expect": {"status": 201, "body_contains": "ACTIVE"}},
-         {"sql": "SELECT count(*) FROM passes WHERE plate = 'ARES1'", "expect": {"value": 1}}]
+         {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}}]
 try:
+    const = [steps[0], {"sql": "SELECT count(*) FROM passes WHERE plate = 'ZEMPTY9'", "expect": {"value": 1}}]
+    out = aa.record_finding("constant key", "high", "x", "POST /passes", "x", const)
+    check("a sql step keyed on a constant is refused (SEC-ONODE-8-1's replay drifted to 2)",
+          "NOT RECORDED" in out and "{{run}}" in out, out)
+    v1, t1 = sp.replay(steps, aa._SESSION)
+    v2, t2 = sp.replay(steps, aa._SESSION)
+    check("{{run}} becomes a fresh value on every replay",
+          len(QUERIES) >= 2 and QUERIES[-1] != QUERIES[-2] and "{{run}}" not in QUERIES[-1], QUERIES[-2:])
+    mixed = [steps[0], {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 2}}]
+    check("half the evidence holding is INCONCLUSIVE — never read as closed",
+          sp.replay(mixed, aa._SESSION)[0] == sp.INCONCLUSIVE)
+    gone = [{"request": {"method": "GET", "path": "/nope"}, "expect": {"status": 200}}]
+    check("none of it holding is CLOSED", sp.replay(gone, aa._SESSION)[0] == sp.CLOSED)
+    check("all of it holding is OPEN", v1 == sp.OPEN and v2 == sp.OPEN, (v1, t1))
     out = aa.record_finding("Pass bought with a declined charge", "critical", "payment-bypass",
                             "POST /passes", "a pass without paying", steps)
     check("reproducing steps are recorded with an id", "SEC-ONODE-8-1 recorded" in out, out)
