@@ -313,6 +313,10 @@ def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bo
     except sp.Refused as e:
         return f"⛔ Ares refused: {e}"
     _RECORDED.clear()
+    # token rows carry the card and a run id: untagged, Ares's first three rounds (1.76M tokens)
+    # were invisible to the dashboard's card/project filters and RUN_TOKEN_CAP had no run to cap
+    from core.agent_context import tag_run_from_task
+    tag_run_from_task(task)
     job_id = job_id or f"ares_{uuid.uuid4().hex[:8]}"
     print(f"🔴 Ares → {key} at {_SESSION.t['base']} (budget {_SESSION.max_probes} probes)")
     final = _run_loop(agent="ares", job_id=job_id, max_steps=max_steps, task=task,

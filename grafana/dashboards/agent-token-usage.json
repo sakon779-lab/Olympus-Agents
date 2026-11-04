@@ -654,6 +654,234 @@
       "title": "Model × project × agent — where a switch would pay off most",
       "type": "table",
       "description": "The agent rows carrying the most INPUT are the expensive ones to move to a per-token API."
+    },
+    {
+      "id": 120,
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "title": "Security — red team (Ares) finds, blue team (Aegis) closes · scoped by $project / $card",
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 121,
+      "title": "Open findings (not yet proven closed)",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 75,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*) AS open FROM security_findings WHERE status <> 'closed' AND ('$project' = 'All' OR project = '$project') AND ('$card' = 'All' OR issue_key = '$card')",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 122,
+      "title": "Closed — the attack's replay no longer works",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 75,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*) AS closed FROM security_findings WHERE status = 'closed' AND ('$project' = 'All' OR project = '$project') AND ('$card' = 'All' OR issue_key = '$card')",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 123,
+      "title": "Open findings by severity",
+      "type": "barchart",
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 75,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT severity, COUNT(*) AS findings FROM security_findings WHERE status <> 'closed' AND ('$project' = 'All' OR project = '$project') AND ('$card' = 'All' OR issue_key = '$card') GROUP BY severity ORDER BY array_position(ARRAY['critical','high','medium','low','info'], severity)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 124,
+      "title": "Findings — every hole the red team proved, and where the blue team is with it",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT id, issue_key AS card, severity, status, title, endpoint, fix_card, found_at, closed_at FROM security_findings WHERE ('$project' = 'All' OR project = '$project') AND ('$card' = 'All' OR issue_key = '$card') ORDER BY (status = 'closed'), array_position(ARRAY['critical','high','medium','low','info'], severity), found_at DESC",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 125,
+      "title": "Red / blue team spend (tokens) by card — in the time range",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "dffvuiku4xk3kc"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "dffvuiku4xk3kc"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT agent, COALESCE(issue_key,'(unattributed)') AS card, COUNT(*) AS calls, SUM(input_tokens+output_tokens) AS tokens, MAX(ts) AS last_call FROM agent_token_usage WHERE agent IN ('Ares','Aegis') AND $__timeFilter(ts) AND ('$project' = 'All' OR COALESCE(NULLIF(split_part(issue_key,'-',1),''),'(unattributed)') = '$project') AND ('$card' = 'All' OR COALESCE(issue_key,'(unattributed)') = '$card') GROUP BY 1,2 ORDER BY tokens DESC",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
     }
   ],
   "schemaVersion": 38,

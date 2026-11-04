@@ -27,7 +27,7 @@ Kinds
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus", "Ares")
+LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus", "Ares", "Aegis")
 
 
 @dataclass(frozen=True)
@@ -289,6 +289,14 @@ _REG = [
        "A finding is stored only if its steps, replayed from scratch, show what it claims.",
        "a finding that does not reproduce is a hypothesis, and a fix cannot be verified against it",
        {"Ares": ("agents.ares.agent:record_finding", ("sp.replay(", "NOT RECORDED"))}),
+    _g("security.one_fix_card", "artifact",
+       "A finding gets one fix card; asking again returns the first one.",
+       "a defense split over several cards is a defense nobody can verify as one",
+       {"Aegis": ("agents.aegis.agent:open_fix_card", ("already has fix card",))}),
+    _g("security.close_requires_replay", "completion",
+       "A finding closes only when its replay against the deployed system reports CLOSED.",
+       "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
+       {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
     _g("tool.retired_declarations", "tool",
        "A suite is refused while other suites still use fields/text this card retires.",
        "Jenkins #57 / #66: renamed fields broke five older suites in another repo",

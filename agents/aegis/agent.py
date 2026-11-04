@@ -1,0 +1,302 @@
+"""Aegis — the blue team. Triages Ares's findings, designs layered defenses as fix cards, and
+closes a finding only when its replay says CLOSED.
+
+It writes no code: the fix goes through the team's normal chain (Prometheus → contract →
+Hephaestus → Hermes), and the proof is the red team's own replay (core/security_probe.replay).
+"""
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import uuid
+from datetime import datetime
+from typing import Any, Dict
+
+import core.network_fix  # noqa: F401
+from core.config import settings
+from core.llm_client import LLMQueryError, query_qwen_with_retry
+from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.ticket_key import TICKET_KEY
+from core.tool_result import is_success_output
+from core import security_probe as sp
+
+logger = logging.getLogger("Aegis")
+_ACTIONS: list = []        # what this round did (cards opened, findings closed) — for the summary
+
+
+def _finding(fid: str) -> Dict:
+    for f in sp.load_findings():
+        if f.get("id") == str(fid).strip().upper():
+            return f
+    raise KeyError(f"no finding {fid} — list_findings shows what exists")
+
+
+# ==============================================================================
+# 🛠️ TOOLS
+# ==============================================================================
+def list_findings(issue_key: str = None, status: str = None) -> str:
+    rows = [f for f in sp.load_findings()
+            if (not issue_key or f.get("issue_key") == issue_key.strip().upper())
+            and (not status or f.get("status") == status)]
+    if not rows:
+        return "[SUCCESS] no findings match"
+    return "[SUCCESS] " + "\n".join(
+        f"{f['id']} [{f['severity']}] {f['status']}{' · card ' + f['fix_card'] if f.get('fix_card') else ''}"
+        f" · {f['endpoint']} · {f['title']}\n   impact: {str(f.get('impact'))[:200]}" for f in rows)
+
+
+def replay_finding(finding_id: str) -> str:
+    f = _finding(finding_id)
+    verdict, transcript = sp.replay(f["steps"], sp.Session(f["issue_key"]))
+    return f"[SUCCESS] {f['id']} replay: {verdict.upper()}\n{transcript}"
+
+
+def triage_finding(finding_id: str, severity: str, rationale: str) -> str:
+    severity = str(severity or "").lower().strip()
+    if severity not in sp.SEVERITIES:
+        return f"[ERROR] severity must be one of {sp.SEVERITIES}"
+    f = _finding(finding_id)
+    note = f"triage {datetime.now():%Y-%m-%d}: {f['severity']} → {severity} — {rationale}"
+    sp.update_finding(f["id"], severity=severity, note=note,
+                      status="triaged" if f.get("status") == "open" else f.get("status"))
+    return f"[SUCCESS] {f['id']} triaged as {severity}"
+
+
+def get_contract(issue_key: str) -> str:
+    from core.contract_store import contract_from_git
+    c = contract_from_git(issue_key.strip().upper())
+    return "[SUCCESS] " + json.dumps(c, ensure_ascii=False)[:9000] if c else f"[ERROR] no contract for {issue_key}"
+
+
+def read_source(issue_key: str, path: str = "") -> str:
+    """A file of the project's main (or, with no path, the list of its files) — read through
+    Apollo's own clone, never an agent's workspace."""
+    from a2a.choreography import _codesync_target, _refresh_clone
+    t = _codesync_target(issue_key.strip().upper())
+    if not t:
+        return f"[ERROR] {issue_key}: the project registers no repo"
+    repo = t[0]
+    if not os.path.isdir(os.path.join(repo, ".git")) or not path:
+        _refresh_clone(repo, issue_key)
+    git = ["git", "-C", repo]
+    if not path:
+        out = subprocess.run(git + ["ls-tree", "-r", "--name-only", "origin/main"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60).stdout
+        files = [x for x in out.splitlines() if not x.startswith(("node_modules/", ".git"))]
+        return "[SUCCESS] files on main:\n" + "\n".join(files[:300])
+    r = subprocess.run(git + ["show", f"origin/main:{path.lstrip('/')}"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=60)
+    if r.returncode != 0:
+        return f"[ERROR] {path}: {r.stderr.strip()[:200]} — call read_source with no path to list files"
+    return f"[SUCCESS] {path}\n{r.stdout[:12000]}"
+
+
+def open_fix_card(finding_id: str, summary: str, description: str) -> str:
+    """ONE card per finding, in its project, of the attacked card's type, linked to it."""
+    f = _finding(finding_id)
+    if f.get("fix_card"):
+        return f"[SUCCESS] {f['id']} already has fix card {f['fix_card']} — not opened twice"
+    body = (description.rstrip() + "\n\n"
+            f"หลักฐานจาก red team / Evidence ({f['id']}, severity {f['severity']}):\n"
+            + "\n".join("  " + json.dumps(st, ensure_ascii=False) for st in f["steps"]) + "\n"
+            f"เงื่อนไขปิดงาน / Done when: `python -m tools.replay_finding {f['id']}` reports CLOSED "
+            f"against the deployed QA environment.")
+    from core.tools.jira_ops import create_issue_like
+    res = create_issue_like(f["issue_key"], summary, body, labels=["security", f["id"]])
+    if not res.get("success"):
+        return f"[ERROR] could not open the card: {res.get('error')}"
+    sp.update_finding(f["id"], fix_card=res["key"], status="fixing",
+                      note=f"fix card {res['key']} opened {datetime.now():%Y-%m-%d %H:%M}")
+    _ACTIONS.append(f"🛡️ {f['id']} → fix card {res['key']} ({res['url']})")
+    return f"[SUCCESS] fix card {res['key']} opened: {res['url']}"
+
+
+def close_finding(finding_id: str, note: str = "") -> str:
+    """Closes ONLY on a CLOSED replay — the attack, re-run against the deployed system."""
+    f = _finding(finding_id)
+    verdict, transcript = sp.replay(f["steps"], sp.Session(f["issue_key"]))
+    if verdict != sp.CLOSED:
+        return (f"[ERROR] ❌ NOT CLOSED — the replay is {verdict.upper()}. "
+                + ("The hole is still there: the fix did not work, or is not deployed."
+                   if verdict == sp.OPEN else
+                   "Some of the evidence still holds — unstable evidence is never a pass.")
+                + f"\n{transcript}")
+    sp.update_finding(f["id"], status="closed", closed_at=datetime.now().isoformat(timespec="seconds"),
+                      note=(note or "") + f" · closed on a CLOSED replay {datetime.now():%Y-%m-%d %H:%M}")
+    _ACTIONS.append(f"🟢 {f['id']} closed — replay CLOSED")
+    return f"[SUCCESS] 🟢 {f['id']} closed — the replay no longer shows the hole\n{transcript}"
+
+
+from core.tools.apollo_client import ask_apollo  # noqa: E402
+from core.tools.neo4j_ops import trace_code_impact  # noqa: E402
+
+TOOLS = {
+    "list_findings": list_findings,
+    "replay_finding": replay_finding,
+    "triage_finding": triage_finding,
+    "get_contract": get_contract,
+    "read_source": read_source,
+    "ask_apollo": ask_apollo,
+    "trace_code_impact": trace_code_impact,
+    "open_fix_card": open_fix_card,
+    "close_finding": close_finding,
+}
+
+from core.guard_runtime import run_tool  # noqa: E402
+
+
+def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if tool_name not in TOOLS:
+        return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
+    try:
+        raw = str(TOOLS[tool_name](**(args or {})))
+        return {"success": is_success_output(raw), "output": raw}
+    except (sp.Refused, KeyError) as e:
+        return {"success": False, "output": f"⛔ {e}"}
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "output": f"Error executing {tool_name}: {e}"}
+
+
+# ==============================================================================
+# 🧠 SYSTEM PROMPT
+# ==============================================================================
+def _load_skills() -> dict:
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+    out = {}
+    for f in os.listdir(d):
+        if f.endswith(".md"):
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                out[f] = fh.read().replace("\r\n", "\n").strip()
+    return out
+
+
+_SKILLS = _load_skills()
+
+from core.roles import prompt_head as _prompt_head  # noqa: E402
+_ROLE_HEAD = _prompt_head("Aegis")
+
+SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-defense-playbook.md"] + """
+
+*** 🛠️ TOOLS ***
+1. `list_findings(issue_key=None, status=None)` — the red team's findings (status open / triaged /
+   fixing / closed).
+2. `replay_finding(finding_id)` — re-run the attack now: OPEN / CLOSED / INCONCLUSIVE + transcript.
+3. `triage_finding(finding_id, severity, rationale)` — set the real severity, with why.
+4. `get_contract(issue_key)` — the design contract the code was built from.
+5. `read_source(issue_key, path="")` — a file of the project's main; no path = list the files.
+6. `ask_apollo(question)` / `trace_code_impact(target)` — the KB: where the code is, who calls it,
+   which tests guard it.
+7. `open_fix_card(finding_id, summary, description)` — ONE card per finding (see the sections).
+8. `close_finding(finding_id, note="")` — closes only if the replay is CLOSED.
+9. `task_complete(summary)` — what you triaged, the defense you designed, cards opened, closed.
+
+*** ⚠️ PROTOCOL ***
+One action per turn, as strict JSON, and wait for its result:
+{ "action": "replay_finding", "args": { "finding_id": "SEC-ONODE-8-1" } }
+"""
+
+
+# ==============================================================================
+# 🧭 THE LOOP (core/loop_graph.py)
+# ==============================================================================
+from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
+from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
+
+_STATE_KEYS = ("history", "no_action_turns", "max_no_action")
+_EXTRA_KEYS = ()
+
+
+def checkpoint_state(job_id: str) -> dict:
+    return _checkpoint_state("aegis", _turn, _STATE_KEYS, job_id, _EXTRA_KEYS)
+
+
+def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
+    no_action_turns = 0
+    max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
+    history = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task}]
+    st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
+    st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
+    return st
+
+
+def _turn(st: dict) -> dict:
+    st = dict(st)
+    st["halted"] = None
+    history = st["history"]
+    no_action_turns = st["no_action_turns"]
+    max_no_action = st["max_no_action"]
+    step = st["step"]
+    max_steps = st["max_steps"]
+    _advance = True
+    try:
+        print(f"\n🔄 Thinking (Step {step + 1})...")
+        from core.history_trim import compact_history
+        history = compact_history(history, agent="Aegis")
+        try:
+            content = query_qwen_with_retry(history, agent="Aegis", think=False)
+        except LLMQueryError as e:
+            raise Halt(f"LLM query failed after retries: {e}")
+        print(f"🤖 Aegis: {content[:120]}...")
+        tool_calls = _extract_all_jsons(sanitize_json_input(content))
+        if not tool_calls:
+            history.append({"role": "assistant", "content": content})
+            no_action_turns += 1
+            if no_action_turns >= max_no_action:
+                print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the round")
+                raise Done(f"❌ Stalled: {no_action_turns} turns with no action JSON. Last reply:\n{content[:1500]}")
+            history.append({"role": "user", "content": (
+                "No action JSON found. Call exactly one tool, or finish with "
+                '{"action": "task_complete", "args": {"summary": "..."}}.')})
+            raise Next()
+        no_action_turns = 0
+        call = tool_calls[0]
+        action, args = call.get("action"), call.get("args", {}) or {}
+        if action == "task_complete":
+            raise Done(args.get("summary", "Done"))
+        if action not in TOOLS:
+            out = f"❌ Error: Tool '{action}' not found."
+        else:
+            print(f"🔧 Executing: {action}")
+            out = run_tool("Aegis", action, args, execute_tool_dynamic, step=step,
+                           max_steps=max_steps)["output"]
+        print(f"📄 Result: {out[:240]}")
+        history.append({"role": "assistant", "content": content})
+        history.append({"role": "user", "content": f"Tool Output ({action}): {out}"})
+    except Done as d:
+        st["done"] = True
+        st["result"] = d.value
+    except Halt as h:
+        st["halted"] = str(h)
+        _advance = False
+    except Next:
+        pass
+    finally:
+        pack_locals(st, locals(), _STATE_KEYS, step, _advance)
+    return st
+
+
+def run_aegis_task(task: str, max_steps: int = 30, job_id: str = None, resume: bool = False):
+    settings.CURRENT_AGENT_NAME = "Aegis"
+    from core.agent_context import tag_run_from_task
+    m = re.search(r"SEC-([A-Z][A-Z0-9]+-\d+)", task or "") or re.search(rf"({TICKET_KEY})", task or "")
+    tag_run_from_task(m.group(1) if m else task)
+    _ACTIONS.clear()
+    job_id = job_id or f"aegis_{uuid.uuid4().hex[:8]}"
+    final = _run_loop(agent="aegis", job_id=job_id, max_steps=max_steps, task=task,
+                      state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
+                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      resume_hint=f"run_aegis_task(task, job_id={job_id!r}, resume=True)")
+    tail = "\n\nThis round:\n" + ("\n".join(f"  {a}" for a in _ACTIONS) or "  (no card opened, nothing closed)")
+    if "refused" in final:
+        return final["refused"]
+    if final.get("done"):
+        return str(final.get("result")) + tail
+    if final.get("halted"):
+        return None
+    return "❌ Aegis ran out of steps." + tail
+
+
+if __name__ == "__main__":
+    print(run_aegis_task(" ".join(sys.argv[1:]) or "Defend against the open findings"))

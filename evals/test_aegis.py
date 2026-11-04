@@ -1,0 +1,118 @@
+# -*- coding: utf-8 -*-
+"""Aegis, the blue team — one fix card per finding, and nothing closes without a CLOSED replay.
+
+  1. close_finding: OPEN and INCONCLUSIVE replays are refused; a CLOSED one closes, with a date
+  2. open_fix_card: one per finding; the card carries the red team's steps and the replay as its
+     done-when; the finding moves to "fixing" with the card's key
+  3. triage_finding: a real severity only, recorded with its rationale
+  4. update_finding rewrites the log and calls every copy (KB, Grafana table)
+  5. the role: tools == the role's, identity first
+
+No network, no Jira, no DB. Run: python evals/test_aegis.py
+"""
+import json
+import os
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Aegis"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:400])
+
+
+import core.security_probe as sp  # noqa: E402
+import agents.aegis.agent as ag  # noqa: E402
+
+store = os.path.join(tempfile.mkdtemp(prefix="aegis_eval_"), "findings.jsonl")
+FINDING = {"id": "SEC-ONODE-8-1", "issue_key": "ONODE-8", "title": "empty txn_id buys a pass",
+           "severity": "high", "category": "payment_bypass", "endpoint": "POST /passes",
+           "impact": "a pass with no transaction", "status": "open", "found_at": "2026-11-04T09:00:00",
+           "steps": [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{{run}}"}},
+                      "expect": {"status": 201}}]}
+open(store, "w", encoding="utf-8").write(json.dumps(FINDING) + "\n")
+copies = []
+orig = (sp.findings_path, sp._kb_set, sp._pg_upsert, sp.replay, sp.Session)
+sp.findings_path = lambda: store
+sp._kb_set = lambda f: copies.append(("kb", f["status"]))
+sp._pg_upsert = lambda f: copies.append(("pg", f["status"]))
+sp.Session = lambda key: object()
+VERDICT = {"v": sp.OPEN}
+sp.replay = lambda steps, session: (VERDICT["v"], "(transcript)")
+created = []
+import core.tools.jira_ops as jo  # noqa: E402
+
+orig_create = jo.create_issue_like
+jo.create_issue_like = lambda like, summary, body, labels=None: created.append((like, summary, body, labels)) or {
+    "success": True, "key": "ONODE-12", "url": "https://jira/browse/ONODE-12"}
+try:
+    print("== 1. nothing closes without a CLOSED replay ==")
+    out = ag.close_finding("SEC-ONODE-8-1")
+    check("an OPEN replay is refused", "NOT CLOSED" in out and "OPEN" in out, out)
+    VERDICT["v"] = sp.INCONCLUSIVE
+    out = ag.close_finding("SEC-ONODE-8-1")
+    check("an INCONCLUSIVE replay is refused — unstable evidence is never a pass",
+          "NOT CLOSED" in out and "never a pass" in out, out)
+    check("...and the finding is still open", sp.load_findings()[0]["status"] == "open")
+
+    print("\n== 2. one fix card per finding ==")
+    out = ag.open_fix_card("sec-onode-8-1", "Gateway SUCCESS without a txn_id must not issue a pass",
+                           "ปัญหา: ...\nสิ่งที่ต้องทำ: txn_id must be a non-empty string")
+    check("a card is opened in the finding's project, like the attacked card",
+          "ONODE-12" in out and created and created[0][0] == "ONODE-8", (out, created))
+    check("...labelled security + the finding id", created[0][3] == ["security", "SEC-ONODE-8-1"], created[0][3])
+    check("...carrying the red team's steps and the replay as done-when",
+          "Z{{run}}" in created[0][2] and "tools.replay_finding SEC-ONODE-8-1" in created[0][2]
+          and "CLOSED" in created[0][2], created[0][2][-300:])
+    f = sp.load_findings()[0]
+    check("the finding moves to fixing with its card", f["status"] == "fixing" and f["fix_card"] == "ONODE-12", f)
+    out = ag.open_fix_card("SEC-ONODE-8-1", "again", "again")
+    check("a second card is not opened", "already has fix card ONODE-12" in out and len(created) == 1, out)
+
+    print("\n== 3. triage ==")
+    check("an unknown severity is refused", "severity must be one of" in ag.triage_finding("SEC-ONODE-8-1", "severe", "x"))
+    ag.triage_finding("SEC-ONODE-8-1", "medium", "needs a misbehaving gateway, not an internet attacker")
+    f = sp.load_findings()[0]
+    check("the severity changes with its rationale kept", f["severity"] == "medium" and "misbehaving gateway" in f["note"], f)
+
+    print("\n== 4. a CLOSED replay closes it, in every copy ==")
+    VERDICT["v"] = sp.CLOSED
+    copies.clear()
+    out = ag.close_finding("SEC-ONODE-8-1", "fixed by ONODE-12")
+    f = sp.load_findings()[0]
+    check("closed, dated", "closed" in out and f["status"] == "closed" and f.get("closed_at"), f)
+    check("the KB node and the Grafana row are updated too", ("kb", "closed") in copies and ("pg", "closed") in copies, copies)
+    check("an unknown id is an error, not a crash", "no finding" in ag.execute_tool_dynamic(
+        "replay_finding", {"finding_id": "SEC-X-9"})["output"])
+finally:
+    sp.findings_path, sp._kb_set, sp._pg_upsert, sp.replay, sp.Session = orig
+    jo.create_issue_like = orig_create
+
+print("\n== 5. the role ==")
+from core.roles import load_role  # noqa: E402
+
+role = load_role("Aegis")
+check("the tools the model gets are the role's", sorted(role.tools) == sorted(ag.TOOLS), (role.tools, list(ag.TOOLS)))
+check("the prompt opens with the identity", ag.SYSTEM_PROMPT.lstrip().startswith('You are "Aegis"'))
+check("both blue-team guardrails are declared",
+      {"security.one_fix_card", "security.close_requires_replay"} <= set(role.guardrails))
+check("Aegis writes no code — no write/git tool is granted",
+      not any(t in role.tools for t in ("write_file", "git_commit", "git_push", "create_pr", "run_command")))
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

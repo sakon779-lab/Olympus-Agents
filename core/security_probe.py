@@ -236,9 +236,72 @@ def findings_path() -> str:
     return os.path.join(d, "findings.jsonl")
 
 
+_PG_DDL = """CREATE TABLE IF NOT EXISTS security_findings (
+    id VARCHAR PRIMARY KEY, issue_key VARCHAR, project VARCHAR, title TEXT, severity VARCHAR,
+    category VARCHAR, endpoint VARCHAR, status VARCHAR, found_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ, fix_card VARCHAR, note TEXT, updated_at TIMESTAMPTZ DEFAULT now())"""
+
+
+def _pg_upsert(f: Dict) -> None:
+    """The Grafana copy (Postgres, next to agent_token_usage) — what the Security panels read."""
+    from sqlalchemy import create_engine, text
+    from core.config import settings
+    eng = create_engine(settings.DATABASE_URI)
+    with eng.begin() as c:
+        c.execute(text(_PG_DDL))
+        c.execute(text("""INSERT INTO security_findings (id, issue_key, project, title, severity,
+                category, endpoint, status, found_at, closed_at, fix_card, note, updated_at)
+            VALUES (:id, :k, :p, :title, :sev, :cat, :ep, :st, :found, :closed, :card, :note, now())
+            ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, severity = EXCLUDED.severity,
+                status = EXCLUDED.status, closed_at = EXCLUDED.closed_at,
+                fix_card = EXCLUDED.fix_card, note = EXCLUDED.note, updated_at = now()"""),
+                  {"id": f["id"], "k": f.get("issue_key"), "p": str(f.get("issue_key", "")).split("-")[0],
+                   "title": f.get("title"), "sev": f.get("severity"), "cat": f.get("category"),
+                   "ep": f.get("endpoint"), "st": f.get("status"), "found": f.get("found_at"),
+                   "closed": f.get("closed_at"), "card": f.get("fix_card"), "note": f.get("note")})
+
+
+def update_finding(fid: str, **changes) -> Dict:
+    """Change a finding's fields (status, severity, fix_card, closed_at, note) in every copy:
+    the log, the KB node and the Grafana table. Returns the updated finding."""
+    rows = load_findings()
+    hit = None
+    for f in rows:
+        if f.get("id") == fid:
+            f.update({k: v for k, v in changes.items() if v is not None})
+            hit = f
+    if hit is None:
+        raise KeyError(f"no finding {fid}")
+    with open(findings_path(), "w", encoding="utf-8") as fh:
+        fh.write("".join(json.dumps(f, ensure_ascii=False, default=str) + "\n" for f in rows))
+    for copy in (_kb_set, _pg_upsert):
+        try:
+            copy(hit)
+        except Exception as e:  # noqa: BLE001 — the log is the record; the copies are views
+            print(f"⚠️ finding {fid}: {copy.__name__} failed: {str(e)[:160]}")
+    return hit
+
+
+def _kb_set(f: Dict) -> None:
+    from core.tools.neo4j_ops import get_neo4j_driver
+    d = get_neo4j_driver()
+    try:
+        with d.session() as s:
+            s.run("MATCH (x:SecurityFinding {id: $id}) SET x.status = $st, x.severity = $sev, "
+                  "x.fix_card = $card, x.closed_at = $closed, x.note = $note",
+                  id=f["id"], st=f.get("status"), sev=f.get("severity"), card=f.get("fix_card"),
+                  closed=f.get("closed_at"), note=f.get("note"))
+    finally:
+        d.close()
+
+
 def store_finding(f: Dict) -> str:
     with open(findings_path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(f, ensure_ascii=False, default=str) + "\n")
+    try:
+        _pg_upsert(f)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ finding {f['id']}: Grafana copy failed: {str(e)[:160]}")
     try:  # the graph copy is best-effort and loud
         from core.tools.neo4j_ops import get_neo4j_driver
         d = get_neo4j_driver()

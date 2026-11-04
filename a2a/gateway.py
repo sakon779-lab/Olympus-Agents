@@ -237,6 +237,41 @@ def monitor():
         return f.read()
 
 
+@app.get("/security/stats")
+def security_stats():
+    """The red/blue team box on /monitor: findings by status and severity (security_findings, the
+    table Ares writes and Aegis updates) and today's Ares/Aegis token spend. Best-effort."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
+                                port=int(os.getenv("TOKEN_DB_PORT", "5432")),
+                                dbname=os.getenv("TOKEN_DB_NAME", "payment_poc"),
+                                user=os.getenv("TOKEN_DB_USER", "postgres"),
+                                password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"),
+                                connect_timeout=4)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
+                cur.execute("SELECT to_regclass('security_findings')")
+                findings, latest = [], []
+                if cur.fetchone()[0]:
+                    cur.execute("SELECT status, severity, COUNT(*) FROM security_findings GROUP BY 1, 2")
+                    findings = [{"status": s, "severity": v, "n": n} for s, v, n in cur.fetchall()]
+                    cur.execute("SELECT id, severity, status, title, fix_card FROM security_findings "
+                                "WHERE status <> 'closed' ORDER BY array_position(ARRAY['critical','high',"
+                                "'medium','low','info'], severity), found_at DESC LIMIT 5")
+                    latest = [dict(zip(("id", "severity", "status", "title", "fix_card"), r))
+                              for r in cur.fetchall()]
+                cur.execute("SELECT agent, COALESCE(SUM(input_tokens+output_tokens),0) FROM agent_token_usage "
+                            "WHERE agent IN ('Ares','Aegis') AND ts >= date_trunc('day', now()) GROUP BY agent")
+                spend = {a: int(t) for a, t in cur.fetchall()}
+            return {"available": True, "findings": findings, "open": latest, "today": spend}
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        return {"available": False, "error": str(e)[:200]}
+
+
 @app.get("/token/stats")
 def token_stats():
     """Live LLM token throughput from agent_token_usage (Postgres). Best-effort — the

@@ -70,6 +70,15 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .foundation .kb b{color:var(--text);font-size:16px;font-variant-numeric:tabular-nums;margin-right:3px}
 .foundation .kb.run{border-left:1px solid var(--line);padding-left:20px}
 .foundation .f-tok{margin-left:10px;color:var(--gold);font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums}
+/* red team / blue team — Ares finds, Aegis closes (4 Nov 2026) */
+.foundation.sec{border-left-color:var(--fail)}
+.foundation.sec .f-label{color:var(--text)}
+.foundation.sec .red{color:#e05c5c}.foundation.sec .blue{color:#5b9bd5}
+.foundation.sec .dot2.r{background:#e05c5c}.foundation.sec .dot2.b{background:#5b9bd5}
+.foundation.sec .sev-critical b,.foundation.sec .sev-high b{color:var(--fail)}
+.foundation.sec .sev-medium b{color:var(--gold)}
+.foundation.sec .open-list{flex-basis:100%;font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.foundation.sec .open-list .sev{display:inline-block;min-width:62px;font-weight:700}
 .ctl{display:flex;gap:8px;align-items:center;margin:0 0 14px}
 .ctl input{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 10px;border-radius:6px;width:130px}
 .ctl input:focus{outline:none;border-color:var(--gold)}
@@ -130,6 +139,11 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <div class="f-label"><span class="dot2"></span>Apollo · Knowledge Base<span class="f-sub">always-on · ฐานที่ pipeline ยืนอยู่บน (Postgres + Neo4j graph + vector)</span><span class="f-tok" id="tok-apollo"></span></div>
 <div class="f-stats" id="kb-stats"><span class="kb">โหลด…</span></div>
 </div>
+<div class="foundation sec" id="security">
+<div class="f-label"><span class="dot2 r"></span><span class="red">Ares · Red team</span> <span class="f-sub">vs</span> <span class="dot2 b"></span><span class="blue">Aegis · Blue team</span><span class="f-sub">operations · เจาะ QA ของการ์ด → ปิดเมื่อ replay ยืนยันว่าเจาะไม่ได้แล้ว</span><span class="f-tok" id="tok-sec"></span></div>
+<div class="f-stats" id="sec-stats"><span class="kb">โหลด…</span></div>
+<div class="open-list" id="sec-open"></div>
+</div>
 <h2>Token spend <span class="spend-win" id="spend-win"></span></h2>
 <div class="spend" id="spend">โหลด…</div>
 <div class="cols">
@@ -184,6 +198,24 @@ async function tick(){
        +'<span style="color:'+col+'">'+(ok?' pass':' FAIL')+'</span> · '+(lr.source||'')+' #'+(lr.build||'')+'</span>';}
     el.innerHTML=html;
    }else{el.innerHTML='<span class="kb" style="color:var(--muted)">Neo4j offline — KB ไม่ตอบ</span>';}
+  }catch(e){}
+  // red team / blue team — findings Ares proved, and how many Aegis has closed on a clean replay
+  try{
+   const sec=await (await fetch('/security/stats')).json();
+   const st=document.getElementById('sec-stats'), ol=document.getElementById('sec-open'), tk=document.getElementById('tok-sec');
+   if(sec.available){
+    var openN=0, closedN=0, bySev={};
+    (sec.findings||[]).forEach(function(r){ if(r.status==='closed'){closedN+=r.n;} else {openN+=r.n; bySev[r.severity]=(bySev[r.severity]||0)+r.n;} });
+    var h='<span class="kb"><b style="color:'+(openN?'var(--fail)':'var(--pass)')+'">'+openN+'</b>open</span>';
+    ['critical','high','medium','low','info'].forEach(function(s){ if(bySev[s]) h+='<span class="kb sev-'+s+'"><b>'+bySev[s]+'</b>'+s+'</span>'; });
+    h+='<span class="kb run"><b style="color:var(--pass)">'+closedN+'</b>closed (replay ✓)</span>';
+    st.innerHTML=h;
+    ol.innerHTML=(sec.open||[]).map(function(f){
+      return '<div><span class="sev sev-'+f.severity+'" style="color:'+(f.severity==='critical'||f.severity==='high'?'var(--fail)':f.severity==='medium'?'var(--gold)':'var(--muted)')+'">'+f.severity+'</span>'
+        +f.id+' · '+f.status+(f.fix_card?' → '+f.fix_card:'')+' · '+String(f.title||'').slice(0,90)+'</div>';}).join('');
+    var t=sec.today||{}, kf=function(n){return n>=1e6?(n/1e6).toFixed(1)+'M':n>=1000?(n/1000).toFixed(1)+'k':n;};
+    tk.textContent=(t.Ares||t.Aegis)?('🔥 today · Ares '+kf(t.Ares||0)+' · Aegis '+kf(t.Aegis||0)):'';
+   }else{st.innerHTML='<span class="kb" style="color:var(--muted)">findings DB ไม่ตอบ</span>';}
   }catch(e){}
   // live LLM token throughput (header badge) + who is ACTUALLY burning tokens right now
   var liveTok={};

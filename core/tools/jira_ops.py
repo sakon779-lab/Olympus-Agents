@@ -224,6 +224,30 @@ def get_issue_comments(issue_key: str, limit: int = 15) -> str:
     return "\n".join(out)
 
 
+def create_issue_like(like_key: str, summary: str, body_text: str, labels: list = None) -> dict:
+    """Create a card in `like_key`'s project, of the SAME issue type as that card (a team-managed
+    project's "Story" is an id, not a name), linked to it with "Relates". {success, key, url}."""
+    like_key = like_key.strip().upper()
+    base = settings.JIRA_URL
+    status, body = _jira_api("GET", f"{base}/rest/api/3/issue/{like_key}?fields=issuetype")
+    if status != 200 or not isinstance(body, dict):
+        return {"success": False, "error": f"cannot read {like_key}: {status} {str(body)[:200]}"}
+    summary = " ".join(str(summary).split())
+    if len(summary) > 255:
+        summary = summary[:254].rstrip() + "…"
+    payload = {"fields": {"project": {"key": like_key.split("-")[0]},
+                          "issuetype": {"id": body["fields"]["issuetype"]["id"]},
+                          "summary": summary, "description": _text_to_adf(body_text),
+                          "labels": [str(x).replace(" ", "-") for x in (labels or [])]}}
+    status, out = _jira_api("POST", f"{base}/rest/api/3/issue", payload)
+    if status != 201 or not isinstance(out, dict):
+        return {"success": False, "error": f"create failed: {status} {str(out)[:300]}"}
+    key = out.get("key")
+    _jira_api("POST", f"{base}/rest/api/3/issueLink",
+              {"type": {"name": "Relates"}, "inwardIssue": {"key": key}, "outwardIssue": {"key": like_key}})
+    return {"success": True, "key": key, "url": f"{base}/browse/{key}"}
+
+
 def create_or_update_design_subtask(parent_key: str, summary: str, body_text: str) -> dict:
     """Idempotently create (or update) a 'Design Contract' Subtask under a parent ticket.
 

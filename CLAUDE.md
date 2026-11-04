@@ -58,6 +58,7 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 | Artemis | `agents/artemis/agent.py` | Robot Framework test execution | 50 |
 | Hephaestus | `agents/hephaestus/agent.py` | Developer (stack from the repo): code → commit → push → PR | 75 |
 | Ares | `agents/ares/agent.py` | Red team: attacks a card's QA deployment, records only replayable findings | 60 |
+| Aegis | `agents/aegis/agent.py` | Blue team: triages findings, designs layered defenses as fix cards, closes on a CLOSED replay | 30 |
 
 ### Core Infrastructure (`core/`)
 
@@ -326,8 +327,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   is stored (`logs/security/findings.jsonl` + `(SecurityFinding)-[:FOUND_IN]->(Ticket)`) only if
   its steps replay from scratch and show the hole; `python -m tools.replay_finding <id|KEY|--open>`
   replays with no LLM (Aegis's verification, a nightly security regression). Not wired into the
-  choreography yet. Aegis (blue team: mitigations via Prometheus, resilience tests, verify by
-  replay) is next. `evals/test_ares.py`.
+  choreography yet. `evals/test_ares.py`.
+- **Aegis, the blue team (since 4 Nov 2026).** `python run_aegis.py <SEC-id|KEY>` replays the finding,
+  reads the contract and the code (Apollo's clone, `read_source`), triages, designs the defense in
+  layers (prevent at the boundary · contain: circuit breaker / rate limit / kill switch · detect &
+  recover: audit, reconciliation, runbook) and opens ONE fix card (`create_issue_like`: same issue
+  type as the attacked card, linked, labels security + the id; the red team's steps and the replay
+  as done-when) — the normal chain builds it; Aegis writes no code. `close_finding` closes only on
+  a CLOSED replay (`security.close_requires_replay`). Findings live in the log, the KB and
+  Postgres `security_findings` — the Grafana token dashboard's Security row and the /monitor
+  red/blue box (`/security/stats`) read it. `evals/test_aegis.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
