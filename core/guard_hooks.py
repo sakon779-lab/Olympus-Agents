@@ -265,6 +265,29 @@ def _fidelity_report(problems: list) -> str:
             f"stays red and that is the finding — never move the expectation.")
 
 
+def _branch_specs() -> list:
+    """Every spec this branch carries against origin/main — not only the ones written this round.
+
+    ONODE-12: Artemis resumed a branch whose spec predated the corrected CSV, merged main in, never
+    rewrote the spec, and pushed. The gate only knew specs written THIS round, so it checked
+    nothing and a stale assertion shipped green. Fail-open: no git, no list."""
+    try:
+        from core.agent_context import get_issue_key
+        key = (get_issue_key() or "").strip().upper()
+        if not key:
+            return []    # no card in context — nothing to scope to
+        from core.config import settings
+        from core.tools.git_ops import run_git_cmd
+        ws = settings.AGENT_WORKSPACE
+        out = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=ws, check=False) or "")
+        out += "\n" + str(run_git_cmd("git diff --name-only HEAD", cwd=ws, check=False) or "")
+        # only THIS card's specs (named after it) — another card's file is its own round's business
+        return [p.strip() for p in out.splitlines()
+                if p.strip() and _SPEC_FILE.search(p.strip()) and key in p.strip().upper()]
+    except Exception:
+        return []
+
+
 def spec_fidelity_after(ctx):
     """A spec just written is compared with its CSV row by row; the agent hears it at once."""
     path = str((ctx.args or {}).get("file_path", ""))
@@ -283,7 +306,8 @@ def spec_fidelity_before(ctx):
     """Publishing is refused while any spec this round wrote still disagrees with its CSV."""
     if ctx.action not in _PUBLISH:
         return None
-    problems = [p for s in ctx.state.get("specs", []) for p in _spec_problems(s)]
+    specs = list(dict.fromkeys(list(ctx.state.get("specs", [])) + _branch_specs()))
+    problems = [p for s in specs for p in _spec_problems(s)]
     if not problems:
         return None
     print(f"⛔ SPEC FIDELITY — blocked {ctx.action} ({len(problems)} problem(s))")

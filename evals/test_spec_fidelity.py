@@ -138,6 +138,16 @@ with tempfile.TemporaryDirectory() as ws:
         check("a .robot write is none of its business",
               gh.spec_fidelity_after(GuardCtx("Artemis", "write_file", {"file_path": "tests/x/X-1.robot"},
                                               "robot-framework", {}, {}, {"success": True})) is None)
+        # ONODE-12: a RESUMED branch carries a spec this round never wrote — it is still checked
+        problems(SHALLOW)
+        orig_bs = gh._branch_specs
+        gh._branch_specs = lambda: ["tests/x/X-1.spec.ts"]
+        try:
+            b = gh.spec_fidelity_before(GuardCtx("Artemis", "git_push", {}, "playwright", {}, {}))
+            check("a stale spec on the branch blocks git_push though nothing was written this round",
+                  isinstance(b, Block), b)
+        finally:
+            gh._branch_specs = orig_bs
     finally:
         gh._spec_problems = orig_sp
 
