@@ -325,7 +325,7 @@ def _turn(st: dict) -> dict:
     return st
 
 
-def run_aegis_task(task: str, max_steps: int = 30, job_id: str = None, resume: bool = False):
+def run_aegis_task(task: str, max_steps: int = 30, job_id: str = None, resume: bool = False, follow_up: str = ""):
     settings.CURRENT_AGENT_NAME = "Aegis"
     from core.agent_context import tag_run_from_task
     m = re.search(r"SEC-([A-Z][A-Z0-9]+-\d+)", task or "") or re.search(rf"({TICKET_KEY})", task or "")
@@ -334,7 +334,7 @@ def run_aegis_task(task: str, max_steps: int = 30, job_id: str = None, resume: b
     job_id = job_id or f"aegis_{uuid.uuid4().hex[:8]}"
     final = _run_loop(agent="aegis", job_id=job_id, max_steps=max_steps, task=task,
                       state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
-                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      initial_state=_initial_state, turn=_turn, resume=resume, follow_up=follow_up,
                       resume_hint=f"run_aegis_task(task, job_id={job_id!r}, resume=True)")
     tail = "\n\nThis round:\n" + ("\n".join(f"  {a}" for a in _ACTIONS) or "  (no card opened, nothing closed)")
     if "refused" in final:

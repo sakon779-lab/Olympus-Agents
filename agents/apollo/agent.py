@@ -633,7 +633,7 @@ def _turn(st: dict) -> dict:
 
 
 def run_apollo_task(task: str, max_steps: int = 15, job_id: str = None,
-                    resume: bool = False):
+                    resume: bool = False, follow_up: str = ""):
     if settings.CURRENT_AGENT_NAME != "Apollo":
         settings.CURRENT_AGENT_NAME = "Apollo"
 
@@ -645,7 +645,7 @@ def run_apollo_task(task: str, max_steps: int = 15, job_id: str = None,
     # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
     final = _run_loop(agent="apollo", job_id=job_id, max_steps=max_steps, task=task,
                       state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
-                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      initial_state=_initial_state, turn=_turn, resume=resume, follow_up=follow_up,
                       resume_hint=f"run_apollo_task(task, job_id={job_id!r}, resume=True)")
     if "refused" in final:
         return final["refused"]

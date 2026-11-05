@@ -108,7 +108,7 @@ def redirect_stdout_to_stderr():
 # ==============================================================================
 # 👷 WORKER: คนทำงานเบื้องหลัง
 # ==============================================================================
-def background_worker(job_id: str, task_description: str, resume: bool = False):
+def background_worker(job_id: str, task_description: str, resume: bool = False, follow_up: str = ""):
     """ฟังก์ชันที่จะรันใน Thread แยก ไม่บล็อก Claude"""
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_description}\n")
 
@@ -119,7 +119,7 @@ def background_worker(job_id: str, task_description: str, resume: bool = False):
 
     try:
         proc = job_process.spawn("Hephaestus", job_id, JOB_TARGET,
-                                 {"task": task_description, "job_id": job_id, "resume": resume},
+                                 {"task": task_description, "job_id": job_id, "resume": resume, "follow_up": follow_up},
                                  task=task_description)
         with JOBS_LOCK:
             JOBS[job_id]["proc"] = proc
@@ -156,7 +156,7 @@ def background_worker(job_id: str, task_description: str, resume: bool = False):
 # mcp_servers/server_hephaestus.py
 
 @mcp.tool()
-def assign_task_async(task_description: str, resume_job_id: str = "") -> str:
+def assign_task_async(task_description: str, resume_job_id: str = "", follow_up: str = "") -> str:
     """
     Start a long-running coding task. Returns a Job ID immediately.
 
@@ -196,7 +196,7 @@ def assign_task_async(task_description: str, resume_job_id: str = "") -> str:
 
     thread = threading.Thread(
         target=background_worker,
-        args=(job_id, clean_task_description, bool(resume_job_id.strip()))
+        args=(job_id, clean_task_description, bool(resume_job_id.strip()), follow_up)
     )
     thread.daemon = True
     thread.start()

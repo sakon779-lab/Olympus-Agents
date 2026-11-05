@@ -26,7 +26,9 @@ if __name__ == "__main__":
         warmup_ollama(agent_name="Athena")
 
         # --resume <job_id>: continue a HALTED job from its checkpoint (core/loop_graph.py)
+        # --resume <job_id> --say "<message>": continue a FINISHED job with news (core/loop_graph.py)
         if "--resume" in sys.argv[2:]:
-            run_athena_task(task, job_id=sys.argv[sys.argv.index("--resume") + 1], resume=True)
+            say = sys.argv[sys.argv.index("--say") + 1] if "--say" in sys.argv[2:] else ""
+            run_athena_task(task, job_id=sys.argv[sys.argv.index("--resume") + 1], resume=True, follow_up=say)
         else:
             run_athena_task(task)

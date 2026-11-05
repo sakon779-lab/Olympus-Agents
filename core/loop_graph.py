@@ -19,7 +19,15 @@ How an agent plugs in (see any agents/<agent>/agent.py):
                    finished thread by a small tombstone so a later resume is still refused
 
 A round that ends on its own verdict (stalled, determined, done) is `done` and is NOT
-resumable: the same context leads to the same dead end. Only `halted` rounds resume.
+resumable as it is: the same context leads to the same dead end. Only `halted` rounds resume.
+But a finished round CAN be continued with something NEW to say — `follow_up="…"` (5 Nov 2026,
+ONODE-14: Artemis finished twice on a visual-regression round that two repo changes outside his
+reach had broken — Maestro's screenshot folder, then `.gitignore`; each fix meant a fresh job that
+spent ten turns re-reading what the last one knew). With a follow-up the thread reopens at its
+last turn: the whole history, plus one user message carrying the news; the stall counters reset;
+the step budget is `max_steps` more from where it stopped. The finished thread therefore keeps
+its LAST state in full (one checkpoint, not a tombstone) — `continue_state` is what the
+follow-up is appended to.
 LangGraph is used WITHOUT LangChain chat models — a turn calls query_qwen exactly as before, so
 the parser, the history recorder and the token cap are untouched.
 
@@ -31,6 +39,39 @@ left 28 of them, 11.7 MB, for 26 turns).
 import os
 
 COMMON_KEYS = ("step", "max_steps", "job_id", "done", "result", "halted", "guard_state")
+
+# per-round stall counters an agent keeps in its state — a continued round starts them over
+# (the verdict they produced is in the history; the follow-up is the reason to try again)
+CONTINUE_RESET = ("no_action_turns", "consecutive_write_rejects", "consecutive_save_rejects",
+                  "repeated_rejections", "consecutive_test_failures", "read_only_streak",
+                  "same_read_repeats", "dod_rejects", "refused_reads_in_a_row", "budget_warned",
+                  "final_result")
+
+
+def follow_up_message(text: str, ended: str = "") -> dict:
+    """The one user message a continued round starts with."""
+    head = "📨 FOLLOW-UP from the person running this pipeline"
+    if ended:
+        head += f" (your previous round ended: {str(ended)[:300]})"
+    return {"role": "user", "content":
+            f"{head}:\n\n{text.strip()}\n\n"
+            "Continue from where you stopped — your workspace and branch are as you left them and "
+            "everything you read is still in this conversation. If the message says the repository "
+            "changed, refresh the workspace first (git_setup_workspace resumes your branch and "
+            "brings main in); otherwise act on the message directly and finish with task_complete."}
+
+
+def continue_state(saved: dict, follow_up: str, max_steps: int) -> dict:
+    """The state patch that reopens a finished thread: done cleared, the follow-up appended to the
+    history, stall counters reset, `max_steps` more steps from where it stopped."""
+    patch = {"done": False, "result": None, "halted": None,
+             "max_steps": int(saved.get("step") or 0) + int(max_steps),
+             "history": list(saved.get("history") or []) + [follow_up_message(follow_up, saved.get("result"))]}
+    for k in CONTINUE_RESET:
+        if k in saved:
+            v = saved[k]
+            patch[k] = False if isinstance(v, bool) else (0 if isinstance(v, int) else None)
+    return patch
 
 
 class Done(BaseException):
@@ -129,9 +170,11 @@ def pack_locals(st: dict, local_vars: dict, state_keys, step: int, advance: bool
 
 
 def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, initial_state,
-             turn, resume: bool = False, resume_hint: str = "", extra_keys=()) -> dict:
+             turn, resume: bool = False, resume_hint: str = "", extra_keys=(),
+             follow_up: str = "") -> dict:
     """Drive the loop; returns the final state, or {"refused": <message>} when a resume cannot
-    proceed. The caller reads `done`/`result`/`halted` and runs its own post-loop code."""
+    proceed. The caller reads `done`/`result`/`halted` and runs its own post-loop code.
+    `follow_up` (with resume=True) continues a FINISHED job: its last state + one user message."""
     checkpointer = make_checkpointer(agent)
     graph = build_graph(turn, state_keys, extra_keys, checkpointer)
     cfg = graph_config(job_id, max_steps)
@@ -144,10 +187,20 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
         if not saved:
             print(f"ℹ️ no checkpoint for job {job_id} — starting fresh")
             start = initial_state(task, job_id, max_steps)
+        elif saved.get("done") and follow_up and follow_up.strip():
+            if not saved.get("history"):
+                print(f"❌ job {job_id} ended before 5 Nov 2026 — only its verdict was kept, nothing to continue")
+                return {"refused": (f"❌ Cannot continue {job_id}: its history was not kept "
+                                    f"(verdict: {str(saved.get('result'))[:160]}). Start a new job instead.")}
+            print(f"📨 CONTINUING job {job_id} after it ended at step {saved.get('step')} "
+                  f"({str(saved.get('result'))[:120]}) — follow-up: {follow_up.strip()[:200]}")
+            graph.update_state(cfg, continue_state(saved, follow_up, max_steps), as_node="turn")
+            cfg = graph_config(job_id, int(saved.get("step") or 0) + max_steps)
         elif saved.get("done"):
             print(f"❌ job {job_id} already ended as determined: {str(saved.get('result'))[:200]}")
             return {"refused": (f"❌ Cannot resume {job_id}: that round ended on its own verdict "
-                                f"({str(saved.get('result'))[:160]}). Start a new job instead.")}
+                                f"({str(saved.get('result'))[:160]}). Start a new job, or continue "
+                                f"this one with follow_up=\"<what changed>\" (--say on the CLI).")}
         else:
             print(f"⏯️ RESUMING job {job_id} at step {saved['step'] + 1} "
                   f"(stopped because: {saved.get('halted') or 'max_steps'})")
@@ -159,15 +212,13 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
 
     final = dict(graph.invoke(start, cfg))
     if final.get("done"):
-        # A finished round refuses resume anyway, and its checkpoints are the whole history at
-        # every turn. Replace the thread by one small tombstone (done + verdict) so a later
-        # resume=True is still refused with the original verdict instead of starting over.
+        # A finished round's checkpoints are the whole history at EVERY turn. Keep only the last
+        # one — the full final state — so a plain resume=True is still refused with the verdict,
+        # and a resume with a follow_up continues from exactly here (continue_state).
         if checkpointer is not None:
             try:
                 checkpointer.delete_thread(job_id)
-                graph.update_state(cfg, {"done": True, "result": final.get("result"),
-                                         "step": final.get("step"), "halted": None,
-                                         "max_steps": max_steps}, as_node="turn")
+                graph.update_state(cfg, dict(final, done=True, halted=None), as_node="turn")
             except Exception as e:  # noqa: BLE001
                 print(f"⚠️ checkpoint cleanup skipped: {e}")
     elif final.get("halted"):

@@ -100,7 +100,7 @@ def redirect_stdout_to_stderr():
 # ==============================================================================
 # 👷 WORKER: คนทำงานเบื้องหลัง
 # ==============================================================================
-def background_worker(job_id: str, issue_key: str, resume: bool = False):
+def background_worker(job_id: str, issue_key: str, resume: bool = False, follow_up: str = ""):
     """รัน Artemis ใน Thread แยก"""
     task_desc = f"Implement Robot Framework Tests for Jira Ticket: {issue_key}"
     sys.stderr.write(f"🏹 [Worker] Starting Job {job_id}: {task_desc}\n")
@@ -112,7 +112,7 @@ def background_worker(job_id: str, issue_key: str, resume: bool = False):
 
     try:
         proc = job_process.spawn("Artemis", job_id, JOB_TARGET,
-                                 {"task": task_desc, "job_id": job_id, "resume": resume},
+                                 {"task": task_desc, "job_id": job_id, "resume": resume, "follow_up": follow_up},
                                  task=task_desc)
         with JOBS_LOCK:
             JOBS[job_id]["proc"] = proc
@@ -147,7 +147,7 @@ def background_worker(job_id: str, issue_key: str, resume: bool = False):
 # ==============================================================================
 
 @mcp.tool()
-def start_test_automation_async(issue_key: str, resume_job_id: str = "") -> str:
+def start_test_automation_async(issue_key: str, resume_job_id: str = "", follow_up: str = "") -> str:
     """
     Start the QA Automation Agent (Artemis) to implement Robot Framework tests based on the design (CSV).
     Returns a Job ID immediately. The agent runs in the background.
@@ -181,7 +181,7 @@ def start_test_automation_async(issue_key: str, resume_job_id: str = "") -> str:
 
     # 🚀 Fire Thread
     thread = threading.Thread(target=background_worker,
-                              args=(job_id, issue_key, bool(resume_job_id.strip())))
+                              args=(job_id, issue_key, bool(resume_job_id.strip()), follow_up))
     thread.daemon = True
     thread.start()
 

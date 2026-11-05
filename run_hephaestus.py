@@ -31,6 +31,8 @@ if __name__ == "__main__":
         resume_job = None
         if "--resume" in sys.argv[2:]:
             resume_job = sys.argv[sys.argv.index("--resume") + 1]
+        # --say "<message>": continue a FINISHED job with news (core/loop_graph.py follow_up)
+        say = sys.argv[sys.argv.index("--say") + 1] if "--say" in sys.argv[2:] else ""
         # one helper, every runner — see core.agent_context.tag_run_from_task for why the
         # copy-pasted version of this block went missing from three of them.
         from core.agent_context import tag_run_from_task
@@ -41,6 +43,6 @@ if __name__ == "__main__":
         warmup_ollama(agent_name="Hephaestus")
 
         if resume_job:
-            run_hephaestus_task(task, job_id=resume_job, resume=True)
+            run_hephaestus_task(task, job_id=resume_job, resume=True, follow_up=say)
         else:
             run_hephaestus_task(task)

@@ -314,7 +314,7 @@ def _turn(st: dict) -> dict:
     return st
 
 
-def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bool = False):
+def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bool = False, follow_up: str = ""):
     """A red-team round. The card key in `task` picks the project and its declared target."""
     global _SESSION
     settings.CURRENT_AGENT_NAME = "Ares"
@@ -335,7 +335,7 @@ def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bo
     print(f"🔴 Ares → {key} at {_SESSION.t['base']} (budget {_SESSION.max_probes} probes)")
     final = _run_loop(agent="ares", job_id=job_id, max_steps=max_steps, task=task,
                       state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
-                      initial_state=_initial_state, turn=_turn, resume=resume,
+                      initial_state=_initial_state, turn=_turn, resume=resume, follow_up=follow_up,
                       resume_hint=f"run_ares_task(task, job_id={job_id!r}, resume=True)")
     _SESSION.clear_stubs()
     rec = "\n".join(f"  🔴 {f['id']} [{f['severity']}] {f['title']}" for f in _RECORDED) or "  (none)"

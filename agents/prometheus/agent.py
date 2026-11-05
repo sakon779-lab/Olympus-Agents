@@ -2005,7 +2005,7 @@ def _turn(st: dict) -> dict:
 
 
 def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25,
-                        resume: bool = False):
+                        resume: bool = False, follow_up: str = ""):
     # 25, up from 15: PLRS-71 round 2 saved at step 14 and published at 15 — a run doing
     # everything RIGHT (guarded reads, one gate round-trip) fits 15 with zero slack, and a
     # single gate rejection costs a full draft. The read guard keeps the extra room from
@@ -2026,7 +2026,7 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25,
         # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
         final = _run_loop(agent="prometheus", job_id=job_id, max_steps=max_steps, task=task,
                           state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
-                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          initial_state=_initial_state, turn=_turn, resume=resume, follow_up=follow_up,
                           resume_hint=f"run_prometheus_task(task, job_id={job_id!r}, resume=True)")
         if "refused" in final:
             return final["refused"]

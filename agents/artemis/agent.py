@@ -1212,7 +1212,7 @@ def _turn(st: dict) -> dict:
 
 
 def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50,
-                     resume: bool = False):
+                     resume: bool = False, follow_up: str = ""):
     if settings.CURRENT_AGENT_NAME != "Artemis":
         logger.warning(f"⚠️ Switching Identity to 'Artemis'...")
         settings.CURRENT_AGENT_NAME = "Artemis"
@@ -1263,7 +1263,7 @@ def run_artemis_task(task: str, job_id: str = None, max_steps: int = 50,
         # --- the loop, as a graph (core/loop_graph.py) ---------------------------------
         final = _run_loop(agent="artemis", job_id=job_id, max_steps=max_steps, task=task,
                           state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
-                          initial_state=_initial_state, turn=_turn, resume=resume,
+                          initial_state=_initial_state, turn=_turn, resume=resume, follow_up=follow_up,
                           resume_hint=f"run_artemis_task(task, job_id={job_id!r}, resume=True)")
         if "refused" in final:
             return final["refused"]

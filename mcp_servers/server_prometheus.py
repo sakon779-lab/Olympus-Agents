@@ -65,7 +65,7 @@ def redirect_stdout_to_stderr():
         sys.stdout = original_stdout
 
 
-def background_worker(job_id: str, issue_key: str, resume: bool = False):
+def background_worker(job_id: str, issue_key: str, resume: bool = False, follow_up: str = ""):
     task_desc = f"Design the technical Design Contract for Jira Ticket: {issue_key}"
     sys.stderr.write(f"▶️ [Worker] Starting Job {job_id}: {task_desc}\n")
 
@@ -75,7 +75,7 @@ def background_worker(job_id: str, issue_key: str, resume: bool = False):
 
     try:
         with redirect_stdout_to_stderr():
-            result = run_prometheus_task(task_desc, job_id=job_id, resume=resume)
+            result = run_prometheus_task(task_desc, job_id=job_id, resume=resume, follow_up=follow_up)
 
         if cancel_event.is_set():
             sys.stderr.write(f"🚫 [Worker] Job {job_id} cancelled (result discarded).\n")
@@ -102,7 +102,7 @@ def background_worker(job_id: str, issue_key: str, resume: bool = False):
 # 🛠️ TOOLS (Exposed to Claude)
 # ==============================================================================
 @mcp.tool()
-def start_design_async(issue_key: str, resume_job_id: str = "") -> str:
+def start_design_async(issue_key: str, resume_job_id: str = "", follow_up: str = "") -> str:
     """
     Start the Solution Architect (Prometheus) to produce a machine-checkable Design Contract
     for a Jira ticket — the shared spec that Hephaestus (code) and Athena (tests) both build from.
@@ -121,7 +121,7 @@ def start_design_async(issue_key: str, resume_job_id: str = "") -> str:
             "cancel_event": cancel_event,
         }
     thread = threading.Thread(target=background_worker,
-                              args=(job_id, issue_key, bool(resume_job_id.strip())))
+                              args=(job_id, issue_key, bool(resume_job_id.strip()), follow_up))
     thread.daemon = True
     thread.start()
     return (f"✅ Prometheus Task Accepted! Job ID: {job_id}\n\n"

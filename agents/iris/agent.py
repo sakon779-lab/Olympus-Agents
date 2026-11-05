@@ -295,7 +295,7 @@ def _turn(st: dict) -> dict:
     return st
 
 
-def run_iris_task(task: str, max_steps: int = 20, job_id: str = None, resume: bool = False):
+def run_iris_task(task: str, max_steps: int = 20, job_id: str = None, resume: bool = False, follow_up: str = ""):
     settings.CURRENT_AGENT_NAME = "Iris"
     from core.agent_context import tag_run_from_task
     tag_run_from_task(task)
@@ -305,7 +305,7 @@ def run_iris_task(task: str, max_steps: int = 20, job_id: str = None, resume: bo
     import uuid
     job_id = job_id or f"iris_{uuid.uuid4().hex[:8]}"
     final = _run_loop(agent="iris", job_id=job_id, max_steps=max_steps, task=task,
-                      resume=resume, initial_state=_initial_state, turn=_turn,
+                      resume=resume, follow_up=follow_up, initial_state=_initial_state, turn=_turn,
                       state_keys=_STATE_KEYS, extra_keys=_EXTRA_KEYS,
                       resume_hint=f"run_iris_task(task, job_id={job_id!r}, resume=True)")
     tail = "\n\nThis round:\n" + ("\n".join(f"  {a}" for a in _ACTIONS) or "  (nothing published)")
