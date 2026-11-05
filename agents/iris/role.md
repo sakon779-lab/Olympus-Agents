@@ -19,6 +19,9 @@ budget:
   max_steps: 20
 skills:
 - 10-ui-contract.md
+stack:
+  axis: app
+  default: python-fastapi
 tools:
 - get_jira_issue
 - get_design_contract

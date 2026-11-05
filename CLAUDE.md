@@ -439,7 +439,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   + the mockup from git). Readers: Athena (`tool.testids_from_ui` — a Screen row drives declared ids
   only), Hephaestus react-native DoD (`completion.ui_testids` — every id in the source). The bus fans
   handlers out in parallel threads, so Iris is a hand-off event, never a second handler on
-  `design.ready`. `evals/test_iris.py`.
+  `design.ready`. Iris follows the card's APP stack (`stack: {axis: app}`): `react-native` = phone-screen
+  mockup rules, `python-fastapi` / `node-ts` = web-page rules (`skills/stacks/<stack>/mockup-rules.md`);
+  a human mockup (`source: human`) requires `ui.notes` saying what it left unshown. `evals/test_iris.py`.
 - **The board follows the chain — Themis moves the card (since 5 Nov 2026).** Found that day: every
   ONODE card delivered since 2 Nov (merged, deployed, QA green) still read "To Do"; no handler had
   ever moved a card, and `sync_ticket_status` copied the stale board into the KB every 30 min, so

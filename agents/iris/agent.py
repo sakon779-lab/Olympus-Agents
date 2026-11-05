@@ -22,6 +22,10 @@ from core.ticket_key import TICKET_KEY
 from core.tool_result import is_success_output
 from core import ui_contract as uc
 
+# the first agent module imported in a process sets the root log format; without this line the
+# save tool's lazy import of agents.prometheus.agent did, and every later line of an Iris or
+# Themis run read "[Prometheus]" (cosmetic — the usage rows carried the right agent)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [Iris] %(message)s')
 logger = logging.getLogger("Iris")
 _ACTIONS: list = []
 
@@ -144,22 +148,14 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
 # ==============================================================================
 # 🧠 SYSTEM PROMPT
 # ==============================================================================
-def _load_skills() -> dict:
-    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
-    out = {}
-    for f in os.listdir(d):
-        if f.endswith(".md"):
-            with open(os.path.join(d, f), encoding="utf-8") as fh:
-                out[f] = fh.read().replace("\r\n", "\n").strip()
-    return out
+# skills = the neutral UI-contract rules + the active stack's slot (agents/iris/skills/stacks/
+# <stack>/mockup-rules.md: a phone screen vs a web page) — see core/roles.py. The stack is the
+# card's APP stack (react-native → phone; python-fastapi / node-ts → web page).
+from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  # noqa: E402
+                        skill_texts as _skill_texts, stack_for_task as _stack_for_task)
+_SKILLS = _skill_texts("Iris", _load_role("Iris").stack.get("default"))
 
-
-_SKILLS = _load_skills()
-
-from core.roles import prompt_head as _prompt_head  # noqa: E402
-_ROLE_HEAD = _prompt_head("Iris")
-
-SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-ui-contract.md"] + """
+_TOOLS_TEXT = """
 
 *** 🛠️ TOOLS ***
 1. `get_jira_issue(issue_key)` — the card.
@@ -182,6 +178,20 @@ One action per turn, strict JSON, wait for the result:
 ```
 { "action": "save_ui_contract", "args": { "issue_key": "ONODE-14", "ui": { ... }, "mockup_html": "LAST_CODE_BLOCK" } }
 """
+
+
+def build_system_prompt(stack: str = None) -> str:
+    """Role head → the UI-contract rules → the stack's mockup rules → tools + protocol."""
+    if stack is None:
+        stack = _load_role("Iris").stack.get("default")
+    skills = _skill_texts("Iris", stack)
+    head = _prompt_head("Iris", stack)
+    return (head + "\n\n" + skills["10-ui-contract.md"]
+            + ("\n\n" + skills["mockup-rules.md"] if skills["mockup-rules.md"] else "")
+            + _TOOLS_TEXT)
+
+
+SYSTEM_PROMPT = build_system_prompt()
 
 _HTML_BLOCK_RE = re.compile(r"```html\s*\n(.*?)```", re.DOTALL)
 
@@ -212,7 +222,9 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     no_action_turns = 0
     max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
     saved = False
-    history = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task}]
+    # the card's app stack picks the mockup rules (phone screen vs web page)
+    history = [{"role": "system", "content": build_system_prompt(_stack_for_task("Iris", task))},
+               {"role": "user", "content": task}]
     st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
     st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
     return st

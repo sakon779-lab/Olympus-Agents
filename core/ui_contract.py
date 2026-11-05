@@ -109,6 +109,12 @@ def validate_ui(contract: dict) -> list:
         gaps.append("ui.source is 'human' but reference_images is empty — name the attachment the mockup follows")
     if not str(ui.get("mockup", "")).endswith(".ui.html"):
         gaps.append("ui.mockup must point at the rendered mockup `.olympus/contracts/<KEY>.ui.html`")
+    notes = ui.get("notes")
+    if notes is not None and (not isinstance(notes, list) or not all(isinstance(n, str) and n.strip() for n in notes)):
+        gaps.append("ui.notes must be a list of non-empty strings (what you decided beyond the card or the mockup)")
+    if ui.get("source") == "human" and not notes:
+        gaps.append("ui.source is 'human' but ui.notes is empty — say what the person's mockup left unshown and "
+                    "what you added (or that it covered every state and error)")
     screens = ui.get("screens")
     if not isinstance(screens, list) or not screens:
         return gaps + ["ui.screens is empty — a UI card has at least one screen"]

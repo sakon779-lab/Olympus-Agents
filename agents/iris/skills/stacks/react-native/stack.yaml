@@ -1,0 +1,5 @@
+label: React Native (Expo) — a phone app
+# no stack-only tools: the mockup is a file and the save is one tool for every stack
+tools: []
+vars:
+  surface: a phone screen

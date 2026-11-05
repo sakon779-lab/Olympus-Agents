@@ -86,6 +86,11 @@ check("kebab-case, duplicate id, missing label, unknown obligation, empty shows,
 h = json.loads(json.dumps(UI))
 h["hidden_errors"][0]["why"] = ""
 check("a hidden error needs its why", any("say why" in g for g in uc.validate_ui(dict(CONTRACT, ui=h))))
+hm = dict(UI, source="human", reference_images=["https://jira/att/1"])
+check("a human mockup needs ui.notes (what it left unshown / what Iris added)",
+      any("ui.notes is empty" in g for g in uc.validate_ui(dict(CONTRACT, ui=hm))))
+check("...and notes must be real lines", any("ui.notes must be" in g for g in uc.validate_ui(dict(CONTRACT, ui=dict(hm, notes=[""])))))
+check("notes present → no notes gap", not any("ui.notes" in g for g in uc.validate_ui(dict(CONTRACT, ui=dict(hm, notes=["mockup covers every state; added error:months"])))))
 
 print("\n== 2. validate_mockup ==")
 check("the mockup agrees", uc.validate_mockup(HTML, UI) == [], uc.validate_mockup(HTML, UI))
