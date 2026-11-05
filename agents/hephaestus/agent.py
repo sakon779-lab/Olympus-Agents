@@ -1163,15 +1163,23 @@ def _turn(st: dict) -> dict:
                     source_files = []
                     config_files = []
                     test_files = []
+                    contract_files = []
                     has_changes = False
 
                     if not is_main:
                         changed_files = _branch_changes(workspace)   # vs origin/main, raw git
                         if changed_files:
                             has_changes = True
+                            from core.contract_store import contract_dir_rel as _cdir
                             for f in changed_files:
                                 f = f.strip()
                                 if not f: continue
+                                # the design contract is Prometheus's file on this branch (a
+                                # revision rides the branch Hephaestus resumes) — never the
+                                # developer's work, and never "config" that counts as a delivery
+                                if f.replace("\\", "/").startswith(_cdir() + "/"):
+                                    contract_files.append(f)
+                                    continue
                                 # the stack's toolchain decides (test_files, source_roots, source
                                 # extensions) — a Node/Godot repo's code (SOB2:
                                 # server/answer/index.mjs) is source as much as src/*.py is
@@ -1179,6 +1187,15 @@ def _turn(st: dict) -> dict:
                                  "config": config_files}[_tc.classify(f)].append(f)
                     else:
                         has_changes = False
+                    # A CONTRACT REVISION of code already on main: the branch carries the revised
+                    # contract (and maybe a test that cites the revised obligations) and no source.
+                    # ONODE-12 (5 Nov 2026): the only change was mock paths in the QA CSV; Hephaestus
+                    # rightly wrote nothing in src/, added a citing test, opened PR #22 — and the
+                    # tests-only rule below refused him 8 times to max_steps. That rule exists for a
+                    # developer who reverted his own fix; it does not apply when there was no fix
+                    # to write. The round's deliverable is the revised contract's PR (gate 3 reads
+                    # a contract-only diff as such).
+                    contract_revision = bool(contract_files) and not source_files and has_changes
 
                     # === CASE A: Code Mode ===
                     if task_mode == "code":
@@ -1200,6 +1217,10 @@ def _turn(st: dict) -> dict:
                                 "evidence (files, test run).\n"
                                 "If this is just analysis, please use mode='analysis'."
                             )
+                        elif contract_revision:
+                            print("ℹ️ contract revision of delivered code: the branch changes the "
+                                  "contract" + (" and a citing test" if test_files else "")
+                                  + " — no source change is the honest shape here")
                         elif test_files and not source_files:
                             # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง
                             # เหลือแต่ test → gate เดิมปล่อยผ่านเป็น "infra task" → PR ไม่มีโค้ดจริง)

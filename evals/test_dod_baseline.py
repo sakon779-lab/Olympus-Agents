@@ -167,6 +167,29 @@ check("ended after the 3rd identical rejection, not at max_steps",
       str(out).startswith("❌ Stalled at the Definition of Done") and len(script) == 2, (out, len(script)))
 check("…naming the check that keeps refusing", "NO Pull Request (PR) found" in str(out), out)
 
+print("\n== 5. a contract revision of delivered code is not 'tests-only' (ONODE-12, 5 Nov 2026) ==")
+# the code shipped in an earlier PR; this round's branch carries the revised contract and a test
+# that cites the revised obligations — no source. The tests-only rule refused ONODE-12 8× to
+# max_steps. The branch's deliverable is the contract's PR.
+import subprocess as _sp
+_sp.run(["git", "checkout", "-q", "-B", "feature/PLRS-50-hephaestus-design-r2", "origin/main"], cwd=ws, check=True)
+commit(ws, ".olympus/contracts/PLRS-50.json", '{"ticket": "PLRS-50", "modifies": {"cases": ["TC-001"]}}\n',
+       "Design(PLRS-50): revision")
+commit(ws, "tests/test_push_cites.py", "def test_w1():  # [W1]\n    assert True\n", "cite the revised obligations")
+check("the branch changes the contract and a test, no source",
+      sorted(ha._branch_changes(ws)) == [".olympus/contracts/PLRS-50.json", "tests/test_push_cites.py"],
+      ha._branch_changes(ws))
+PRS["n"] = 1
+ASKED.clear()
+seen.clear()
+script[:] = ['{"action": "task_complete", "args": {"summary": "Contract revision: code already on main; test cites W1; PR open."}}']
+out = ha.run_hephaestus_task("Implement PLRS-50 in the repo.", job_id="dod_eval_5", max_steps=2)
+check("not refused as tests-only; the round finishes with its result",
+      not any("TEST files but NO source" in s for s in seen) and str(out).startswith("✅ MISSION ACCOMPLISHED"),
+      (seen[-1:], out))
+check("...the open PR was still required (GitHub asked about this branch)",
+      ASKED == ["feature/PLRS-50-hephaestus-design-r2"], ASKED)
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
