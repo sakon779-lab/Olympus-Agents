@@ -521,15 +521,16 @@ TOOL_SCHEMAS = {
     "replace_function": {
         "required": ["function_name"],
         "file_path": True,
-        "description": "Replaces a WHOLE top-level function (decorators included) with the code "
-                       "in the Markdown block BEFORE this JSON. NO 'replacement_text' argument. "
+        "description": "Replaces a WHOLE top-level function (decorators, doc comment and "
+                       "`export` included) with the code in the Markdown block BEFORE this JSON. "
+                       "NO 'replacement_text' argument. "
                        "Use this whenever the change is bigger than one line — edit_file anchors "
                        "on a single line and cannot express 'this function now reads like this'."
     },
     "move_functions": {
         "required": ["target_file", "function_names"],
         "file_path": True,
-        "description": "Moves whole top-level functions (decorators included) from file_path to "
+        "description": "Moves whole top-level functions/classes (decorators and `export` included) from file_path to "
                        "target_file. `function_names` is a comma-separated list. NO code block "
                        "needed — nothing is retyped, so nothing can be lost in transcription. "
                        "This is the ONLY way to split an oversized module: an ordinary write that "

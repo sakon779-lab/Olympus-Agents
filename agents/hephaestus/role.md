@@ -68,6 +68,7 @@ guardrails:
 - completion.honest_nothing_to_deliver
 - tool.write_preserves_code
 - tool.pytest_collect
+- tool.ts_syntax
 - tool.template_write
 - tool.infra_files
 - tool.no_push_protected

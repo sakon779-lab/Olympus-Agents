@@ -1109,12 +1109,44 @@ def _playwright_write_guard(full_path: str, new_content: str) -> str:
     return None
 
 
+def _ts_write_guard(full_path: str, new_content: str) -> str:
+    """Pre-write gate for TypeScript / TSX / JavaScript (registry: `tool.ts_syntax`, node-ts and
+    react-native). The TS twin of guard (A): content tree-sitter cannot parse is refused with the
+    line, instead of sitting on disk until `tsc`/vitest fails two turns later. Until 6 Nov 2026 a
+    .ts write had NO syntax check at all — every guard here was Python's. Parse only: what a
+    file may DROP is not judged here (the additive rule stays Python's for now)."""
+    from core import code_spans
+    language = code_spans.language_of(full_path)
+    if language not in code_spans.TS_LANGUAGES:
+        return None
+    try:
+        bad = code_spans.parse_error(language, new_content)
+    except Exception as e:  # noqa: BLE001 — a parser that cannot load must not block the write
+        logger.warning(f"[ts_syntax] parser unavailable for {full_path}: {e}")
+        return None
+    if not bad:
+        return None
+    name = os.path.basename(full_path)
+    msg, _, line = bad.rpartition(" (line ")
+    bad_line = ""
+    try:
+        n = int(line.rstrip(")"))
+        lines = new_content.splitlines()
+        if 0 < n <= len(lines):
+            bad_line = f"\n    line {n}: {lines[n - 1].strip()[:120]}"
+    except ValueError:
+        pass
+    return (f"❌ REJECTED — the new {name} does not parse as {language}: {bad}.{bad_line}\n"
+            f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
+
+
 def _write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
-    """All pre-write gates: infra files (J), .py (guards A-I), pytest collect (test files),
-    .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
+    """All pre-write gates: infra files (J), .py (guards A-I), .ts/.js (parse), pytest collect
+    (test files), .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
     # each stack-scoped guard runs only where the registry says it applies (_guard_applies)
     return (_infra_write_guard(full_path)
             or _python_write_guard(full_path, new_content, old_content, relocating)
+            or (_guard_applies("tool.ts_syntax") and _ts_write_guard(full_path, new_content))
             or (_guard_applies("tool.pytest_collect") and _pytest_collect_guard(full_path, new_content))
             or (_guard_applies("tool.robot_dryrun") and _robot_write_guard(full_path, new_content))
             or (_guard_applies("tool.playwright_list") and _playwright_write_guard(full_path, new_content))
@@ -1304,43 +1336,42 @@ def replace_function(file_path: str, function_name: str, replacement_text: str) 
     the function ran its query twice and the next attempt tripped the duplicate-definition
     guard. Eight rejections, none of them about the code it was actually trying to write.
 
-    Boundaries come from the AST, so nested defs, decorators and trailing comments inside the
-    body are handled without the agent describing any of it.
+    Boundaries come from the syntax tree (core/code_spans.py: Python `ast`, TypeScript /
+    JavaScript tree-sitter since 6 Nov 2026), so nested defs, decorators, a leading doc comment
+    and the `export` keyword are handled without the agent describing any of it. On a `.ts`
+    file an exported function's span INCLUDES `export`, so the replacement must carry it too.
     """
-    import ast
+    from core import code_spans
     try:
         full_path = _get_safe_path(file_path)
         if not os.path.exists(full_path):
             return f"❌ Error: File not found: {file_path}"
+        unsupported = code_spans.file_language_error(full_path, "replace_function")
+        if unsupported:
+            return unsupported
+        language = code_spans.language_of(full_path)
 
         with open(full_path, "r", encoding="utf-8") as f:
             content = f.read()
 
         try:
-            tree = ast.parse(content)
-        except SyntaxError as e:
+            span = code_spans.definition_span(language, content, function_name,
+                                              kinds=code_spans.FUNCTION_KINDS)
+        except code_spans.ParseError as e:
             return (f"❌ Error: {os.path.basename(full_path)} does not parse ({e.msg}, line "
                     f"{e.lineno}), so its functions cannot be located. Fix the syntax first.")
+        except LookupError as e:
+            return f"❌ Error: {e} (in {file_path})"
 
-        targets = [n for n in tree.body
-                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and n.name == function_name]
-        if not targets:
-            names = [n.name for n in tree.body
-                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-            return (f"❌ Error: no top-level function named '{function_name}' in {file_path}. "
-                    f"Defined here: {', '.join(names[-25:]) or '(none)'}")
-        if len(targets) > 1:
-            return (f"❌ Error: '{function_name}' is defined {len(targets)} times in {file_path} "
-                    f"— fix the duplicate before replacing it.")
-
-        node = targets[0]
-        start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
-        end = node.end_lineno                     # inclusive, 1-based -> exclusive 0-based
+        start, end = span.start, span.end          # 0-based, end exclusive
 
         lines = content.splitlines(keepends=True)
         body = replacement_text.rstrip("\n") + "\n"
         new_content = "".join(lines[:start]) + body + "".join(lines[end:])
+        if span.exported and not re.search(r"^\s*export\b", body, re.M):
+            return (f"❌ Error: '{function_name}' is EXPORTED in {file_path} and the replacement "
+                    f"has no `export` — the module would stop exporting it. Resend the function "
+                    f"with its `export` (the span you are replacing includes that keyword).")
 
         guard_error = _write_guard(full_path, new_content, content)
         if guard_error:
@@ -1367,8 +1398,12 @@ def move_functions(source_file: str, target_file: str, function_names: str) -> s
     loses, the target gains. Then "did this file lose something?" is being asked at the wrong
     scope, and only for this operation is it skipped — nothing here can delete code, because a
     move that would drop anything is refused before either file is touched.
+
+    Language-aware since 6 Nov 2026 (core/code_spans.py): Python via `ast` as before, TypeScript /
+    JavaScript via tree-sitter — an exported definition moves WITH its `export`, a class with its
+    decorators, both with a leading doc comment. Source and target must be the same language.
     """
-    import ast
+    from core import code_spans
     try:
         names = [n.strip() for n in re.split(r"[,\s]+", str(function_names)) if n.strip()]
         if not names:
@@ -1380,33 +1415,40 @@ def move_functions(source_file: str, target_file: str, function_names: str) -> s
             return f"❌ Error: source file not found: {source_file}"
         if os.path.abspath(src_path) == os.path.abspath(dst_path):
             return "❌ Error: source and target are the same file."
+        unsupported = code_spans.file_language_error(src_path, "move_functions")
+        if unsupported:
+            return unsupported
+        language = code_spans.language_of(src_path)
+        if code_spans.language_of(dst_path) != language:
+            return (f"❌ Error: {source_file} and {target_file} are not the same language — "
+                    f"a move keeps code verbatim, so it cannot cross languages.")
 
         with open(src_path, "r", encoding="utf-8") as f:
             src_content = f.read()
         try:
-            tree = ast.parse(src_content)
-        except SyntaxError as e:
+            definitions = code_spans.top_level_definitions(language, src_content)
+        except code_spans.ParseError as e:
             return (f"❌ Error: {os.path.basename(src_path)} does not parse ({e.msg}, line "
                     f"{e.lineno}); fix the syntax before moving anything out of it.")
 
         # classes are movable too — a legacy monolith's inline SQLAlchemy models can ONLY leave
         # via this conservation-checked door (guard C refuses retyping them anywhere else, the
         # additive rule refuses deleting them in place — SCRUM-37's impossible box, same shape
-        # as PLRS-94's)
-        defined = {n.name: n for n in tree.body
-                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+        # as PLRS-94's). In TypeScript the same door moves interfaces, types, enums and consts.
+        defined = {}
+        for d in definitions:
+            if d.kind in code_spans.MOVABLE_KINDS:
+                defined.setdefault(d.name, []).append(d)
         missing = [n for n in names if n not in defined]
         if missing:
             return (f"❌ Error: {source_file} has no top-level function(s)/class(es) {missing}. "
                     f"Defined here: {', '.join(sorted(defined)) or '(none)'}")
+        twice = [n for n in names if len(defined[n]) > 1]
+        if twice:
+            return f"❌ Error: {twice} defined more than once in {source_file} — fix the duplicate first."
 
         src_lines = src_content.splitlines(keepends=True)
-        spans = []
-        for n in names:
-            node = defined[n]
-            start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
-            spans.append((start, node.end_lineno, n))
-        spans.sort()
+        spans = sorted((defined[n][0].start, defined[n][0].end, n) for n in names)
 
         moved_text = "".join(
             "".join(src_lines[s:e]).rstrip("\n") + "\n\n\n" for s, e, _ in spans)
@@ -1428,31 +1470,19 @@ def move_functions(source_file: str, target_file: str, function_names: str) -> s
         # named must be gone from the source and present in the target, and every `detail=`
         # string the source gives up must be somewhere in the target. Checked BEFORE either
         # file is written, so a move that would drop something changes nothing.
-        try:
-            new_src_tree, new_dst_tree = ast.parse(new_src), ast.parse(new_dst)
-        except SyntaxError as e:
-            return (f"❌ REJECTED — the move would leave invalid Python ({e.msg}, line {e.lineno}). "
-                    f"Neither file was changed.")
-        dst_defs = {n.name for n in new_dst_tree.body
-                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+        for label, text in (("source", new_src), ("target", new_dst)):
+            bad = code_spans.parse_error(language, text)
+            if bad:
+                return (f"❌ REJECTED — the move would leave the {label} file invalid ({bad}). "
+                        f"Neither file was changed.")
+        dst_defs = {d.name for d in code_spans.top_level_definitions(language, new_dst)}
         not_arrived = [n for n in names if n not in dst_defs]
         if not_arrived:
             return (f"❌ REJECTED — {not_arrived} would not arrive in {target_file}. "
                     f"Neither file was changed.")
 
         def _details(text):
-            found = set()
-            try:
-                for node in ast.walk(ast.parse(text)):
-                    if isinstance(node, ast.Call):
-                        for kw in node.keywords:
-                            if kw.arg == "detail" and isinstance(kw.value, ast.Constant) \
-                                    and isinstance(kw.value.value, str) \
-                                    and len(kw.value.value) >= 8:
-                                found.add(kw.value.value)
-            except SyntaxError:
-                pass
-            return found
+            return code_spans.delivered_strings(language, text)
 
         dropped = (_details(src_content) - _details(new_src)) - _details(new_dst)
         if dropped:

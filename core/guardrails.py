@@ -216,6 +216,11 @@ _REG = [
        "overwrites that silently dropped working functions",
        {a: ("core.tools.file_ops:_python_write_guard", "would DELETE existing code")
         for a in ("Hephaestus", "Artemis")}),
+    _g("tool.ts_syntax", "tool",
+       "A .ts/.tsx/.js file tree-sitter cannot parse is refused at write time, with the line.",
+       "until 6 Nov 2026 every write guard was Python's: a broken .ts sat on disk until vitest failed turns later",
+       {"Hephaestus": ("core.tools.file_ops:_ts_write_guard", "does not parse as")},
+       stacks=("node-ts", "react-native")),
     _g("tool.pytest_collect", "tool",
        "A test file pytest cannot collect is refused at write time.",
        "collection errors read as test failures and sent rounds chasing the wrong thing",
