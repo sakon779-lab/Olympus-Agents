@@ -135,7 +135,7 @@ import core.tools.repo_gates as rg  # noqa: E402
 
 orig_rg = rg.run_repo_gates
 try:
-    rg.run_repo_gates = lambda ws, timeout=300: {"ok": True, "declared": True, "results": [
+    rg.run_repo_gates = lambda ws, **kw: {"ok": True, "declared": True, "results": [
         {"name": "node_demo-e2e", "status": "passed", "output": "19 passed (2.1s)",
          "ran": "  ✓  1 [chromium] › ONODE-2.spec.ts:5:3 › TC-001\n"
                 "  ✓ 19 tests\\node_demo\\health.spec.ts:3:5 › GET /health\n  19 passed (2.1s)"}]}

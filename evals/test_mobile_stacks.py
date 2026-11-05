@@ -141,6 +141,14 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run_repo_gates(ws)
     st = {x["name"]: x["status"] for x in r["results"] if x["name"] in ("api-e2e", "mobile-e2e")}
     check("an API card's branch → the Maestro gate is skipped", st == {"api-e2e": "passed", "mobile-e2e": "skipped"}, st)
+    # the card's OWN suite folder is never a bystander: Artemis's round forces it (ONODE-14 revision,
+    # 5 Nov 2026 — the flows were already on the branch, the gate skipped, and he edited a flow to wake it)
+    r = run_repo_gates(ws, always_under=["tests/x_mobile/X-2/"])
+    st = {x["name"]: x["status"] for x in r["results"] if x["name"] == "mobile-e2e"}
+    check("always_under (the round's own suite) runs a when_changed gate with no diff under it", st == {"mobile-e2e": "failed"}, st)
+    r = run_repo_gates(ws, always_under=["tests/x/"])
+    st = {x["name"]: x["status"] for x in r["results"] if x["name"] == "mobile-e2e"}
+    check("...but another suite's folder does not wake it", st == {"mobile-e2e": "skipped"}, st)
     os.makedirs(os.path.join(ws, "tests", "x_mobile", "X-2"))
     open(os.path.join(ws, "tests", "x_mobile", "X-2", "TC-001.yaml"), "w").write("appId: x")
     r = run_repo_gates(ws)

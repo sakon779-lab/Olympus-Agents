@@ -67,14 +67,29 @@ def _changed_under(workspace: str, prefix: str):
     return False
 
 
-def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False) -> dict:
+def _covers(scope: str, always_under) -> bool:
+    """True when a when_changed scope and one of `always_under` share a prefix either way
+    (tests/node_demo_mobile/ vs tests/node_demo_mobile/ONODE-14/)."""
+    s = str(scope or "").replace("\\", "/").strip("/") + "/"
+    for p in always_under or ():
+        q = str(p or "").replace("\\", "/").strip("/") + "/"
+        if q != "/" and (s.startswith(q) or q.startswith(s)):
+            return True
+    return False
+
+
+def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False,
+                   always_under=()) -> dict:
     """Run every declared gate in `workspace`. Returns
     {"ok": bool, "declared": bool, "results": [{"name", "status": passed|failed|skipped, "output"}]}
 
     A gate may carry `"when_changed": "<path>"`: it then runs only when the branch changes
     something under that path — the QA repo's Maestro suite needs an emulator with the app on it,
     which an API card's round never has. `all_gates=True` (the regression of record, on main where
-    nothing is "changed") runs them all."""
+    nothing is "changed") runs them all. `always_under` = paths whose gates run whatever the diff
+    says: the card's OWN suite folder in Artemis's round (ONODE-14 revision, 5 Nov 2026 — the
+    flows were already on the branch, the gate skipped, and Artemis edited a flow just to make the
+    folder "changed" so the suite would run; the round's suite is never a bystander)."""
     try:
         gates = load_gates(workspace)
     except ValueError as e:
@@ -104,7 +119,8 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False) 
             results.append({"name": name, "status": "skipped", "output": f"{cond} does not exist yet"})
             continue
         scope = g.get("when_changed")
-        if scope and not all_gates and _changed_under(workspace, scope) is False:
+        if scope and not all_gates and not _covers(scope, always_under) \
+                and _changed_under(workspace, scope) is False:
             results.append({"name": name, "status": "skipped",
                              "output": f"this branch changes nothing under {scope}"})
             continue

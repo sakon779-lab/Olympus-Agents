@@ -28,6 +28,12 @@ _DSML_PARAM = re.compile(r'<[^>]*DSML[^>]*parameter\s+name="([^"]+)"[^>]*>(.*?)<
 # The parameter regex above never matched it, so the call ran with NO arguments; ONODE-10's
 # Artemis repeated `read_file()` missing file_path until all 50 steps were gone (3 Nov 2026).
 _DSML_PARAM_ATTR = re.compile(r'<[^<>]*DSML[^<>]*parameter\s+name="([^"]+)"\s+string="([^"]*)"\s*</[^<>]*DSML[^<>]*>')
+# A fifth shape (Ares on ONODE-14, 5 Nov 2026): the parameters RUN ON — the close tag of one is
+# fused with the open tag of the next, so only the first ever closes properly:
+#   <parameter name="method" string="true">POST</｜｜DSML｜｜ parameter name="path" string="true">/passes/quote</…>
+# The regex above matched one parameter and the call ran as probe(method="POST") — "missing
+# 'path'" five turns in a row. This one reads every `name="…" …>value` up to the next tag.
+_DSML_PARAM_RUNON = re.compile(r'parameter\s+name="([^"]+)"(?:\s+string="[^"]*")?\s*>([^<]*)')
 
 
 def _unwrap_action_envelope(tool, args):
@@ -57,6 +63,10 @@ def _dsml_to_action_json(text: str) -> str:
         args = {}
         for name, value in _DSML_PARAM.findall(body):
             raw = value.strip()
+            if re.search(r'parameter\s+name=', raw):
+                # a run-on: this "value" swallowed the next parameters' tags — keep only the text
+                # before the first tag; the run-on pass below reads the rest
+                raw = raw.split("<", 1)[0].strip()
             try:                      # a nested object/array/number arrives as its literal text
                 args[name] = json.loads(raw)
             except (ValueError, TypeError):
@@ -65,6 +75,13 @@ def _dsml_to_action_json(text: str) -> str:
             # "true"/"false" there is the usual type flag, not a value — nothing to recover
             if name not in args and value not in ("true", "false"):
                 args[name] = value
+        for name, value in _DSML_PARAM_RUNON.findall(body):
+            if name not in args and value.strip():
+                raw = value.strip()
+                try:
+                    args[name] = json.loads(raw)
+                except (ValueError, TypeError):
+                    args[name] = raw
         tool, args = _unwrap_action_envelope(tool, args)
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 

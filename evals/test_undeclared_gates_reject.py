@@ -75,7 +75,7 @@ try:
     settings.THEMIS_GATE3_MODE = "auto"
 
     print("== repo ที่ไม่ประกาศด่าน (declared=False) ==")
-    rg.run_repo_gates = lambda ws, timeout=300: {"ok": True, "declared": False, "results": []}
+    rg.run_repo_gates = lambda ws, timeout=300, **kw: {"ok": True, "declared": False, "results": []}
     out = ch.on_code_ready_review({"payload": {"issue_key": "TEST-1", "mode": "auto"}})
     kinds = [e.get("type") or e.get("event") for e in (out or [])]
     check("ไม่ auto-merge แม้ reviewer จะ approve", not MERGED, "merged: %s" % MERGED)
@@ -93,7 +93,7 @@ try:
 
     print("\n== repo ที่ประกาศแล้วและผ่าน ต้องไม่โดนลูกหลง ==")
     MERGED.clear()
-    rg.run_repo_gates = lambda ws, timeout=300: {
+    rg.run_repo_gates = lambda ws, timeout=300, **kw: {
         "ok": True, "declared": True,
         "results": [{"name": "pytest", "status": "passed", "output": ""}]}
     ch.on_code_ready_review({"payload": {"issue_key": "TEST-2", "mode": "auto"}})

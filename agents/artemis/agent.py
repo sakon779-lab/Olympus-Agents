@@ -387,7 +387,9 @@ def run_project_checks() -> str:
     workspace = settings.AGENT_WORKSPACE
     started = time.time()
     try:
-        res = run_repo_gates(workspace)
+        # the card's own suite folder always runs, whatever the diff says (a when_changed gate
+        # skipped ONODE-14's revision round because its flows were already on the branch)
+        res = run_repo_gates(workspace, always_under=_own_suite_dirs(workspace))
     except ValueError as e:                      # gates.json อ่านไม่ออก = ดังไว้ก่อน
         return f"❌ {e}"
     if not res.get("declared"):
@@ -411,6 +413,20 @@ def run_project_checks() -> str:
     # every run's verdicts — red ones too — are the latest word on those cases
     report += _sync_run_results(workspace, since=started)
     return report
+
+
+def _own_suite_dirs(workspace: str) -> list:
+    """The folder of the card THIS round works on (tests/<service>/), from the branch name
+    (feature/<KEY>-Artemis-…); [] when it cannot be told — then when_changed decides as before."""
+    try:
+        from core.tools.git_ops import run_git_cmd
+        branch = str(run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=workspace, check=False) or "")
+        m = re.search(r"feature/([A-Z][A-Z0-9]+-\d+)-", branch)
+        if not m:
+            return []
+        return [f"tests/{_service_for(m.group(1))}/"]
+    except Exception:  # noqa: BLE001 — no folder = no forcing, never a crash
+        return []
 
 
 def _sync_run_results(workspace: str, since: float) -> str:
