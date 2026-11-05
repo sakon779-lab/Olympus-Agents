@@ -472,7 +472,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Approval is human: Artemis's `propose_baselines` copies NEW pictures into baselines/ so they ride his PR
   for the reviewer (the merge is the approval); `git_commit` refuses a MODIFIED baseline from him
   (`tool.visual_baseline_immutable`); a changed screen is accepted with
-  `python -m tools.visual_approve <qa_repo> --replace <name>` after looking at the diff. `tool.flow_fidelity`
+  `python -m tools.visual_approve <qa_repo> --replace <name>` after looking at the diff. `propose_baselines`
+  asks `git check-ignore` and refuses when the repo ignores the pictures (QA #235 carried none: `.gitignore`
+  `*.png`; the repo un-ignores `baselines/**`, a person's change). `tool.flow_fidelity`
   demands the snapshot step when the repo declares a visual gate. `evals/test_visual_regression.py`.
 - **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
   PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after

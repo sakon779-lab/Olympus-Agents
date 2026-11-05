@@ -680,6 +680,25 @@ def search_robot_syntax_wrapper(query: str, k: int = 5) -> str:
 _LAST_GATES_STARTED = 0.0
 
 
+def _git_ignored(workspace: str, rels: list) -> list:
+    """[(rel, 'file:line:pattern'), …] for the paths git would ignore (`git check-ignore -v`)."""
+    import subprocess
+    if not rels:
+        return []
+    try:
+        r = subprocess.run(["git", "check-ignore", "-v", "--", *rels], cwd=workspace,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for line in (r.stdout or "").splitlines():
+        rule, _, path = line.partition("\t")              # "<file>:<line>:<pattern>\t<path>"
+        pattern = rule.rsplit(":", 1)[-1]
+        if path and not pattern.startswith("!"):          # -v reports a negation match too — not ignored
+            out.append((path.replace("\\", "/"), rule))
+    return out
+
+
 def propose_baselines(issue_key: str = "") -> str:
     """Visual regression (5 Nov 2026): copy the screenshots THIS round wrote that have no baseline
     yet into the repo's baselines folder, so they ride the PR for a person to approve. New pictures
@@ -701,6 +720,23 @@ def propose_baselines(issue_key: str = "") -> str:
         if not names:
             return f"⚠️ no screenshot named {key}-<CaseID>.png written by this round's run_project_checks — run the suite first"
     res = visual.approve(workspace, names=names, overwrite=False, since=since)
+    # A proposal git cannot see is not a proposal (5 Nov 2026, ONODE-14 #235: this said ✅ 11 times
+    # while the QA repo's `.gitignore` `*.png` kept every picture out of the commit, and the PR
+    # carried none). Ask git, name the rule, and withdraw the copies — un-ignoring the baselines
+    # folder is the repo's (a person's) change, not the test's.
+    ignored = _git_ignored(workspace, res["added"])
+    if ignored:
+        for rel in res["added"]:
+            try:
+                os.remove(os.path.join(workspace, rel))
+            except OSError:
+                pass
+        folders = sorted({os.path.dirname(r) for r in res["added"]})
+        return (f"❌ proposed nothing: the repo's .gitignore ignores the baselines — "
+                + "; ".join(f"{rel} ← {rule}" for rel, rule in ignored[:3])
+                + f" — a commit would not carry them. The repo must un-ignore its baselines folder "
+                  f"(`!{folders[0]}/**` after the `*.png` line in .gitignore) — a repo change for a "
+                  "person, not this card; report it in task_complete and do not edit .gitignore.")
     lines = [f"✅ proposed {len(res['added'])} new baseline(s) for the PR's reviewer: " + ", ".join(res["added"])
              if res["added"] else "ℹ️ no new picture to propose"]
     if res["refused"]:

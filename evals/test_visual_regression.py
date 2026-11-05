@@ -184,6 +184,17 @@ out = art.propose_baselines("x-1")
 check("proposes the card's NEW picture only, says an existing one was not replaced",
       "proposed 1 new" in out and "X-1-TC-003" in out and "NOT replaced" in out, out)
 check("no shots for another card", art.propose_baselines("X-9").startswith("⚠️"))
+print("\n== 7b. a baseline git ignores is not proposed (ONODE-14 #235 carried no picture) ==")
+open(os.path.join(ws, ".gitignore"), "w").write("results/\n*.png\n")
+png(os.path.join(shots, "X-1-TC-005.png"))
+out = art.propose_baselines("X-1")
+check("refused, naming the ignore rule and the un-ignore line, and the copy is withdrawn",
+      out.startswith("❌") and "*.png" in out and "!baselines/mobile/**" in out
+      and not os.path.exists(os.path.join(ws, "baselines", "mobile", "X-1-TC-005.png")), out)
+open(os.path.join(ws, ".gitignore"), "a").write("!baselines/**\n")
+out = art.propose_baselines("X-1")
+st = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "baselines"], cwd=ws, capture_output=True, text=True).stdout
+check("un-ignored → proposed and visible to git", "proposed 1 new" in out and "X-1-TC-005" in out and "baselines/mobile/X-1-TC-005.png" in st, (out, st))
 from core.roles import load_role  # noqa: E402
 check("the role grants it and declares the guard", "propose_baselines" in load_role("Artemis").tools
       and "tool.visual_baseline_immutable" in load_role("Artemis").guardrails)
