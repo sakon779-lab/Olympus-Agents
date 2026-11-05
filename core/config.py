@@ -275,6 +275,14 @@ class Settings(BaseSettings):
     # หรือตั๋วที่คนแปะ screenshot ประกอบดีเบตยาวๆ ซึ่งไม่ควรลาก VLM จ่ายทั้งหมด
     VLM_MAX_IMAGE_MB: int = int(os.getenv("VLM_MAX_IMAGE_MB", "10"))
     VLM_MAX_IMAGES_PER_TICKET: int = int(os.getenv("VLM_MAX_IMAGES_PER_TICKET", "10"))
+    # 🎬 MEDIA (5 พ.ย. 2026): เสียง/วิดีโอแนบ → transcript + keyframe → chunk ของตั๋ว + (:Asset)
+    # (core/media_ingest.py) — ไฟล์ใหญ่ถึงแค่ขอบ: whisper รันบนเครื่อง, VLM เห็นแค่ keyframe
+    MEDIA_MAX_MB: int = int(os.getenv("MEDIA_MAX_MB", "200"))            # ต่อไฟล์เสียง/วิดีโอ
+    MEDIA_MAX_PER_TICKET: int = int(os.getenv("MEDIA_MAX_PER_TICKET", "3"))
+    MEDIA_KEYFRAME_S: int = int(os.getenv("MEDIA_KEYFRAME_S", "10"))      # 1 เฟรมทุก n วินาที
+    MEDIA_MAX_KEYFRAMES: int = int(os.getenv("MEDIA_MAX_KEYFRAMES", "24"))  # เพดาน VLM call/วิดีโอ
+    MEDIA_CHUNK_S: int = int(os.getenv("MEDIA_CHUNK_S", "60"))            # 1 chunk ต่อ n วินาที
+    WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "medium")             # ไทยต้อง medium+; small เพี้ยน
 
     # =========================================================
     # 🔃 RERANKER DEVICE (SCRUM-53 hotfix)

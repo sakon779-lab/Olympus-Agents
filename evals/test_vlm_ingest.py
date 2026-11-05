@@ -77,10 +77,16 @@ finally:
 
 print("== the sync pipeline actually walks the image path ==")
 import core.tools.jira_ops as jira_ops
+import core.media_ingest as media_ingest
 from tools.sync_jira_pipeline import _image_contract_chunks
 
 FAKE_ATT = [{"filename": "mockup-login.png", "content": b"fakepng",
              "attachment_url": "https://jira.example/rest/api/3/attachment/content/9001"}]
+# 5 Nov 2026: the image path also records an Asset in the real KB — stub the writer (this eval
+# once wrote a ZZVLM-1 Asset into Neo4j + kb_assets) and check what it would have written
+assets = []
+orig_store = media_ingest.store_asset
+media_ingest.store_asset = lambda rec: assets.append(rec)
 
 orig_get = jira_ops.get_issue_image_attachments
 orig_desc = vlm.describe_image
@@ -110,6 +116,10 @@ try:
     check("chunk cites the attachment as its reference",
           "🔗 Reference: https://jira.example/rest/api/3/attachment/content/9001" in text)
     check("chunk says it came from a VLM, not from the ticket text", "สกัดด้วย VLM" in text)
+    check("the image is recorded as an Asset: sha256 id, kind image, the VLM model, the extracted text",
+          len(assets) == 1 and assets[0]["id"] == media_ingest.sha256(b"fakepng") and assets[0]["kind"] == "image"
+          and assets[0]["model"].startswith("vlm:") and "'เข้าสู่ระบบ'" in assets[0]["text"]
+          and assets[0]["issue_key"] == "ZZVLM-1")
 
     # VLM คืนว่าง (อ่านรูปไม่ออก) — รูปถูกข้าม แต่ต้องมี warning บอก ไม่ใช่หายเงียบ
     vlm.describe_image = lambda b, prompt=None: ""
@@ -131,6 +141,7 @@ try:
 finally:
     jira_ops.get_issue_image_attachments = orig_get
     vlm.describe_image = orig_desc
+    media_ingest.store_asset = orig_store
 
 print("== small images are upscaled before the model sees them ==")
 import io as _io

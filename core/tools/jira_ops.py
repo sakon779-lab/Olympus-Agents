@@ -188,6 +188,46 @@ def get_issue_image_attachments(issue_key: str) -> tuple:
     return out, warnings
 
 
+def get_issue_media_attachments(issue_key: str) -> tuple:
+    """Audio/video attachments → ([{filename, content, mime, attachment_url}], [warnings]).
+    The image path above stays as it is (its caps are VLM_*); these have their own, because a
+    screen recording is 50-200MB where a mockup is 50KB: MEDIA_MAX_MB per file,
+    MEDIA_MAX_PER_TICKET per card — a warning names the env to adjust (5 Nov 2026)."""
+    out, warnings = [], []
+    max_bytes = settings.MEDIA_MAX_MB * 1024 * 1024
+    try:
+        status, body = _jira_api("GET", f"{settings.JIRA_URL}/rest/api/3/issue/{issue_key}?fields=attachment")
+        if status != 200 or not isinstance(body, dict):
+            logger.error(f"❌ Cannot list attachments for {issue_key}: HTTP {status}")
+            return out, warnings
+        media = [a for a in (body.get("fields") or {}).get("attachment") or []
+                 if str(a.get("mimeType", "")).split("/")[0] in ("audio", "video")]
+        if len(media) > settings.MEDIA_MAX_PER_TICKET:
+            warnings.append(f"ตั๋วมีไฟล์เสียง/วิดีโอ {len(media)} ไฟล์ เกินเพดาน {settings.MEDIA_MAX_PER_TICKET} — "
+                            f"ข้าม {len(media) - settings.MEDIA_MAX_PER_TICKET} ไฟล์หลัง (ปรับได้ที่ MEDIA_MAX_PER_TICKET ใน .env)")
+            media = media[:settings.MEDIA_MAX_PER_TICKET]
+        auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
+        for att in media:
+            size = int(att.get("size") or 0)
+            if size > max_bytes:
+                warnings.append(f"ข้ามไฟล์ {att.get('filename')} ({size / 1024 / 1024:.0f}MB) เกินเพดาน "
+                                f"{settings.MEDIA_MAX_MB}MB (ปรับได้ที่ MEDIA_MAX_MB ใน .env)")
+                continue
+            try:
+                r = requests.get(att["content"], auth=auth, timeout=600)
+                r.raise_for_status()
+                out.append({"filename": att.get("filename", "unnamed"), "content": r.content,
+                            "mime": att.get("mimeType", ""),
+                            "attachment_url": f"{settings.JIRA_URL.rstrip('/')}/rest/api/3/attachment/content/{att.get('id')}"})
+            except Exception as e:
+                logger.error(f"❌ download attachment {att.get('filename')} failed: {e}")
+        for w in warnings:
+            logger.warning(f"⚠️ {issue_key}: {w}")
+    except Exception as e:
+        logger.error(f"❌ get_issue_media_attachments({issue_key}) failed: {e}")
+    return out, warnings
+
+
 def add_issue_comment(issue_key: str, text: str) -> bool:
     """โพสต์ comment ลงการ์ด (plain text → ADF) — best-effort, ใช้กับ advisory/report อัตโนมัติ"""
     key = (issue_key or "").strip().upper()

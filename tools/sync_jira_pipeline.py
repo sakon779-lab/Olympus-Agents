@@ -269,10 +269,37 @@ def _image_contract_chunks(issue_key: str) -> list:
                     f"{contract}\n"
                     f"🔗 Reference: {att['attachment_url']}")
             out.append((f"image {att['filename']}", text))
+            # 5 Nov 2026: the picture is also an Asset (sha256 → both KB copies) so a re-sync
+            # knows the file was read, with which model, and a reader can get back to it
+            from datetime import datetime
+            from core import media_ingest
+            media_ingest.store_asset({
+                "id": media_ingest.sha256(att["content"]), "issue_key": issue_key, "kind": "image",
+                "filename": att["filename"], "mime": att.get("mime", "image/*"),
+                "uri": att["attachment_url"], "bytes": len(att["content"]), "duration_s": 0.0,
+                "model": f"vlm:{settings.VLM_MODEL}",
+                "extracted_at": datetime.now().isoformat(timespec="seconds"), "text": contract})
         return out, warnings
     except Exception as e:
         logger.error(f"❌ image chunks for {issue_key} failed (sync continues): {e}")
         return [], [f"เส้นรูปแนบพังทั้งเส้น ({type(e).__name__}) — ตั๋วนี้ sync เฉพาะข้อความ"]
+
+
+def _media_contract_chunks(issue_key: str) -> tuple:
+    """5 Nov 2026: audio/video attachments → transcript (+ keyframes for video) as chunks of the
+    ticket, each with a `#t=` Reference, plus an Asset per file (core/media_ingest). Same
+    fail-open contract as the image path: nothing here can stop the ticket's text from syncing."""
+    try:
+        from core.tools.jira_ops import get_issue_media_attachments
+        from core.media_ingest import media_chunks
+        media, warnings = get_issue_media_attachments(issue_key)
+        if not media:
+            return [], warnings
+        chunks, more = media_chunks(issue_key, media)
+        return chunks, warnings + more
+    except Exception as e:
+        logger.error(f"❌ media chunks for {issue_key} failed (sync continues): {e}")
+        return [], [f"เส้นเสียง/วิดีโอแนบพังทั้งเส้น ({type(e).__name__}) — ตั๋วนี้ sync เฉพาะข้อความและรูป"]
 
 
 def sync_ticket_to_knowledge_base(issue_key: str) -> str:
@@ -426,6 +453,9 @@ def sync_ticket_to_knowledge_base(issue_key: str) -> str:
 
         # SCRUM-54: อ่านรูปแนบก่อนเซฟ — ได้ทั้ง chunk และคำเตือนเพดาน (ถ้าชน)
         image_chunks, image_warnings = _image_contract_chunks(issue_key)
+        # 5 Nov 2026: + เสียง/วิดีโอแนบ (transcript + keyframe) — chunk ของตั๋วเดียวกัน
+        media_chunks, media_warnings = _media_contract_chunks(issue_key)
+        image_chunks, image_warnings = image_chunks + media_chunks, image_warnings + media_warnings
 
         # 🗄️ โยนทุกอย่างให้ knowledge_ops จัดการเซฟ (SQL + Neo4j Graph)
         result = save_knowledge(
