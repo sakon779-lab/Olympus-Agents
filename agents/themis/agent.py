@@ -891,6 +891,57 @@ def review_code(issue_key: str, changes: str) -> dict:
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
 
 
+# --- card status: Themis moves the card, because Themis is the one who holds the verdict ------
+
+CARD_STATUS = {"building": "In Progress",   # gate 1 passed: Athena + Hephaestus start
+               "review": "In Review",       # a PR exists and gate 3 looked at it
+               "done": "Done"}              # QA green on the deployed, merged code
+
+
+def advance_card(issue_key: str, stage: str) -> dict:
+    """Move the Jira card to the status the chain has reached, then refresh the KB's copy of it.
+
+    Found 5 Nov 2026: every ONODE card delivered since 2 Nov — merged, deployed, QA green — still
+    read "To Do". Nothing in the chain had ever moved a card, and the status sync copied the stale
+    board into the KB every 30 minutes, so Apollo answered "what is done?" from a board on which
+    nothing was. Best-effort: a Jira hiccup is logged and never fails a gate; the daemon's status
+    sync catches the KB up later either way."""
+    from core.tools.jira_ops import transition_issue, design_subtask_key
+    status = CARD_STATUS[stage]
+    try:
+        res = transition_issue(issue_key, status)
+    except Exception as e:  # noqa: BLE001 — the verdict is the record; the board is a view of it
+        res = {"success": False, "error": str(e)[:200]}
+    if not res.get("success"):
+        print(f"⚠️ {issue_key}: card not moved to {status}: {res.get('error')}")
+        return res
+    if not res.get("unchanged"):
+        print(f"📌 {issue_key}: {res.get('from')} → {res['to']}")
+        refresh_kb_status(issue_key)
+    # the Design Contract subtask is Prometheus's deliverable; gate 1 PASS means it is done —
+    # every stage past gate 1 closes it, so a card entering the chain later still gets it right
+    try:
+        sub = design_subtask_key(issue_key)
+        if sub:
+            sres = transition_issue(sub, "Done")
+            if sres.get("success") and not sres.get("unchanged"):
+                print(f"📌 {sub} (design subtask): {sres.get('from')} → Done")
+                refresh_kb_status(sub)
+            elif not sres.get("success"):
+                print(f"⚠️ {sub}: design subtask not closed: {sres.get('error')}")
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ {issue_key}: design subtask lookup failed: {str(e)[:120]}")
+    return res
+
+
+def refresh_kb_status(issue_key: str) -> None:
+    try:
+        from tools.sync_ticket_status import refresh_one
+        print(f"   KB: {refresh_one(issue_key)}")
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ {issue_key}: KB status not refreshed ({str(e)[:120]}); the daemon's sync will")
+
+
 # --- runner entrypoint ------------------------------------------------------
 
 def run_themis_task(task: str) -> str:

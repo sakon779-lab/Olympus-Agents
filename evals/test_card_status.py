@@ -1,0 +1,149 @@
+# -*- coding: utf-8 -*-
+"""The board follows the chain: Themis moves the card as the verdicts land, and the KB's copy of
+the status is refreshed at once (5 Nov 2026).
+
+What was found: ONODE-12/14/16/17 — merged, deployed, QA green since 2-5 Nov — all still read
+"To Do" on Jira. No handler had ever moved a card; `sync_ticket_status` faithfully copied the
+stale board into the KB every 30 minutes, so Apollo answered "what is done?" from a board on which
+nothing was.
+
+  1. transition_issue: by status NAME, first reachable candidate, unchanged when already there,
+     an honest error when the workflow offers no path (no silent "0")
+  2. advance_card: moves + refreshes the KB; a Jira failure is logged, never raised
+  3. the chain: gate 1 PASS → In Progress · a PR at gate 3 → In Review · tests.passed → Done;
+     tests.passed is owned by Themis before the red team runs
+
+No network, no Jira, no DB. Run: python evals/test_card_status.py
+"""
+import os
+import sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+os.environ["RECORD_HISTORY"] = "0"
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Themis"
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:400])
+
+
+import core.tools.jira_ops as jo  # noqa: E402
+
+# ── a fake Jira: a card + its Design Contract subtask, the ONODE workflow ──────────────────────
+import re  # noqa: E402
+
+BOARD = {"status": "To Do", "sub": "To Do", "posted": []}       # status = ONODE-9, sub = ONODE-3
+WORKFLOW = [("11", "To Do"), ("21", "In Progress"), ("31", "In Review"), ("41", "Done")]
+
+
+def _slot(url):
+    m = re.search(r"/issue/(ONODE-\d+)", url)
+    return "sub" if m and m.group(1) == "ONODE-3" else "status"
+
+
+def fake_api(method, url, payload=None):
+    if method == "GET" and "search/jql" in url:
+        return 200, {"issues": [{"key": "ONODE-3", "fields": {"summary": "Design Contract: quote"}}]
+                     if "ONODE-9" in url else []}
+    if method == "GET" and url.endswith("?fields=status"):
+        return 200, {"fields": {"status": {"name": BOARD[_slot(url)]}}}
+    if method == "GET" and url.endswith("/transitions"):
+        return 200, {"transitions": [{"id": i, "name": n, "to": {"name": n}} for i, n in WORKFLOW]}
+    if method == "POST" and url.endswith("/transitions"):
+        tid = payload["transition"]["id"]
+        BOARD[_slot(url)] = dict(WORKFLOW)[tid]
+        BOARD["posted"].append(tid)
+        return 204, {}
+    return 500, "unexpected " + url
+
+
+orig_api = jo._jira_api
+jo._jira_api = fake_api
+try:
+    print("== 1. transition_issue ==")
+    r = jo.transition_issue("onode-9", "In Progress")
+    check("moves by status name, case-insensitive key", r == {"success": True, "from": "To Do", "to": "In Progress"}, r)
+    r = jo.transition_issue("ONODE-9", "in progress")
+    check("already there = success + unchanged, nothing posted",
+          r.get("unchanged") and len(BOARD["posted"]) == 1, (r, BOARD))
+    r = jo.transition_issue("ONODE-9", ["Won't Do", "Cancelled", "Done"])
+    check("candidates: the first the workflow offers (no Won't Do here → Done)",
+          r["success"] and r["to"] == "Done" and BOARD["status"] == "Done", r)
+    WORKFLOW_ALL = WORKFLOW
+    WORKFLOW = [("41", "Done")]
+    r = jo.transition_issue("ONODE-9", "Archived")
+    check("no path = an honest error naming what the workflow offers",
+          not r["success"] and "no transition" in r["error"] and "Done" in r["error"], r)
+    WORKFLOW = WORKFLOW_ALL
+    check("a missing key is refused", not jo.transition_issue("", "Done")["success"])
+
+    print("\n== 2. advance_card ==")
+    import agents.themis.agent as th  # noqa: E402
+    import tools.sync_ticket_status as sts  # noqa: E402
+    refreshed = []
+    orig_refresh = sts.refresh_one
+    sts.refresh_one = lambda key: refreshed.append(key) or "ok"
+    try:
+        BOARD["status"] = "To Do"
+        r = th.advance_card("ONODE-9", "building")
+        check("gate 1 → In Progress, and the KB's copy refreshed", BOARD["status"] == "In Progress"
+              and refreshed[0] == "ONODE-9", (r, BOARD, refreshed))
+        check("...and the Design Contract subtask (Prometheus's deliverable) is Done, refreshed too",
+              BOARD["sub"] == "Done" and refreshed == ["ONODE-9", "ONODE-3"], (BOARD, refreshed))
+        r = th.advance_card("ONODE-9", "building")
+        check("already there: nothing refreshed twice", r.get("unchanged") and refreshed == ["ONODE-9", "ONODE-3"], r)
+        jo._jira_api = lambda *a, **k: (-1, "connection refused")
+        r = th.advance_card("ONODE-9", "done")
+        check("a Jira failure is reported, not raised, and the gate goes on",
+              r["success"] is False and "connection refused" in r["error"], r)
+        jo._jira_api = fake_api
+    finally:
+        sts.refresh_one = orig_refresh
+
+    print("\n== 3. the chain moves the card ==")
+    import a2a.choreography as ch  # noqa: E402
+    moves = []
+    orig_adv = th.advance_card
+    th.advance_card = lambda key, stage: moves.append((key, stage)) or {"success": True}
+    orig_review = th.review_design
+    th.review_design = lambda key: {"approved": True}
+    try:
+        ev = {"payload": {"issue_key": "ONODE-9"}}
+        out = ch.on_design_ready_review(ev)
+        check("gate 1 PASS → In Progress, then design.approved",
+              moves == [("ONODE-9", "building")] and out and out[0]["type"] == "design.approved", (moves, out))
+        th.review_design = lambda key: {"approved": False, "gaps": ["x"]}
+        moves.clear()
+        ch.on_design_ready_review(ev)
+        check("gate 1 REJECT moves nothing", moves == [], moves)
+        out = ch.on_tests_passed_done(ev)
+        check("tests.passed → Done, no further event", moves == [("ONODE-9", "done")] and out == [], (moves, out))
+        check("tests.passed is Themis's first, the red team's after",
+              ch.CHOREOGRAPHY["tests.passed"][:2] == [ch.on_tests_passed_done, ch.on_tests_passed_ares])
+        import inspect
+        src = inspect.getsource(ch.on_code_ready_review)
+        check("gate 3 marks the card In Review once a diff exists, before the verdict",
+              'advance_card(key, "review")' in src and src.index("return []") < src.index('advance_card(key, "review")')
+              < src.index("review_code("), None)
+        from core.roles import load_role
+        check("the role says so: Themis listens tests.passed → on_tests_passed_done",
+              load_role("Themis").listens.get("tests.passed") == "on_tests_passed_done")
+    finally:
+        th.advance_card, th.review_design = orig_adv, orig_review
+finally:
+    jo._jira_api = orig_api
+
+print()
+if FAILURES:
+    print(f"{len(FAILURES)} FAILED: {FAILURES}")
+    sys.exit(1)
+print("all passed")

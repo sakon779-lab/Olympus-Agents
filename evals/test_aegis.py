@@ -96,6 +96,43 @@ try:
     check("the KB node and the Grafana row are updated too", ("kb", "closed") in copies and ("pg", "closed") in copies, copies)
     check("an unknown id is an error, not a crash", "no finding" in ag.execute_tool_dynamic(
         "replay_finding", {"finding_id": "SEC-X-9"})["output"])
+
+    print("\n== 4b. a false positive is dismissed, and its fix card closed on the board (ONODE-20) ==")
+    FP = dict(FINDING, id="SEC-ONODE-15-1", issue_key="ONODE-15", status="fixing", fix_card="ONODE-20",
+              precondition=sp.DEPENDENCY, steps=[{"arm": {"method": "POST", "path": "/charge", "status": 500}},
+                                                 {"request": {"method": "POST", "path": "/passes"},
+                                                  "expect": {"status": 503}}])
+    AT = dict(FINDING, id="SEC-ONODE-8-2", status="open", precondition=sp.ATTACKER)
+    open(store, "w", encoding="utf-8").write("".join(json.dumps(x) + "\n" for x in (FP, AT)))
+    moved, commented = [], []
+    orig_tr, orig_cm = jo.transition_issue, jo.add_issue_comment
+    jo.transition_issue = lambda key, to: moved.append((key, to)) or {"success": True, "from": "To Do", "to": "Done"}
+    jo.add_issue_comment = lambda key, text: commented.append((key, text)) or True
+    import tools.sync_ticket_status as sts  # noqa: E402
+    orig_refresh, refreshed = sts.refresh_one, []
+    sts.refresh_one = lambda key: refreshed.append(key) or "ok"
+    try:
+        out = ag.dismiss_finding("SEC-ONODE-15-1", "short")
+        check("a dismissal without a checkable reason is refused", "needs a reason" in out and not moved, out)
+        out = ag.dismiss_finding("SEC-ONODE-8-2", "the gateway was slow that day, probably nothing")
+        check("a finding the attacker's own steps reproduce is NOT a false positive",
+              "NOT A FALSE POSITIVE" in out and not moved, out)
+        copies.clear()
+        out = ag.dismiss_finding("sec-onode-15-1", "the 5xx needs the payment stub armed to answer 500 — "
+                                                   "no outside attacker controls the gateway; failing closed is resilience")
+        f = sp.load_findings()[0]
+        check("dismissed: false_positive in every copy, dated, with the reason",
+              "[SUCCESS]" in out and f["status"] == "false_positive" and f.get("closed_at")
+              and "no outside attacker" in f["note"] and ("kb", "false_positive") in copies
+              and ("pg", "false_positive") in copies, (out, f, copies))
+        check("...its fix card is closed on the board with the reason, Won't Do preferred over Done",
+              moved == [("ONODE-20", ["Won't Do", "Cancelled", "Done"])] and commented
+              and commented[0][0] == "ONODE-20" and "false positive" in commented[0][1], (moved, commented))
+        check("...and the KB's copy of the card's status is refreshed at once", refreshed == ["ONODE-20"], refreshed)
+        check("a second dismissal is refused", "already false_positive" in ag.dismiss_finding(
+            "SEC-ONODE-15-1", "again, with a long enough reason to pass"))
+    finally:
+        jo.transition_issue, jo.add_issue_comment, sts.refresh_one = orig_tr, orig_cm, orig_refresh
 finally:
     sp.findings_path, sp._kb_set, sp._pg_upsert, sp.replay, sp.Session = orig
     jo.create_issue_like = orig_create

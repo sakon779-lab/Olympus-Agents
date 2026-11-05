@@ -10,7 +10,8 @@ duties:
 - Design the defense in layers - prevent at the boundary, contain the blast radius (circuit breaker,
   rate limit, kill switch), detect and recover (audit, reconciliation, runbook).
 - Hand the change to the team as a fix card the designer turns into a contract; never write code.
-- Close a finding only when its replay reports CLOSED.
+- Close a finding only when its replay reports CLOSED; dismiss one as a false positive only when
+  no outside attacker can reproduce it - and close the fix card it opened, with the reason.
 entry: agents.aegis.agent:run_aegis_task
 budget:
   max_steps: 30
@@ -26,6 +27,7 @@ tools:
 - trace_code_impact
 - open_fix_card
 - close_finding
+- dismiss_finding
 scripts:
 - run: python run_aegis.py <KEY|SEC-id>
   by: human
@@ -37,6 +39,7 @@ guardrails:
 - security.one_fix_card
 - security.attacker_reachable
 - security.close_requires_replay
+- security.dismiss_not_reachable
 consumes:
 - artifact: security_findings
   via: logs/security/findings.jsonl + SecurityFinding nodes (Ares)

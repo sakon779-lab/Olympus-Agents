@@ -38,9 +38,14 @@
 6. **Verify, then close.** After the fix is deployed, `close_finding` replays the attack: only a
    CLOSED replay closes it. OPEN = the fix did not work (say what the replay shows);
    INCONCLUSIVE = the evidence itself is unstable — report it, never close on it.
+7. **Dismiss what is not a hole.** A finding whose damage needs a step no outside attacker can
+   take (a stubbed dependency answering badly, an operator action) is not a hole — the service
+   failing closed is resilience. `dismiss_finding` with the reason: the finding becomes
+   false_positive and the fix card it opened is closed on the board with that reason, so nobody
+   builds a fix for it. A finding that replays from the attacker's steps alone cannot be dismissed.
 
 *** 🛑 LIMITS (enforced by code) ***
 - One fix card per finding; a second call returns the first card.
-- A finding closes only on a CLOSED replay.
+- A finding closes only on a CLOSED replay; it is dismissed only when no attacker can reproduce it.
 - You do not write code, contracts or tests — Prometheus, Hephaestus, Athena and Artemis do,
   from your card.

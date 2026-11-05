@@ -198,6 +198,42 @@ def add_issue_comment(issue_key: str, text: str) -> bool:
     return status == 201
 
 
+def transition_issue(issue_key: str, to_status) -> dict:
+    """Move a card to a status BY NAME — the first of `to_status` (one name, or a list of
+    candidates such as ["Won't Do", "Cancelled", "Done"]) the card's workflow can reach from where
+    it is now. Returns {"success", "from", "to", "unchanged"?, "error"?}; a card already there is
+    success + unchanged. Added 5 Nov 2026: nothing in the chain had ever moved a card, so every
+    delivered ONODE card still read "To Do" and the KB's status sync faithfully copied that."""
+    key = (issue_key or "").strip().upper()
+    wanted = [to_status] if isinstance(to_status, str) else [str(s) for s in (to_status or [])]
+    if not key or not wanted:
+        return {"success": False, "error": "issue key and target status are required"}
+    base = f"{settings.JIRA_URL}/rest/api/3/issue/{key}"
+    code, cur = _jira_api("GET", f"{base}?fields=status")
+    if code != 200 or not isinstance(cur, dict):
+        return {"success": False, "error": f"issue lookup {code}: {str(cur)[:160]}"}
+    now = ((cur.get("fields") or {}).get("status") or {}).get("name", "")
+    if now.lower() in [w.lower() for w in wanted]:
+        return {"success": True, "unchanged": True, "from": now, "to": now}
+    code, body = _jira_api("GET", f"{base}/transitions")
+    if code != 200 or not isinstance(body, dict):
+        return {"success": False, "from": now,
+                "error": f"transitions lookup {code}: {str(body)[:160]}"}
+    offered = {t["to"]["name"].lower(): t for t in body.get("transitions", []) if t.get("to")}
+    for w in wanted:
+        t = offered.get(w.lower())
+        if not t:
+            continue
+        code, body = _jira_api("POST", f"{base}/transitions", {"transition": {"id": t["id"]}})
+        if code == 204:
+            return {"success": True, "from": now, "to": t["to"]["name"]}
+        return {"success": False, "from": now,
+                "error": f"transition to {t['to']['name']!r} failed ({code}): {str(body)[:160]}"}
+    return {"success": False, "from": now,
+            "error": f"no transition from {now!r} to any of {wanted}; the workflow offers "
+                     f"{sorted(t['to']['name'] for t in offered.values())}"}
+
+
 def get_issue_comments(issue_key: str, limit: int = 15) -> str:
     """คอมเมนต์ล่าสุดของตั๋ว เรียงเก่า→ใหม่ พร้อมชื่อคนเขียนและเวลา
 
@@ -248,6 +284,22 @@ def create_issue_like(like_key: str, summary: str, body_text: str, labels: list 
     return {"success": True, "key": key, "url": f"{base}/browse/{key}"}
 
 
+def design_subtask_key(parent_key: str):
+    """The 'Design Contract' Subtask under a card (Prometheus's mirror of the contract), or None.
+    One lookup for both the writer (create_or_update_design_subtask) and Themis, who closes it
+    when the contract passes gate 1."""
+    import urllib.parse
+    parent_key = (parent_key or "").strip().upper()
+    jql = urllib.parse.quote(f'parent = "{parent_key}" AND issuetype = Subtask')
+    status, body = _jira_api("GET", f"{settings.JIRA_URL}/rest/api/3/search/jql?jql={jql}"
+                                    f"&maxResults=50&fields=summary")
+    if status == 200 and isinstance(body, dict):
+        for iss in body.get("issues", []):
+            if str(iss.get("fields", {}).get("summary", "")).startswith("Design Contract"):
+                return iss.get("key")
+    return None
+
+
 def create_or_update_design_subtask(parent_key: str, summary: str, body_text: str) -> dict:
     """Idempotently create (or update) a 'Design Contract' Subtask under a parent ticket.
 
@@ -270,15 +322,7 @@ def create_or_update_design_subtask(parent_key: str, summary: str, body_text: st
     adf = _text_to_adf(body_text, header=DESIGN_SUBTASK_HEADER, as_code=True)
 
     # 1. หา design subtask เดิมใต้ parent (idempotency)
-    existing_key = None
-    import urllib.parse
-    jql = urllib.parse.quote(f'parent = "{parent_key}" AND issuetype = Subtask')
-    status, body = _jira_api("GET", f"{base}/rest/api/3/search/jql?jql={jql}&maxResults=50&fields=summary")
-    if status == 200 and isinstance(body, dict):
-        for iss in body.get("issues", []):
-            if str(iss.get("fields", {}).get("summary", "")).startswith("Design Contract"):
-                existing_key = iss.get("key")
-                break
+    existing_key = design_subtask_key(parent_key)
 
     # 2. update ถ้ามี / create ถ้าไม่มี
     if existing_key:

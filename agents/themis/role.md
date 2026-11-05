@@ -10,6 +10,8 @@ duties:
 - Gate 2 - review the test design before it is published.
 - Gate 3 - review the code diff (advisory or blocking per project) and post the verdict on the PR.
 - Name the exact gap on every REJECT; never rewrite the artifact.
+- Move the card as the verdicts land - In Progress at gate 1, In Review at gate 3, Done when QA
+  is green on the deployed code - and refresh the KB's copy of its status at once.
 entry: agents.themis.agent:run_themis_task
 skills:
 - 20-design-review.md
@@ -47,6 +49,7 @@ listens:
   code.reviewed: on_code_reviewed
   code.approved: on_code_approved
   tests.failed: on_tests_failed
+  tests.passed: on_tests_passed_done
 emits:
 - design.approved
 - design.rejected

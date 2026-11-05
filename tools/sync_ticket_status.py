@@ -128,6 +128,13 @@ def sync_ticket_status(project: str = "PLRS", keys: list = None, check_only: boo
         engine.dispose()
 
 
+def refresh_one(issue_key: str) -> str:
+    """One card, Jira → both stores, right after an agent moved it — so the KB does not answer
+    from the old board until the daemon's next 30-minute tick."""
+    key = (issue_key or "").strip().upper()
+    return sync_ticket_status(project=key.split("-")[0], keys=[key])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

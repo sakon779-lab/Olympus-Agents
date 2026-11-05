@@ -105,9 +105,10 @@ def on_design_ready_review(event):
     APPROVE -> design.approved (fans out to Athena + Hephaestus); REJECT -> design.rejected."""
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Themis"
-    from agents.themis.agent import review_design
+    from agents.themis.agent import review_design, advance_card
     res = review_design(key)
     if res.get("approved"):
+        advance_card(key, "building")   # the build starts here: the board says so
         return [make_event("design.approved", {"issue_key": key})]
     return [make_event("design.rejected", {"issue_key": key,
                                            "gaps": res.get("gaps", []),
@@ -313,6 +314,10 @@ def on_code_ready_review(event):
     if not diff:
         logger.warning(f"gate3: nothing to review for {key} (no diff on the event or the branch)")
         return []
+    # a PR exists and is being reviewed — whatever the verdict, that is where the card is now
+    settings.CURRENT_AGENT_NAME = "Themis"
+    from agents.themis.agent import advance_card
+    advance_card(key, "review")
 
     # the repo's own declared gates (.olympus/gates.json) are a machine verdict: failing them is a
     # REJECT in every mode, whatever the LLM reviewer thinks of the diff
@@ -692,6 +697,17 @@ def on_tests_failed(event):
     return []
 
 
+def on_tests_passed_done(event):
+    """QA green on the deployed, merged code = the card is delivered, and the board must say so.
+    Themis records it (the chain's last verdict is Themis's). Before 5 Nov 2026 no handler moved
+    a card: every delivered ONODE card sat at "To Do" and the KB mirrored the stale board."""
+    key = _key(event)
+    settings.CURRENT_AGENT_NAME = "Themis"
+    from agents.themis.agent import advance_card
+    advance_card(key, "done")
+    return []
+
+
 # ── Red / blue team ──────────────────────────────────────────────────────────────────────────
 # Ares and Aegis run as their OWN process, not in a handler thread: the run id and issue key are
 # process-wide globals (core/agent_context), and both agents tag a fresh run when they start — in
@@ -855,7 +871,7 @@ CHOREOGRAPHY = {
     "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
     "tests.failed": [on_tests_failed],                                # Themis: red after merge
-    "tests.passed": [on_tests_passed_ares],                           # red team (per-card policy)
+    "tests.passed": [on_tests_passed_done, on_tests_passed_ares],     # Themis: card Done · red team
     "security.finding": [on_security_finding],                        # blue team
 }
 

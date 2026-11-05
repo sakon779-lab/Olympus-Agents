@@ -408,6 +408,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
   `ai-merged`; a REJECT also leaves its reasons on the PR.
+- **The board follows the chain — Themis moves the card (since 5 Nov 2026).** Found that day: every
+  ONODE card delivered since 2 Nov (merged, deployed, QA green) still read "To Do"; no handler had
+  ever moved a card, and `sync_ticket_status` copied the stale board into the KB every 30 min, so
+  Apollo answered "what is done?" from a board on which nothing was. `agents/themis/agent.py:advance_card`
+  = `core/tools/jira_ops.transition_issue` (by status NAME, first reachable candidate) + the KB
+  refreshed at once (`tools/sync_ticket_status.refresh_one`): gate 1 PASS → In Progress (and the
+  Design Contract subtask → Done), a PR at gate 3 → In Review, `tests.passed` → Done
+  (`on_tests_passed_done`, before the red team). Best-effort: a Jira failure is logged, never fails a
+  gate. **Aegis** got `dismiss_finding(id, reason)`: `false_positive` in every copy + its fix card
+  closed on the board with the reason (Won't Do › Cancelled › Done); refused for a finding the
+  attacker's own steps reproduce (`security.dismiss_not_reachable`). `evals/test_card_status.py`,
+  `evals/test_aegis.py` §4b.
 - **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
   PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after
   `git fetch`; a Playwright spec no `playwright.config.*` covers is refused at write time;

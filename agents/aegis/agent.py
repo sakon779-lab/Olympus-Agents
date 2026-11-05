@@ -138,6 +138,44 @@ def close_finding(finding_id: str, note: str = "") -> str:
     return f"[SUCCESS] 🟢 {f['id']} closed — the replay no longer shows the hole\n{transcript}"
 
 
+def dismiss_finding(finding_id: str, reason: str) -> str:
+    """A finding that is NOT a hole (SEC-ONODE-15-1: the 5xx needed a stubbed dependency no
+    attacker controls): false_positive in every copy, and the fix card it opened — if any — closed
+    on Jira with the reason, so the team is not asked to fix what nobody can exploit. Refused for a
+    finding the attacker's own steps reproduce: that one is fixed and closed on a CLOSED replay."""
+    f = _finding(finding_id)
+    reason = (reason or "").strip()
+    if len(reason) < 20:
+        return ("[ERROR] a dismissal needs a reason a reader can check: what the replay really "
+                "shows, and why no outside attacker can cause it")
+    if f.get("precondition") == sp.ATTACKER:
+        return (f"[ERROR] ❌ NOT A FALSE POSITIVE — {f['id']} replays with the attacker's own steps "
+                f"alone (precondition {sp.ATTACKER}). A hole an outsider can reproduce is fixed and "
+                f"closed on a CLOSED replay, never dismissed.")
+    if f.get("status") in ("closed", "false_positive"):
+        return f"[ERROR] {f['id']} is already {f['status']}"
+    stamp = datetime.now()
+    sp.update_finding(f["id"], status="false_positive", closed_at=stamp.isoformat(timespec="seconds"),
+                      note=f"dismissed {stamp:%Y-%m-%d %H:%M} as false positive: {reason}")
+    card, tail = f.get("fix_card"), ""
+    if card:
+        from core.tools.jira_ops import add_issue_comment, transition_issue
+        add_issue_comment(card, f"🛡️ Aegis: {f['id']} เป็น false positive — ปิดการ์ดโดยไม่แก้โค้ด / "
+                                f"closed without a code change.\n\n{reason}")
+        res = transition_issue(card, ["Won't Do", "Cancelled", "Done"])
+        if res.get("success"):
+            tail = f"; fix card {card} → {res.get('to')}"
+            try:
+                from tools.sync_ticket_status import refresh_one
+                refresh_one(card)
+            except Exception as e:  # noqa: BLE001 — the daemon's status sync catches up
+                tail += f" (KB status not refreshed: {str(e)[:80]})"
+        else:
+            tail = f"; fix card {card} NOT moved: {res.get('error')}"
+    _ACTIONS.append(f"⚪ {f['id']} dismissed — false positive{tail}")
+    return f"[SUCCESS] ⚪ {f['id']} dismissed as false positive{tail}"
+
+
 from core.tools.apollo_client import ask_apollo  # noqa: E402
 from core.tools.neo4j_ops import trace_code_impact  # noqa: E402
 
@@ -151,6 +189,7 @@ TOOLS = {
     "trace_code_impact": trace_code_impact,
     "open_fix_card": open_fix_card,
     "close_finding": close_finding,
+    "dismiss_finding": dismiss_finding,
 }
 
 from core.guard_runtime import run_tool  # noqa: E402
