@@ -1,0 +1,258 @@
+# -*- coding: utf-8 -*-
+"""The UI contract — the `ui` section of a card's Design Contract, owned by Iris (5 Nov 2026).
+
+Before this, Athena's rule 4a told her to take screens and testIDs "from the contract's `ui`
+section" — a section nobody produced (ONODE-14 shipped with none). Now one agent writes it, one
+file renders it, and three gates read it:
+
+    "ui": {
+      "source": "iris" | "human",                       # who drew the mockup
+      "mockup": ".olympus/contracts/<KEY>.ui.html",     # static HTML, next to the contract
+      "reference_images": ["<jira attachment url>"],    # a person's mockup, when there is one
+      "screens": [{
+        "id": "quote", "title": "คำนวณราคาบัตรรายเดือน",
+        "elements": [{"testID": "months-input", "role": "input", "label": "จำนวนเดือน",
+                      "placeholder": "1-12"}, ...],
+        "states": [{"name": "initial", "shows": ["ONODE Parking"]},
+                   {"name": "error:months", "when": "E4",
+                    "shows": ["months must be an integer from 1 to 12"]}, ...]
+      }],
+      "hidden_errors": [{"detail": "...", "why": "..."}]  # a declared error the screen never shows
+    }
+
+What the code checks (every gap names the item):
+  - testIDs: kebab-case, unique across the whole ui; roles from a fixed set; a label on anything
+    a person reads to find it (button / input / link / select / checkbox)
+  - states: unique names per screen, non-empty `shows`, `when` (if given) is an obligation id the
+    contract really has
+  - every error_contract `detail` is shown verbatim by some state — or declared in hidden_errors
+    with a reason (the screen is how a person meets the error; a message nobody can see is a
+    message nobody can test)
+  - the mockup: `data-testid="<id>"` for every element, a `data-state="<name>"` block per state,
+    every `shows` text present verbatim — so the picture is CHECKED against the contract, not
+    admired
+
+Readers: Themis gate 1 (review.ui), Athena (a Steps testID must be one the ui declares),
+Hephaestus on react-native (every ui testID must appear in the source), Iris at save.
+"""
+import os
+import re
+
+TESTID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+ROLES = ("button", "input", "text", "list", "link", "select", "checkbox", "image", "toggle")
+NEEDS_LABEL = ("button", "input", "link", "select", "checkbox", "toggle")
+UI_TAGS = ("[WEB]", "[MOBILE]", "[UI]")
+
+
+def mockup_rel(issue_key: str) -> str:
+    from core.contract_store import contract_dir_rel
+    return f"{contract_dir_rel()}/{str(issue_key).strip().upper()}.ui.html"
+
+
+def is_ui_card(contract: dict, issue_key: str = "", summary: str = "") -> bool:
+    """A card people meet through a screen: a mobile stack, /web endpoints, a [WEB]/[MOBILE]/[UI]
+    tag on the card, or a contract that already carries `ui`."""
+    contract = contract or {}
+    if isinstance(contract.get("ui"), dict) and contract["ui"]:
+        return True
+    text = f"{summary} {contract.get('summary', '')}".upper()
+    if any(t in text for t in UI_TAGS):
+        return True
+    for ep in contract.get("endpoints") or []:
+        if isinstance(ep, dict) and str(ep.get("path", "")).startswith("/web"):
+            return True
+    if issue_key:
+        try:
+            from core.roles import stack_for
+            if stack_for("Hephaestus", issue_key) == "react-native":
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def testids(ui: dict) -> set:
+    out = set()
+    for s in (ui or {}).get("screens") or []:
+        for e in (s.get("elements") or []) if isinstance(s, dict) else []:
+            if isinstance(e, dict) and e.get("testID"):
+                out.add(str(e["testID"]))
+    return out
+
+
+def shown_texts(ui: dict) -> set:
+    out = set()
+    for s in (ui or {}).get("screens") or []:
+        for st in (s.get("states") or []) if isinstance(s, dict) else []:
+            for t in (st.get("shows") or []) if isinstance(st, dict) else []:
+                out.add(str(t))
+    return out
+
+
+def _obligation_ids(contract: dict) -> set:
+    try:
+        from core.test_obligations import obligations
+        return {o.id for o in obligations(contract)}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def validate_ui(contract: dict) -> list:
+    """Gaps in contract["ui"] against the rest of the contract. [] = sound."""
+    ui = (contract or {}).get("ui")
+    if not isinstance(ui, dict) or not ui:
+        return ["no `ui` section"]
+    gaps = []
+    if ui.get("source") not in ("iris", "human"):
+        gaps.append("ui.source must be 'iris' (Iris drew the mockup) or 'human' (a person's mockup, listed in reference_images)")
+    if ui.get("source") == "human" and not ui.get("reference_images"):
+        gaps.append("ui.source is 'human' but reference_images is empty — name the attachment the mockup follows")
+    if not str(ui.get("mockup", "")).endswith(".ui.html"):
+        gaps.append("ui.mockup must point at the rendered mockup `.olympus/contracts/<KEY>.ui.html`")
+    screens = ui.get("screens")
+    if not isinstance(screens, list) or not screens:
+        return gaps + ["ui.screens is empty — a UI card has at least one screen"]
+    seen_ids, seen_screens = {}, set()
+    for s in screens:
+        if not isinstance(s, dict) or not s.get("id"):
+            gaps.append("a screen has no id")
+            continue
+        sid = str(s["id"])
+        if sid in seen_screens:
+            gaps.append(f"screen id '{sid}' is declared twice")
+        seen_screens.add(sid)
+        if not s.get("title"):
+            gaps.append(f"screen '{sid}' has no title (the heading a person sees)")
+        elements = s.get("elements") or []
+        if not elements:
+            gaps.append(f"screen '{sid}' has no elements — nothing QA could touch")
+        for e in elements:
+            if not isinstance(e, dict):
+                gaps.append(f"screen '{sid}': an element is not an object")
+                continue
+            tid = str(e.get("testID") or "")
+            if not TESTID_RE.match(tid):
+                gaps.append(f"screen '{sid}': testID {tid!r} is not kebab-case (a-z, 0-9, '-')")
+            elif tid in seen_ids:
+                gaps.append(f"testID '{tid}' is declared twice (screens '{seen_ids[tid]}' and '{sid}') — ids are unique across the ui")
+            seen_ids[tid] = sid
+            role = e.get("role")
+            if role not in ROLES:
+                gaps.append(f"element '{tid}': role {role!r} is not one of {ROLES}")
+            elif role in NEEDS_LABEL and not str(e.get("label") or "").strip():
+                gaps.append(f"element '{tid}' ({role}) has no label — the text a person reads to find it")
+        states = s.get("states") or []
+        if not states:
+            gaps.append(f"screen '{sid}' has no states — at least 'initial'")
+        names = set()
+        for st in states:
+            if not isinstance(st, dict) or not st.get("name"):
+                gaps.append(f"screen '{sid}': a state has no name")
+                continue
+            if st["name"] in names:
+                gaps.append(f"screen '{sid}': state '{st['name']}' is declared twice")
+            names.add(st["name"])
+            shows = st.get("shows")
+            if not isinstance(shows, list) or not shows or not all(isinstance(t, str) and t.strip() for t in shows):
+                gaps.append(f"screen '{sid}' state '{st['name']}': `shows` must be a non-empty list of the texts visible in that state")
+            when = st.get("when")
+            if when and _obligation_ids(contract) and str(when) not in _obligation_ids(contract):
+                gaps.append(f"screen '{sid}' state '{st['name']}': `when` = {when!r} is not an obligation id of this contract")
+    # every declared error is met on a screen — or declared hidden with a reason
+    shown = shown_texts(ui)
+    hidden = {str(h.get("detail")): str(h.get("why") or "") for h in (ui.get("hidden_errors") or []) if isinstance(h, dict)}
+    for h, why in hidden.items():
+        if not why.strip():
+            gaps.append(f"hidden_errors '{h}': say why the screen never shows it")
+    for e in (contract or {}).get("error_contract") or []:
+        if not isinstance(e, dict):
+            continue
+        detail = ((e.get("body") or {}).get("detail") if isinstance(e.get("body"), dict) else None)
+        if not detail:
+            continue
+        if detail not in shown and detail not in hidden:
+            gaps.append(f"error_contract detail '{detail}' is shown by no state — add it to a state's `shows` verbatim "
+                        f"(the screen is where a person meets it) or to ui.hidden_errors with why")
+    return gaps
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def validate_mockup(html: str, ui: dict) -> list:
+    """The mockup against the ui: every testID as data-testid, every state as a data-state block,
+    every shown text present verbatim."""
+    if not html or not str(html).strip():
+        return ["the mockup is empty"]
+    html = str(html)
+    gaps = []
+    ids_in = set(re.findall(r'data-testid="([^"]+)"', html))
+    for tid in sorted(testids(ui)):
+        if tid not in ids_in:
+            gaps.append(f"mockup has no element with data-testid=\"{tid}\"")
+    states_in = set(re.findall(r'data-state="([^"]+)"', html))
+    plain = _TAG_RE.sub(" ", html)
+    for s in (ui or {}).get("screens") or []:
+        for st in (s.get("states") or []) if isinstance(s, dict) else []:
+            if not isinstance(st, dict):
+                continue
+            if str(st.get("name")) not in states_in:
+                gaps.append(f"mockup has no block with data-state=\"{st.get('name')}\" (screen '{s.get('id')}')")
+            for t in st.get("shows") or []:
+                if isinstance(t, str) and t not in plain:
+                    gaps.append(f"mockup does not show the text {t!r} (state '{st.get('name')}')")
+    if "<script" in html.lower():
+        gaps.append("the mockup is static: no <script>")
+    return gaps
+
+
+def testids_in_steps(steps: str) -> set:
+    """The ids a QA row drives: quoted kebab-case tokens with a '-' (Tap 'quote-button')."""
+    return {t for t in re.findall(r"'([a-z0-9]+(?:-[a-z0-9]+)+)'", str(steps or ""))}
+
+
+def missing_testids_in_source(ui: dict, workspace: str, exts=(".tsx", ".ts", ".jsx", ".js")) -> list:
+    """ui testIDs that appear in no source file under the workspace (react-native DoD)."""
+    wanted = testids(ui)
+    if not wanted:
+        return []
+    found = set()
+    for root, dirs, files in os.walk(workspace):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "android", "ios", ".expo", "dist", "build")]
+        for fn in files:
+            if not fn.endswith(exts):
+                continue
+            try:
+                with open(os.path.join(root, fn), encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            for tid in wanted - found:
+                if tid in text:
+                    found.add(tid)
+        if found == wanted:
+            break
+    return sorted(wanted - found)
+
+
+def brief(ui: dict) -> str:
+    """The ui as the test designer and the coder read it: screens, ids, states."""
+    if not isinstance(ui, dict) or not ui.get("screens"):
+        return ""
+    lines = [f"UI CONTRACT (mockup: {ui.get('mockup')}, source: {ui.get('source')}):"]
+    for s in ui["screens"]:
+        if not isinstance(s, dict):
+            continue
+        lines.append(f"- screen '{s.get('id')}' — {s.get('title')}")
+        for e in s.get("elements") or []:
+            if isinstance(e, dict):
+                lines.append(f"    {e.get('testID')} ({e.get('role')}): {e.get('label', '')}"
+                             + (f" placeholder={e['placeholder']!r}" if e.get("placeholder") else ""))
+        for st in s.get("states") or []:
+            if isinstance(st, dict):
+                lines.append(f"    state {st.get('name')}" + (f" [{st['when']}]" if st.get("when") else "")
+                             + ": shows " + ", ".join(repr(t) for t in st.get("shows") or []))
+    for h in ui.get("hidden_errors") or []:
+        if isinstance(h, dict):
+            lines.append(f"- never shown: {h.get('detail')!r} — {h.get('why')}")
+    return "\n".join(lines)

@@ -98,6 +98,16 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 - **PostgreSQL** — relational store (payment domain data), managed via docker-compose
 - Embeddings: **`bge-m3`** (1024 dims, multilingual Thai/English) on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`. SCRUM-44 moved the whole graph off `nomic-embed-text` (768 dims) after an A/B on real questions scored nomic 1/5 top-1 against bge-m3's 4/5, improving in **both** languages. Two things to know before changing it: every stored vector is 1024 dims, so a different model silently queries an index it does not match; and ollama truncates `/api/embed` input at **2048 tokens** no matter what `num_ctx` says — measured 18 Sep 2026 against per-request options, a Modelfile PARAMETER and `OLLAMA_CONTEXT_LENGTH`, all ignored (ollama #7741, #9519). `"truncate": false` turns that silent cut into a 400.
 - Robot Framework keyword search (Artemis): `knowledge_base/vector_store.py` stores `:RobotKeyword` nodes in Neo4j; re-populate with `python tools/robot_ingestor.py`
+- **Media attachments (since 5 Nov 2026, `core/media_ingest.py`).** The KB stores TEXT + a pointer, never
+  the file (a picture's vector in the bge-m3 index would match nothing). Every image / audio / video on a
+  card becomes chunks of the ticket (image = the VLM's UI contract as before; audio = whisper transcript
+  with `[mm:ss–mm:ss]` stamps; video = transcript + one keyframe every `MEDIA_KEYFRAME_S` s, capped at
+  `MEDIA_MAX_KEYFRAMES`, read by the same VLM, merged into one timeline), one chunk per `MEDIA_CHUNK_S`
+  window with a `🔗 Reference …#t=<s>`, plus an `(:Asset {id: sha256})-[:ATTACHED_TO]->(:Ticket)` node
+  AND a Postgres `kb_assets` row (kind, uri, model, extracted text). Same file + same model = no second
+  extraction. faster-whisper on the local GPU (`WHISPER_MODEL` medium — Thai needs medium+), ffmpeg/ffprobe
+  on PATH; both fail-open with a warning in the sync result. Caps `MEDIA_MAX_MB` / `MEDIA_MAX_PER_TICKET`
+  (audio/video) next to the image caps. `evals/test_media_ingest.py`, `evals/test_vlm_ingest.py`.
 
 ## Critical Patterns
 
@@ -408,6 +418,19 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
   `ai-merged`; a REJECT also leaves its reasons on the PR.
+- **Iris, the UX/UI designer (since 5 Nov 2026).** A card people meet through a screen ([WEB]/[MOBILE]/[UI]
+  tag, `/web/*` endpoints, a react-native app — `core/ui_contract.is_ui_card`) gets a `ui` section in its
+  Design Contract and a static mockup `.olympus/contracts/<KEY>.ui.html`, both on the card's branch:
+  screens → elements with kebab-case `testID`s → states with the texts shown verbatim, `when` = the
+  obligation id; every `error_contract` detail shown by a state or in `hidden_errors` with a reason.
+  Athena's rule 4a had read "screens and testIDs from the contract's `ui`" for a month while nobody
+  produced it (ONODE-14 shipped with none). Flow: Prometheus publishes → `design.ready` → Themis
+  `needs_ui` → `ui.requested` → Iris (`run_iris.py`; draws it, or follows a person's attached mockup
+  read by the VLM — theirs wins) → `design.ready` with `ui_done` → gate 1 (`review.ui`: the section
+  + the mockup from git). Readers: Athena (`tool.testids_from_ui` — a Screen row drives declared ids
+  only), Hephaestus react-native DoD (`completion.ui_testids` — every id in the source). The bus fans
+  handlers out in parallel threads, so Iris is a hand-off event, never a second handler on
+  `design.ready`. `evals/test_iris.py`.
 - **The board follows the chain — Themis moves the card (since 5 Nov 2026).** Found that day: every
   ONODE card delivered since 2 Nov (merged, deployed, QA green) still read "To Do"; no handler had
   ever moved a card, and `sync_ticket_status` copied the stale board into the KB every 30 min, so

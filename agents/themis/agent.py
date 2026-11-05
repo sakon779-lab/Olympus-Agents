@@ -456,6 +456,23 @@ def review_design(issue_key: str) -> dict:
                 f"\"location\": \"<path>\" and drop the `body` key entirely — even an empty "
                 f"detail becomes an unwritable coverage demand downstream.")
 
+    # review.ui (5 Nov 2026): a card people meet through a screen carries Iris's `ui` section, and it
+    # is checked against the rest of the contract and against the mockup on git — every declared
+    # error shown by a state, every testID in the mockup. Athena's rule 4a had pointed at this
+    # section for a month while nobody produced it (ONODE-14 shipped with none).
+    from core import ui_contract as _uc
+    if _uc.is_ui_card(contract, issue_key):
+        if not isinstance(contract.get("ui"), dict) or not contract.get("ui"):
+            gaps.append("UI card without a `ui` section — Iris designs the screens first (ui.requested)")
+        else:
+            gaps += [f"ui: {g}" for g in _uc.validate_ui(contract)]
+            from core.contract_store import ui_mockup_from_git
+            html = ui_mockup_from_git(issue_key)
+            if html is None:
+                gaps.append(f"ui.mockup {contract['ui'].get('mockup')} is not on the card's branch")
+            else:
+                gaps += [f"mockup: {g}" for g in _uc.validate_mockup(html, contract["ui"])]
+
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
 
@@ -889,6 +906,15 @@ def review_code(issue_key: str, changes: str) -> dict:
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
            f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
+
+
+def needs_ui(issue_key: str) -> bool:
+    """A UI card whose published contract has no `ui` section yet — Iris goes before gate 1."""
+    from core import ui_contract as _uc
+    contract = get_design_contract(issue_key) or {}
+    if not contract:
+        return False
+    return _uc.is_ui_card(contract, issue_key) and not (isinstance(contract.get("ui"), dict) and contract["ui"])
 
 
 # --- card status: Themis moves the card, because Themis is the one who holds the verdict ------

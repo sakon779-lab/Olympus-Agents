@@ -77,6 +77,7 @@ guardrails:
 - tool.branch_resume
 - tool.preexisting_tests_are_spec
 - tool.dangerous_command
+- completion.ui_testids
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB) + .olympus/contracts/ on the branch
@@ -84,6 +85,8 @@ consumes:
   via: testcsv.approved starts the build
 - artifact: code_verdict
   via: code.rejected starts a revision
+- artifact: ui_contract
+  via: the contract's ui section on the branch (every testID to carry)
 produces:
 - artifact: pull_request
   where: feature/<KEY>-hephaestus-* in the project repo

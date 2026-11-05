@@ -40,6 +40,7 @@ Output ONE JSON object with EXACTLY these keys:
   - anything that needs an environment the QA stack does not run with
   - a closing condition run by a tool, not by the API (`python -m tools.replay_finding …`) → `unit`, or better `notes`
   `"test_layers": {"E4": "unit", "B8": "unit"}`. ONODE-10 left both at their defaults; QA was forced to design "drop the passes table during the call" on a shared, parallel database, and the round died there. Move an id to `both` when a unit-layer item ALSO needs proof over the real interface.
+- `ui` — NOT yours. A card people meet through a screen ([WEB], [MOBILE], a mobile app, `/web/*` endpoints) gets its `ui` section — screens, testIDs, the texts each state shows — from Iris, the UX/UI designer, after you publish; she adds it to this same file on the card's branch and the reviewer checks it against your `error_contract`. Do not write `ui` yourself and do not describe screens in `business_rules`; write the API and the errors precisely, that is what she builds the screen from.
 - `shared_state` (REQUIRED when the card keeps state one request leaves for the next — a circuit
   breaker, a rate limiter, a lockout, an in-memory counter or cache): `[{"what": "the breaker in
   paymentGateway.ts", "qa_isolation": "QA compose sets PAYMENT_GATEWAY_BREAKER_THRESHOLD=1000000;

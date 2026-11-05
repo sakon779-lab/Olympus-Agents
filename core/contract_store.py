@@ -198,6 +198,26 @@ def contract_from_git(issue_key: str, base_branch: str = "main"):
     return data
 
 
+def ui_mockup_from_git(issue_key: str, base_branch: str = "main"):
+    """The card's `<KEY>.ui.html` (Iris's mockup) from the same place contract_from_git reads the
+    contract — the card's branch, else main; None when absent. fetch + show, no working tree."""
+    key = _key(issue_key)
+    if not key:
+        return None
+    ws = writer_workspace(key)
+    if not _has_clone(ws, f"ui_mockup_from_git({key})"):
+        return None
+    from core.tools.git_ops import _resumable_branch
+    rel = f"{contract_dir_rel()}/{key}.ui.html"
+    _fetch_base(ws, base_branch)
+    branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
+    for ref in ([f"origin/{branch}"] if branch else []) + [f"origin/{base_branch}"]:
+        html = _git(ws, f'git show "{ref}:{rel}"')
+        if html and not html.startswith("fatal:") and "<" in html:
+            return html
+    return None
+
+
 def delivered_contracts(scope, base_branch: str = "main") -> list:
     """[(KEY, contract, committed_at), …] newest-first — every contract on the project's
     origin/main, i.e. the designs that already SHIP. `scope` is a key, a prefix or '' (default

@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""Iris — the UI contract: one section, one mockup, three gates that read it (5 Nov 2026).
+
+  1. validate_ui: testIDs kebab-case + unique, roles, labels, states, `when` ids, every declared
+     error shown by a state or declared hidden with a reason
+  2. validate_mockup: data-testid per element, data-state per state, every shown text, no script
+  3. is_ui_card: [WEB]/[MOBILE] tags, /web endpoints, a react-native stack, or a ui already there
+  4. the chain: a UI card without ui → ui.requested (Themis defers); Iris's publish → design.ready
+     with ui_done → Themis reviews; a non-UI card goes straight to review
+  5. Athena: a Screen row driving an undeclared testID is refused; declared ids pass; no ui = silent
+  6. Hephaestus react-native DoD: a ui testID in no source file is named
+  7. Iris's save: gaps refuse (nothing written); a sound ui+mockup is placed, committed, published
+  8. the role: tools == TOOLS, guardrails resolve, listens/emits wired
+
+No LLM, no network, no git. Run: python evals/test_iris.py
+"""
+import json
+import os
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+os.environ["RECORD_HISTORY"] = "0"
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Iris"
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:600])
+
+
+from core import ui_contract as uc  # noqa: E402
+
+CONTRACT = {
+    "ticket": "ONODE-14", "app": "mobile", "summary": "[MOBILE] quote screen",
+    "endpoints": [{"method": "POST", "path": "/passes/quote"}],
+    "error_contract": [{"condition": "months bad", "status": 400, "body": {"detail": "months must be an integer from 1 to 12"}},
+                       {"condition": "vehicle bad", "status": 400, "body": {"detail": "vehicle must be car or motorcycle"}}],
+    "worked_examples": [{"input": {"vehicle": "car", "months": 3}, "expected": {"price": 4500}}],
+    "business_rules": ["price = rate * months"], "edge_cases": [],
+}
+UI = {"source": "iris", "mockup": ".olympus/contracts/ONODE-14.ui.html",
+      "screens": [{"id": "quote", "title": "คำนวณราคาบัตรรายเดือน",
+                   "elements": [{"testID": "vehicle-car", "role": "button", "label": "รถยนต์"},
+                                {"testID": "months-input", "role": "input", "label": "จำนวนเดือน"},
+                                {"testID": "quote-button", "role": "button", "label": "คำนวณราคา"},
+                                {"testID": "price-text", "role": "text"},
+                                {"testID": "error-text", "role": "text"}],
+                   "states": [{"name": "initial", "shows": ["ONODE Parking"]},
+                              {"name": "result", "when": "W1", "shows": ["4500", "THB"]},
+                              {"name": "error:months", "when": "E1", "shows": ["months must be an integer from 1 to 12"]}]}],
+      "hidden_errors": [{"detail": "vehicle must be car or motorcycle", "why": "the vehicle is a two-button choice; the error cannot occur on the device"}]}
+HTML = """<!doctype html><html><body>
+<article data-screen="quote">
+ <section data-state="initial"><h1>ONODE Parking</h1><button data-testid="vehicle-car">รถยนต์</button>
+  <input data-testid="months-input"><button data-testid="quote-button">คำนวณราคา</button></section>
+ <section data-state="result"><p data-testid="price-text">4500 THB</p></section>
+ <section data-state="error:months"><p data-testid="error-text">months must be an integer from 1 to 12</p></section>
+</article></body></html>"""
+
+print("== 1. validate_ui ==")
+check("a sound ui has no gaps", uc.validate_ui(dict(CONTRACT, ui=UI)) == [], uc.validate_ui(dict(CONTRACT, ui=UI)))
+check("no ui section", uc.validate_ui(CONTRACT) == ["no `ui` section"])
+bad = json.loads(json.dumps(UI))
+bad["screens"][0]["elements"][0]["testID"] = "Vehicle_Car"
+bad["screens"][0]["elements"].append({"testID": "months-input", "role": "button", "label": "x"})
+bad["screens"][0]["elements"].append({"testID": "go", "role": "button"})
+bad["screens"][0]["states"][1]["when"] = "W9"
+bad["screens"][0]["states"][2]["shows"] = []
+del bad["hidden_errors"]
+gaps = uc.validate_ui(dict(CONTRACT, ui=bad))
+check("kebab-case, duplicate id, missing label, unknown obligation, empty shows, unshown error — each named",
+      any("not kebab-case" in g for g in gaps) and any("declared twice" in g for g in gaps)
+      and any("'go' (button) has no label" in g for g in gaps) and any("'W9' is not an obligation" in g for g in gaps)
+      and any("`shows` must be a non-empty" in g for g in gaps)
+      and any("'vehicle must be car or motorcycle' is shown by no state" in g for g in gaps)
+      and any("'months must be an integer from 1 to 12' is shown by no state" in g for g in gaps), gaps)
+h = json.loads(json.dumps(UI))
+h["hidden_errors"][0]["why"] = ""
+check("a hidden error needs its why", any("say why" in g for g in uc.validate_ui(dict(CONTRACT, ui=h))))
+
+print("\n== 2. validate_mockup ==")
+check("the mockup agrees", uc.validate_mockup(HTML, UI) == [], uc.validate_mockup(HTML, UI))
+gaps = uc.validate_mockup(HTML.replace('data-testid="quote-button"', "").replace("4500 THB", "4500 บาท")
+                          .replace('data-state="error:months"', "") + "<script>x()</script>", UI)
+check("missing testid, changed text, missing state block and a script are each named",
+      any('data-testid="quote-button"' in g for g in gaps) and any("'THB'" in g for g in gaps)
+      and any('data-state="error:months"' in g for g in gaps) and any("no <script>" in g for g in gaps), gaps)
+
+print("\n== 3. is_ui_card ==")
+check("tags / web endpoints / existing ui / plain API",
+      uc.is_ui_card({"summary": "[WEB] page"}) and uc.is_ui_card({"endpoints": [{"path": "/web/login"}]})
+      and uc.is_ui_card({"ui": UI}) and not uc.is_ui_card({"summary": "[API] quote", "endpoints": [{"path": "/passes"}]}))
+import core.roles as roles  # noqa: E402
+orig_sf = roles.stack_for
+roles.stack_for = lambda agent, key=None: "react-native"
+check("a react-native card is a UI card by its stack", uc.is_ui_card({"summary": "quote", "endpoints": []}, "ONODE-14"))
+roles.stack_for = orig_sf
+check("testids_in_steps reads the quoted kebab ids",
+      uc.testids_in_steps("Tap 'vehicle-car'; enter '3' in 'months-input'; tap 'quote-button'") == {"vehicle-car", "months-input", "quote-button"})
+
+print("\n== 4. the chain: Iris before gate 1 for a UI card ==")
+import a2a.choreography as ch  # noqa: E402
+import agents.themis.agent as th  # noqa: E402
+import agents.iris.agent as ia  # noqa: E402
+calls = []
+orig = (th.review_design, th.advance_card, th.get_design_contract, ia.run_iris_task)
+th.review_design = lambda key: calls.append(("review", key)) or {"approved": True}
+th.advance_card = lambda key, stage: {"success": True}
+CONTRACTS = {"ONODE-14": dict(CONTRACT)}
+th.get_design_contract = lambda key: CONTRACTS.get(key, {})
+ia.run_iris_task = lambda task, **kw: calls.append(("iris", task)) or "✅ published"
+try:
+    ev = {"payload": {"issue_key": "ONODE-14", "revision": 1}}
+    out = ch.on_design_ready_review(ev)
+    check("UI card without ui → ui.requested, no review yet",
+          out and out[0]["type"] == "ui.requested" and out[0]["payload"]["revision"] == 1 and calls == [], (out, calls))
+    out = ch.on_ui_requested(out[0])
+    check("Iris runs and re-emits design.ready with ui_done",
+          calls and calls[0][0] == "iris" and "ONODE-14" in calls[0][1] and out[0]["type"] == "design.ready"
+          and out[0]["payload"]["ui_done"] is True and out[0]["payload"]["revision"] == 1, (calls, out))
+    out = ch.on_design_ready_review(out[0])
+    check("...then Themis reviews (ui_done) → design.approved", ("review", "ONODE-14") in calls and out[0]["type"] == "design.approved", (calls, out))
+    calls.clear()
+    CONTRACTS["ONODE-14"] = dict(CONTRACT, ui=UI)
+    out = ch.on_design_ready_review(ev)
+    check("a UI card whose contract already has ui goes straight to review", calls == [("review", "ONODE-14")] and out[0]["type"] == "design.approved")
+    calls.clear()
+    CONTRACTS["ONODE-9"] = {"summary": "[API] fee quote", "endpoints": [{"path": "/fees/quote"}]}
+    out = ch.on_design_ready_review({"payload": {"issue_key": "ONODE-9"}})
+    check("a plain API card never goes to Iris", calls == [("review", "ONODE-9")] and out[0]["type"] == "design.approved")
+    ia.run_iris_task = lambda task, **kw: None
+    out = ch.on_ui_requested({"payload": {"issue_key": "ONODE-14"}})
+    check("Iris halting (None) pauses the chain — no design.ready", out == [])
+    check("the wiring", ch.CHOREOGRAPHY["ui.requested"] == [ch.on_ui_requested])
+finally:
+    th.review_design, th.advance_card, th.get_design_contract, ia.run_iris_task = orig
+
+print("\n== 5. Athena: Screen rows drive declared testIDs only ==")
+import agents.athena.agent as at  # noqa: E402
+rows = [{"CaseID": "TC-001", "Steps": "Tap 'vehicle-car'; enter '3' in 'months-input'; tap 'quote-button'",
+         "ExpectedResult": "Screen shows ['4500', 'THB']"},
+        {"CaseID": "TC-002", "Steps": "Tap 'vehicle-truck'; tap 'submit-btn'", "ExpectedResult": "Screen shows ['x']"},
+        {"CaseID": "TC-003", "Steps": "POST /passes/quote with 'made-up-id'", "ExpectedResult": "HTTP 200 JSON contains {}"}]
+errs = at._validate_screen_testids(rows, dict(CONTRACT, ui=UI))
+check("TC-002's invented ids are refused by name; TC-001 passes; the API row is not judged",
+      len(errs) == 1 and "TC-002" in errs[0] and "'submit-btn'" in errs[0] and "'vehicle-truck'" in errs[0], errs)
+check("no ui on the contract = nothing to judge", at._validate_screen_testids(rows, CONTRACT) == [])
+
+print("\n== 6. Hephaestus DoD on react-native: every ui testID is in the source ==")
+ws = tempfile.mkdtemp(prefix="iris_ws_")
+os.makedirs(os.path.join(ws, "src", "screens"))
+open(os.path.join(ws, "src", "screens", "Quote.tsx"), "w", encoding="utf-8").write(
+    'export const Q = () => <View><Button testID="vehicle-car"/><TextInput testID="months-input"/>'
+    '<Button testID="quote-button"/><Text testID="price-text"/></View>')
+os.makedirs(os.path.join(ws, "node_modules", "x"))
+open(os.path.join(ws, "node_modules", "x", "i.js"), "w").write('testID="error-text"')
+check("the missing id is named; node_modules does not count",
+      uc.missing_testids_in_source(UI, ws) == ["error-text"], uc.missing_testids_in_source(UI, ws))
+import agents.hephaestus.agent as ha  # noqa: E402
+check("Hephaestus's helper reads the contract on the branch and judges only react-native",
+      ha._ui_missing_testids(ws, "python-fastapi") == [] and callable(ha._ui_missing_testids))
+
+print("\n== 7. Iris's save tool ==")
+placed, published = [], []
+import agents.prometheus.agent as pa  # noqa: E402
+import core.tools.apollo_client as ac  # noqa: E402
+import core.tools.git_ops as go  # noqa: E402
+orig2 = (ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths)
+ia._get_contract = lambda key: dict(CONTRACT)
+pa._ensure_design_workspace = lambda key: ws
+pa._persist_contract = lambda c, fn: placed.append((fn, c)) or (os.path.join(ws, fn), os.path.join(ws, fn[:-5] + ".md"))
+ac.publish_design_contract = lambda key: published.append(key) or "✅ published"
+go.commit_and_push_paths = lambda w, rels, msg: placed.append(("commit", rels, msg)) or "✅ pushed"
+try:
+    out = ia.save_ui_contract("ONODE-14", dict(UI, screens=[]), HTML)
+    check("gaps refuse the save and nothing is written", out.startswith("[ERROR]") and "ui.screens is empty" in out and placed == [], (out, placed))
+    out = ia.save_ui_contract("onode-14", json.dumps(UI), HTML)
+    check("a sound ui + mockup: contract merged with ui, mockup committed, contract published",
+          out.startswith("[SUCCESS]") and placed[0][0] == "ONODE-14.json" and placed[0][1]["ui"]["screens"] == UI["screens"]
+          and placed[1][0] == "commit" and placed[1][1] == [".olympus/contracts/ONODE-14.ui.html"]
+          and published == ["ONODE-14"] and os.path.exists(os.path.join(ws, ".olympus", "contracts", "ONODE-14.ui.html")), (out, placed, published))
+    check("the identity went back to Iris after the placement", settings.CURRENT_AGENT_NAME == "Iris")
+    check("LAST_CODE_BLOCK is substituted from the last ```html block",
+          ia._substitute_html("x\n```html\n<a>\n```\ny\n```html\n<b>\n```\n{}", {"mockup_html": "LAST_CODE_BLOCK", "k": 1}) == {"mockup_html": "<b>\n", "k": 1})
+finally:
+    ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths = orig2
+
+print("\n== 8. the role ==")
+from core.roles import load_role  # noqa: E402
+role = load_role("Iris")
+check("tools == TOOLS", sorted(role.tools) == sorted(ia.TOOLS), (role.tools, list(ia.TOOLS)))
+check("the prompt opens with the identity", ia.SYSTEM_PROMPT.startswith('You are "Iris"'))
+check("listens ui.requested, emits design.ready", role.listens == {"ui.requested": "on_ui_requested"} and role.emits == ["design.ready"])
+from core.guardrails import REGISTRY  # noqa: E402
+ids = {g.id for g in REGISTRY} if not isinstance(REGISTRY, dict) else set(REGISTRY)
+check("the five new guardrails are registered", {"artifact.ui_contract", "artifact.ui_mockup", "review.ui", "tool.testids_from_ui", "completion.ui_testids"} <= ids, ids)
+
+print()
+if FAILURES:
+    print(f"{len(FAILURES)} FAILED: {FAILURES}")
+    sys.exit(1)
+print("all passed")

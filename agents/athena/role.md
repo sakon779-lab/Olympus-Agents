@@ -52,11 +52,14 @@ guardrails:
 - artifact.test_rows
 - artifact.acceptance_covers
 - artifact.rules_as_code
+- tool.testids_from_ui
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB)
 - artifact: test_verdict
   via: testcsv.approved / testcsv.rejected
+- artifact: ui_contract
+  via: the contract's ui section (screens, testIDs, texts each state shows)
 produces:
 - artifact: test_design_csv
   where: test_designs/<KEY>.csv in the QA repo, via PR

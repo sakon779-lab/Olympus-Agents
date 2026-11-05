@@ -6,7 +6,8 @@ runtime: judge
 mission: Judge each artifact against the requirement and its contract - machine checks first, LLM judgement
   only for what no rule can decide; fail closed.
 duties:
-- Gate 1 - review the design contract before anyone builds on it.
+- Gate 1 - review the design contract before anyone builds on it; a UI card goes to Iris for its
+  `ui` section first, and the section and its mockup are checked with the rest.
 - Gate 2 - review the test design before it is published.
 - Gate 3 - review the code diff (advisory or blocking per project) and post the verdict on the PR.
 - Name the exact gap on every REJECT; never rewrite the artifact.
@@ -28,6 +29,7 @@ scripts:
 guardrails:
 - completion.repo_gates
 - review.design
+- review.ui
 - review.tests
 - review.code
 consumes:
@@ -37,6 +39,8 @@ consumes:
   via: KB test cases + the saved CSV
 - artifact: pull_request
   via: the diff on code.ready
+- artifact: ui_contract
+  via: the contract's ui section (KB) + <KEY>.ui.html on git (ui_mockup_from_git)
 produces:
 - artifact: design_verdict
 - artifact: test_verdict
@@ -51,6 +55,7 @@ listens:
   tests.failed: on_tests_failed
   tests.passed: on_tests_passed_done
 emits:
+- ui.requested
 - design.approved
 - design.rejected
 - testcsv.approved

@@ -804,6 +804,29 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
             f"message ships. Add one row per missing case."]
 
 
+def _validate_screen_testids(rows: list, contract) -> list:
+    """tool.testids_from_ui (5 Nov 2026): a `Screen shows` row taps and types by testID; every id
+    it drives must be one the contract's `ui` (Iris) declares. An invented id is an element the
+    coder never built — the flow fails on the device for a reason nobody designed. Only judged
+    when the contract carries a ui; a legacy card without one is not refused for it."""
+    ui = (contract or {}).get("ui") if isinstance(contract, dict) else None
+    if not isinstance(ui, dict) or not ui.get("screens"):
+        return []
+    from core.ui_contract import testids, testids_in_steps
+    declared = testids(ui)
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if not _SCREEN_SHOWS_RE.search(_normalize_cell(row.get("ExpectedResult"))):
+            continue
+        unknown = sorted(testids_in_steps(_normalize_cell(row.get("Steps"))) - declared)
+        if unknown:
+            errors.append(f"{row.get('CaseID', '?')}: Steps drive testID(s) {unknown} not in the contract's ui "
+                          f"(declared: {sorted(declared)}). Use the ids Iris declared, verbatim.")
+    return errors
+
+
 _ENV_GATED_RE = re.compile(r"SANDBOX_MODE|environment variable|env var", re.IGNORECASE)
 
 
@@ -1190,6 +1213,8 @@ def save_test_design(filename: str, content) -> str:
             validation_errors = validation_errors + _validate_constraint_rows(rows, contract)
             # deterministic gate: a stub is on a path the app is declared to call
             validation_errors = validation_errors + _validate_mock_paths(filename, rows, contract)
+            # deterministic gate: a screen row drives only testIDs Iris's ui declares
+            validation_errors = validation_errors + _validate_screen_testids(rows, contract)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right —

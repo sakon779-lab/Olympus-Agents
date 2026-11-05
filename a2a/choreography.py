@@ -105,7 +105,14 @@ def on_design_ready_review(event):
     APPROVE -> design.approved (fans out to Athena + Hephaestus); REJECT -> design.rejected."""
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Themis"
-    from agents.themis.agent import review_design, advance_card
+    from agents.themis.agent import review_design, advance_card, needs_ui
+    # a card people meet through a screen is not designed until its UI contract exists: hand it
+    # to Iris first; her publish re-emits design.ready with the `ui` section in place (5 Nov 2026).
+    # The bus fans handlers out in parallel threads, so this is a hand-off, not a second handler.
+    if needs_ui(key) and not event.get("payload", {}).get("ui_done"):
+        logger.info(f"🎨 {key}: UI card without a ui section — Iris first")
+        return [make_event("ui.requested", {"issue_key": key,
+                                            "revision": event.get("payload", {}).get("revision", 0)})]
     res = review_design(key)
     if res.get("approved"):
         advance_card(key, "building")   # the build starts here: the board says so
@@ -114,6 +121,20 @@ def on_design_ready_review(event):
                                            "gaps": res.get("gaps", []),
                                            "summary": res.get("summary", ""),
                                            "revision": event.get("payload", {}).get("revision", 0)})]
+
+
+def on_ui_requested(event):
+    """Iris writes the `ui` section + mockup on the card's branch and publishes; the contract then
+    goes back to Themis (design.ready with ui_done) for the review that was deferred."""
+    key = _key(event)
+    settings.CURRENT_AGENT_NAME = "Iris"
+    from agents.iris.agent import run_iris_task
+    res = run_iris_task(f"Design the UI contract and mockup for Jira ticket {key}.")
+    if _ok(res):
+        return [make_event("design.ready", {"issue_key": key, "ui_done": True,
+                                            "revision": event.get("payload", {}).get("revision", 0)})]
+    logger.error(f"🎨 {key}: Iris did not deliver a UI contract — the chain pauses: {str(res)[:300]}")
+    return []
 
 
 def on_design_rejected(event):
@@ -855,6 +876,7 @@ def on_code_merged_autosync(event):
 CHOREOGRAPHY = {
     "design.requested": [on_design_requested],
     "design.ready": [on_design_ready_review],                         # Themis gate #1 (design)
+    "ui.requested": [on_ui_requested],                                # Iris: ui section + mockup
     # SERIALIZED (was parallel): one A100 can't hold the 72b and coder:32b resident together
     # (57+32GB > 80GB) — running Athena(72b) and Hephaestus(coder) concurrently forced both models
     # hot, wedged the ollama scheduler, and 524'd whoever queued second (killed PLRS-14 r1/r2).

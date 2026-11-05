@@ -27,7 +27,7 @@ Kinds
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus", "Ares", "Aegis")
+LOOP_AGENTS = ("Apollo", "Athena", "Artemis", "Hephaestus", "Prometheus", "Ares", "Aegis", "Iris")
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,8 @@ _REG = [
         "Athena": _turn("Athena", "turns with no tool call"),
         "Apollo": _turn("Apollo", "turns with no action JSON"),
         "Ares": _turn("Ares", "turns with no action JSON"),
-        "Aegis": _turn("Aegis", "turns with no action JSON")}),
+        "Aegis": _turn("Aegis", "turns with no action JSON"),
+        "Iris": _turn("Iris", "turns with no action JSON")}),
     _g("loop.write_reject_cap", "loop",
        "Too many write-guard rejections in a row end the round for finalize.",
        "PLRS-26: chasing one error, 8 of 9 approved cases were narrowed away",
@@ -328,6 +329,30 @@ _REG = [
        "A finding closes only when its replay against the deployed system reports CLOSED.",
        "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
        {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
+    _g("artifact.ui_contract", "artifact",
+       "The ui section is refused unless every testID is unique kebab-case, every state shows its texts, "
+       "and every declared error is shown by a state or declared hidden with a reason.",
+       "Athena's rule read screens from a `ui` section nobody produced; ONODE-14 shipped with none (5 Nov 2026)",
+       {"Iris": ("agents.iris.agent:save_ui_contract", ("uc.validate_ui(", "not saved"))}),
+    _g("artifact.ui_mockup", "artifact",
+       "The mockup is checked against the ui: a data-testid per element, a data-state block per state, "
+       "every shown text verbatim, no script.",
+       "a picture nobody checks is admired, not reviewed",
+       {"Iris": ("agents.iris.agent:save_ui_contract", ("uc.validate_mockup(", "not saved"))}),
+    _g("review.ui", "review",
+       "Gate 1 rejects a UI card without a ui section, a ui that fails its checks, or a mockup missing "
+       "from the branch or disagreeing with the ui.",
+       "the screen is where a person meets every error; a contract without one tests nothing visible",
+       {"Themis": ("agents.themis.agent:review_design", ("_uc.is_ui_card(", "ui_mockup_from_git"))}),
+    _g("tool.testids_from_ui", "tool",
+       "A screen row may drive only testIDs the contract's ui declares.",
+       "an id the test designer invents is an element the coder never built (5 Nov 2026)",
+       {"Athena": ("agents.athena.agent:_validate_screen_testids", ("testids_in_steps(", "not in the contract's ui"))}),
+    _g("completion.ui_testids", "completion",
+       "On react-native the DoD refuses while a ui testID appears in no source file on the branch.",
+       "QA taps by testID; an element without one cannot be driven (5 Nov 2026)",
+       {"Hephaestus": _turn("Hephaestus", ("_ui_missing_testids(", "ui testID"))},
+       stacks=("react-native",)),
     _g("security.dismiss_not_reachable", "completion",
        "A finding the attacker's own steps reproduce cannot be dismissed as a false positive.",
        "SEC-ONODE-15-1 needed a stubbed dependency; a hole an outsider can cause is fixed, not dismissed",

@@ -259,6 +259,33 @@ def _card_contract(workspace: str, key: str):
         return None
 
 
+def _ui_missing_testids(workspace: str, stack: str, key: str = None) -> list:
+    """completion.ui_testids (react-native only, 5 Nov 2026): the ui testIDs Iris declared that no
+    source file on the branch carries. QA drives the device by testID, so an element without its
+    id cannot be tapped or asserted — the suite fails for a reason nobody designed. Other stacks
+    (and a card with no ui) get []. Uses the contract on the branch (Prometheus + Iris commit it there)."""
+    if stack != "react-native":
+        return []
+    try:
+        key = key or _issue_key_from_workspace(workspace)
+        contract = _card_contract(workspace, key) if key else None
+        ui = (contract or {}).get("ui")
+        if not isinstance(ui, dict):
+            return []
+        from core.ui_contract import missing_testids_in_source
+        return missing_testids_in_source(ui, workspace)
+    except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
+        return []
+
+
+def _issue_key_from_workspace(workspace: str) -> str:
+    """The card key from the branch name (feature/<KEY>-hephaestus-…)."""
+    from core.tools.git_ops import run_git_cmd
+    branch = str(run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=workspace, check=False) or "")
+    m = re.search(r"feature/([A-Z][A-Z0-9]+-\d+)-", branch)
+    return m.group(1) if m else ""
+
+
 def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
     """'' when every unit-layer obligation of the contract (W/E/X ids, core/test_obligations) is
     cited as [id] by a test this branch changes; else the rejection. The repo may relax it:
@@ -1221,6 +1248,17 @@ def _turn(st: dict) -> dict:
                             print("ℹ️ contract revision of delivered code: the branch changes the "
                                   "contract" + (" and a citing test" if test_files else "")
                                   + " — no source change is the honest shape here")
+                        elif _ui_missing_testids(workspace, stack):
+                            # completion.ui_testids (react-native, 5 Nov 2026): QA taps by testID;
+                            # an element the ui declares that no source file carries cannot be driven
+                            _missing = _ui_missing_testids(workspace, stack)
+                            validation_error = (
+                                f"❌ REJECTED: {len(_missing)} ui testID(s) from the contract appear in NO "
+                                f"source file on your branch: {_missing}.\n"
+                                "Every element Iris declared carries exactly that `testID=\"…\"` in the "
+                                "component that renders it — add them, run the tests, commit + push, then "
+                                "task_complete again."
+                            )
                         elif test_files and not source_files:
                             # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง
                             # เหลือแต่ test → gate เดิมปล่อยผ่านเป็น "infra task" → PR ไม่มีโค้ดจริง)
