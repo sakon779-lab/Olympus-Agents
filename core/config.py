@@ -255,12 +255,17 @@ class Settings(BaseSettings):
     # 👁️ VLM CONFIG (SCRUM-54: อ่านรูปแนบใน Jira เป็น UI contract)
     # =========================================================
     # provider สลับได้ด้วย .env ไม่แตะโค้ด:
-    #   ollama            → เครื่องตัวเอง (default: qwen2.5vl ผ่าน OLLAMA_LOCAL_URL)
-    #   openai-compatible → API ข้างนอกที่พูดภาษา OpenAI (Gemini/OpenRouter/vLLM ฯลฯ)
-    #                       ต้องตั้ง VLM_BASE_URL + VLM_API_KEY เพิ่ม
-    VLM_PROVIDER: str = os.getenv("VLM_PROVIDER", "ollama")
-    VLM_MODEL: str = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
-    VLM_BASE_URL: str = os.getenv("VLM_BASE_URL", "")   # ว่าง = ตาม provider (ollama→local)
+    #   openai-compatible → API ข้างนอกที่พูดภาษา OpenAI — DEFAULT ตั้งแต่ 5 พ.ย. 2026 = DeepSeek
+    #                       `deepseek-flash` (vision อยู่ในตัว flash, คิดราคาเท่า text, รูปละ ≤384
+    #                       token; A/B กับ mockup PLRS-97/98/99 จริง: label/ตาราง/ตัวเลขถูกหมด
+    #                       จุดอ่อน ช↔ซ) · VLM_API_KEY ว่าง = ใช้ LLM_API_KEY ตัวเดียวกับ agent
+    #   ollama            → เครื่องตัวเอง (qwen3-vl:8b ~6GB) — เลนสำรอง/งาน bulk ที่ไม่รีบ
+    #                       (qwen2.5vl ตัวเดิมไม่เคยถูก pull บนเครื่องนี้ VLM local จึงตายเงียบ)
+    VLM_PROVIDER: str = os.getenv("VLM_PROVIDER", "openai-compatible")
+    VLM_MODEL: str = os.getenv("VLM_MODEL", "deepseek-flash")
+    VLM_BASE_URL: str = os.getenv("VLM_BASE_URL", "https://api.deepseek.com/v1")
+    # ว่าง = vlm_client ใช้ settings.LLM_API_KEY (อ่านจาก .env โดย pydantic — os.getenv ตอนนิยาม
+    # class ยังไม่เห็นค่านั้น: ลองแล้ว 5 พ.ย. ได้ key ว่าง → 401)
     VLM_API_KEY: str = os.getenv("VLM_API_KEY", "")
     # 300 ไม่ใช่ 180: รูปที่ upscale เพื่อ OCR (SCRUM-54) ใหญ่ขึ้น ~8 เท่า และ GPU 8GB ต้องสลับ
     # โมเดล VL ↔ bge-m3 ระหว่าง sync — 180 ทำรูปอ่านไม่สำเร็จทั้งที่โมเดลกำลังจะตอบ (เจอจริง 23 ส.ค.)

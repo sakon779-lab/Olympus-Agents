@@ -1,13 +1,18 @@
 # -*- coding: utf-8 -*-
 """SCRUM-54: VLM client — อ่านรูป (UI mockup/screenshot) เป็นข้อความ UI contract
 
-ดีไซน์ provider-agnostic ตามที่ user เคาะ: default รัน Qwen2.5-VL บน Ollama เครื่องตัวเอง
-(ของ confidential ไม่ออกนอกเครื่อง) แต่สลับไปโมเดลข้างนอกได้ด้วย .env ล้วนๆ:
+ดีไซน์ provider-agnostic ตามที่ user เคาะ — สลับด้วย .env ล้วนๆ ไม่แตะโค้ด:
 
-    VLM_PROVIDER=openai-compatible
-    VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-    VLM_MODEL=gemini-2.0-flash
-    VLM_API_KEY=...
+    default (5 พ.ย. 2026, user เคาะ): DeepSeek — VLM_PROVIDER=openai-compatible,
+      VLM_BASE_URL=https://api.deepseek.com/v1, VLM_MODEL=deepseek-flash (vision อยู่ในตัว flash,
+      ราคาเท่า text, รูปละ ≤384 token; VLM_API_KEY ว่าง = LLM_API_KEY). A/B กับ mockup จริงของ
+      PLRS-97/98/99: ทุก label, ตาราง 6 แถว, ตัวเลข, ปุ่มที่หายในแถว COMPLETED ถูกหมด; จุดอ่อน
+      ช↔ซ ("ราคา/ซม.", "ซอง A-01") — ผู้บริโภค UI contract อย่าเทียบ exact ที่สองตัวนี้
+    เดิม (22 ก.ค. – 5 พ.ย.): VLM_PROVIDER=ollama, VLM_MODEL=qwen2.5vl:7b บนเครื่อง — ของ
+      confidential ไม่ออกนอกเครื่อง แต่โมเดลไม่เคยถูก pull ที่นี่ VLM จึงคืน "" เงียบๆ มาตลอด;
+      ยังใช้ได้เป็นเลนสำรอง/งาน bulk (qwen3-vl:8b ~6GB)
+    gemini: VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai,
+      VLM_MODEL=gemini-2.0-flash, VLM_API_KEY=...
 
 ทั้งสอง provider เดินผ่าน describe_image() ตัวเดียว — ผู้เรียกไม่รู้จัก provider เลย
 fail-open เหมือน reranker: VLM พัง = คืน "" ผู้เรียกข้ามรูปนั้นไป ห้ามทำ ticket sync ล่ม
@@ -95,8 +100,10 @@ def _via_openai_compatible(image_bytes: bytes, prompt: str) -> str:
     if not settings.VLM_BASE_URL:
         raise ValueError("VLM_PROVIDER=openai-compatible ต้องตั้ง VLM_BASE_URL")
     headers = {"Content-Type": "application/json"}
-    if settings.VLM_API_KEY:
-        headers["Authorization"] = f"Bearer {settings.VLM_API_KEY}"
+    # VLM_API_KEY ว่าง = key เดียวกับที่ agent ใช้ (LLM_API_KEY) — DeepSeek vision อยู่บัญชีเดียวกัน
+    key = settings.VLM_API_KEY or getattr(settings, "LLM_API_KEY", "")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     r = requests.post(
         f"{settings.VLM_BASE_URL.rstrip('/')}/chat/completions",
         headers=headers,
