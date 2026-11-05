@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""Visual regression: real screenshots against baselines a person approved (5 Nov 2026).
+
+  1. compare_png: identical → passed; a small change under the threshold → passed; a real change →
+     failed with a diff image; a size mismatch → failed (whole picture)
+  2. run_visual_gates on a repo that declares "visual": no baseline → needs-approval (not ok);
+     stale shots from an earlier run are ignored; after approval → passed; a changed screen → failed
+  3. run_repo_gates carries the visual result and its ok reflects it; a broken declaration is loud
+  4. approve: new only by default; an existing baseline is refused unless overwrite (the human CLI)
+  5. git_commit (Artemis): a NEW baseline commits; a MODIFIED one is refused and restored, the
+     rest stays staged
+  6. flow fidelity: a flow without its takeScreenshot is named when the repo declares a visual gate
+  7. propose_baselines: proposes the card's new pictures, never replaces
+
+No LLM, no network. Run: python evals/test_visual_regression.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+os.environ["RECORD_HISTORY"] = "0"
+
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Artemis"
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:500])
+
+
+from PIL import Image, ImageDraw  # noqa: E402
+from core import visual  # noqa: E402
+
+
+def png(path, w=200, h=120, color=(255, 255, 255), box=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    im = Image.new("RGB", (w, h), color)
+    if box:
+        ImageDraw.Draw(im).rectangle(box, fill=(0, 0, 0))
+    im.save(path)
+    return path
+
+
+tmp = tempfile.mkdtemp(prefix="visual_eval_")
+A = png(os.path.join(tmp, "a.png"), box=(10, 10, 60, 40))
+B_same = png(os.path.join(tmp, "b.png"), box=(10, 10, 60, 40))
+B_tiny = png(os.path.join(tmp, "c.png"), box=(10, 10, 61, 40))          # one column more
+B_big = png(os.path.join(tmp, "d.png"), box=(10, 10, 150, 100))
+B_size = png(os.path.join(tmp, "e.png"), w=100, h=60)
+
+print("== 1. compare_png ==")
+check("identical → passed, 0%", visual.compare_png(A, B_same, 0.01)["status"] == "passed")
+r = visual.compare_png(A, B_tiny, 0.01)
+check("a change under the threshold → passed (anti-aliasing is not a regression)", r["status"] == "passed" and 0 < r["ratio"] < 0.01, r)
+diff = os.path.join(tmp, "a.diff.png")
+r = visual.compare_png(A, B_big, 0.01, diff)
+check("a real change → failed, with a diff image", r["status"] == "failed" and r["ratio"] > 0.1 and os.path.isfile(diff), r)
+r = visual.compare_png(A, B_size, 0.5)
+check("a size mismatch is the whole picture", r["status"] == "failed" and r["ratio"] == 1.0 and "size" in r["note"], r)
+
+print("\n== 2/3. a repo that declares a visual gate ==")
+
+
+def git(cwd, *a):
+    subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True,
+                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+
+
+ws = os.path.join(tmp, "qa")
+bare = os.path.join(tmp, "qa.git")
+git(tmp, "init", "-q", "--bare", "--initial-branch=main", bare)
+git(tmp, "clone", "-q", bare, ws)
+os.makedirs(os.path.join(ws, ".olympus"))
+# the fake suite "writes" this run's pictures by touching them — a real suite writes them during the gate
+TOUCH = ("python -c \"import pathlib,os; [os.utime(p) for p in pathlib.Path('results/maestro/shots').glob('X-1-TC-00[123].png')]\"")
+gates = {"gates": [{"name": "mobile-e2e", "run": TOUCH}],
+         "visual": [{"name": "mobile-visual", "shots": "results/maestro/shots", "baselines": "baselines/mobile", "threshold": 0.01}]}
+open(os.path.join(ws, ".olympus", "gates.json"), "w").write(json.dumps(gates))
+open(os.path.join(ws, ".gitignore"), "w").write("results/\n")
+git(ws, "add", ".")
+git(ws, "commit", "-q", "-m", "init")
+git(ws, "push", "-q", "origin", "main")
+git(ws, "checkout", "-q", "-b", "feature/X-1-Artemis-rf_1")
+shots = os.path.join(ws, "results", "maestro", "shots")
+stale = png(os.path.join(shots, "X-1-TC-009.png"))
+os.utime(stale, (time.time() - 3600, time.time() - 3600))
+time.sleep(0.05)
+started = time.time()
+png(os.path.join(shots, "X-1-TC-001.png"), box=(10, 10, 60, 40))
+png(os.path.join(shots, "X-1-TC-002.png"), box=(20, 20, 80, 80))
+res = visual.run_visual_gates(ws, since=started)
+check("no baseline → needs-approval, naming the new pictures; the stale shot is ignored",
+      res and res[0]["status"] == "needs-approval" and set(res[0]["cases"]) == {"X-1-TC-001", "X-1-TC-002"}
+      and "2 need approval" in res[0]["output"], res)
+from core.tools.repo_gates import run_repo_gates, format_gate_report  # noqa: E402
+rg = run_repo_gates(ws)
+vis = [r for r in rg["results"] if r["name"] == "mobile-visual"]
+check("run_repo_gates carries the visual gate and is NOT ok while pictures wait for a person",
+      vis and vis[0]["status"] == "needs-approval" and rg["ok"] is False, (vis, rg["ok"]))
+check("the report says so", "mobile-visual" in format_gate_report(rg) and "FAILED" in format_gate_report(rg), format_gate_report(rg))
+
+print("\n== 4. approve ==")
+a = visual.approve(ws, since=started)
+check("new pictures become baselines", sorted(a["added"]) == ["baselines/mobile/X-1-TC-001.png", "baselines/mobile/X-1-TC-002.png"]
+      and os.path.isfile(os.path.join(ws, "baselines", "mobile", "X-1-TC-001.png")), a)
+started = time.time()
+time.sleep(0.05)
+png(os.path.join(shots, "X-1-TC-001.png"), box=(10, 10, 60, 40))
+png(os.path.join(shots, "X-1-TC-002.png"), box=(20, 20, 80, 80))
+rg = run_repo_gates(ws)
+vis = [r for r in rg["results"] if r["name"] == "mobile-visual"][0]
+check("the same screens again → passed, gates ok", vis["status"] == "passed" and rg["ok"], (vis["output"], rg["ok"]))
+png(os.path.join(shots, "X-1-TC-002.png"), box=(20, 20, 180, 110))
+rg = run_repo_gates(ws)
+vis = [r for r in rg["results"] if r["name"] == "mobile-visual"][0]
+check("a changed screen → failed with the diff named", vis["status"] == "failed" and "X-1-TC-002" in vis["output"]
+      and "diff:" in vis["output"] and os.path.isfile(os.path.join(shots, "X-1-TC-002.diff.png")), vis["output"])
+a = visual.approve(ws, since=started)
+check("approve without overwrite refuses the existing baseline", a["added"] == [] and "baselines/mobile/X-1-TC-002.png" in a["refused"], a)
+a = visual.approve(ws, names={"X-1-TC-002"}, overwrite=True, since=started)
+check("the human CLI's overwrite accepts the new picture", a["replaced"] == ["baselines/mobile/X-1-TC-002.png"], a)
+rg = run_repo_gates(ws)
+check("...and the gate is green again", [r for r in rg["results"] if r["name"] == "mobile-visual"][0]["status"] == "passed")
+
+print("\n== 5. git_commit: a new baseline commits, a modified one is refused ==")
+import core.tools.git_ops as go  # noqa: E402
+settings.__class__.AGENT_WORKSPACE = property(lambda self: ws)
+out = go.git_commit("test(X-1): flows + proposed baselines")
+check("new baselines commit", out.startswith("✅"), out)
+png(os.path.join(ws, "baselines", "mobile", "X-1-TC-001.png"), box=(0, 0, 199, 119))
+open(os.path.join(ws, "tests_note.txt"), "w").write("other work")
+out = go.git_commit("test(X-1): repaint")
+st = subprocess.run(["git", "status", "--porcelain"], cwd=ws, capture_output=True, text=True).stdout
+check("a modified baseline is refused by name and restored; the other change stays staged",
+      out.startswith("❌") and "X-1-TC-001.png" in out and "visual_baseline_immutable" in out
+      and "baselines/mobile/X-1-TC-001.png" not in st and "tests_note.txt" in st, (out, st))
+
+print("\n== 6. flow fidelity demands the snapshot ==")
+import agents.artemis.agent as art  # noqa: E402
+os.makedirs(os.path.join(ws, "test_designs"))
+open(os.path.join(ws, "test_designs", "X-1.csv"), "w", encoding="utf-8").write(
+    "CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown\n"
+    "TC-001,Positive,d,None,Launch; tap 'go',\"Screen shows ['Hi']\",None,None\n")
+fd = os.path.join(ws, "tests", "mobile", "X-1")
+os.makedirs(fd)
+open(os.path.join(fd, "TC-001.yaml"), "w").write("- launchApp:\n    clearState: true\n- assertVisible: \"Hi\"\n")
+p = art._check_flow_fidelity(fd, ws)
+check("a flow with no takeScreenshot is named with the exact step", any("takeScreenshot: results/maestro/shots/X-1-TC-001" in x for x in p), p)
+open(os.path.join(fd, "TC-001.yaml"), "a").write("- takeScreenshot: results/maestro/shots/X-1-TC-001\n")
+check("with the snapshot the flow is sound", art._check_flow_fidelity(fd, ws) == [], art._check_flow_fidelity(fd, ws))
+
+print("\n== 7. propose_baselines ==")
+art._LAST_GATES_STARTED = time.time()
+time.sleep(0.05)
+png(os.path.join(shots, "X-1-TC-003.png"))
+png(os.path.join(shots, "X-1-TC-002.png"), box=(20, 20, 80, 80))
+out = art.propose_baselines("x-1")
+check("proposes the card's NEW picture only, says an existing one was not replaced",
+      "proposed 1 new" in out and "X-1-TC-003" in out and "NOT replaced" in out, out)
+check("no shots for another card", art.propose_baselines("X-9").startswith("⚠️"))
+from core.roles import load_role  # noqa: E402
+check("the role grants it and declares the guard", "propose_baselines" in load_role("Artemis").tools
+      and "tool.visual_baseline_immutable" in load_role("Artemis").guardrails)
+
+print()
+if FAILURES:
+    print(f"{len(FAILURES)} FAILED: {FAILURES}")
+    sys.exit(1)
+print("all passed")

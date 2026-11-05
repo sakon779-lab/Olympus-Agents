@@ -34,6 +34,7 @@ tools:
 - run_robot_test
 - run_project_checks
 - run_k6
+- propose_baselines
 - install_package
 - search_robot_syntax
 scripts:
@@ -46,6 +47,9 @@ scripts:
 - run: python tools/robot_ingestor.py
   by: human
   for: re-index Robot keywords for search_robot_syntax
+- run: python -m tools.visual_approve <qa_repo> --new | --replace <name>
+  by: human
+  for: approve screenshots as visual baselines (the agent only proposes new ones)
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
@@ -61,6 +65,7 @@ guardrails:
 - tool.robot_dryrun
 - tool.spec_fidelity
 - tool.flow_fidelity
+- tool.visual_baseline_immutable
 - tool.no_push_protected
 - tool.no_push_uncommitted
 - tool.no_empty_pr

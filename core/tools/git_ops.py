@@ -547,6 +547,27 @@ def git_commit(message: str) -> str:
                     f'your edit with `git checkout HEAD -- "{cdir}"` and build to the contract as '
                     "it is. If the contract itself is wrong, say so in task_complete — the "
                     "designer revises it.")
+        # 🛡️ A visual baseline a PERSON approved is not re-drawn by the agent whose test it judges
+        # (tool.visual_baseline_immutable, 5 Nov 2026): a NEW baseline may be proposed (added, for
+        # the PR's reviewer), a MODIFIED one is refused — `python -m tools.visual_approve` is the
+        # human's act. A test that repaints its own reference proves nothing.
+        from core.visual import baseline_dirs
+        bdirs = baseline_dirs(workspace)
+        if bdirs:
+            status_lines = run_git_cmd("git diff --cached --name-status", cwd=workspace, check=False)
+            modified = [ln.split("\t", 1)[1] for ln in status_lines.splitlines()
+                        if ln[:1] in ("M", "D") and "\t" in ln
+                        and any(ln.split("\t", 1)[1].replace("\\", "/").startswith(b + "/") for b in bdirs)]
+            if modified:
+                for p in modified:
+                    run_git_cmd(f'git reset -q -- "{p}"', cwd=workspace, check=False)
+                    run_git_cmd(f'git checkout HEAD -- "{p}"', cwd=workspace, check=False)
+                return ("❌ Commit Refused: an approved visual baseline is not yours to change — "
+                        f"{', '.join(modified[:4])} (tool.visual_baseline_immutable). The picture a "
+                        "person approved stays; if the screen changed on purpose, say so in "
+                        "task_complete and a person accepts the new picture with "
+                        "`python -m tools.visual_approve <repo> --replace <name>`. Your other changes "
+                        "are still staged — commit again.")
         run_git_cmd(f'git commit -m "{message}"', cwd=workspace)
         return f"✅ Committed: {message}"
     except Exception as e:

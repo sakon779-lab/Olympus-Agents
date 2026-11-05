@@ -178,6 +178,10 @@ _REG = [
        "Artemis opened a PR with a red suite after unfixable failures",
        {"Artemis": _turn("Artemis", "run_tool(")},
        hooks={"before_tool": "core.guard_hooks:tests_must_pass_before", "after_tool": "core.guard_hooks:tests_must_pass_after"}),
+    _g("tool.visual_baseline_immutable", "tool",
+       "git_commit refuses a modified or deleted visual baseline; new ones may be proposed for the PR.",
+       "a test that repaints its own reference picture proves nothing (visual regression, 5 Nov 2026)",
+       {"Artemis": ("core.tools.git_ops:git_commit", ("baseline_dirs(", "not yours to change"))}),
     _g("completion.perf_budget", "completion",
        "A card whose contract declares performance budgets is not published until a k6 run of a "
        "script carrying every budget verbatim has passed in this round.",

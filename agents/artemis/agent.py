@@ -84,6 +84,11 @@ def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
     if not os.path.isfile(csv_path):
         return []
     want = _csv_expectations(csv_path)
+    try:
+        from core.visual import load_visual
+        visual_shots = next((g["shots"] for g in load_visual(workspace) if "maestro" in g["shots"]), None)
+    except ValueError:
+        visual_shots = None
     flows = {}
     if os.path.isdir(flow_dir):
         for f in os.listdir(flow_dir):
@@ -102,6 +107,11 @@ def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
             if text not in body or "assertVisible" not in body:
                 problems.append(f"{case_id}: the CSV says the screen shows '{text}' — the flow never "
                                 f"asserts it (assertVisible: \"{text}\")")
+        # visual regression (5 Nov 2026): when the repo declares a visual gate, every flow ends
+        # with its picture — flat name <KEY>-<CaseID> under the gate's shots folder
+        if visual_shots and not re.search(rf"takeScreenshot:\s*\S*{re.escape(key)}-{re.escape(case_id)}\b", body):
+            problems.append(f"{case_id}: the repo compares screenshots — end the flow with "
+                            f"`takeScreenshot: {visual_shots}/{key}-{case_id}`")
     for extra in sorted(set(flows) - set(want)):
         problems.append(f"{extra}: a flow with no CSV row — the CSV is the command, not a hint")
     return problems
@@ -384,8 +394,10 @@ def run_project_checks() -> str:
     จะได้คำตอบว่า "ไม่ประกาศ" ตรงๆ ไม่ใช่คำว่าผ่าน
     """
     from core.tools.repo_gates import run_repo_gates, format_gate_report
+    global _LAST_GATES_STARTED
     workspace = settings.AGENT_WORKSPACE
     started = time.time()
+    _LAST_GATES_STARTED = started          # propose_baselines proposes only THIS run's pictures
     try:
         # the card's own suite folder always runs, whatever the diff says (a when_changed gate
         # skipped ONODE-14's revision round because its flows were already on the branch)
@@ -664,6 +676,40 @@ def search_robot_syntax_wrapper(query: str, k: int = 5) -> str:
     return search_robot_keywords(query, k=k)
 
 
+_LAST_GATES_STARTED = 0.0
+
+
+def propose_baselines(issue_key: str = "") -> str:
+    """Visual regression (5 Nov 2026): copy the screenshots THIS round wrote that have no baseline
+    yet into the repo's baselines folder, so they ride the PR for a person to approve. New pictures
+    only — an existing baseline is never replaced here (that is `python -m tools.visual_approve`,
+    a human's act), and git_commit refuses a modified one (tool.visual_baseline_immutable)."""
+    from core import visual
+    workspace = settings.AGENT_WORKSPACE
+    try:
+        gates = visual.load_visual(workspace)
+    except ValueError as e:
+        return f"❌ {e}"
+    if not gates:
+        return "⚠️ this repo declares no visual gate (.olympus/gates.json \"visual\") — nothing to propose"
+    key = (issue_key or "").strip().upper()
+    since = _LAST_GATES_STARTED
+    names = None
+    if key:
+        names = {n for g in gates for n in visual.shots_of(workspace, g, since) if n.upper().startswith(key + "-")}
+        if not names:
+            return f"⚠️ no screenshot named {key}-<CaseID>.png written by this round's run_project_checks — run the suite first"
+    res = visual.approve(workspace, names=names, overwrite=False, since=since)
+    lines = [f"✅ proposed {len(res['added'])} new baseline(s) for the PR's reviewer: " + ", ".join(res["added"])
+             if res["added"] else "ℹ️ no new picture to propose"]
+    if res["refused"]:
+        lines.append(f"⛔ {len(res['refused'])} baseline(s) already exist and were NOT replaced "
+                     f"({', '.join(res['refused'][:4])}) — if the screen changed on purpose, say so in "
+                     "task_complete; a person accepts the new picture.")
+    lines.append("Next: git_commit (the baselines are new files) → push → PR; the reviewer sees the pictures.")
+    return "\n".join(lines)
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue,
     "list_files": list_files,
@@ -679,6 +725,7 @@ TOOLS = {
     "run_robot_test": run_robot_test,
     "run_project_checks": run_project_checks,
     "run_k6": run_k6,
+    "propose_baselines": propose_baselines,
     "install_package": install_package_wrapper,
     "search_robot_syntax": search_robot_syntax_wrapper
 }

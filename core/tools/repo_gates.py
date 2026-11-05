@@ -22,6 +22,7 @@ CLI (what Claude runs before merging):  python -m core.tools.repo_gates <repo pa
 """
 import json
 import os
+import time
 import subprocess
 import sys
 
@@ -104,6 +105,7 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False,
     # สภาพแวดล้อมที่รันได้
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
     results = []
+    started = time.time()          # the visual gates compare only screenshots THIS run wrote
     # the functional gates never run beside an exclusive (performance) run on this machine
     try:
         from core.environments import wait_for_exclusive
@@ -140,8 +142,19 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False,
         # `output` is the tail a report shows; `ran` keeps enough of it to say WHICH test files a
         # passing run collected (a 1500-char tail of a long suite drops the first files)
         results.append({"name": name, "status": status, "output": out[-_TAIL:], "ran": out[-60000:]})
+    # visual regression (core/visual.py, 5 Nov 2026): the screenshots the suites just wrote against
+    # the baselines a person approved — declared by the repo in the same file ("visual": [...]).
+    # needs-approval (a picture with no baseline yet) is not ok: the gate waits for a person.
+    try:
+        from core.visual import run_visual_gates
+        results.extend(run_visual_gates(workspace, since=started))
+    except ValueError as e:
+        results.append({"name": "visual", "status": "failed", "output": str(e)})
+    except Exception as e:  # noqa: BLE001 — a comparer that cannot run says so, loudly, as not-ok
+        results.append({"name": "visual", "status": "failed", "output": f"visual check could not run: {str(e)[:200]}"})
     results.extend(_commit_claim_results(workspace))
-    return {"ok": all(r["status"] != "failed" for r in results), "declared": bool(gates),
+    declared = bool(gates) or any(r["name"] != "commit-claim" and r["status"] != "skipped" for r in results)
+    return {"ok": all(r["status"] not in ("failed", "needs-approval") for r in results), "declared": declared,
             "results": results}
 
 

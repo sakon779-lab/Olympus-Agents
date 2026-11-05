@@ -458,6 +458,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Design Contract subtask; the KB↔Jira status check alone said "clean" for those three days (two
   copies wrong the same way agree). `--fix` is a person's call: SCRUM/PLRS contracts were bulk-copied
   to main on 1 Nov (on main ≠ delivered for those), and SOB2's board belongs to the SOB2 session.
+- **Visual regression — real screenshots, a person approves (since 5 Nov 2026, `core/visual.py`).** A text
+  assertion stays green while the screen is broken (a button under the keyboard, a price over an error).
+  Every UI flow ends with a picture — Maestro `takeScreenshot: results/maestro/shots/<KEY>-<CaseID>`,
+  Playwright `page.screenshot({path: 'results/playwright/shots/<KEY>-<CaseID>.png'})` (flat names) — and
+  the QA repo declares `"visual": [{"shots", "baselines", "threshold"}]` in `.olympus/gates.json`.
+  `run_repo_gates` compares the shots THIS run wrote with `baselines/<service>/<name>.png`: passed /
+  failed (a `.diff.png` next to the shot) / `needs-approval` (no baseline yet) — the last two are not ok.
+  Approval is human: Artemis's `propose_baselines` copies NEW pictures into baselines/ so they ride his PR
+  for the reviewer (the merge is the approval); `git_commit` refuses a MODIFIED baseline from him
+  (`tool.visual_baseline_immutable`); a changed screen is accepted with
+  `python -m tools.visual_approve <qa_repo> --replace <name>` after looking at the diff. `tool.flow_fidelity`
+  demands the snapshot step when the repo declares a visual gate. `evals/test_visual_regression.py`.
 - **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
   PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after
   `git fetch`; a Playwright spec no `playwright.config.*` covers is refused at write time;
