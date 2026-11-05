@@ -250,6 +250,11 @@ class Settings(BaseSettings):
     # กับดักเงียบ — เครื่องที่ไม่มี EMBEDDING_MODEL ใน .env จะสร้างเวกเตอร์ 768 มิติยิงใส่
     # index 1024 มิติโดยไม่มีด่านไหนทัก ดีฟอลต์ต้องเป็นของที่ระบบใช้จริง ไม่ใช่ของที่เบาที่สุด
     EMBEDDING_MODEL: str = "bge-m3"
+    # GPU layers for the embedding model (99 = whole model on the card, 0 = CPU, -1 = ollama decides).
+    # Lives HERE, not in os.getenv: a plain process (chain, run_*.py, kb_sync) never sees .env through
+    # os.environ — only pydantic does — so the old os.getenv read fell back to 0 and every embedding
+    # outside an MCP server ran on the CPU (found 5 Nov 2026, same class as VLM_API_KEY that morning)
+    EMBEDDING_NUM_GPU: int = int(os.getenv("EMBEDDING_NUM_GPU", "99"))
 
     # =========================================================
     # 👁️ VLM CONFIG (SCRUM-54: อ่านรูปแนบใน Jira เป็น UI contract)
@@ -287,9 +292,12 @@ class Settings(BaseSettings):
     # =========================================================
     # 🔃 RERANKER DEVICE (SCRUM-53 hotfix)
     # =========================================================
-    # auto = ขึ้น GPU เฉพาะเมื่อ VRAM ว่างพอ ไม่งั้นลง CPU · cuda/cpu = บังคับ
-    # ทำไมต้องมี: warmup ทำต่อ server process ⇒ apollo หลายตัว = กิน VRAM คูณกัน (เจอจริง
-    # 23 ส.ค.: apollo 2 ตัวถือ ~1.9GB เหลือที่ว่าง 780MB จน VLM local ประมวลผลรูปไม่ไหวเลย)
+    # auto = GPU เฉพาะ process ที่เป็นเจ้าของ reranker (Apollo MCP server, OLYMPUS_RERANKER_OWNER=1)
+    #        และ VRAM ว่างพอ · process อื่นที่บังเอิญเรียก search_knowledge_graph (ask_apollo ของ
+    #        agent, probe ของ kb_sync, Ares) → CPU เสมอ · cuda/cpu = บังคับ
+    # ทำไมต้องมี: warmup ทำต่อ process ⇒ สำเนา 1.1GB คูณจำนวน process (เจอจริง 23 ส.ค.: apollo 2 ตัว
+    # กับ VLM local; 5 พ.ย.: apollo 2 + kb_sync + Ares + chain = การ์ดเต็ม bge-m3 ตกไป CPU)
+    # user เคาะ 5 พ.ย. 2026: reranker + embeddings เป็นเจ้าของการ์ด VLM ไป DeepSeek แล้ว
     RERANKER_DEVICE: str = os.getenv("RERANKER_DEVICE", "auto")
     # ต้องมีที่ว่างอย่างน้อยเท่านี้ (MB) reranker ถึงจะขึ้น GPU — fp16 ใช้ ~1.1GB + หัวคิว
     RERANKER_MIN_FREE_VRAM_MB: int = int(os.getenv("RERANKER_MIN_FREE_VRAM_MB", "2000"))

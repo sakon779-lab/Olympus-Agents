@@ -4,6 +4,9 @@ import os
 # บอก llm_client (และใครก็ตามที่อยาก reconfigure stdout) ว่านี่คือ MCP server —
 # stdout คือท่อ JSON-RPC ห้ามใครแตะ (reconfigure ระหว่าง transport ใช้งาน = ค้างทั้ง server)
 os.environ["OLYMPUS_MCP_SERVER"] = "1"
+# this process OWNS the warm reranker on the GPU (core/reranker._pick_device); every other
+# process reranks on CPU so the card stays with the embeddings + Apollo (5 Nov 2026)
+os.environ.setdefault("OLYMPUS_RERANKER_OWNER", "1")
 import logging
 import contextlib
 import threading

@@ -108,6 +108,15 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   extraction. faster-whisper on the local GPU (`WHISPER_MODEL` medium — Thai needs medium+), ffmpeg/ffprobe
   on PATH; both fail-open with a warning in the sync result. Caps `MEDIA_MAX_MB` / `MEDIA_MAX_PER_TICKET`
   (audio/video) next to the image caps. `evals/test_media_ingest.py`, `evals/test_vlm_ingest.py`.
+- **The GPU belongs to the embeddings and Apollo's reranker (user, 5 Nov 2026).** Two bugs had taken it:
+  (1) `EMBEDDING_NUM_GPU` was read with `os.getenv`, which never sees `.env` in a plain process (only
+  pydantic does) — so every embedding outside an MCP server ran with `num_gpu=0` on the CPU (2.9 s vs
+  0.03 s warm); it is a `Settings` field now, and the embed call sends `keep_alive=-1` so bge-m3 is
+  never re-placed on a full card. (2) every process that touched `search_knowledge_graph` loaded its
+  own 1.1 GB reranker on the card (2 Apollo servers + kb_sync + Ares + the chain = full). Under
+  `RERANKER_DEVICE=auto` only the reranker OWNER — `server_apollo.py`, `OLYMPUS_RERANKER_OWNER=1` —
+  goes to the GPU; everyone else reranks on CPU (seconds). Read `.env` values through `settings`,
+  never `os.getenv` (`VLM_API_KEY` fell the same way that morning). `evals/test_reranker.py`.
 
 ## Critical Patterns
 

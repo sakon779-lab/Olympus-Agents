@@ -95,14 +95,20 @@ def get_text_embedding(text: str, model: str = None) -> list:
         # num_gpu=0: embedding รันบน CPU (user เคาะ 23 ส.ค.) — bge-m3 ตัวเล็ก ข้อความสั้น
         # CPU เร็วพอ แต่ถ้าอยู่บน GPU มันจะสลับกับโมเดล VL (6GB) ทุกตั๋วตอน sync รูป บนการ์ด
         # 8GB = thrash จน VLM timeout · ปรับกลับได้ทาง EMBEDDING_NUM_GPU (-1 = ollama จัดเอง)
-        embed_num_gpu = int(os.getenv("EMBEDDING_NUM_GPU", "0"))
+        # via settings, never os.getenv: .env reaches a plain process only through pydantic
+        # (os.getenv gave 0 → CPU embeddings everywhere outside an MCP server, 5 Nov 2026)
+        embed_num_gpu = int(getattr(settings, "EMBEDDING_NUM_GPU", 99))
         embed_options = {"num_ctx": 2048}
         if embed_num_gpu >= 0:
             embed_options["num_gpu"] = embed_num_gpu
-        response = _SESSION.post(
-            f"{local_ollama_url}/api/embed",
-            json={"model": target_model, "input": text, "options": embed_options}
-        )
+        payload = {"model": target_model, "input": text, "options": embed_options}
+        # 5 Nov 2026 (user: "embeddings own the card"): ollama unloads an idle model after 5 min
+        # and re-places it on whatever is free at the next call — on a card filled by rerankers
+        # that was 100% CPU, 20x slower, found when Ares sat 35 CPU-minutes in one ask_apollo.
+        # keep_alive=-1 keeps bge-m3 (0.85GB) resident where it was first placed: the GPU.
+        if embed_num_gpu != 0:
+            payload["keep_alive"] = -1
+        response = _SESSION.post(f"{local_ollama_url}/api/embed", json=payload)
 
         if response.status_code == 200:
             embeddings = response.json().get("embeddings", [])

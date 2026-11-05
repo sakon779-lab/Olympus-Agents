@@ -124,8 +124,14 @@ class FakeCuda:
 
 
 orig_dev = settings.RERANKER_DEVICE
+orig_owner = os.environ.get("OLYMPUS_RERANKER_OWNER")
 try:
     settings.RERANKER_DEVICE = "auto"
+    # 5 Nov 2026: only the reranker OWNER (the Apollo MCP server) takes the card under `auto`
+    os.environ.pop("OLYMPUS_RERANKER_OWNER", None)
+    check("auto in a process that is not the owner -> cpu, even with the card empty",
+          rr._pick_device(FakeCuda(free_mb=8000)) == "cpu")
+    os.environ["OLYMPUS_RERANKER_OWNER"] = "1"
     check("plenty of VRAM -> cuda", rr._pick_device(FakeCuda(free_mb=6000)) == "cuda")
     check("VRAM starved by other servers -> cpu, not a doomed cuda load",
           rr._pick_device(FakeCuda(free_mb=780)) == "cpu")
@@ -146,6 +152,10 @@ try:
     check("unreadable VRAM -> cpu (safe side)", rr._pick_device(Broken()) == "cpu")
 finally:
     settings.RERANKER_DEVICE = orig_dev
+    if orig_owner is None:
+        os.environ.pop("OLYMPUS_RERANKER_OWNER", None)
+    else:
+        os.environ["OLYMPUS_RERANKER_OWNER"] = orig_owner
 
 print("== the search lines actually call the reranker ==")
 from core.tools import neo4j_ops

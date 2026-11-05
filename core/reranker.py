@@ -69,6 +69,17 @@ def _pick_device(torch) -> str:
             return "cpu"
         return forced
 
+    # 5 Nov 2026 (user: "reranker + embeddings own the card"): `auto` puts a reranker on the GPU
+    # only in the process that OWNS one — the Apollo MCP server (OLYMPUS_RERANKER_OWNER=1), warm,
+    # serving every consult. Every other process that happens to call search_knowledge_graph
+    # (an agent's ask_apollo, the kb_sync probe, a red-team child, a chain) used to load its own
+    # 1.1GB copy on the card too: five copies, the card full, and ollama's bge-m3 re-placed on the
+    # CPU at its next reload (20x slower embeddings for everyone). Those processes rerank on CPU —
+    # seconds per question — and never take VRAM from the embeddings.
+    if os.getenv("OLYMPUS_RERANKER_OWNER", "") != "1":
+        logger.info("reranker on CPU — this process is not the reranker owner (Apollo MCP server)")
+        return "cpu"
+
     if not torch.cuda.is_available():
         return "cpu"
     try:
