@@ -419,7 +419,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   gate. **Aegis** got `dismiss_finding(id, reason)`: `false_positive` in every copy + its fix card
   closed on the board with the reason (Won't Do › Cancelled › Done); refused for a finding the
   attacker's own steps reproduce (`security.dismiss_not_reachable`). `evals/test_card_status.py`,
-  `evals/test_aegis.py` §4b.
+  `evals/test_aegis.py` §4b. **Drift check Jira↔git:** `tools/check_board_drift` runs every daemon
+  round (`drift.board`) — a card whose contract is on origin/main must be Done, and so must its
+  Design Contract subtask; the KB↔Jira status check alone said "clean" for those three days (two
+  copies wrong the same way agree). `--fix` is a person's call: SCRUM/PLRS contracts were bulk-copied
+  to main on 1 Nov (on main ≠ delivered for those), and SOB2's board belongs to the SOB2 session.
 - **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
   PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after
   `git fetch`; a Playwright spec no `playwright.config.*` covers is refused at write time;

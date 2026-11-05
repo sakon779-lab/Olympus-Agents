@@ -142,6 +142,41 @@ try:
 finally:
     jo._jira_api = orig_api
 
+print("\n== 4. check_board_drift: the board against what is on main ==")
+import tools.check_board_drift as bd  # noqa: E402
+
+ISSUES = {"ONODE-8": {"status": "Done", "parent": None, "summary": "[API] Buy a pass"},
+          "ONODE-9": {"status": "Done", "parent": "ONODE-8", "summary": "Design Contract: buy"},
+          "ONODE-12": {"status": "To Do", "parent": None, "summary": "Security fix"},
+          "ONODE-13": {"status": "To Do", "parent": "ONODE-12", "summary": "Design Contract: harden"},
+          "ONODE-14": {"status": "In Review", "parent": None, "summary": "[MOBILE] quote"},
+          "ONODE-30": {"status": "Done", "parent": None, "summary": "closed by a person, no contract"}}
+res = bd.scan(["ONODE", "EMPTY", "BROKEN"],
+              board_fn=lambda p: ISSUES if p == "ONODE" else (_ for _ in ()).throw(RuntimeError("jira 503")),
+              delivered_fn=lambda p: {"ONODE": {"ONODE-8", "ONODE-12", "ONODE-14", "ONODE-40"}, "EMPTY": set(),
+                                      "BROKEN": {"BROKEN-1"}}[p])
+drift = {(k, why.split(",")[0]) for k, _s, why in res["drift"]}
+check("a delivered card not Done is drift; a Done one is not; Done-without-contract is not judged",
+      ("ONODE-12", "contract on main") in drift and ("ONODE-14", "contract on main") in drift
+      and not any(k in ("ONODE-8", "ONODE-30") for k, _ in drift), res["drift"])
+check("the design subtask of a delivered card must be Done too", ("ONODE-13", "design subtask of delivered ONODE-12 not Done") in drift, res["drift"])
+check("a contract on main with no card on the board is named", any(k == "ONODE-40" and "no such card" in why for k, _s, why in res["drift"]))
+check("a project with nothing on main is skipped; a Jira failure is reported, not counted",
+      res["checked"] == 4 and res["errors"] == [("BROKEN", "jira 503")], (res["checked"], res["errors"]))
+out = bd.report(res)
+check("the report names the fix and is not the clean phrase", "--fix" in out and bd.CLEAN_PHRASE not in out and "board 4 drift" in out, out)
+check("clean = the exact phrase the daemon compares", bd.CLEAN_PHRASE in bd.report({"checked": 3, "drift": [], "errors": []}))
+moved = []
+import agents.themis.agent as th2  # noqa: E402
+orig_adv2 = th2.advance_card
+th2.advance_card = lambda key, stage: moved.append((key, stage)) or {"success": True}
+try:
+    check("--fix: Themis closes each drifted CARD; the subtask follows its parent inside advance_card",
+          sorted(bd.fix(res)) == ["ONODE-12", "ONODE-14", "ONODE-40"] and all(s == "done" for _, s in moved)
+          and ("ONODE-13", "done") not in moved, moved)
+finally:
+    th2.advance_card = orig_adv2
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

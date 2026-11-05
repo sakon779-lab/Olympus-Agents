@@ -127,6 +127,14 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
     clean = rc == 0 and _COVERAGE_CLEAN in out
     report["drift"]["kb_coverage"] = {"clean": clean, "tail": out[-400:]}
 
+    # does the BOARD say what git says? The status check above compares the KB with Jira — two
+    # copies wrong the same way agree. Every ONODE card delivered 2-5 Nov read "To Do" for three
+    # days and this round said "clean" (5 Nov 2026). Delivered = the contract on origin/main.
+    from tools.check_board_drift import CLEAN_PHRASE as _BOARD_CLEAN
+    rc, out = runner(["tools.check_board_drift"])
+    clean = rc == 0 and _BOARD_CLEAN in out
+    report["drift"]["board"] = {"clean": clean, "tail": out[-400:]}
+
     if with_probe:
         try:
             report["probe"] = run_probe()

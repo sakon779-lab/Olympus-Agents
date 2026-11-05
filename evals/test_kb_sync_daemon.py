@@ -24,6 +24,7 @@ import run_kb_sync as kb
 # ถ้อยคำเขียวของ tool เป็นของ tool — eval ต้องยืมของจริงมาใช้ ไม่ใช่พิมพ์สตริงใหม่ให้ตัวเองผ่าน
 from tools.check_contract_drift import CLEAN_PHRASE as CONTRACT_CLEAN
 from tools.check_kb_coverage import CLEAN_PHRASE as COVERAGE_CLEAN
+from tools.check_board_drift import CLEAN_PHRASE as BOARD_CLEAN
 
 # eval ห้ามเขียนทับ state จริง — monitor chip อ่านไฟล์นั้นอยู่ (เผลอทำมาแล้วหนึ่งรอบ)
 kb.STATE_PATH = os.path.join(tempfile.mkdtemp(prefix="kb_sync_eval_"), "state.json")
@@ -54,6 +55,8 @@ def runner_clean(args):
         return 0, "ONODE: ✅ Successfully synced 2 recently modified CODE files"
     if args[:1] == ["tools.check_kb_coverage"]:
         return 0, f"suites on QA main: 53\n{COVERAGE_CLEAN}"
+    if args == ["tools.check_board_drift"]:
+        return 0, f"delivered cards checked: 60\n{BOARD_CLEAN}"
     return 0, "✅ nothing to retire — every case in the KB still exists in a suite"
 
 
@@ -89,6 +92,22 @@ rep_gap = kb.run_round(runner=runner_gap)
 check("a KB coverage gap → drift not clean", not rep_gap["drift"]["kb_coverage"]["clean"]
       and not rep_gap["drift_clean"])
 check("...and it names the gap in the state the monitor reads", "SOB2" in rep_gap["drift"]["kb_coverage"]["tail"])
+
+print("== the board is checked against git every round (ONODE sat at To Do for 3 days, 5 Nov) ==")
+check("board drift is checked every round and clean here",
+      ["tools.check_board_drift"] in CALLS and rep["drift"]["board"]["clean"])
+
+
+def runner_board(args):
+    if args == ["tools.check_board_drift"]:
+        return 1, "delivered cards checked: 11\n  ONODE-12   To Do        contract on main, card not Done\n⚠️ board 1 drift"
+    return runner_clean(args)
+
+
+rep_board = kb.run_round(runner=runner_board)
+check("a delivered card not Done → drift not clean, naming the card",
+      not rep_board["drift"]["board"]["clean"] and not rep_board["drift_clean"]
+      and "ONODE-12" in rep_board["drift"]["board"]["tail"])
 
 print("== drift ตัดสินตามถ้อยคำจริง ไม่ใช่ rc อย่างเดียว ==")
 
