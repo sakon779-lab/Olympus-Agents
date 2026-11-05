@@ -55,6 +55,8 @@ def _fake_review(key, diff):
 
 fake_themis = types.ModuleType("agents.themis.agent")
 fake_themis.review_code = _fake_review
+fake_themis.advance_card = lambda key, stage: {"success": True}   # 5 Nov 2026: the board follows the chain
+fake_themis.needs_ui = lambda key: False                             # 5 Nov 2026: Iris hand-off
 
 orig_themis = sys.modules.get("agents.themis.agent")
 orig_gates = rg.run_repo_gates
