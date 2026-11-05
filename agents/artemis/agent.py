@@ -111,7 +111,8 @@ def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
         # with its picture — flat name <KEY>-<CaseID> under the gate's shots folder
         if visual_shots and not re.search(rf"takeScreenshot:\s*\S*{re.escape(key)}-{re.escape(case_id)}\b", body):
             problems.append(f"{case_id}: the repo compares screenshots — end the flow with "
-                            f"`takeScreenshot: {visual_shots}/{key}-{case_id}`")
+                            f"`takeScreenshot: {key}-{case_id}` (a bare name — the gate's "
+                            f"--test-output-dir puts it under {visual_shots}/)")
     for extra in sorted(set(flows) - set(want)):
         problems.append(f"{extra}: a flow with no CSV row — the CSV is the command, not a hint")
     return problems

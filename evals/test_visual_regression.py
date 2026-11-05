@@ -110,6 +110,21 @@ check("run_repo_gates carries the visual gate and is NOT ok while pictures wait 
       vis and vis[0]["status"] == "needs-approval" and rg["ok"] is False, (vis, rg["ok"]))
 check("the report says so", "mobile-visual" in format_gate_report(rg) and "FAILED" in format_gate_report(rg), format_gate_report(rg))
 
+print("\n== 2b. Maestro's own layout: --test-output-dir <shots> → <ts>/<flow>/takeScreenshot/<name>.png ==")
+flow_dir = os.path.join(shots, "2026-11-05_160359", "X-1 TC-004 car 13 months shows the API detail error")
+png(os.path.join(flow_dir, "takeScreenshot", "X-1-TC-004.png"), box=(5, 5, 50, 50))
+png(os.path.join(flow_dir, "screenshot-❌-1762330000-(X-1 TC-004).png"))      # Maestro's failure capture
+old_run = png(os.path.join(shots, "2026-11-05_150000", "X-1 TC-001 old", "takeScreenshot", "X-1-TC-001.png"), box=(0, 0, 199, 119))
+os.utime(old_run, (time.time() - 7200, time.time() - 7200))
+found = visual.shots_of(ws, {"shots": "results/maestro/shots"}, since=started)
+check("a picture under takeScreenshot/ is a case; the failure capture is not; the top-level ones still are",
+      set(found) == {"X-1-TC-001", "X-1-TC-002", "X-1-TC-004"} and found["X-1-TC-004"].endswith("X-1-TC-004.png"), sorted(found))
+check("the same name in an older run folder loses to this run's picture",
+      os.path.normpath(found["X-1-TC-001"]) == os.path.normpath(os.path.join(shots, "X-1-TC-001.png")), found["X-1-TC-001"])
+check("and the stale run is not resurrected without since",
+      os.path.normpath(visual.shots_of(ws, {"shots": "results/maestro/shots"})["X-1-TC-001"]) == os.path.normpath(os.path.join(shots, "X-1-TC-001.png")))
+os.remove(os.path.join(flow_dir, "takeScreenshot", "X-1-TC-004.png"))
+
 print("\n== 4. approve ==")
 a = visual.approve(ws, since=started)
 check("new pictures become baselines", sorted(a["added"]) == ["baselines/mobile/X-1-TC-001.png", "baselines/mobile/X-1-TC-002.png"]
@@ -156,8 +171,8 @@ fd = os.path.join(ws, "tests", "mobile", "X-1")
 os.makedirs(fd)
 open(os.path.join(fd, "TC-001.yaml"), "w").write("- launchApp:\n    clearState: true\n- assertVisible: \"Hi\"\n")
 p = art._check_flow_fidelity(fd, ws)
-check("a flow with no takeScreenshot is named with the exact step", any("takeScreenshot: results/maestro/shots/X-1-TC-001" in x for x in p), p)
-open(os.path.join(fd, "TC-001.yaml"), "a").write("- takeScreenshot: results/maestro/shots/X-1-TC-001\n")
+check("a flow with no takeScreenshot is named with the exact (bare-name) step", any("`takeScreenshot: X-1-TC-001`" in x for x in p), p)
+open(os.path.join(fd, "TC-001.yaml"), "a").write("- takeScreenshot: X-1-TC-001\n")
 check("with the snapshot the flow is sound", art._check_flow_fidelity(fd, ws) == [], art._check_flow_fidelity(fd, ws))
 
 print("\n== 7. propose_baselines ==")

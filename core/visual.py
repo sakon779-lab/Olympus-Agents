@@ -11,7 +11,14 @@ screenshot, and the QA repo declares in `.olympus/gates.json`:
                 "threshold": 0.01}]                         # share of pixels allowed to differ
 
 `run_visual_gates` (called by core/tools/repo_gates after the command gates) compares every
-`<shots>/<name>.png` written by THIS run with `<baselines>/<name>.png`:
+`<name>.png` written by THIS run under `<shots>` with `<baselines>/<name>.png`. Where under: at
+the top (Playwright's `page.screenshot({path: '<shots>/<name>.png'})`) or in Maestro's own layout —
+`maestro test --test-output-dir <shots>` writes `takeScreenshot: <name>` as
+`<shots>/<timestamp>/<flow name>/takeScreenshot/<name>.png` (measured on 2.12.1, 5 Nov 2026: a
+relative path is NOT resolved against the cwd, so without the flag the picture lands in
+~/.maestro/tests/ and a run that "took" 11 screenshots left the shots folder empty). Only PNGs at
+the top or under a `takeScreenshot/` folder count — Maestro's failure captures
+(`<flow>/screenshot-❌-….png`) are not cases:
     passed          the pictures agree within the threshold
     failed          they differ — a diff image is written next to the shot (…diff.png)
     needs-approval  no baseline yet — the gate is not ok until a person approves the picture
@@ -81,17 +88,27 @@ def compare_png(actual_path: str, baseline_path: str, threshold: float, diff_pat
 
 
 def shots_of(workspace: str, gate: dict, since: float = 0.0) -> dict:
-    """{name: path} of the PNGs this run wrote under the gate's shots folder (mtime ≥ since)."""
+    """{name: path} of the PNGs this run wrote under the gate's shots folder (mtime ≥ since):
+    `<shots>/<name>.png`, or `<shots>/**/takeScreenshot/**/<name>.png` (Maestro, see module doc).
+    The same name in several run folders → the newest picture."""
     d = os.path.join(workspace, gate["shots"])
-    out = {}
+    out, when = {}, {}
     if not os.path.isdir(d):
         return out
-    for fn in sorted(os.listdir(d)):
-        if fn.lower().endswith(".png") and not fn.lower().endswith(".diff.png"):
-            p = os.path.join(d, fn)
-            if os.path.getmtime(p) >= since:
-                out[fn[:-4]] = p
-    return out
+    for root, dirs, files in os.walk(d):
+        rel = os.path.relpath(root, d).replace("\\", "/")
+        parts = [] if rel == "." else rel.split("/")
+        if parts and "takeScreenshot" not in parts:
+            continue
+        for fn in sorted(files):
+            if not fn.lower().endswith(".png") or fn.lower().endswith(".diff.png"):
+                continue
+            p = os.path.normpath(os.path.join(root, fn))
+            m = os.path.getmtime(p)
+            name = fn[:-4]
+            if m >= since and m >= when.get(name, -1.0):
+                out[name], when[name] = p, m
+    return dict(sorted(out.items()))
 
 
 def run_visual_gates(workspace: str, since: float = 0.0) -> list:

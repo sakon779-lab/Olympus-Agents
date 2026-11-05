@@ -460,8 +460,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   to main on 1 Nov (on main ≠ delivered for those), and SOB2's board belongs to the SOB2 session.
 - **Visual regression — real screenshots, a person approves (since 5 Nov 2026, `core/visual.py`).** A text
   assertion stays green while the screen is broken (a button under the keyboard, a price over an error).
-  Every UI flow ends with a picture — Maestro `takeScreenshot: results/maestro/shots/<KEY>-<CaseID>`,
-  Playwright `page.screenshot({path: 'results/playwright/shots/<KEY>-<CaseID>.png'})` (flat names) — and
+  Every UI flow ends with a picture — Maestro `takeScreenshot: <KEY>-<CaseID>` (a BARE name: Maestro 2.12
+  files it as `<--test-output-dir>/<ts>/<flow name>/takeScreenshot/<name>.png`, never against the cwd —
+  the gate passes `--test-output-dir results/maestro/shots`, and `visual.shots_of` walks that layout,
+  ignoring Maestro's `screenshot-❌-…` failure captures; found 5 Nov when Artemis's 11 shots all landed
+  in ~/.maestro/tests/ and he spent 20 turns guessing), Playwright
+  `page.screenshot({path: 'results/playwright/shots/<KEY>-<CaseID>.png'})` — and
   the QA repo declares `"visual": [{"shots", "baselines", "threshold"}]` in `.olympus/gates.json`.
   `run_repo_gates` compares the shots THIS run wrote with `baselines/<service>/<name>.png`: passed /
   failed (a `.diff.png` next to the shot) / `needs-approval` (no baseline yet) — the last two are not ok.
