@@ -162,7 +162,11 @@ def assign_task_async(task_description: str, resume_job_id: str = "", follow_up:
 
     resume_job_id: continue a job that HALTED (LLM outage, token cap, crash) from the turn it
     stopped at — same history, same branch. A job that ended on its own verdict (stalled,
-    determined) refuses to resume; start a new one. Pass the same task_description.
+    determined) refuses a plain resume. Pass the same task_description.
+    follow_up: with resume_job_id, continue a FINISHED job: the thread reopens at its last turn
+    with the whole history plus this ONE message ("the repo changed: …"), stall counters reset,
+    budget = old step + max_steps. Jobs finished before 5 Nov 2026 kept no history and cannot
+    be continued.
     """
     job_id = resume_job_id.strip() or str(uuid.uuid4())[:8]
     agent_name = "hephaestus"  # ✅ กำหนดชื่อตรงนี้

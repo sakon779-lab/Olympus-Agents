@@ -154,6 +154,13 @@ def start_qa_design_async(issue_key: str, resume_job_id: str = "", follow_up: st
 
     Args:
         issue_key: The Jira Ticket ID (e.g., SCRUM-26)
+        resume_job_id: continue an earlier job. HALTED (LLM outage, token cap, crash) → resumes
+            from the turn it stopped at, same history, same branch. FINISHED (ended on its own
+            verdict) → refused unless `follow_up` says what changed.
+        follow_up: with resume_job_id, continue a FINISHED job: the thread reopens at its last
+            turn with the whole history plus this ONE message ("the repo changed: …"), stall
+            counters reset, budget = old step + max_steps. Jobs finished before 5 Nov 2026 kept
+            no history and cannot be continued.
     """
     job_id = resume_job_id.strip() or (str(uuid.uuid4())[:8])
 

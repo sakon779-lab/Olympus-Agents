@@ -299,7 +299,8 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   happy-path rows. Athena gets `brief(contract, "acceptance")` in her first message. Covers is
   optional in the row shape (no contract = nothing to judge), legacy 8-column CSVs stay valid,
   and amend-scope ignores it. Policy key `testing.covers` / `OLYMPUS_COVERS`.
-  `evals/test_athena_covers.py`. Themis gate 2 does not read Covers yet.
+  `evals/test_athena_covers.py`. Themis gate 2 re-runs `_validate_covers` on the CSV it reviews
+  (`agents/themis/agent.py`, gate 2) — a CSV that passed Athena's save-time check is checked again.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the
