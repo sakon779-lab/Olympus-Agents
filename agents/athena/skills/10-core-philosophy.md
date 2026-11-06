@@ -86,7 +86,11 @@ your final summary.
    - **ExpectedResult**: `Screen shows ['<text>', '<text>']` — every text that must be visible,
      verbatim. An API error the screen displays is its `detail` string exactly as the contract
      declares it: `Screen shows ['months must be an integer from 1 to 12']` — that row covers
-     that error.
+     that error. **And what must NOT be there:** when the ui state for the obligation you cover
+     declares `hides`, append `Screen hides ['<text>']` with those texts verbatim — `Screen shows
+     ['vehicle is required']; Screen hides ['ซื้อเลย']`. The save refuses a row that covers such a
+     state without it (a screen is also what it does not show — ONODE-24's buy button sat on every
+     error screen while every row was green).
    - **Post-Assertions / Teardown**: `None` unless the screen's action writes data (then the SQL,
      keyed on `<dynamic_id>`, as for any row).
 4b. **[WEB] CARDS ANSWER IN HTML, NOT JSON — USE `HTML contains [...]` (PLRS-47 playbook).**

@@ -71,6 +71,10 @@ def _csv_expectations(csv_path: str) -> dict:
                 "screen": [s.strip() for blob in re.findall(r"Screen shows\s*\[(.*?)\]", expected,
                                                             re.S | re.I)
                            for s in re.findall(r"""['"](.*?)['"]""", blob) if s.strip()],
+                # ...and the texts the row says are NOT on the screen (6 Nov 2026)
+                "screen_hides": [s.strip() for blob in re.findall(r"Screen hides\s*\[(.*?)\]", expected,
+                                                                  re.S | re.I)
+                                 for s in re.findall(r"""['"](.*?)['"]""", blob) if s.strip()],
             }
     return out
 
@@ -107,6 +111,10 @@ def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
             if text not in body or "assertVisible" not in body:
                 problems.append(f"{case_id}: the CSV says the screen shows '{text}' — the flow never "
                                 f"asserts it (assertVisible: \"{text}\")")
+        for text in w.get("screen_hides", []):
+            if not re.search(r"assertNotVisible:\s*['\"]?" + re.escape(text), body):
+                problems.append(f"{case_id}: the CSV says the screen hides '{text}' — the flow never "
+                                f"asserts its absence (assertNotVisible: \"{text}\")")
         # visual regression (5 Nov 2026): when the repo declares a visual gate, every flow ends
         # with its picture — flat name <KEY>-<CaseID> under the gate's shots folder
         if visual_shots and not re.search(rf"takeScreenshot:\s*\S*{re.escape(key)}-{re.escape(case_id)}\b", body):
@@ -294,6 +302,19 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
                                 f"write — the test never names it, so ANY database error (a typo, "
                                 f"a missing column) would pass. Assert the rejection carries it: "
                                 f"`await expect(db.exec(...)).rejects.toThrow(/{name}/)`")
+        # a UI row (6 Nov 2026): every shown text is in the test, and every hidden text has a
+        # visibility assertion of its own (toBeHidden / not.toBeVisible) — one per hidden text
+        for text in want.get("screen", []):
+            if text not in body:
+                problems.append(f"{case_id}: the CSV says the screen shows '{text}' — the test never "
+                                f"mentions it (assert it with getByText / toHaveText)")
+        hides = want.get("screen_hides", [])
+        if hides:
+            n = len(re.findall(r"\.toBeHidden\(|\.not\.toBeVisible\(", body))
+            if n < len(hides):
+                problems.append(f"{case_id}: the CSV says the screen hides {hides} — the test has {n} "
+                                f"visibility-absence assertion(s) for {len(hides)} hidden text(s). Assert each "
+                                f"with `toBeHidden()` or `not.toBeVisible()` (never the `hidden` attribute).")
     # VISIBILITY IS WHAT THE USER SEES, NOT AN ATTRIBUTE. ONODE-24 (6 Nov 2026): the page set
     # `buyEl.hidden = true` and its CSS `.buy { display:inline-block }` overrode the attribute, so
     # the buy button sat on every error screen. Artemis's first spec said `toBeHidden()` — red,

@@ -285,8 +285,8 @@ _REG = [
        stacks=("robot-framework",)),
     _g("tool.flow_fidelity", "tool",
        "Maestro flows must do what the CSV says: one <CaseID>.yaml per row, launching the app, "
-       "asserting every text the row's `Screen shows [...]` names. Warned on write, publishing "
-       "refused until they do.",
+       "asserting every text the row's `Screen shows [...]` names and the absence of every `Screen hides [...]` "
+       "text (assertNotVisible). Warned on write, publishing refused until they do.",
        "a mobile suite is as easy to ship green-and-wrong as a web one (ONODE-12: a stale "
        "assertion went 107/107)",
        {"Artemis": ("agents.artemis.agent:_check_flow_fidelity", ("assertVisible", "launchApp"))},
@@ -296,7 +296,8 @@ _REG = [
     _g("tool.spec_fidelity", "tool",
        "A Playwright spec must do what its CSV row says: every CaseID a test, no moved status, "
        "every detail and body field, the row's SQL through `db`, its Post-Assertions read back, "
-       "its `Mock …` armed with `mock.arm(`. Warned on write, publishing refused until it does.",
+       "its `Mock …` armed with `mock.arm(`, every `Screen shows` text mentioned and every `Screen hides` "
+       "text asserted absent with toBeHidden()/not.toBeVisible(). Warned on write, publishing refused until it does.",
        "Playwright had no DB or mock helpers and no fidelity check — a stateful row could ship as "
        "one HTTP call with the database never looked at (3 Nov 2026)",
        {"Artemis": ("agents.artemis.agent:_check_spec_fidelity", ("db.value", "mock.arm("))},
@@ -353,6 +354,11 @@ _REG = [
        "from the branch or disagreeing with the ui.",
        "the screen is where a person meets every error; a contract without one tests nothing visible",
        {"Themis": ("agents.themis.agent:review_design", ("_uc.is_ui_card(", "ui_mockup_from_git"))}),
+    _g("artifact.screen_hides", "artifact",
+       "A screen row covering an obligation whose ui state declares `hides` must say `Screen hides [...]` "
+       "with those texts; a row may hide only texts the ui declares hidden.",
+       "ONODE-24 (6 Nov 2026): 'no buy button' lived in prose; no row could carry it, the one hidden assertion was dropped when red",
+       {"Athena": ("agents.athena.agent:_validate_screen_hides", ("hides_for(", "Screen hides"))}),
     _g("tool.testids_from_ui", "tool",
        "A screen row may drive only testIDs the contract's ui declares.",
        "an id the test designer invents is an element the coder never built (5 Nov 2026)",

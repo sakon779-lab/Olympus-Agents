@@ -827,6 +827,41 @@ def _validate_screen_testids(rows: list, contract) -> list:
     return errors
 
 
+def _validate_screen_hides(rows: list, contract) -> list:
+    """artifact.screen_hides (6 Nov 2026): a screen is also what it does NOT show. When the ui state
+    tied to an obligation a row covers declares `hides`, the row must say `Screen hides [...]` with
+    those texts, and a row may hide only texts the ui declares somewhere. ONODE-24: the contract said
+    "no buy button" on every error (B11/B12) and the ui could only say what a state shows, so no row
+    carried it and the one hidden assertion Artemis wrote was the one she dropped when it went red —
+    the buy button sat on every error screen, green."""
+    ui = (contract or {}).get("ui") if isinstance(contract, dict) else None
+    if not isinstance(ui, dict) or not ui.get("screens"):
+        return []
+    from core.ui_contract import hidden_texts, hides_for, screen_expectations
+    declared = hidden_texts(ui)
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        if not _SCREEN_SHOWS_RE.search(expected):
+            continue
+        case = row.get("CaseID", "?")
+        _, hides = screen_expectations(expected)
+        covers = {t for t in re.split(r"[,\s]+", _normalize_cell(row.get("Covers"))) if t}
+        required = hides_for(ui, covers)
+        missing = sorted(required - set(hides))
+        if missing:
+            errors.append(f"{case}: covers {sorted(covers)} whose ui state hides {missing} — "
+                          f"the row must assert it: add `Screen hides {missing}` to ExpectedResult "
+                          f"(what must NOT be on the screen is part of the result).")
+        unknown = sorted(set(hides) - declared)
+        if unknown:
+            errors.append(f"{case}: `Screen hides {unknown}` names text(s) no ui state declares hidden "
+                          f"(declared: {sorted(declared)}). Use Iris's `hides`, verbatim.")
+    return errors
+
+
 _ENV_GATED_RE = re.compile(r"SANDBOX_MODE|environment variable|env var", re.IGNORECASE)
 
 
@@ -1215,6 +1250,8 @@ def save_test_design(filename: str, content) -> str:
             validation_errors = validation_errors + _validate_mock_paths(filename, rows, contract)
             # deterministic gate: a screen row drives only testIDs Iris's ui declares
             validation_errors = validation_errors + _validate_screen_testids(rows, contract)
+            # deterministic gate: what a covered state HIDES, the row asserts hidden (6 Nov 2026)
+            validation_errors = validation_errors + _validate_screen_hides(rows, contract)
             if error_contract:
                 validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
                 # …and every declared error must actually BE covered, not merely worded right —

@@ -30,6 +30,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["RECORD_HISTORY"] = "0"
+os.environ.setdefault("ARTEMIS_TOOL_MODE", "text")   # these checks read the TEXT protocol prompt; .env may say native (6 Nov 2026)
 os.environ["CHECKPOINT_DIR"] = tempfile.mkdtemp(prefix="role_eval_")
 
 import core.network_fix  # noqa: F401,E402

@@ -107,6 +107,28 @@ with tempfile.TemporaryDirectory() as ws:
           any("asserts the `hidden` ATTRIBUTE" in x and "toBeHidden()" in x and x.startswith("TC-001") for x in p), p)
     check("toBeHidden() itself is fine", problems(GOOD.replace("expect(res.status()).toBe(400)",
           "expect(res.status()).toBe(400);\n    await expect(page.getByTestId('buy-button')).toBeHidden()", 1)) == [])
+    # 6 Nov 2026: a UI row — Screen shows / Screen hides
+    with open(os.path.join(ws, "test_designs", "X-2.csv"), "w", encoding="utf-8") as f:
+        f.write(HEADER + "TC-001,Negative,no vehicle,Mock: None,\"Open GET /web/quote; tap 'quote-button'\","
+                "\"Screen shows ['vehicle is required']; Screen hides ['ซื้อเลย', '4500 THB']\",None,None,B1\n")
+    spec2 = os.path.join(ws, "tests", "x", "X-2.spec.ts")
+
+    def problems2(text):
+        with open(spec2, "w", encoding="utf-8") as f:
+            f.write(text)
+        return aa._check_spec_fidelity(spec2, ws)
+    UI_OK = ('import { test, expect } from "@playwright/test";\n'
+             'test("TC-001 no vehicle", async ({ page }) => {\n  await page.goto("/web/quote");\n'
+             '  await page.getByTestId("quote-button").click();\n'
+             '  await expect(page.getByText("vehicle is required")).toBeVisible();\n'
+             '  await expect(page.getByTestId("buy-button")).toBeHidden();\n'
+             '  await expect(page.getByText("4500 THB")).not.toBeVisible();\n});\n')
+    check("a UI row: shown text mentioned + one absence assertion per hidden text = faithful", problems2(UI_OK) == [], problems2(UI_OK))
+    p = problems2(UI_OK.replace('  await expect(page.getByText("4500 THB")).not.toBeVisible();\n', ""))
+    check("one hidden text without its absence assertion is named with the count",
+          any("hides ['ซื้อเลย', '4500 THB']" in x and "1 visibility-absence" in x for x in p), p)
+    p = problems2(UI_OK.replace('vehicle is required', 'something else'))
+    check("a shown text the test never mentions is named", any("screen shows 'vehicle is required'" in x for x in p), p)
     p = "\n".join(problems(SHALLOW))
     check("a moved status is caught", "expects HTTP 400 but the test asserts 422" in p, p)
     check("a missing detail is caught", "'plate is required'" in p, p)

@@ -81,6 +81,17 @@ with tempfile.TemporaryDirectory() as ws:
     p = art._check_flow_fidelity(d, ws)
     check("a flow with no CSV row is named", any(x.startswith("TC-099") for x in p), p)
     os.remove(os.path.join(d, "TC-099.yaml"))
+    # 6 Nov 2026: Screen hides [...] → assertNotVisible
+    open(os.path.join(ws, "test_designs", "X-20.csv"), "a", encoding="utf-8").write(
+        "TC-003,Negative,no vehicle,None,\"Tap 'quote-button'\",\"Screen shows ['vehicle is required']; Screen hides ['ซื้อเลย']\",None,None,E2\n")
+    put("TC-003.yaml", FLOW1.replace("TC-001", "TC-003").replace('"4500 THB"', '"vehicle is required"'))
+    p = art._check_flow_fidelity(d, ws)
+    check("a hidden text without assertNotVisible is named", any("TC-003" in x and "hides 'ซื้อเลย'" in x for x in p), p)
+    put("TC-003.yaml", FLOW1.replace("TC-001", "TC-003").replace('"4500 THB"', '"vehicle is required"') + '- assertNotVisible: "ซื้อเลย"\n')
+    check("...and passes with it", art._check_flow_fidelity(d, ws) == [], art._check_flow_fidelity(d, ws))
+    os.remove(os.path.join(d, "TC-003.yaml"))
+    lines = open(os.path.join(ws, "test_designs", "X-20.csv"), encoding="utf-8").read().splitlines(True)
+    open(os.path.join(ws, "test_designs", "X-20.csv"), "w", encoding="utf-8").write("".join(l for l in lines if not l.startswith("TC-003")))
 
     print("\n== 3. the guard: warned on write, publishing refused ==")
     import core.guard_hooks as gh  # noqa: E402

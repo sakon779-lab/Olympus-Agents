@@ -112,6 +112,20 @@ check("kebab-case, duplicate id, missing label, unknown obligation, empty shows,
 h = json.loads(json.dumps(UI))
 h["hidden_errors"][0]["why"] = ""
 check("a hidden error needs its why", any("say why" in g for g in uc.validate_ui(dict(CONTRACT, ui=h))))
+# 6 Nov 2026: a state is also what it HIDES
+import copy as _copy  # noqa: E402
+UIH = _copy.deepcopy(UI)
+UIH["screens"][0]["states"][1]["hides"] = ["ซื้อเลย"]
+check("`hides` on a state is sound", uc.validate_ui(dict(CONTRACT, ui=UIH)) == [], uc.validate_ui(dict(CONTRACT, ui=UIH)))
+bad = _copy.deepcopy(UIH); bad["screens"][0]["states"][1]["hides"] = ["", 3]
+check("hides must be non-empty texts", any("`hides` must be" in g for g in uc.validate_ui(dict(CONTRACT, ui=bad))))
+bad = _copy.deepcopy(UIH); bad["screens"][0]["states"][1]["hides"] = list(bad["screens"][0]["states"][1]["shows"][:1])
+check("a text in both shows and hides is named", any("both `shows` and `hides`" in g for g in uc.validate_ui(dict(CONTRACT, ui=bad))))
+check("hidden_texts / hides_for read them", uc.hidden_texts(UIH) == {"ซื้อเลย"}
+      and uc.hides_for(UIH, [UIH["screens"][0]["states"][1].get("when")]) == {"ซื้อเลย"} and uc.hides_for(UIH, ["ZZ9"]) == set())
+check("screen_expectations parses shows and hides",
+      uc.screen_expectations("Screen shows ['a', 'b']; Screen hides ['c']") == (["a", "b"], ["c"])
+      and uc.screen_expectations("HTTP 200 OK") == ([], []))
 hm = dict(UI, source="human", reference_images=["https://jira/att/1"])
 check("a human mockup needs ui.notes (what it left unshown / what Iris added)",
       any("ui.notes is empty" in g for g in uc.validate_ui(dict(CONTRACT, ui=hm))))
@@ -120,6 +134,13 @@ check("notes present → no notes gap", not any("ui.notes" in g for g in uc.vali
 
 print("\n== 2. validate_mockup ==")
 check("the mockup agrees", uc.validate_mockup(HTML, UI) == [], uc.validate_mockup(HTML, UI))
+_st = UIH["screens"][0]["states"][1]["name"]
+_leak = HTML.replace(f'data-state="{_st}"', f'data-state="{_st}"', 1)
+import re as _re  # noqa: E402
+_leak = _re.sub(r'(<section[^>]*data-state="' + _re.escape(_st) + r'"[^>]*>)', r'\1<a>ซื้อเลย</a>', HTML, count=1)
+check("a hidden text rendered inside its state's block is named",
+      any("hides it" in g for g in uc.validate_mockup(_leak, UIH)), uc.validate_mockup(_leak, UIH))
+check("...and the clean mockup passes the hides check", not any("hides it" in g for g in uc.validate_mockup(HTML, UIH)))
 gaps = uc.validate_mockup(HTML.replace('data-testid="quote-button"', "").replace("4500 THB", "4500 บาท")
                           .replace('data-state="error:months"', "") + "<script>x()</script>", UI)
 check("missing testid, changed text, missing state block and a script are each named",
@@ -185,6 +206,18 @@ errs = at._validate_screen_testids(rows, dict(CONTRACT, ui=UI))
 check("TC-002's invented ids are refused by name; TC-001 passes; the API row is not judged",
       len(errs) == 1 and "TC-002" in errs[0] and "'submit-btn'" in errs[0] and "'vehicle-truck'" in errs[0], errs)
 check("no ui on the contract = nothing to judge", at._validate_screen_testids(rows, CONTRACT) == [])
+# artifact.screen_hides (6 Nov 2026)
+_when = UIH["screens"][0]["states"][1].get("when")
+_rowh = {"CaseID": "TC-003", "Steps": "Tap 'quote-button'", "ExpectedResult": "Screen shows ['4500 THB']", "Covers": _when}
+check("a row covering a state that hides a text must say Screen hides",
+      any("Screen hides ['ซื้อเลย']" in e for e in at._validate_screen_hides([_rowh], dict(CONTRACT, ui=UIH))),
+      at._validate_screen_hides([_rowh], dict(CONTRACT, ui=UIH)))
+_rowh2 = dict(_rowh, ExpectedResult="Screen shows ['4500 THB']; Screen hides ['ซื้อเลย']")
+check("...and passes once it does", at._validate_screen_hides([_rowh2], dict(CONTRACT, ui=UIH)) == [],
+      at._validate_screen_hides([_rowh2], dict(CONTRACT, ui=UIH)))
+_rowh3 = dict(_rowh, ExpectedResult="Screen shows ['4500 THB']; Screen hides ['ghost text']", Covers="")
+check("a hidden text no ui state declares is refused", any("no ui state declares hidden" in e for e in at._validate_screen_hides([_rowh3], dict(CONTRACT, ui=UIH))))
+check("no ui = nothing to judge (hides)", at._validate_screen_hides([_rowh], CONTRACT) == [])
 
 print("\n== 6. Hephaestus DoD on react-native: every ui testID is in the source ==")
 ws = tempfile.mkdtemp(prefix="iris_ws_")

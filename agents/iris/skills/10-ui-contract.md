@@ -18,7 +18,8 @@ The `ui` section of the card's Design Contract, and a mockup that renders it:
     "states": [
       {"name": "initial", "shows": ["ONODE Parking", "คำนวณราคาบัตรรายเดือน"]},
       {"name": "result",  "when": "W1", "shows": ["4500", "THB"]},
-      {"name": "error:months", "when": "E4", "shows": ["months must be an integer from 1 to 12"]}
+      {"name": "error:months", "when": "E4", "shows": ["months must be an integer from 1 to 12"],
+                                              "hides": ["ซื้อเลย", "4500"]}
     ]
   }],
   "hidden_errors": [{"detail": "internal error", "why": "a 500 is shown as the generic retry banner"}]
@@ -32,6 +33,12 @@ The `ui` section of the card's Design Contract, and a mockup that renders it:
 2. **Every state a person can be in is listed, with every text visible in it, verbatim** — the
    initial screen, each result, each error, empty and loading when they exist. `when` ties a state
    to the obligation it fulfils (W/E/X/B ids from the contract) — use it on every error and result.
+2b. **A state is also what it HIDES.** `hides`: the texts that must NOT be on the screen in that
+   state — the buy button on an error screen, the price before a quote, a result after a failure.
+   Whenever the contract says an element appears only after something (a success, a login, a
+   selection), every state before or outside that carries its label in `hides`. The test designer
+   turns it into `Screen hides [...]`, the automator asserts it absent, and the screenshot review
+   fails a picture that shows it. The mockup must not render a hidden text inside that state's block.
 3. **Every `error_contract` detail is shown by some state, exactly as declared.** The screen is where
    a person meets the error; a message nobody can see is a message nobody can test. If the product
    truly never shows one, put it in `hidden_errors` with why — the reviewer reads that reason.

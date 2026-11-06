@@ -89,6 +89,40 @@ def shown_texts(ui: dict) -> set:
     return out
 
 
+def hidden_texts(ui: dict) -> set:
+    """Every text some state declares HIDDEN (`hides`) — what must not be on screen there."""
+    out = set()
+    for s in (ui or {}).get("screens") or []:
+        for st in (s.get("states") or []) if isinstance(s, dict) else []:
+            for t in (st.get("hides") or []) if isinstance(st, dict) else []:
+                out.add(str(t))
+    return out
+
+
+def hides_for(ui: dict, obligation_ids) -> set:
+    """The texts hidden in the states tied (`when`) to any of these obligation ids — what a QA
+    row covering those ids must assert is NOT on the screen."""
+    ids = {str(i) for i in (obligation_ids or [])}
+    out = set()
+    for s in (ui or {}).get("screens") or []:
+        for st in (s.get("states") or []) if isinstance(s, dict) else []:
+            if isinstance(st, dict) and str(st.get("when") or "") in ids:
+                out |= {str(t) for t in st.get("hides") or []}
+    return out
+
+
+_SCREEN_LIST_RE = r"Screen\s+{verb}\s*\[(.*?)\]"
+
+
+def screen_expectations(expected: str):
+    """(shows, hides) a row's ExpectedResult names: `Screen shows ['a', 'b']` and the optional
+    `Screen hides ['c']` (6 Nov 2026 — a screen is also what it does NOT show)."""
+    def texts(verb):
+        return [t.strip() for blob in re.findall(_SCREEN_LIST_RE.format(verb=verb), str(expected or ""), re.S | re.I)
+                for t in re.findall(r"""['"](.*?)['"]""", blob) if t.strip()]
+    return texts("shows"), texts("hides")
+
+
 def _obligation_ids(contract: dict) -> set:
     try:
         from core.test_obligations import obligations
@@ -161,6 +195,14 @@ def validate_ui(contract: dict) -> list:
             shows = st.get("shows")
             if not isinstance(shows, list) or not shows or not all(isinstance(t, str) and t.strip() for t in shows):
                 gaps.append(f"screen '{sid}' state '{st['name']}': `shows` must be a non-empty list of the texts visible in that state")
+            hides = st.get("hides")
+            if hides is not None:
+                if not isinstance(hides, list) or not all(isinstance(t, str) and t.strip() for t in hides):
+                    gaps.append(f"screen '{sid}' state '{st['name']}': `hides` must be a list of non-empty texts (what is NOT on screen there)")
+                elif isinstance(shows, list):
+                    both = sorted(set(hides) & set(shows))
+                    if both:
+                        gaps.append(f"screen '{sid}' state '{st['name']}': {both} in both `shows` and `hides`")
             when = st.get("when")
             if when and _obligation_ids(contract) and str(when) not in _obligation_ids(contract):
                 gaps.append(f"screen '{sid}' state '{st['name']}': `when` = {when!r} is not an obligation id of this contract")
@@ -207,6 +249,16 @@ def validate_mockup(html: str, ui: dict) -> list:
             for t in st.get("shows") or []:
                 if isinstance(t, str) and t not in plain:
                     gaps.append(f"mockup does not show the text {t!r} (state '{st.get('name')}')")
+            # a hidden text must be absent from THAT state's block (the mockup renders every state)
+            hides = [t for t in st.get("hides") or [] if isinstance(t, str)]
+            if hides:
+                m = re.search(r'<section[^>]*data-state="' + re.escape(str(st.get("name"))) + r'"[^>]*>(.*?)</section>',
+                              html, re.S | re.I)
+                if m:
+                    block = _TAG_RE.sub(" ", m.group(1))
+                    for t in hides:
+                        if t in block:
+                            gaps.append(f"mockup shows the text {t!r} in state '{st.get('name')}' — the ui says that state hides it")
     if "<script" in html.lower():
         gaps.append("the mockup is static: no <script>")
     return gaps
@@ -257,7 +309,8 @@ def brief(ui: dict) -> str:
         for st in s.get("states") or []:
             if isinstance(st, dict):
                 lines.append(f"    state {st.get('name')}" + (f" [{st['when']}]" if st.get("when") else "")
-                             + ": shows " + ", ".join(repr(t) for t in st.get("shows") or []))
+                             + ": shows " + ", ".join(repr(t) for t in st.get("shows") or [])
+                             + ("; hides " + ", ".join(repr(t) for t in st["hides"]) if st.get("hides") else ""))
     for h in ui.get("hidden_errors") or []:
         if isinstance(h, dict):
             lines.append(f"- never shown: {h.get('detail')!r} — {h.get('why')}")

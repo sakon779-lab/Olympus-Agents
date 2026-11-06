@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.network_fix  # noqa: F401,E402
+import os; os.environ.setdefault("ARTEMIS_TOOL_MODE", "text")   # these checks read the TEXT protocol prompt; .env may say native (6 Nov 2026)
 from core.config import settings  # noqa: E402
 
 FAILURES = []
