@@ -30,6 +30,7 @@ guardrails:
 - completion.repo_gates
 - review.design
 - review.ui
+- review.visual
 - review.tests
 - review.code
 consumes:

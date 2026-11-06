@@ -354,6 +354,16 @@ _REG = [
        "from the branch or disagreeing with the ui.",
        "the screen is where a person meets every error; a contract without one tests nothing visible",
        {"Themis": ("agents.themis.agent:review_design", ("_uc.is_ui_card(", "ui_mockup_from_git"))}),
+    _g("tool.visual_review", "tool",
+       "propose_baselines asks the VLM which of the row's `Screen shows` / `Screen hides` texts it sees in "
+       "each new picture; a picture that contradicts its row is withdrawn and named, an unreviewed one is flagged.",
+       "ONODE-24 (6 Nov 2026): 13 baselines carried the buy button on every error screen; only a person's eyes caught it",
+       {"Artemis": ("agents.artemis.agent:propose_baselines", ("review_baselines(", "contradict their row"))}),
+    _g("review.visual", "review",
+       "Themis merges Artemis's QA PR itself only when gate 3 is auto, every baseline on it is NEW and every "
+       "new picture passed the screenshot review; a changed baseline or a failed/unreviewed picture waits for a person.",
+       "AI merges, a human reviews after — three baseline PRs waited on a person in one day (6 Nov 2026)",
+       {"Themis": ("a2a.choreography:_merge_artemis_qa_pr", ("_review_added_baselines(", "a person decides"))}),
     _g("artifact.screen_hides", "artifact",
        "A screen row covering an obligation whose ui state declares `hides` must say `Screen hides [...]` "
        "with those texts; a row may hide only texts the ui declares hidden.",

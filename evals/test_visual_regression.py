@@ -199,6 +199,43 @@ from core.roles import load_role  # noqa: E402
 check("the role grants it and declares the guard", "propose_baselines" in load_role("Artemis").tools
       and "tool.visual_baseline_immutable" in load_role("Artemis").guardrails)
 
+print("\n== 8. the picture is checked against its row before it is proposed (6 Nov 2026) ==")
+import json as _json  # noqa: E402
+import core.vlm_client as _vlm  # noqa: E402
+import core.visual_review as _vr  # noqa: E402
+open(os.path.join(ws, "test_designs", "X-1.csv"), "a", encoding="utf-8").write(
+    "TC-006,Negative,d,None,Launch; tap 'go',\"Screen shows ['Err']; Screen hides ['Buy']\",None,None\n")
+ANSWERS = {}
+_vlm.describe_image = lambda data, prompt="": ANSWERS.get("reply", "")
+art._LAST_GATES_STARTED = time.time()
+time.sleep(0.05)
+png(os.path.join(shots, "X-1-TC-006.png"), box=(30, 30, 70, 70))
+ANSWERS["reply"] = _json.dumps({"visible": ["Err", "Buy"], "not_visible": []})
+out = art.propose_baselines("X-1")
+check("a picture showing a hidden text is NOT proposed, named with the text, and withdrawn",
+      "NOT proposed" in out and "contradict their row" in out and "HIDES" in out and "Buy" in out
+      and not os.path.exists(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png")), out)
+png(os.path.join(shots, "X-1-TC-006.png"), box=(30, 30, 70, 70))
+ANSWERS["reply"] = _json.dumps({"visible": ["Err"], "not_visible": ["Buy"]})
+out = art.propose_baselines("X-1")
+check("the same picture with the hidden text absent is proposed, with its ✅ line",
+      "proposed 1 new" in out and "X-1-TC-006" in out and "✅ TC-006" in out
+      and os.path.exists(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png")), out)
+os.remove(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png"))
+png(os.path.join(shots, "X-1-TC-006.png"), box=(30, 30, 70, 70))
+ANSWERS["reply"] = "I cannot tell"
+out = art.propose_baselines("X-1")
+check("a VLM that gives no readable answer = unreviewed: proposed, flagged ⚠️, never a pass",
+      "proposed 1 new" in out and "⚠️ TC-006: unreviewed" in out, out)
+v = _vr.review_shot(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png"), ["Err"], ["Buy"])
+check("review_shot: unreviewed is ok=None", v["ok"] is None and v["error"])
+ANSWERS["reply"] = _json.dumps({"visible": [], "not_visible": ["Err", "Buy"]})
+v = _vr.review_shot(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png"), ["Err"], ["Buy"])
+check("review_shot: a shown text not seen = missing, ok False", v["ok"] is False and v["missing"] == ["Err"] and v["forbidden"] == [])
+check("review_shot: no expectations = unreviewed", _vr.review_shot("nowhere.png", [], [])["ok"] is None)
+check("report lines", any("⛔" in ln for ln in _vr.report([dict(v, case="TC-006")])))
+check("the role declares the review guard", "tool.visual_review" in load_role("Artemis").guardrails)
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

@@ -1,4 +1,4 @@
 4. `run_project_checks()` — NO arguments. Runs the gates the TARGET REPO declares in `.olympus/gates.json`; for this stack that is `npx playwright test`. It is the ONLY run that counts as the result — a browser you drove by hand is not a result.
 5. (No syntax-search tool for this stack — the example below and the project's existing specs are your reference.)
 
-- `propose_baselines(issue_key="")` — visual regression: copies this run's screenshots that have NO baseline yet into the repo's baselines folder so they ride your PR for a person to approve. Never replaces an existing baseline (a modified one is refused at git_commit).
+- `propose_baselines(issue_key="")` — visual regression: each new picture is first read by the VLM against its row's `Screen shows` / `Screen hides` texts — a picture that contradicts its row is NOT proposed (the app or the test is wrong: find which); then copies this run's screenshots that have NO baseline yet into the repo's baselines folder so they ride your PR for a person to approve. Never replaces an existing baseline (a modified one is refused at git_commit).

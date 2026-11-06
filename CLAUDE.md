@@ -486,6 +486,25 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   asks `git check-ignore` and refuses when the repo ignores the pictures (QA #235 carried none: `.gitignore`
   `*.png`; the repo un-ignores `baselines/**`, a person's change). `tool.flow_fidelity`
   demands the snapshot step when the repo declares a visual gate. `evals/test_visual_regression.py`.
+  **A state is also what it HIDES, and the picture is read before it is proposed (since 6 Nov 2026).**
+  ONODE-24's first 13 baselines carried the buy button on every error screen — the contract said "no buy
+  button" in prose, the ui state could only say what it shows, the row form only `Screen shows`, and the
+  one `toBeHidden()` Artemis wrote she replaced with an attribute check when it went red; every gate was
+  green and a person found it in the PR. Now: Iris's `ui.states[].hides` (texts NOT on screen there;
+  `validate_mockup` refuses one rendered in that state's block) → Athena's `Screen hides [...]`
+  (`artifact.screen_hides`: a row covering a state that hides texts must name them, and may hide only
+  declared texts) → Artemis asserts each absent (`tool.spec_fidelity`: one `toBeHidden()`/`not.toBeVisible()`
+  per hidden text, never `toHaveAttribute("hidden")`; `tool.flow_fidelity`: `assertNotVisible`) →
+  `propose_baselines` asks the VLM which of the row's shows/hides texts it sees in each new picture
+  (`core/visual_review.py`, `tool.visual_review`): a picture that contradicts its row is withdrawn and
+  named (the app or the test is wrong), an unreviewed one is proposed and flagged — never a pass.
+  **AI merges the QA PR (`review.visual`):** on `tests.passed` Themis merges Artemis's PR when the
+  project's gate 3 is `auto`, every baseline on it is NEW and every new picture passed the review
+  (record comment + `ai-merged`); a CHANGED baseline or a failed/unreviewed picture leaves the PR to a
+  person with the reasons as a comment. Why: three baseline PRs waited on a person in one day, and the
+  only thing a person had caught in those pictures is now what the review checks.
+  `evals/test_iris.py`, `test_spec_fidelity.py`, `test_mobile_stacks.py`, `test_visual_regression.py` §8,
+  `test_card_status.py` §3b.
 - **Artemis: green must have RUN what was written.** No QA folder declared (`qa.service`, legacy
   PLRS/SCRUM table, `ARTEMIS_SERVICE_<PREFIX>`) = refused, never guessed; the declaration is read after
   `git fetch`; a Playwright spec no `playwright.config.*` covers is refused at write time;

@@ -469,9 +469,9 @@ def _merge_record_comment(key: str, approved: bool, res: dict, gate_res: dict) -
     return "\n".join(lines)
 
 
-def _label_ai_merged(key: str) -> None:
+def _label_ai_merged(key: str, agent: str = "Hephaestus") -> None:
     """Best-effort `ai-merged` label so a human finds every unreviewed AI merge in one filter."""
-    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    settings.CURRENT_AGENT_NAME = agent
     ws = settings.AGENT_WORKSPACE
     try:
         import subprocess
@@ -736,14 +736,114 @@ def on_tests_failed(event):
     return []
 
 
+def _qa_pr_changes(ws: str) -> list:
+    """[(status, path)] of Artemis's branch against a freshly fetched origin/main."""
+    run_git_cmd("git fetch origin", cwd=ws, timeout=60, check=False)
+    out = run_git_cmd("git diff --name-status origin/main...HEAD", cwd=ws, check=False) or ""
+    changes = []
+    for line in out.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) >= 2:
+            changes.append((parts[0].strip(), parts[-1].strip().replace("\\", "/")))
+    return changes
+
+
+def _review_added_baselines(key: str, ws: str, added: list) -> dict:
+    """The VLM review of every NEW baseline on the PR against its CSV row (core/visual_review).
+    {"ok": bool, "lines": [...]} — unreviewed counts as NOT ok: an outage never approves."""
+    from core import visual_review
+    from agents.artemis.agent import _csv_expectations
+    csv_path = os.path.join(ws, "test_designs", f"{key}.csv")
+    expectations = _csv_expectations(csv_path) if os.path.isfile(csv_path) else {}
+    verdicts = visual_review.review_baselines(ws, added, expectations)
+    return {"ok": bool(verdicts) and all(v.get("ok") is True for v in verdicts),
+            "lines": visual_review.report(verdicts)}
+
+
+def _qa_pr_comment(ws: str, branch: str, body: str) -> None:
+    import subprocess
+    try:
+        subprocess.run(["gh", "pr", "comment", branch, "--body", body], cwd=ws,
+                       capture_output=True, text=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"qa merge: comment error: {e}")
+
+
+def _merge_artemis_qa_pr(key: str) -> bool:
+    """review.visual (6 Nov 2026): the QA PR (spec + proposed baselines) merges itself when the
+    project's gate 3 is `auto`, the suite passed on the deployed code (tests.passed brought us
+    here), every baseline on the PR is NEW (`A` — a modified one is a changed screen, a person's
+    call: tools.visual_approve), and every new picture passed the VLM review against its row
+    (shows what the row shows, hides what it hides). Anything else leaves the PR to a person with
+    the reasons as a comment. Why: ONODE-24's baselines (13 + 7 + 13 pictures) waited on a person
+    three times in a day; the user asked for AI merge with a human review after — and the only
+    thing a person had caught in those pictures is now what the review checks."""
+    mode = settings.gate3_mode_for(key)
+    if mode != "auto":
+        logger.info(f"qa merge: gate 3 mode is {mode} for {key} — the QA PR stays with a person")
+        return False
+    settings.CURRENT_AGENT_NAME = "Artemis"
+    ws = settings.AGENT_WORKSPACE
+    try:
+        import subprocess
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            logger.info(f"qa merge: no QA branch to merge for {key} (on '{branch}')")
+            return False
+        from core.visual import baseline_dirs
+        bdirs = [d.rstrip("/") + "/" for d in baseline_dirs(ws)]
+        changes = _qa_pr_changes(ws)
+        baseline_changes = [(s, p) for s, p in changes if any(p.startswith(d) for d in bdirs)]
+        modified = [p for s, p in baseline_changes if not s.startswith("A")]
+        added = [p for s, p in baseline_changes if s.startswith("A")]
+        if modified:
+            body = (f"**🤖 Olympus (auto): not merged — {len(modified)} baseline(s) CHANGED:** "
+                    + ", ".join(modified[:6]) + "\n\nA changed screen is a person's call: look at the "
+                    "diff, then `python -m tools.visual_approve <qa_repo> --replace <name>`, or merge "
+                    "if the new picture is right.")
+            _qa_pr_comment(ws, branch, body)
+            logger.warning(f"qa merge: {key} has modified baselines — a person decides")
+            return False
+        review = _review_added_baselines(key, ws, added) if added else {"ok": True, "lines": ["no new baseline on this PR"]}
+        if not review["ok"]:
+            body = ("**🤖 Olympus (auto): not merged — the screenshot review did not pass:**\n"
+                    + "\n".join(f"- {ln}" for ln in review["lines"])
+                    + "\n\nA person decides: a ⛔ picture contradicts its row (app or test wrong); a ⚠️ one could not be reviewed.")
+            _qa_pr_comment(ws, branch, body)
+            logger.warning(f"qa merge: {key} screenshot review not clean — a person decides")
+            return False
+        body = (f"**🤖 Olympus (auto): QA suite merged.** Label `{AI_MERGED_LABEL}` = not yet reviewed by a human.\n\n"
+                "Machine checks:\n- the suite passed on the deployed, merged code (tests.passed)\n"
+                "- spec fidelity to the CSV (tool.spec_fidelity / tool.flow_fidelity) passed before publishing\n"
+                f"- baselines on this PR: {len(added)} new, 0 changed\n"
+                + "\n".join(f"- {ln}" for ln in review["lines"])
+                + f"\n\n_Review after the fact: a wrong picture → `python -m tools.visual_approve` or a fix card for {key}; "
+                  f"remove the `{AI_MERGED_LABEL}` label once a human has looked._")
+        _qa_pr_comment(ws, branch, body)
+        _label_ai_merged(key, agent="Artemis")
+        r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
+                           cwd=ws, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 or _pr_merged(branch, ws):
+            logger.info(f"🔀 qa merge: merged Artemis's PR for {key} (branch {branch})")
+            return True
+        logger.warning(f"qa merge: merge failed for {key}: {(r.stderr or '')[:300]}")
+        return False
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"qa merge: error for {key}: {e}")
+        return False
+
+
 def on_tests_passed_done(event):
     """QA green on the deployed, merged code = the card is delivered, and the board must say so.
     Themis records it (the chain's last verdict is Themis's). Before 5 Nov 2026 no handler moved
-    a card: every delivered ONODE card sat at "To Do" and the KB mirrored the stale board."""
+    a card: every delivered ONODE card sat at "To Do" and the KB mirrored the stale board.
+    Since 6 Nov 2026 Themis also merges Artemis's QA PR here when the project's gate 3 is auto
+    and every new baseline passed the screenshot review (_merge_artemis_qa_pr)."""
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import advance_card
     advance_card(key, "done")
+    _merge_artemis_qa_pr(key)
     return []
 
 

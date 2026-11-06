@@ -66,6 +66,7 @@ guardrails:
 - tool.spec_fidelity
 - tool.flow_fidelity
 - tool.visual_baseline_immutable
+- tool.visual_review
 - tool.no_push_protected
 - tool.no_push_uncommitted
 - tool.no_empty_pr

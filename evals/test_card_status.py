@@ -137,6 +137,72 @@ try:
         from core.roles import load_role
         check("the role says so: Themis listens tests.passed → on_tests_passed_done",
               load_role("Themis").listens.get("tests.passed") == "on_tests_passed_done")
+
+        print("\n== 3b. tests.passed also merges Artemis's QA PR — only when every new baseline passed review ==")
+        import subprocess as _sp
+        GIT, GH = {}, []
+        orig_git, orig_run = ch.run_git_cmd, _sp.run
+        orig_review, orig_mode = ch._review_added_baselines, type(ch.settings).gate3_mode_for
+
+        class _Done:
+            def __init__(self, rc=0, out=""):
+                self.returncode, self.stdout, self.stderr = rc, out, ""
+
+        def fake_git(cmd, cwd=None, **kw):
+            if "rev-parse --abbrev-ref HEAD" in cmd:
+                return GIT.get("branch", "feature/ONODE-9-Artemis-rf_x\n")
+            if "diff --name-status" in cmd:
+                return GIT.get("diff", "")
+            return ""
+
+        def fake_run(cmd, **kw):
+            GH.append(cmd[:3])
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return _Done(0, "OPEN")
+            return _Done(0)
+        ch.run_git_cmd, _sp.run = fake_git, fake_run
+        type(ch.settings).gate3_mode_for = lambda self, key=None: "auto"
+        import core.visual as _vis
+        orig_bd = _vis.baseline_dirs
+        _vis.baseline_dirs = lambda ws: ["baselines/node_demo"]
+        try:
+            GIT["diff"] = "A\ttests/node_demo/ONODE-9.spec.ts\nA\tbaselines/node_demo/ONODE-9-TC-003.png\n"
+            ch._review_added_baselines = lambda key, ws, added: {"ok": True, "lines": [f"✅ {a}" for a in added]}
+            GH.clear()
+            check("new baselines, review clean, mode auto → merged (comment, label, merge)",
+                  ch._merge_artemis_qa_pr("ONODE-9") is True and ["gh", "pr", "merge"] in GH and ["gh", "pr", "comment"] in GH, GH)
+            ch._review_added_baselines = lambda key, ws, added: {"ok": False, "lines": ["⛔ TC-003: the picture shows ['ซื้อเลย'] which the row says the screen HIDES"]}
+            GH.clear()
+            check("a picture that failed review → not merged, the reasons commented",
+                  ch._merge_artemis_qa_pr("ONODE-9") is False and ["gh", "pr", "merge"] not in GH and ["gh", "pr", "comment"] in GH, GH)
+            GIT["diff"] = "A\ttests/node_demo/ONODE-9.spec.ts\nM\tbaselines/node_demo/ONODE-9-TC-003.png\n"
+            ch._review_added_baselines = lambda key, ws, added: {"ok": True, "lines": []}
+            GH.clear()
+            check("a CHANGED baseline → not merged, a person decides (tools.visual_approve named)",
+                  ch._merge_artemis_qa_pr("ONODE-9") is False and ["gh", "pr", "merge"] not in GH
+                  and ["gh", "pr", "comment"] in GH, GH)
+            GIT["diff"] = "A\ttests/node_demo/ONODE-9.spec.ts\n"
+            GH.clear()
+            check("no baseline at all (an API suite) → merged", ch._merge_artemis_qa_pr("ONODE-9") is True and ["gh", "pr", "merge"] in GH, GH)
+            type(ch.settings).gate3_mode_for = lambda self, key=None: "advisory"
+            GH.clear()
+            check("mode advisory → never merges", ch._merge_artemis_qa_pr("ONODE-9") is False and GH == [], GH)
+            type(ch.settings).gate3_mode_for = lambda self, key=None: "auto"
+            GIT["branch"] = "main\n"
+            check("on main → nothing to merge", ch._merge_artemis_qa_pr("ONODE-9") is False)
+            GIT["branch"] = "feature/ONODE-9-Artemis-rf_x\n"
+            merged = []
+            orig_m = ch._merge_artemis_qa_pr
+            ch._merge_artemis_qa_pr = lambda key: merged.append(key) or True
+            moves.clear()
+            ch.on_tests_passed_done({"payload": {"issue_key": "ONODE-9"}})
+            check("on_tests_passed_done: card Done, then the QA PR merge is attempted", moves == [("ONODE-9", "done")] and merged == ["ONODE-9"])
+            ch._merge_artemis_qa_pr = orig_m
+            check("the role declares review.visual", "review.visual" in load_role("Themis").guardrails)
+        finally:
+            ch.run_git_cmd, _sp.run = orig_git, orig_run
+            ch._review_added_baselines, type(ch.settings).gate3_mode_for = orig_review, orig_mode
+            _vis.baseline_dirs = orig_bd
     finally:
         th.advance_card, th.review_design = orig_adv, orig_review
 finally:

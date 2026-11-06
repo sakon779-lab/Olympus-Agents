@@ -771,8 +771,37 @@ def propose_baselines(issue_key: str = "") -> str:
                 + f" — a commit would not carry them. The repo must un-ignore its baselines folder "
                   f"(`!{folders[0]}/**` after the `*.png` line in .gitignore) — a repo change for a "
                   "person, not this card; report it in task_complete and do not edit .gitignore.")
+    # THE PICTURE IS CHECKED AGAINST ITS ROW before it is proposed (6 Nov 2026, tool.visual_review):
+    # ONODE-24's first 13 baselines carried the buy button on every error screen — a person found
+    # it in the PR after every gate was green. The VLM is asked which of the row's `Screen shows`
+    # / `Screen hides` texts it can see; a picture that contradicts its row is withdrawn and named
+    # (the app or the test is wrong — never propose evidence of a defect as the reference), an
+    # unreviewed one (VLM silent, no screen row) is proposed and flagged for the person.
+    review_lines, contradicted = [], []
+    if res["added"] and os.getenv("ARTEMIS_VISUAL_REVIEW", "1") != "0":
+        from core import visual_review
+        csv_path = os.path.join(workspace, "test_designs", f"{key}.csv") if key else ""
+        expectations = _csv_expectations(csv_path) if key and os.path.isfile(csv_path) else {}
+        verdicts = visual_review.review_baselines(workspace, res["added"], expectations)
+        review_lines = visual_review.report(verdicts)
+        for v in verdicts:
+            if v.get("ok") is False:
+                contradicted.append(v["rel"])
+                try:
+                    os.remove(os.path.join(workspace, v["rel"]))
+                except OSError:
+                    pass
+        res["added"] = [r for r in res["added"] if r not in contradicted]
     lines = [f"✅ proposed {len(res['added'])} new baseline(s) for the PR's reviewer: " + ", ".join(res["added"])
              if res["added"] else "ℹ️ no new picture to propose"]
+    if review_lines:
+        lines.append("Screenshot review (VLM, against each row's Screen shows / hides):")
+        lines += [f"  {ln}" for ln in review_lines]
+    if contradicted:
+        lines.append(f"⛔ {len(contradicted)} picture(s) NOT proposed — they contradict their row: "
+                     f"{', '.join(contradicted)}. The app or the test is wrong; find which (read the page, "
+                     f"re-check the assertion) and fix it — a reference picture must show what the row says. "
+                     f"If the APP is wrong, report it in task_complete as a finding; do not propose that picture.")
     if res["refused"]:
         lines.append(f"⛔ {len(res['refused'])} baseline(s) already exist and were NOT replaced "
                      f"({', '.join(res['refused'][:4])}) — if the screen changed on purpose, say so in "
