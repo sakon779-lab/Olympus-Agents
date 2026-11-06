@@ -199,6 +199,27 @@ try:
             check("on_tests_passed_done: card Done, then the QA PR merge is attempted", moves == [("ONODE-9", "done")] and merged == ["ONODE-9"])
             ch._merge_artemis_qa_pr = orig_m
             check("the role declares review.visual", "review.visual" in load_role("Themis").guardrails)
+
+            print("\n== 3c. a deploy that fails after the merge tells the card (6 Nov 2026) ==")
+            import agents.hermes.agent as hm
+            import core.tools.jira_ops as _jo
+            NOTES = []
+            orig_deploy, orig_note = hm.run_hermes_deploy, getattr(_jo, "add_issue_comment", None)
+            hm.run_hermes_deploy = lambda key: "❌ Deploy halted — smoke 0/1: the success body is missing ['idempotent']"
+            _jo.add_issue_comment = lambda key, body: NOTES.append((key, body))
+            try:
+                out = ch.on_code_merged({"payload": {"issue_key": "ONODE-9"}})
+                check("failed deploy → no deploy.done, the card gets Hermes's report",
+                      out == [] and NOTES and NOTES[0][0] == "ONODE-9" and "Deploy to the QA environment FAILED" in NOTES[0][1]
+                      and "missing ['idempotent']" in NOTES[0][1], (out, NOTES))
+                NOTES.clear()
+                hm.run_hermes_deploy = lambda key: "✅ Deployed and smoke-tested"
+                out = ch.on_code_merged({"payload": {"issue_key": "ONODE-9"}})
+                check("a green deploy → deploy.done, no comment", out and out[0]["type"] == "deploy.done" and NOTES == [], (out, NOTES))
+            finally:
+                hm.run_hermes_deploy = orig_deploy
+                if orig_note is not None:
+                    _jo.add_issue_comment = orig_note
         finally:
             ch.run_git_cmd, _sp.run = orig_git, orig_run
             ch._review_added_baselines, type(ch.settings).gate3_mode_for = orig_review, orig_mode

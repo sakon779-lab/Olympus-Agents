@@ -683,7 +683,21 @@ def on_code_merged(event):
     if _ok(res):
         env = "http://localhost:8001"
         return [make_event("deploy.done", {"issue_key": key, "env": env})]
-    return []  # failed deploys are surfaced by Hermes (self-heal) and dead-lettered by the bus
+    # A deploy that fails AFTER gate 3 merged the code is main broken for every card that follows,
+    # exactly like tests.failed — and until 6 Nov 2026 the only trace was a log line (ONODE-23: the
+    # smoke refused the merged code, the chain quiesced, nobody was told). Say so on the card, in
+    # Hermes's own words. Nothing is reverted automatically.
+    try:
+        from core.tools.jira_ops import add_issue_comment
+        add_issue_comment(key, "🔴 Deploy to the QA environment FAILED after this card was merged — "
+                               "main may be broken for every card that follows.\n\n"
+                               f"Hermes:\n{str(res or '').strip()[:1500] or '(no report)'}\n\n"
+                               "Decide: a contract revision, a code fix (new card), or an environment "
+                               "fix. Nothing was reverted automatically.")
+        logger.warning(f"🔴 {key}: deploy failed — commented on the card")
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"🔴 {key}: deploy failed and the card could not be told: {e}")
+    return []
 
 
 def on_deploy_done(event):
