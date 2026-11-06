@@ -5,13 +5,17 @@ label: Playwright Test
 tools: []
 # The QA repo's package.json carries @playwright/test; git_setup_workspace installs it so the
 # write guard (`npx playwright test --list`) and the run of record never fetch on the fly.
+# `playwright install chromium` too (idempotent, seconds once cached): until 6 Nov 2026 every
+# Playwright suite was API-only and no browser had ever been installed on this machine, so the
+# first [WEB] card (ONODE-24) failed every page row with "browserType.launch: Executable doesn't
+# exist" — a blocker Artemis has no shell to fix. The browser is the stack's own setup.
 toolchain:
   language: TypeScript
   runner: playwright
   test: npx playwright test
   test_markers: [playwright test]
   results: exit-code
-  setup: ["npm install --no-audit --no-fund"]
+  setup: ["npm install --no-audit --no-fund", "npx playwright install chromium"]
   local_dirs: [.venv/, node_modules/]
   fence: ts
 vars:
