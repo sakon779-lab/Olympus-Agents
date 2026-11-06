@@ -94,6 +94,10 @@ finally:
 
 print("== Athena/Themis: the name must be one the contract declares ==")
 check("declared constraint -> clear", ath._validate_constraint_rows([GOOD], CONTRACT) == [])
+# 6 Nov 2026 (ONODE-23): a UNIQUE INDEX in schema_changes is a constraint the deploy applies
+check("a unique index declared in schema_changes counts as a constraint",
+      ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_txn_id_unique'")],
+                                    {"schema_changes": ["CREATE UNIQUE INDEX IF NOT EXISTS passes_txn_id_unique ON passes (txn_id)"]}) == [])
 errs = ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_txn_check'")],
                                      CONTRACT)
 check("an invented name -> refused, listing what IS declared",

@@ -998,12 +998,18 @@ def _validate_constraint_rows(rows: list, contract) -> list:
     Before this form existed the only way through was to smuggle the words "JSON contains {...}"
     into prose (TC-014). The name ties the row to the contract: an invented constraint, or one
     the deploy never applies, is refused here rather than going red against QA."""
-    from core.schema_gate import _ADD_CHECK_RE
+    from core.schema_gate import _ADD_CHECK_RE, unique_target
     declared = set()
     for s in (contract or {}).get("schema_changes") or []:
         m = _ADD_CHECK_RE.match(s) if isinstance(s, str) else None
         if m:
             declared.add(m.group(2).lower())
+        # a UNIQUE INDEX refuses a write too, and Postgres names it as a constraint in the error
+        # ('duplicate key value violates unique constraint "passes_txn_id_unique"') — ONODE-23's
+        # revision round died on 8 identical refusals of a row naming exactly that (6 Nov 2026)
+        t = unique_target(s) if isinstance(s, str) else None
+        if t:
+            declared.add(t[0].lower())
     errors = []
     for i, row in enumerate(rows, 1):
         if not isinstance(row, dict):
