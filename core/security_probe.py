@@ -86,7 +86,10 @@ def red_team_policy(issue_key: str) -> Dict:
     sweep; nightly = only the sweep; off = never. Undeclared → per-card when the project has a
     target the red team may touch (security.targets or deploy.url), else off — never guessed.
     `auto_fix` (default false): Aegis's fix card starts its own design round instead of waiting
-    for a person. ARES_PER_CARD=0 on this machine turns every per-card run into nightly-only."""
+    for a person. ARES_PER_CARD=0 on this machine turns every per-card run into nightly-only.
+    `nightly_sweep` (default true, 6 Nov 2026): false = this project is left out of the nightly
+    Ares sweep (the one LLM spend of the night, ~$0.05 for ONODE) while its per-card attacks and
+    the free nightly replay of its closed findings go on. The user chose it for ONODE."""
     from core.roles import declared_project
     proj = declared_project(issue_key) or {}
     sec = proj.get("security") if isinstance(proj.get("security"), dict) else {}
@@ -102,7 +105,8 @@ def red_team_policy(issue_key: str) -> Dict:
             mode = "off"
     if mode == "per-card" and os.getenv("ARES_PER_CARD", "1").strip() == "0":
         mode = "nightly"
-    return {"mode": mode, "auto_fix": sec.get("auto_fix") is True}
+    return {"mode": mode, "auto_fix": sec.get("auto_fix") is True,
+            "nightly_sweep": sec.get("nightly_sweep") is not False}
 
 
 class Session:

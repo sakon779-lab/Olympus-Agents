@@ -372,9 +372,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   tags a fresh run, which in the chain's process would re-tag every other agent's tokens. Each
   child gets its own `RUN_TOKEN_CAP` (`ARES_RUN_TOKEN_CAP` 1M, `AEGIS_RUN_TOKEN_CAP` 600k,
   `SECURITY_TIMEOUT_S` 3600), logs in `logs/security/`. Policy = `.olympus/project.json`
-  `"security": {"red_team": "per-card"|"nightly"|"off", "auto_fix": false}`
+  `"security": {"red_team": "per-card"|"nightly"|"off", "auto_fix": false, "nightly_sweep": true}`
   (`security_probe.red_team_policy`; undeclared = per-card when a target resolves, else off;
-  `ARES_PER_CARD=0` = nightly only on this machine). **Nightly** (`tools/security_nightly`, started
+  `ARES_PER_CARD=0` = nightly only on this machine; `nightly_sweep: false` (6 Nov 2026) leaves the
+  project out of the nightly Ares sweep — the night's one LLM spend, ~$0.05 for ONODE — while
+  per-card attacks and the free replay of its closed findings go on; the user chose it for ONODE). **Nightly** (`tools/security_nightly`, started
   once a day by `run_kb_sync` at `SECURITY_NIGHTLY_HOUR`, default 2): every CLOSED finding replayed
   — OPEN again → reopened with a dated note — then one Ares sweep per opted-in project from its
   newest delivered card (`ARES_NIGHTLY_TOKEN_CAP`, `ARES_NIGHTLY=0` skips) and Aegis on each new

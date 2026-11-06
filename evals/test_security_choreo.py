@@ -44,14 +44,18 @@ try:
     print("== 1. the policy, from the project's own declaration ==")
     sp.targets_for = lambda key: {"base": "http://localhost:8006"}
     PROJECT.clear()
-    check("undeclared + a target → per-card", sp.red_team_policy("X-1") == {"mode": "per-card", "auto_fix": False})
+    check("undeclared + a target → per-card (nightly sweep on)", sp.red_team_policy("X-1") == {"mode": "per-card", "auto_fix": False, "nightly_sweep": True})
+    PROJECT["security"] = {"red_team": "per-card", "nightly_sweep": False}
+    check("per-card with nightly_sweep: false — attacks per card, left out of the sweep",
+          sp.red_team_policy("X-1") == {"mode": "per-card", "auto_fix": False, "nightly_sweep": False})
+    PROJECT.pop("security", None)
 
     def no_target(key):
         raise sp.Refused("no target")
     sp.targets_for = no_target
     check("undeclared + no target → off (never guessed)", sp.red_team_policy("X-1")["mode"] == "off")
     PROJECT["security"] = {"red_team": "nightly", "auto_fix": True}
-    check("declared nightly + auto_fix", sp.red_team_policy("X-1") == {"mode": "nightly", "auto_fix": True})
+    check("declared nightly + auto_fix", sp.red_team_policy("X-1") == {"mode": "nightly", "auto_fix": True, "nightly_sweep": True})
     PROJECT["security"] = {"red_team": "always"}
     try:
         sp.red_team_policy("X-1")

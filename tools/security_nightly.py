@@ -99,6 +99,9 @@ def sweep(sp=None, run=None, reachable=None) -> dict:
         if mode == "off":
             out["projects"][prefix] = "red team off"
             continue
+        if not sp.red_team_policy(card).get("nightly_sweep", True):
+            out["projects"][prefix] = "nightly sweep off (security.nightly_sweep: false) — per-card only; closed findings still replayed"
+            continue
         if not reachable(card):
             out["projects"][prefix] = "target does not answer — skipped, no tokens spent"
             continue
