@@ -66,6 +66,32 @@ HTML = """<!doctype html><html><body>
  <section data-state="error:months"><p data-testid="error-text">months must be an integer from 1 to 12</p></section>
 </article></body></html>"""
 
+print("== 0. Themis: publish-time review (pre_ui) vs gate 1 ==")
+# ONODE-24 (6 Nov 2026): the review Prometheus runs at publish said "UI card without a `ui`
+# section", so he fabricated one and looped; Iris never ran. pre_ui tolerates the missing
+# section and refuses a fabricated one; gate 1 (after Iris) still demands it.
+import agents.themis.agent as th0  # noqa: E402
+import core.contract_store as cs0  # noqa: E402
+_orig0 = (th0.get_design_contract, cs0.ui_mockup_from_git)
+WEB = dict(CONTRACT, summary="[WEB] quote page", endpoints=[{"method": "GET", "path": "/web/quote"}])
+try:
+    th0.get_design_contract = lambda key: WEB
+    cs0.ui_mockup_from_git = lambda key, base_branch="main": None
+    g = th0.review_design("ONODE-24", pre_ui=True).get("gaps") or []
+    check("pre_ui: a UI card without ui is NOT faulted for it", not any("UI card without" in x for x in g), g)
+    g = th0.review_design("ONODE-24").get("gaps") or []
+    check("gate 1: the same contract IS faulted (Iris must have run)", any("UI card without" in x for x in g), g)
+    th0.get_design_contract = lambda key: dict(WEB, ui=dict(UI, source="iris", mockup=".olympus/contracts/ONODE-24.ui.html"))
+    g = th0.review_design("ONODE-24", pre_ui=True).get("gaps") or []
+    check("pre_ui: a ui section with no mockup on the branch = written before Iris → drop it",
+          any("written before Iris" in x and "Drop the `ui` key" in x for x in g), g)
+    cs0.ui_mockup_from_git = lambda key, base_branch="main": HTML
+    g = th0.review_design("ONODE-24", pre_ui=True).get("gaps") or []
+    check("pre_ui: ui + mockup on the branch (a revision after Iris) is reviewed normally, not dropped",
+          not any("written before Iris" in x or "UI card without" in x for x in g), g)
+finally:
+    th0.get_design_contract, cs0.ui_mockup_from_git = _orig0
+
 print("== 1. validate_ui ==")
 check("a sound ui has no gaps", uc.validate_ui(dict(CONTRACT, ui=UI)) == [], uc.validate_ui(dict(CONTRACT, ui=UI)))
 check("no ui section", uc.validate_ui(CONTRACT) == ["no `ui` section"])

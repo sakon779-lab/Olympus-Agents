@@ -420,8 +420,17 @@ def _unapplied_migration_gap(contract: dict) -> list:
 
 
 @_logged("design")
-def review_design(issue_key: str) -> dict:
-    """Review the published Design Contract against the Jira requirement."""
+def review_design(issue_key: str, pre_ui: bool = False) -> dict:
+    """Review the published Design Contract against the Jira requirement.
+
+    `pre_ui` = the publish-time check Prometheus runs on his own contract, BEFORE Iris has had
+    her turn (prometheus `_themis_verdict`). There a UI card without a `ui` section is not a gap
+    — the chain hands the card to Iris next (`on_design_ready_review` → ui.requested) — while a
+    `ui` section with no mockup on the branch IS one: Prometheus wrote what is Iris's. Found
+    6 Nov 2026 on ONODE-24, the first [WEB] card after review.ui: the publish-time review said
+    "UI card without a `ui` section", so Prometheus fabricated one (source: "iris", a mockup path
+    that did not exist) and looped against the next refusal until max steps; Iris never ran.
+    The chain's gate 1 (`pre_ui=False`, after Iris) still requires the section."""
     issue_key = issue_key.strip().upper()
     settings.CURRENT_AGENT_NAME = "Themis"
     contract = get_design_contract(issue_key)
@@ -463,15 +472,22 @@ def review_design(issue_key: str) -> dict:
     from core import ui_contract as _uc
     if _uc.is_ui_card(contract, issue_key):
         if not isinstance(contract.get("ui"), dict) or not contract.get("ui"):
-            gaps.append("UI card without a `ui` section — Iris designs the screens first (ui.requested)")
+            if not pre_ui:   # at publish time Iris has not run yet — the chain sends her next
+                gaps.append("UI card without a `ui` section — Iris designs the screens first (ui.requested)")
         else:
-            gaps += [f"ui: {g}" for g in _uc.validate_ui(contract)]
             from core.contract_store import ui_mockup_from_git
             html = ui_mockup_from_git(issue_key)
-            if html is None:
-                gaps.append(f"ui.mockup {contract['ui'].get('mockup')} is not on the card's branch")
+            if pre_ui and html is None:
+                gaps.append("`ui` section written before Iris ran — no mockup is on the card's branch. "
+                            "Drop the `ui` key entirely (do not fake source=\"iris\"): Iris adds the ui "
+                            "section AND the mockup after you publish; your job is the API and the "
+                            "errors she builds the screen from.")
             else:
-                gaps += [f"mockup: {g}" for g in _uc.validate_mockup(html, contract["ui"])]
+                gaps += [f"ui: {g}" for g in _uc.validate_ui(contract)]
+                if html is None:
+                    gaps.append(f"ui.mockup {contract['ui'].get('mockup')} is not on the card's branch")
+                else:
+                    gaps += [f"mockup: {g}" for g in _uc.validate_mockup(html, contract["ui"])]
 
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})

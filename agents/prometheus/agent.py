@@ -1678,7 +1678,9 @@ def _themis_verdict(issue_key: str) -> dict | None:
     previous = settings.CURRENT_AGENT_NAME
     try:
         from agents.themis.agent import review_design
-        return review_design(issue_key)
+        # pre_ui: Iris has not had her turn — a UI card is allowed to have no `ui` section here
+        # (ONODE-24, 6 Nov 2026: demanding it made Prometheus fabricate one and loop)
+        return review_design(issue_key, pre_ui=True)
     finally:
         settings.CURRENT_AGENT_NAME = previous
 
