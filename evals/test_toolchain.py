@@ -244,9 +244,15 @@ git(ws, "commit", "-q", "-m", "real work under lib/")
 seen.clear()
 script[:] = ['{"action": "task_complete", "args": {"summary": "done"}}']
 out = ha.run_hephaestus_task("Implement NODE-1", job_id="toolchain_eval_3", max_steps=1)
-hist = "\n".join(m["content"] for m in ha.checkpoint_state("toolchain_eval_3").get("history", []))
-check("lib/*.ts counts as source: real work + a PR is accepted", "REJECTED" not in hist and not script,
-      hist[-600:])
+# Only the TURNS after the prompt (system + the task message): the prompt's own protocol text
+# says "gets the message REJECTED as ambiguous", so grepping the whole history finds a rejection
+# that never happened. Until 5 Nov a finished thread kept no history at all, which made this
+# check pass on an empty string — it is refused empty now.
+history = ha.checkpoint_state("toolchain_eval_3").get("history", [])
+turns = "\n".join(str(m.get("content", "")) for m in history[2:])
+check("lib/*.ts counts as source: real work + a PR is accepted",
+      len(history) >= 2 and "REJECTED" not in turns and "NO source files" not in turns and not script,
+      {"messages": len(history), "turns_tail": turns[-400:]})
 
 print("\n== 5. write guards follow the registry; infra uses the stack's manifests ==")
 from core.tools import file_ops as fo  # noqa: E402
