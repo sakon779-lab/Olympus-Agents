@@ -578,7 +578,50 @@ def apply_schema_changes(issue_key: str, stmts, breaking_changes=None, uri: str 
         finally:
             conn.close()
     except Exception as e:
-        return False, f"schema_changes failed on live QA DB: {str(e).splitlines()[0][:300]}"
+        msg = str(e).splitlines()[0][:300]
+        hint = _unique_violation_hint(stmts, msg, uri)
+        return False, f"schema_changes failed on live QA DB: {msg}{hint}"
+
+
+_UNIQUE_TARGET_RE = re.compile(r"CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+(\w+)\s*\(\s*(\w+)\s*\)", re.I)
+
+
+def unique_target(stmt: str):
+    """(index, table, column) of a single-column CREATE UNIQUE INDEX, else None."""
+    m = _UNIQUE_TARGET_RE.search(stmt or "")
+    return (m.group(1), m.group(2), m.group(3)) if m else None
+
+
+def _unique_violation_hint(stmts, msg: str, uri: str) -> str:
+    """When a UNIQUE index cannot be created, say WHICH values are duplicated (and how many rows
+    each) — ONODE-23 (6 Nov 2026): 'could not create unique index "passes_txn_id_unique"' said
+    nothing, and the four offending rows were Hermes's own smoke passes. Best-effort: any failure
+    to look adds nothing."""
+    if "could not create unique index" not in msg.lower():
+        return ""
+    idx = msg.split('"')[1] if msg.count('"') >= 2 else ""
+    target = next((t for t in (unique_target(s) for s in stmts) if t and (not idx or t[0] == idx)), None)
+    if not target:
+        return ""
+    _, table, col = target
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {col}, count(*) FROM {table} WHERE {col} IS NOT NULL "
+                            f"GROUP BY {col} HAVING count(*) > 1 ORDER BY 2 DESC LIMIT 5")
+                rows = cur.fetchall()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return ""
+    if not rows:
+        return ""
+    dup = ", ".join(f"{col}={v!r} ×{n}" for v, n in rows)
+    return (f" — duplicates on {table}: {dup}. A unique index needs the data clean first: "
+            f"quarantine or delete the duplicates (a smoke_txn* value is a leftover of Hermes's own "
+            f"smoke test — delete it), then re-run the deploy.")
 
 
 # --- ORM ↔ live DB verification (closes the ritual's REVERSE direction, SCRUM-55) --------------

@@ -471,11 +471,16 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # generic success body; best-effort (no mock_url / unreachable → skip, worst case is the old
     # behaviour). Reset in the teardown below so Athena/Artemis start from a clean MockServer.
     if cfg.get("mock_url"):
+        # The stubbed charge's txn_id is UNIQUE per deploy. It was the constant "smoke_txn", so every
+        # deploy left one more ACTIVE pass sharing it — and ONODE-23's `CREATE UNIQUE INDEX
+        # passes_txn_id_unique` halted the deploy on four rows that were all Hermes's own (6 Nov 2026).
+        # A smoke row is a deploy artefact; it must never look like a data defect.
+        smoke_txn = f"smoke_txn_{int(time.time())}"
         try:
             session.put(f"{cfg['mock_url']}/mockserver/expectation", json={
                 "httpRequest": {},
                 "httpResponse": {"statusCode": 200,
-                                 "body": '{"status": "SUCCESS", "txn_id": "smoke_txn"}'},
+                                 "body": '{"status": "SUCCESS", "txn_id": "%s"}' % smoke_txn},
             }, timeout=5)
         except Exception as e:
             lines.append(f"  ⚠️ could not arm MockServer catch-all: {e}")

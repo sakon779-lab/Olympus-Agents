@@ -210,3 +210,11 @@ if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
     sys.exit(1)
 print("✅ all checks passed")
+
+# 6 Nov 2026 (ONODE-23): a UNIQUE index that cannot be created names the duplicate values
+from core.schema_gate import unique_target, _unique_violation_hint  # noqa: E402
+assert unique_target("CREATE UNIQUE INDEX IF NOT EXISTS passes_txn_id_unique ON passes (txn_id)") == ("passes_txn_id_unique", "passes", "txn_id")
+assert unique_target("ALTER TABLE passes ADD COLUMN x int") is None
+assert _unique_violation_hint(["CREATE UNIQUE INDEX i ON t (c)"], "syntax error at or near", "postgresql://nowhere") == ""
+assert _unique_violation_hint(["ALTER TABLE t ADD COLUMN c int"], 'could not create unique index "i"', "postgresql://nowhere") == ""
+print("  PASS unique_target / unique-violation hint (parse only; the DB lookup is best-effort)")
