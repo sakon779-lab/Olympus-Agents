@@ -810,12 +810,29 @@ from core.roles import (load_role as _load_role, prompt_head as _prompt_head,  #
 _SKILLS = _skill_texts("Artemis", _load_role("Artemis").stack.get("default"))
 
 
-def build_system_prompt(stack: str = None) -> str:
+# In native tool-calling mode the file travels inside the call's own `content` argument — the
+# provider encodes it, so the reference pattern (a fenced block + "LAST_CODE_BLOCK") that exists
+# only because a model cannot hand-write a 250-line file inside JSON text has nothing to fix.
+# The output limit is still real, so the batching rule stays.
+NATIVE_CONTENT_DELIVERY = """*** ⚡ CONTENT DELIVERY (native tool calls) ***
+You call tools directly. Pass the COMPLETE file as the `content` argument of `write_file` /
+`append_file` — no Markdown block, no "LAST_CODE_BLOCK" placeholder. A long suite still meets the
+output limit: write the first 6-8 cases with `write_file`, then `append_file` the rest in batches of
+6-8, then run it. One tool call per turn."""
+
+
+def build_system_prompt(stack: str = None, native: bool = None) -> str:
     """The system prompt for one stack — role head, neutral protocol, and the stack's
-    slots (core/roles.py). Default stack = the prompt this agent always had."""
+    slots (core/roles.py). Default stack = the prompt this agent always had.
+    `native` (default: ARTEMIS_TOOL_MODE) swaps ONLY the content-delivery section."""
     if stack is None:
         stack = _load_role("Artemis").stack.get("default")
-    _SKILLS = _skill_texts("Artemis", stack)
+    if native is None:
+        from core.tool_schema import tool_mode
+        native = tool_mode("Artemis") == "native"
+    _SKILLS = dict(_skill_texts("Artemis", stack))
+    if native:
+        _SKILLS["stack-content-delivery.md"] = NATIVE_CONTENT_DELIVERY
     _ROLE_HEAD = _prompt_head("Artemis", stack)
     return f"""
 {_ROLE_HEAD}
@@ -1016,7 +1033,15 @@ def _turn(st: dict) -> dict:
             # model never silently loses early errors to the context window (core.history_trim)
             from core.history_trim import compact_history
             history = compact_history(history, agent="Artemis")
-            content = query_qwen_with_retry(history, agent="Artemis", think=False)
+            # native tool-calling when ARTEMIS_TOOL_MODE=native (core/tool_schema.py): the provider
+            # returns a structured call and core/llm_langchain speaks it back as ONE {"action": …}
+            # text, so everything below is unchanged. Why: on DeepSeek v4-flash Artemis answers in
+            # DSML on ~95% of turns anyway (5-6 Nov 2026: 47/50, 48/50) and core/parser.py guesses
+            # the shape from text — six shapes so far, each new one cost a round before it was
+            # known. Native receives the same call through the channel the model means to use.
+            from core.tool_schema import native_tools
+            content = query_qwen_with_retry(history, agent="Artemis", think=False,
+                                            tools=native_tools("Artemis", TOOLS))
         except LLMQueryError as e:
             logger.error(f"❌ LLM query failed after retries: {e}")
             raise Halt(f"LLM query failed after retries: {e}")

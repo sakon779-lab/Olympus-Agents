@@ -148,6 +148,63 @@ check("the second turn saw the tool output in history",
       any("SQL result: 42" in str(m.get("content", "")) for m in MSGS[-1]), MSGS[-1][-1:])
 os.environ.pop("APOLLO_TOOL_MODE", None)
 
+print("\n== 6. the real Artemis loop, native mode, end to end (6 Nov 2026) ==")
+# The file rides inside the call's `content`; no fenced block, no LAST_CODE_BLOCK. The loop's own
+# path for inline content (`"content" in args`) takes it; the tests-must-pass hook still gates
+# task_complete on a passing run; the prompt carries the native delivery section.
+os.environ["ARTEMIS_TOOL_MODE"] = "native"
+os.environ["ARTEMIS_STACK"] = "playwright"
+os.environ["ARTEMIS_SKIP_DEPLOY_GATE"] = "true"   # no Hermes here; the gate is not what is measured
+os.environ["ARTEMIS_SERVICE_X"] = "node_demo"      # the fake project X declares its QA folder this way
+settings.CURRENT_AGENT_NAME = "Artemis"
+ws = tempfile.mkdtemp(prefix="native_eval_artemis_")
+settings.__class__.AGENT_WORKSPACE = property(lambda self: ws)
+import agents.artemis.agent as aa  # noqa: E402
+SPEC = ('import { test, expect } from "@playwright/test";\n'
+        'test("TC-001 answers 200", async ({ request }) => {\n'
+        '  const res = await request.get("/web/quote");\n  expect(res.status()).toBe(200);\n});\n')
+replies = [AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"file_path": "tests/node_demo/X-9.spec.ts", "content": SPEC}, "id": "1"}]),
+           AIMessage(content="", tool_calls=[{"name": "run_project_checks", "args": {}, "id": "2"}]),
+           AIMessage(content="", tool_calls=[{"name": "task_complete", "args": {"summary": "X-9 automated: 1 case, gates green."}, "id": "3"}])]
+model = FakeModel(replies)
+ll._make_model = lambda *a, **k: model
+BOUND.clear()
+ran = []
+
+
+def fake_exec(action, args):
+    ran.append((action, dict(args)))
+    if action == "write_file":
+        p = os.path.join(ws, args["file_path"])
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(args["content"])
+        return {"success": True, "output": f"✅ File Written: {p}"}
+    if action == "run_project_checks":
+        return {"success": True, "output": "Repo gates: PASSED\n- node_demo-e2e: passed"}
+    return {"success": True, "output": f"✅ {action} done"}
+
+
+aa.execute_tool_dynamic = fake_exec
+with contextlib.redirect_stdout(io.StringIO()):
+    result = aa.run_artemis_task("Automate the test cases for ticket X-9 against the deployed QA env.",
+                                 job_id="native_eval_artemis", max_steps=6)
+check("the role's Playwright tools were bound (write_file, run_project_checks, propose_baselines; no run_robot_test)",
+      BOUND and {"write_file", "run_project_checks", "propose_baselines", "task_complete"} <= set(BOUND[0])
+      and "run_robot_test" not in BOUND[0], BOUND[:1])
+check("write_file received the file through `content` — no Markdown block involved",
+      any(a == "write_file" and k.get("content") == SPEC for a, k in ran), [a for a, _ in ran])
+check("the file landed and the run finished on task_complete after a passing gate",
+      os.path.exists(os.path.join(ws, "tests", "node_demo", "X-9.spec.ts")) and "X-9 automated" in str(result), result)
+check("the native prompt carries the native delivery section and not the fenced-block rule",
+      "CONTENT DELIVERY (native tool calls)" in aa.build_system_prompt("playwright")
+      and "NEVER put file content inside the JSON" not in aa.build_system_prompt("playwright"))
+check("text mode keeps the fenced-block rule (default prompt untouched)",
+      "NEVER put file content inside the JSON" in aa.build_system_prompt("playwright", native=False)
+      and "CONTENT DELIVERY (native tool calls)" not in aa.build_system_prompt("playwright", native=False))
+os.environ.pop("ARTEMIS_TOOL_MODE", None)
+os.environ.pop("ARTEMIS_STACK", None)
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

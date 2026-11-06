@@ -36,7 +36,11 @@ TASK_COMPLETE = {
 
 
 def tool_mode(agent: str) -> str:
-    v = (os.getenv(f"{(agent or '').upper()}_TOOL_MODE") or "text").strip().lower()
+    """`<AGENT>_TOOL_MODE`: the process env first, then `.env` — a plain process (run_fullchain,
+    an MCP job child) never has `.env` in os.environ; only pydantic reads it (the EMBEDDING_NUM_GPU
+    lesson, 5 Nov 2026). Anything but "native" is text."""
+    from core.config import env_value
+    v = (env_value(f"{(agent or '').upper()}_TOOL_MODE") or "text").strip().lower()
     return v if v in ("text", "native") else "text"
 
 
