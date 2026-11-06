@@ -92,6 +92,31 @@ def tests_must_pass_after(ctx):
         missing = [f for f in ctx.state.get("written", [])
                    if _SPEC_FILE.search(f) and f.replace("\\", "/").rsplit("/", 1)[-1] not in out]
         ctx.state["passed"] = passed and not missing
+        # A red that sits ENTIRELY in other cards' specs this branch never touched is not this
+        # round's to fix and not its to wait on (ONODE-12's amend round was refused for ONODE-16's
+        # red, and vice versa): the files are named, the round reports them, and the chain turns
+        # them into a design revision of this card that declares `modifies.cards` for them
+        # (core/amend_scope, 6 Nov 2026). Any failure of its own = fix on fail, as always.
+        ctx.state["red_elsewhere"] = {}
+        if not passed:
+            try:
+                from core.agent_context import get_issue_key
+                from core.amend_scope import format_red, red_in_other_cards
+                own = get_issue_key() or ""
+                touched = _branch_changed_files()
+                reds = red_in_other_cards(out, own, touched)
+                every = red_in_other_cards(out, "", ())
+                ctx.state["red_elsewhere"] = reds
+                if reds and set(every) == set(reds):
+                    return Note(f"⛔ The ONLY red is in other cards' specs that this branch did not "
+                                f"touch — {format_red(reds)}. Those tests encode behaviour this card "
+                                f"changed; amending them is this card's work, declared in its contract, "
+                                f"not yours to improvise: do NOT edit them, do NOT loosen anything. Call "
+                                f"task_complete now with status 'blocked' and a summary that starts "
+                                f"with BLOCKED and quotes that line verbatim (`{format_red(reds)}`) — "
+                                f"the chain turns it into a design revision of this card.")
+            except Exception:  # noqa: BLE001 — naming the red is help, never a gate
+                pass
         if passed and missing:
             return Note(f"⚠️ NOT A PASS FOR YOUR WORK: the gates passed, but their output never "
                         f"mentions {missing} — the run did not collect the spec(s) you wrote. A "
@@ -385,6 +410,20 @@ def _flow_report(problems: list) -> str:
             f"the finding — never move the expectation.")
 
 
+def _branch_changed_files() -> list:
+    """Every path this branch changed against origin/main, committed or not. [] without git."""
+    try:
+        from core.config import settings
+        from core.tools.git_ops import run_git_cmd
+        ws = settings.AGENT_WORKSPACE
+        out = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=ws, check=False) or "")
+        out += "\n" + str(run_git_cmd("git diff --name-only HEAD", cwd=ws, check=False) or "")
+        out += "\n" + str(run_git_cmd("git ls-files --others --exclude-standard", cwd=ws, check=False) or "")
+        return [p.strip() for p in out.splitlines() if p.strip()]
+    except Exception:
+        return []
+
+
 def _branch_specs() -> list:
     """Every spec this branch carries against origin/main — not only the ones written this round.
 
@@ -396,14 +435,18 @@ def _branch_specs() -> list:
         key = (get_issue_key() or "").strip().upper()
         if not key:
             return []    # no card in context — nothing to scope to
-        from core.config import settings
-        from core.tools.git_ops import run_git_cmd
-        ws = settings.AGENT_WORKSPACE
-        out = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=ws, check=False) or "")
-        out += "\n" + str(run_git_cmd("git diff --name-only HEAD", cwd=ws, check=False) or "")
-        # only THIS card's specs (named after it) — another card's file is its own round's business
-        return [p.strip() for p in out.splitlines()
-                if p.strip() and _SPEC_FILE.search(p.strip()) and key in p.strip().upper()]
+        # THIS card's specs (named after it) — and the other cards' specs its contract declares it
+        # amends (`modifies.cards`, core/amend_scope): those are checked against THEIR CSVs. Any
+        # other card's file is its own round's business.
+        keys = {key}
+        try:
+            from core.amend_scope import cross_cards
+            from core.tools.apollo_client import get_design_contract
+            keys |= set(cross_cards(get_design_contract(key)))
+        except Exception:  # noqa: BLE001 — no contract readable = own specs only
+            pass
+        return [p for p in _branch_changed_files()
+                if _SPEC_FILE.search(p) and any(k in p.upper() for k in keys)]
     except Exception:
         return []
 
@@ -420,6 +463,97 @@ def spec_fidelity_after(ctx):
         return Note(f"⚠️ This spec does not automate its CSV rows faithfully ({len(problems)}):\n"
                     + _fidelity_report(problems))
     return None
+
+
+# ─────────────────────────────────────────────────────────── tool.spec_amend_scope (Artemis, playwright)
+def _spec_scope_problems(path: str) -> list:
+    """Tests of a DELIVERED spec (on origin/main) that this branch changed or dropped without a
+    declaration — the spec twin of Athena's CSV amend scope (core/artifact_diff).
+
+    ONODE-16's amend round (6 Nov 2026): the contract declared TC-016, and Artemis rewrote the
+    whole delivered file — 19 green tests regenerated, TC-013/TC-015 re-automated her own way —
+    because nothing held a spec to its delivered text the way the CSV gate holds rows. A test is
+    keyed by its CaseID (`_spec_cases`); the allowed set is the file's card's `modifies.cases`
+    plus the current card's `modifies.cards[<file's card>]` (core/amend_scope). Additions are
+    free; shared hooks, imports and helpers are not compared. Fail-open: no git, no baseline, no
+    CaseIDs = nothing to hold."""
+    import os
+    try:
+        from core.config import settings
+        from core.tools.git_ops import run_git_cmd
+        from core.ticket_key import TICKET_KEY_RE
+        from agents.artemis.agent import _spec_cases
+        from core.agent_context import get_issue_key
+        from core.amend_scope import allowed_cases
+        from core.tools.apollo_client import get_design_contract
+        ws = settings.AGENT_WORKSPACE
+        full = path if os.path.isabs(path) else os.path.join(ws, path)
+        if not os.path.isfile(full):
+            return []
+        rel = os.path.relpath(full, ws).replace("\\", "/")
+        m = TICKET_KEY_RE.search(os.path.basename(rel).upper())
+        if not m:
+            return []
+        file_key = m.group(0)
+        delivered = str(run_git_cmd(f"git show origin/main:{rel}", cwd=ws, check=False) or "")
+        if not delivered or "fatal:" in delivered[:200] or "test(" not in delivered:
+            return []                                   # a new spec: nothing delivered to keep
+        with open(full, encoding="utf-8") as f:
+            current = f.read()
+        old, new = _spec_cases(delivered), _spec_cases(current)
+        if not old:
+            return []
+        allowed = set(allowed_cases(file_key, get_issue_key() or file_key, get_design_contract))
+        # whitespace is free, and so is the tail: `_spec_cases` slices a test up to the NEXT test, so
+        # the last test carries the describe's closing `});` — a test added after it would read
+        # as a change to it. Trailing closers are not the test.
+        norm = lambda s: re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()  # noqa: E731
+        problems = []
+        for tc, body in old.items():
+            if tc in allowed:
+                continue
+            if tc not in new:
+                problems.append(f"{file_key} {tc}: a DELIVERED test was REMOVED and no contract declares it")
+            elif norm(new[tc]) != norm(body):
+                problems.append(f"{file_key} {tc}: a DELIVERED test was CHANGED and no contract declares it")
+        return problems
+    except Exception:  # noqa: BLE001 — the scope check is a gate on evidence; no evidence, no gate
+        return []
+
+
+def _spec_scope_report(problems: list) -> str:
+    shown = "\n".join(f"  - {p}" for p in problems[:15])
+    more = f"\n  … and {len(problems) - 15} more" if len(problems) > 15 else ""
+    return (f"{shown}{more}\n👉 A delivered test is the spec: reproduce it from origin/main byte for "
+            f"byte (`git show origin/main:<path>` through read_file is not available — re-read the "
+            f"delivered file you were given, keep every test you were not asked to change exactly as "
+            f"it was). Only the CaseIDs a contract declares (this card's `modifies.cases`, or another "
+            f"card's `modifies.cards` naming this file) may change or go; adding tests is always fine. "
+            f"If a delivered test is wrong, that is a finding for task_complete, not an edit.")
+
+
+def spec_amend_scope_after(ctx):
+    """A spec just written is compared with its delivered version; the agent hears it at once."""
+    path = str((ctx.args or {}).get("file_path", ""))
+    if ctx.action not in ("write_file", "append_file") or not _SPEC_FILE.search(path):
+        return None
+    problems = _spec_scope_problems(path)
+    if problems:
+        return Note(f"⚠️ This spec changes delivered tests nobody declared ({len(problems)}):\n"
+                    + _spec_scope_report(problems))
+    return None
+
+
+def spec_amend_scope_before(ctx):
+    """Publishing is refused while a delivered test on the branch changed without a declaration."""
+    if ctx.action not in _PUBLISH:
+        return None
+    problems = [p for s in _branch_specs() for p in _spec_scope_problems(s)]
+    if not problems:
+        return None
+    print(f"⛔ SPEC AMEND SCOPE — blocked {ctx.action} ({len(problems)} problem(s))")
+    return Block(f"❌ BLOCKED: '{ctx.action}' — delivered tests changed without a declaration "
+                 f"({len(problems)}):\n" + _spec_scope_report(problems))
 
 
 def spec_fidelity_before(ctx):

@@ -1028,6 +1028,9 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     if _ik:
         from core import perf_budget as _pb
         _perf = _pb.brief(_load_contract_for(_ik), _ik, _svc)
+        # ...and the other cards' tests this card rewrites (core/amend_scope, 6 Nov 2026)
+        from core.amend_scope import brief as _amend_brief
+        _perf += _amend_brief(_load_contract_for(_ik), _ik, "spec", _svc)
     history = [
         {"role": "system", "content": build_system_prompt(_stack)},
         {"role": "user", "content": task + _routing + _perf}
@@ -1210,6 +1213,13 @@ def _turn(st: dict) -> dict:
                 result_summary = _round_verdict(
                     result_summary, args.get("status"),
                     bool(_guard_state("completion.tests_must_pass").get("passed")))
+                # a red that sits entirely in another card's untouched spec ends the round with
+                # ONE machine line the chain reads back into a design revision of THIS card
+                # (core/amend_scope.red_in_other_cards, 6 Nov 2026) — wording is not evidence
+                _tm = _guard_state("completion.tests_must_pass")
+                if _tm.get("red_elsewhere") and not _tm.get("passed"):
+                    from core.amend_scope import format_red
+                    result_summary = f"{result_summary}\n⛔ {format_red(_tm['red_elsewhere'])}"
                 final_result = result_summary
                 step_outputs.append(f"Task Completed: {result_summary}")
                 break

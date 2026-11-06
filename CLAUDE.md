@@ -513,6 +513,31 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `run_project_checks` lists the test files the passing gates ran, and "PASSED" without the written
   spec in that list is not a pass (ONODE-2 #197: 18 specs outside testDir, gate green on health.spec
   alone). `evals/test_artemis_ran_it.py`, `evals/test_tdd_obligations.py`.
+- **Nobody works on a red main — the changing card amends every test it breaks (since 6 Nov 2026,
+  `core/amend_scope.py`).** ONODE-23's UNIQUE txn_id turned ONODE-12's and ONODE-16's delivered suites
+  red on QA main; each card's amend round was refused by the OTHER card's red (tests-must-pass wants
+  the whole suite), and the honest exit was a person publishing a green spec by hand. The user's
+  verdict: an agent working on a red branch is wrong in the first place. Now the changing card's
+  contract declares `"modifies": {"cards": {"ONODE-12": ["TC-003"], "ONODE-16": ["TC-016"]}}` (its own
+  rows stay in `modifies.cases`) and ITS agents do the work in ONE round and PR: Athena rewrites exactly
+  those rows in the other cards' CSVs (save gate `tool.amend_scope` allows own `modifies.cases` ∪ the
+  current card's `modifies.cards[<file>]` — `allowed_cases`; gate 2 `review.amend_scope` re-checks every
+  CSV on the branch file by file, an amended row judged by ITS card's contract, a declared-but-unchanged
+  row a gap), Artemis rewrites exactly those tests in their specs (`tool.spec_amend_scope`: a delivered
+  spec's undeclared tests stay byte-identical, keyed by CaseID — ONODE-16's amend round regenerated 5 of
+  19 delivered tests for one declared row; Note on write, publish refused), and the suite is green on her
+  branch before anything is published. The declaration is DISCOVERED the only honest way, by a run: a red
+  that sits entirely in other cards' specs the branch never touched is named by the tests-must-pass hook
+  (`red_in_other_cards`, a Note telling her to report, not fix), ends the round with one machine line
+  `RED ELSEWHERE: ONODE-16: TC-016`, and `on_deploy_done` turns it into ONE automatic `design.requested`
+  of the changing card (`MAX_CROSS_CARD_REVISIONS` = 1 per card per process; the card's comment says so)
+  — Prometheus declares the cards, Athena and Artemis amend, Hephaestus's round is contract-only.
+  Prometheus's save judges the declaration's shape (`amend_scope.problems`) and, since the same day,
+  **a revision carries every top-level key of the published contract forward** (`_check_revision_drops`:
+  `test_layers`, `modifies`, `ui`, `performance`, `schema_changes`, …; retire one by setting its empty
+  value explicitly) — the ONODE-16 revision had dropped `test_layers`, E11's breaker 503 fell back to
+  acceptance, Athena added a QA row nobody can run and the suite went red on it. Cross-card CSVs reach
+  the KB on `testcsv.ready`. `evals/test_cross_card_amend.py` (9 sections, no LLM, no git).
 
 ## Roadmap (from PLAN.md)
 

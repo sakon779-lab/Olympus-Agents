@@ -615,6 +615,18 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
         return [f"saved CSV unreadable: {e}"], []
     if not rows:
         return [f"saved CSV at {path} has no data rows"], []
+    return _row_validator_errors(issue_key, rows, contract), rows
+
+
+def _athena_csv_path(key: str) -> str:
+    """The CSV of `key` on Athena's disk (her branch) — her workspace is {qa-repo}_Athena."""
+    qa_repo = settings.QA_REPO_URL.split("@")[-1].split("/")[-1].replace(".git", "")
+    return os.path.join(settings.BASE_WORKSPACE_DIR, f"{qa_repo}_Athena", "test_designs", f"{key}.csv")
+
+
+def _row_validator_errors(issue_key: str, rows: list, contract: dict = None) -> list:
+    """Athena's CURRENT row validators over `rows` of test_designs/<issue_key>.csv, judged
+    against THAT card's contract. [] when the validators themselves cannot run."""
     try:
         from agents.athena.agent import (_acceptance_errors, _validate_covers,
                                          _validate_error_contract, _validate_error_coverage,
@@ -639,8 +651,56 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
             errors += list(_validate_error_coverage(rows, _acceptance_errors(contract, contract_errors)))
     except Exception as e:  # validator infra must never fake a rejection
         logger.warning(f"gate-2 CSV validation unavailable: {e}")
-        return [], rows
-    return errors, rows
+        return []
+    return errors
+
+
+def _validate_amend_scope(issue_key: str, contract: dict) -> list:
+    """review.amend_scope (6 Nov 2026): every CSV the test-design branch carries — the card's own
+    and each card its contract's `modifies.cards` names — changed ONLY the rows a contract
+    declares, and an amended row of another card still passes THAT card's validators (its
+    error_contract, its Covers). Why: ONODE-23's UNIQUE txn_id turned ONODE-12's and ONODE-16's
+    delivered suites red; the only way to amend them was a revision round per card, and each was
+    refused because the other was still red. Now the changing card's own Athena amends them, in
+    this PR, and the reviewer checks the blast radius file by file. Fails OPEN when origin/main
+    cannot be read (no baseline is not evidence of a rewrite)."""
+    import csv as _csv
+    from core.amend_scope import allowed_cases, cross_cards
+    from core.artifact_diff import check_amend_scope, delivered_rows, diff_by_key, rows_by_case_id
+    errors = []
+    try:
+        from agents.athena.agent import _without_covers
+    except Exception:  # noqa: BLE001
+        return errors
+    ws = os.path.dirname(os.path.dirname(_athena_csv_path(issue_key)))
+    targets = [(issue_key, None)] + sorted(cross_cards(contract).items())
+    for key, declared_ids in targets:
+        path = _athena_csv_path(key)
+        if not os.path.isfile(path):
+            if declared_ids:
+                errors.append(f"{key}: the contract amends {declared_ids} but test_designs/{key}.csv "
+                              f"is not on the test-design branch")
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                rows = list(_csv.DictReader(f))
+        except (OSError, UnicodeDecodeError) as e:
+            errors.append(f"{key}: saved CSV unreadable: {e}")
+            continue
+        if declared_ids:   # another card's rows: still that card's contract that judges them
+            other = get_design_contract(key)
+            errors += [f"{key}: {e}" for e in _row_validator_errors(key, rows, other if isinstance(other, dict) else None)]
+        prev, found = delivered_rows(ws, f"test_designs/{key}.csv")
+        if not found:
+            continue
+        d = diff_by_key(rows_by_case_id(_without_covers(prev)), rows_by_case_id(_without_covers(rows)))
+        allowed = allowed_cases(key, issue_key, get_design_contract)
+        errors += [f"{key}: {p}" for p in check_amend_scope(d, allowed)]
+        for tc in (declared_ids or []):
+            if tc not in d["modified"] and tc not in d["added"] and tc not in d["removed"]:
+                errors.append(f"{key}: {tc} is declared in modifies.cards but the row is unchanged "
+                              f"— amend it, or drop it from the declaration")
+    return errors
 
 
 @_logged("tests")
@@ -672,6 +732,14 @@ def review_tests(issue_key: str) -> dict:
             "gaps": [f"machine validation of the saved CSV failed ({len(csv_errors)} error(s)); "
                      f"first: {csv_errors[0][:300]}"] + [e[:200] for e in csv_errors[1:5]],
             "summary": f"saved CSV fails current row validators ({len(csv_errors)} errors)"})
+    # review.amend_scope: the blast radius of EVERY CSV on the branch, own and other cards'
+    scope_errors = _validate_amend_scope(issue_key, contract)
+    if scope_errors:
+        return _result("tests", {
+            "verdict": "REJECT",
+            "gaps": [f"amend scope: {len(scope_errors)} problem(s); first: {scope_errors[0][:300]}"]
+                    + [e[:200] for e in scope_errors[1:5]],
+            "summary": f"delivered test cases changed outside what the contracts declare ({len(scope_errors)})"})
 
     # Coverage completeness stays a judgement call. The LLM ADVISES on it but can NOT hard-block:
     # a flaky judge that false-rejects real coverage is worse than none (same pattern as

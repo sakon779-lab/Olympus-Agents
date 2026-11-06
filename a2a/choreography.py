@@ -591,6 +591,16 @@ def on_testcsv_ready_review(event):
             logger.info(f"📥 synced test cases for {key}: {sres.get('message')}")
         else:
             logger.warning(f"test-case sync failed for {key}: {sres.get('error')} (path={csv_path})")
+        # the other cards' CSVs this card amended (`modifies.cards`) are on the same branch and
+        # their rows are what Artemis and the KB must now read (core/amend_scope, 6 Nov 2026)
+        from core.amend_scope import cross_cards
+        from core.tools.apollo_client import get_design_contract
+        for ck in sorted(cross_cards(get_design_contract(key))):
+            cp = os.path.join(settings.TEST_DESIGN_DIR, f"{ck}.csv")
+            if os.path.isfile(cp):
+                cres = sync_test_pipeline(ck, cp)
+                logger.info(f"📥 synced amended test cases of {ck} (by {key}): "
+                            f"{cres.get('message') if cres.get('success') else cres.get('error')}")
     except Exception as e:
         logger.warning(f"test-case sync errored for {key}: {e}")
 
@@ -701,6 +711,7 @@ def on_code_merged(event):
 
 
 def on_deploy_done(event):
+    from core.amend_scope import parse_red, revision_request
     key = _key(event)
     # no acceptance obligations → no card suite to write; the deploy still has to prove nothing
     # else broke: the QA repo's API regression, no LLM (core.ci.regression_now)
@@ -725,8 +736,37 @@ def on_deploy_done(event):
     if blocked:
         logger.warning(f"⛔ {key}: Artemis did not run the suite — recording tests.failed, not a "
                        f"pass: {str(res)[:200]}")
-    return [make_event("tests.passed" if passed else "tests.failed",
-                       {"issue_key": key, "summary": str(res or "")[:300]})]
+    if passed:
+        return [make_event("tests.passed", {"issue_key": key, "summary": str(res or "")[:300]})]
+    # A red that sits entirely in OTHER cards' suites this branch never touched (Artemis's
+    # `RED ELSEWHERE:` line, core/amend_scope) is this card's behaviour change breaking tests
+    # that encode the old behaviour. Nobody works on a red main: the card's contract is revised
+    # ONCE, automatically, to declare `modifies.cards` for them, and the card's own Athena and
+    # Artemis amend those rows and tests in this card's round and PR (6 Nov 2026).
+    failed = {"issue_key": key, "summary": str(res or "")[:300]}
+    reds = parse_red(res)
+    if reds:
+        n = _CROSS_CARD_REVISIONS.get(key, 0)
+        if n < MAX_CROSS_CARD_REVISIONS:
+            _CROSS_CARD_REVISIONS[key] = n + 1
+            failed["cross_card_revision"] = n + 1
+            failed["red_elsewhere"] = reds
+            logger.warning(f"🔁 {key}: QA red only in other cards' suites {reds} — design revision "
+                           f"{n + 1}/{MAX_CROSS_CARD_REVISIONS} to declare modifies.cards")
+            return [make_event("tests.failed", failed),
+                    make_event("design.requested", {
+                        "issue_key": key, "gaps": [revision_request(key, reds)],
+                        "summary": "QA red in other cards' delivered suites after this card's merge",
+                        "requested_by": "Artemis's run (core/amend_scope)", "revision": 0})]
+        logger.error(f"⛔ {key}: QA still red in other cards' suites {reds} after "
+                     f"{MAX_CROSS_CARD_REVISIONS} cross-card revision(s) — a person decides")
+    return [make_event("tests.failed", failed)]
+
+
+# one automatic cross-card revision per card per process (the chain, the daemon): a second
+# red-elsewhere after the amendment is a person's call, not another round
+MAX_CROSS_CARD_REVISIONS = int(os.getenv("MAX_CROSS_CARD_REVISIONS", "1"))
+_CROSS_CARD_REVISIONS: dict = {}
 
 
 def on_tests_failed(event):
@@ -736,14 +776,21 @@ def on_tests_failed(event):
     people look (a Jira comment), with Artemis's own words. No automatic revert — a person or the
     next round decides whether the code, the tests or the environment is wrong."""
     key = _key(event)
-    summary = str(event.get("payload", {}).get("summary") or "").strip()
+    payload = event.get("payload", {})
+    summary = str(payload.get("summary") or "").strip()
+    nxt = ("Decide: a code fix (new card / revision), a test fix, or an "
+           "environment fix. Nothing was reverted automatically.")
+    if payload.get("cross_card_revision"):
+        nxt = (f"The red is only in other cards' delivered suites ({payload.get('red_elsewhere')}), "
+               f"so a design revision of THIS card was started automatically "
+               f"(#{payload['cross_card_revision']}): its contract declares `modifies.cards` for "
+               f"those tests and its own Athena and Artemis amend them in this card's PR. "
+               f"Nothing was reverted.")
     try:
         from core.tools.jira_ops import add_issue_comment
         add_issue_comment(key, "🔴 QA is RED on the deployed QA environment after this card was "
                                "merged — main may be broken for every card that follows.\n\n"
-                               f"Artemis:\n{summary[:1500] or '(no summary)'}\n\n"
-                               "Decide: a code fix (new card / revision), a test fix, or an "
-                               "environment fix. Nothing was reverted automatically.")
+                               f"Artemis:\n{summary[:1500] or '(no summary)'}\n\n" + nxt)
         logger.warning(f"🔴 {key}: tests.failed — commented on the card")
     except Exception as e:  # noqa: BLE001
         logger.error(f"🔴 {key}: tests.failed and the card could not be told: {e}")

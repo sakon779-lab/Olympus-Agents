@@ -1192,7 +1192,12 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
         # always proved does not rewrite it (and pre-Covers CSVs have no such column at all)
         d = diff_by_key(rows_by_case_id(_without_covers(prev)),
                         rows_by_case_id(_without_covers(new_rows)))
-        problems = check_amend_scope(d, _declared_amend_cases(ticket))
+        # the rows this save may change: the file's own card's `modifies.cases` plus what the
+        # CURRENT card's `modifies.cards[<file's card>]` declares — ONODE-23 amends ONODE-12's
+        # rows in ONODE-23's own round (core/amend_scope, 6 Nov 2026)
+        from core.agent_context import get_issue_key
+        from core.amend_scope import allowed_cases
+        problems = check_amend_scope(d, allowed_cases(ticket, get_issue_key() or ticket, _load_contract))
     except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
         logger.warning(f"amend-scope check unavailable: {e}")
         return ""
@@ -1209,7 +1214,9 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
         f"corrects it — that is a decision for the design contract, not for the test designer: "
         f"say so in task_complete, naming the cases and why. Prometheus declares them with\n"
         f'  "modifies": {{"cases": ["TC-003", "TC-007"]}}\n'
-        f"and then this save goes through.")
+        f"— or, when it is ANOTHER card's behaviour change that makes these rows stale, that "
+        f"card's contract declares them: \"modifies\": {{\"cards\": {{\"{ticket}\": [...]}}}}.\n"
+        f"And then this save goes through.")
 
 
 def save_test_design(filename: str, content) -> str:
@@ -1668,7 +1675,11 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     if _km:
         try:
             from core.test_obligations import brief as _obl_brief
-            _obl = _obl_brief(_load_contract(_km.group(1)), "acceptance")
+            _c = _load_contract(_km.group(1))
+            _obl = _obl_brief(_c, "acceptance")
+            # ...and the other cards' delivered rows this card rewrites (core/amend_scope)
+            from core.amend_scope import brief as _amend_brief
+            _obl += _amend_brief(_c, _km.group(1), "design")
         except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
             _obl = ""
     history = [

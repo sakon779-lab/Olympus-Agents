@@ -64,6 +64,7 @@ guardrails:
 - tool.write_preserves_code
 - tool.robot_dryrun
 - tool.spec_fidelity
+- tool.spec_amend_scope
 - tool.flow_fidelity
 - tool.visual_baseline_immutable
 - tool.visual_review
@@ -89,6 +90,7 @@ produces:
 listens:
   deploy.done: on_deploy_done
 emits:
+- design.requested   # a red only in other cards' untouched suites → ONE revision of this card (core/amend_scope)
 - tests.passed
 - tests.failed
 ---

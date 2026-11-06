@@ -1,0 +1,225 @@
+"""Cross-card amendments — the card that changes behaviour amends every delivered test it
+breaks, in ITS OWN round, in ONE PR (6 Nov 2026).
+
+Why. ONODE-23 added a UNIQUE txn_id. Its code merged and deployed; the delivered suites of
+ONODE-12 and ONODE-16 went red on QA main (fixed 'txn_1' seeds collide, one seed inserted the
+same txn_id twice). The only way to amend a delivered row was that card's OWN contract declaring
+`modifies.cases`, so each broken card needed its own revision round — and each of those rounds
+was refused by the tests-must-pass gate because the OTHER card's suite was still red. Two old
+cards blocked each other, and the honest exit was a person publishing a green spec by hand.
+The user's verdict: an agent working on a red branch is wrong in the first place.
+
+Now the changing card's contract may declare
+
+    "modifies": {"cases": ["TC-003"],                       # its own delivered rows (as before)
+                 "cards": {"ONODE-12": ["TC-003", "TC-017"],   # other cards' delivered rows
+                           "ONODE-16": ["TC-016"]}}
+
+and the card's OWN agents do the work: Athena rewrites exactly those rows in the other cards'
+CSVs (every other row byte-identical — `allowed_cases` is what her save gate and gate 2 check),
+Artemis rewrites exactly those tests in the other cards' specs, and the whole suite is green on
+her branch before anything is published. The declaration is discovered the only honest way — by
+a run: a red that sits entirely in another card's untouched spec becomes ONE automatic design
+revision of the changing card (`red_in_other_cards`, `revision_request`), bounded by
+MAX_CROSS_CARD_REVISIONS in the choreography. Nothing here reads the network: callers hand in a
+contract loader.
+"""
+import re
+
+from core.ticket_key import TICKET_KEY, TICKET_KEY_RE
+
+_CASE_ID = re.compile(r"^TC-\d{3,}$")
+_SPEC_LINE = re.compile(
+    rf"(?P<path>[\w./\\\-]*?(?P<key>{TICKET_KEY})\.(?:spec|test)\.[cm]?[jt]sx?):\d+(?::\d+)?"
+    r"(?P<rest>[^\n]*)")
+_TC_IN_LINE = re.compile(r"\b(TC-\d{3,})\b")
+
+
+def _norm_key(key) -> str:
+    return str(key or "").strip().upper()
+
+
+def declared(contract) -> dict:
+    """{"cases": [...own ids...], "cards": {KEY: [...ids...]}} — tolerant of a missing or odd
+    `modifies` (an unreadable declaration is "nothing declared", the gates then refuse rewrites
+    as before; `problems` is where the shape is judged loudly, at Prometheus's save)."""
+    out = {"cases": [], "cards": {}}
+    if not isinstance(contract, dict):
+        return out
+    mod = contract.get("modifies")
+    if not isinstance(mod, dict):
+        return out
+    cases = mod.get("cases")
+    if isinstance(cases, list):
+        out["cases"] = [str(c).strip() for c in cases if str(c).strip()]
+    cards = mod.get("cards")
+    if isinstance(cards, dict):
+        for key, ids in cards.items():
+            if isinstance(ids, list):
+                out["cards"][_norm_key(key)] = [str(c).strip() for c in ids if str(c).strip()]
+    return out
+
+
+def problems(contract, own_key=None) -> list:
+    """Shape errors in `modifies` for Prometheus's save gate ([] = fine). A declaration that
+    does not parse must not pass silently as "nothing declared": that is exactly how a card
+    would believe it amended a suite it never touched."""
+    errs = []
+    if not isinstance(contract, dict):
+        return errs
+    mod = contract.get("modifies")
+    if mod is None:
+        return errs
+    if not isinstance(mod, dict):
+        return ["'modifies' must be an object: {\"cases\": [...], \"cards\": {\"<KEY>\": [...]}}"]
+    for extra in sorted(set(mod) - {"cases", "cards"}):
+        errs.append(f"'modifies.{extra}' is not a known key (only 'cases' and 'cards')")
+    cases = mod.get("cases")
+    if cases is not None and (not isinstance(cases, list)
+                              or any(not _CASE_ID.match(str(c).strip()) for c in cases)):
+        errs.append("'modifies.cases' must be a list of CaseIDs like [\"TC-003\", \"TC-007\"]")
+    cards = mod.get("cards")
+    if cards is None:
+        return errs
+    if not isinstance(cards, dict):
+        return errs + ["'modifies.cards' must be an object {\"<KEY>\": [\"TC-003\", ...]}: the "
+                       "OTHER cards whose delivered test cases this card rewrites"]
+    own = _norm_key(own_key)
+    for key, ids in cards.items():
+        k = _norm_key(key)
+        if not TICKET_KEY_RE.fullmatch(k):
+            errs.append(f"'modifies.cards' key {key!r} is not a Jira issue key")
+            continue
+        if own and k == own:
+            errs.append(f"'modifies.cards' names this card itself ({k}) — its own rows go in "
+                        f"'modifies.cases'")
+        if not isinstance(ids, list) or not ids or any(not _CASE_ID.match(str(c).strip()) for c in ids):
+            errs.append(f"'modifies.cards.{k}' must be a non-empty list of CaseIDs (the rows of "
+                        f"test_designs/{k}.csv this card rewrites)")
+    return errs
+
+
+def cross_cards(contract) -> dict:
+    """{KEY: [ids]} of the OTHER cards this contract amends ({} when none)."""
+    return dict(declared(contract)["cards"])
+
+
+def allowed_cases(file_key, current_key, contract_of) -> list:
+    """The CaseIDs a save of test_designs/<file_key>.csv may change or drop during
+    <current_key>'s round: the file's own card's `modifies.cases` (its own revision, as before)
+    plus whatever the CURRENT card's `modifies.cards[file_key]` declares. `contract_of(key)`
+    returns a contract dict or None; a failing loader counts as "nothing declared" by it."""
+    fk, ck = _norm_key(file_key), _norm_key(current_key)
+    allowed = []
+
+    def _load(key):
+        try:
+            c = contract_of(key)
+        except Exception:  # noqa: BLE001 — an unreadable contract declares nothing
+            return None
+        return c if isinstance(c, dict) else None
+
+    own = _load(fk) if fk else None
+    allowed += declared(own)["cases"]
+    if ck and ck != fk:
+        cur = _load(ck)
+        allowed += declared(cur)["cards"].get(fk, [])
+    seen, out = set(), []
+    for a in allowed:
+        if a not in seen:
+            seen.add(a)
+            out.append(a)
+    return out
+
+
+def brief(contract, key, kind="design", service=None) -> str:
+    """The first-message paragraph for Athena (`design`) or Artemis (`spec`) when the card
+    amends other cards' delivered tests; "" when it does not (prompts stay byte-identical)."""
+    cards = cross_cards(contract)
+    if not cards:
+        return ""
+    key = _norm_key(key)
+    lines = [f"\n\n## 🔁 THIS CARD AMENDS OTHER CARDS' DELIVERED TESTS ({key}'s contract, "
+             f"`modifies.cards`)"]
+    if kind == "spec":
+        svc = service or "<service>"
+        lines.append(
+            "The rows below were already amended in those cards' CSVs (merged — read them). "
+            "Rewrite EXACTLY those tests in the other cards' spec files, by CaseID, so they do what "
+            "their amended rows say; every other test in those files stays byte-identical. Your "
+            "own suite plus these amended tests must be green in ONE run before you publish — "
+            "they ride in the same PR as your own spec. A test of another card that is NOT listed "
+            "here is not yours to touch: if it is red, report it in task_complete.")
+        for ck, ids in sorted(cards.items()):
+            lines.append(f"- tests/{svc}/{ck}.spec.ts (rows in test_designs/{ck}.csv): "
+                         + ", ".join(ids))
+    else:
+        lines.append(
+            "Rewrite EXACTLY those rows in the other cards' CSVs (read each delivered CSV first, "
+            "save it back under its own filename with only the listed CaseIDs changed — every "
+            "other row byte-identical; the save gate refuses anything wider). Each row must still "
+            "satisfy ITS card's contract (its error_contract, its Covers) AND this card's new rule. "
+            "Save your own CSV as usual; all of them go in the same commit and PR.")
+        for ck, ids in sorted(cards.items()):
+            lines.append(f"- test_designs/{ck}.csv: " + ", ".join(ids))
+    return "\n".join(lines)
+
+
+def red_in_other_cards(gate_output, own_key, branch_files=()) -> dict:
+    """{KEY: sorted ids} of the failing tests a gate's output names in OTHER cards' specs that
+    this branch did not touch. The own card's failures and any file on the branch are the
+    round's own business and are left out. A failing line with no CaseID is kept as "?" so a
+    red file is never dropped for lack of a label."""
+    own = _norm_key(own_key)
+    touched = {str(p).replace("\\", "/").rsplit("/", 1)[-1].lower() for p in (branch_files or [])}
+    out = {}
+    for m in _SPEC_LINE.finditer(str(gate_output or "")):
+        key = _norm_key(m.group("key"))
+        fname = m.group("path").replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if not key or key == own or fname in touched:
+            continue
+        ids = set(_TC_IN_LINE.findall(m.group("rest") or ""))
+        out.setdefault(key, set()).update(ids or {"?"})
+    for key in out:
+        if len(out[key]) > 1:
+            out[key].discard("?")
+    return {k: sorted(v) for k, v in sorted(out.items())}
+
+
+def format_red(reds: dict) -> str:
+    """One machine-readable line the chain parses back: `RED ELSEWHERE: ONODE-16: TC-016; …`"""
+    if not reds:
+        return ""
+    return "RED ELSEWHERE: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(reds.items()))
+
+
+def parse_red(text) -> dict:
+    """The inverse of `format_red` — {} when the text carries no such line."""
+    m = re.search(r"RED ELSEWHERE:\s*([^\n]+)", str(text or ""))
+    if not m:
+        return {}
+    out = {}
+    for part in m.group(1).split(";"):
+        if ":" not in part:
+            continue
+        key, ids = part.split(":", 1)
+        key = _norm_key(key)
+        if TICKET_KEY_RE.fullmatch(key):
+            out[key] = sorted(i.strip() for i in ids.split(",") if i.strip())
+    return out
+
+
+def revision_request(key, reds: dict) -> str:
+    """The gap handed to Prometheus: declare `modifies.cards` for the suites this card's
+    behaviour change turned red, so the card's own Athena and Artemis amend them."""
+    key = _norm_key(key)
+    named = "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(reds.items()))
+    return (f"After {key}'s code was merged and deployed, the QA regression went RED in other "
+            f"cards' delivered suites that {key}'s branch never touched — {named}. Those tests "
+            f"encode behaviour {key} changed, so amending them is {key}'s own work, not theirs: "
+            f"revise this contract to declare `\"modifies\": {{\"cards\": {{\"<KEY>\": [\"TC-…\"]}}}}` "
+            f"naming exactly those CaseIDs (a '?' means the failing test's id was not in the run's "
+            f"output — read that card's spec and CSV to name it), and say in the contract what each "
+            f"amended row must now expect under the new rule. No endpoint, error or schema change: "
+            f"the code is already merged. Athena then rewrites those rows in the other cards' CSVs "
+            f"and Artemis those tests in their specs, in this card's own round and PR.")

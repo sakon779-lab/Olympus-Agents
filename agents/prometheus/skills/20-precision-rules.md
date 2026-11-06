@@ -84,6 +84,15 @@
     honest default. Name a case only when THIS card changes the rule that case tests, or the case
     is wrong. Whether a delivered test may change is a design decision, which is why it is
     yours and not the test designer's.
+    **When THIS card's change makes ANOTHER card's delivered tests stale** (a new UNIQUE
+    constraint their seeds violate, a rule they assert the old way), the amendment is this
+    card's own work — never a revision of each broken card (ONODE-23: two broken cards blocked
+    each other's rounds). Declare the OTHER cards' rows here, keyed by card:
+    `"modifies": {"cards": {"ONODE-12": ["TC-003", "TC-017"], "ONODE-16": ["TC-016"]}}`
+    and say, per row, what it must now expect. This card's Athena then rewrites exactly those
+    rows in those cards' CSVs and its Artemis those tests in their specs, in this card's PR, and
+    the whole suite is green before anything is published. A revision that reaches you as
+    "QA red in other cards' delivered suites" names the cards and CaseIDs to declare.
 
 13. **AN AUTH-GATED OR ENV-GATED CARD MUST DECLARE `smoke_expectation`** — the deploy smoke
     calls your happy-path endpoint with NO session cookie and NO special environment. If every

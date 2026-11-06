@@ -724,6 +724,16 @@ def _validate_contract(contract) -> list:
         if key not in contract:
             errors.append(f"missing required key '{key}'.")
 
+    # `modifies` (own `cases`, other cards' `cards`) must parse: a mis-shaped declaration would
+    # read downstream as "nothing declared", and the rewrite it meant to allow would be refused
+    # (core/amend_scope, 6 Nov 2026)
+    try:
+        from core.agent_context import get_issue_key as _gik
+        from core.amend_scope import problems as _amend_problems
+        errors += _amend_problems(contract, _gik())
+    except Exception:  # noqa: BLE001 — the shape check is help, never a crash
+        pass
+
     eps = contract.get("endpoints")
     if not isinstance(eps, list) or not eps:
         errors.append("'endpoints' must be a non-empty list of {method, path}.")
@@ -997,6 +1007,46 @@ def _render_markdown(contract: dict) -> str:
     return "\n".join(lines)
 
 
+_REVISION_KEEPS = ("test_layers", "modifies", "ui", "performance", "shared_state", "schema_changes",
+                   "smoke_expectation", "retired_ui_text", "no_error_cases_reason", "app")
+
+
+def _check_revision_drops(contract: dict) -> list:
+    """A REVISION carries every top-level key of the published contract forward.
+
+    ONODE-16 (6 Nov 2026): the revision that declared `modifies.cases` for one row left out
+    `test_layers` ({"E11": "unit", …} — a breaker only a unit test can open). Downstream that
+    read as "E11 is acceptance", Athena's Covers gate made her add a QA row nobody can run, and
+    the suite went red on it. A key that must go is set to its empty value explicitly (`{}`,
+    `[]`, `null`) — never left out, because an absent key is indistinguishable from a forgotten
+    one. Only the keys that change what other agents are HELD to are checked (`_REVISION_KEEPS`)."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        published = get_design_contract(key)
+    except Exception:  # noqa: BLE001 — no published copy readable = a first version
+        return []
+    if not isinstance(published, dict) or not published:
+        return []
+    dropped = [k for k in _REVISION_KEEPS if k in published and k not in contract]
+    return [f"'{k}' is in the PUBLISHED contract ({_short(published[k])}) but absent from this "
+            f"revision — carry it forward verbatim, or set it explicitly to its empty value if this "
+            f"revision retires it on purpose" for k in dropped]
+
+
+def _short(value) -> str:
+    try:
+        s = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        s = str(value)
+    return s if len(s) <= 90 else s[:87] + "…"
+
+
 def _check_endpoint_compat(contract: dict) -> list:
     """A contract that reuses a delivered endpoint may not silently redefine it.
     Implementation is shared with Themis's design review — see core.contract_compat."""
@@ -1161,6 +1211,15 @@ def save_design_contract(filename: str, content) -> str:
         sections.append((
             "Schema (setup/teardown SQL)", schema_errors,
             "Rewrite the SQL against the REAL schema listed above."))
+
+    drop_errors = _guarded(_check_revision_drops, contract)
+    if drop_errors:
+        sections.append((
+            "Revision drops keys of the published contract", drop_errors,
+            "A revision keeps EVERY top-level key of the published contract: copy `test_layers`, "
+            "`modifies`, `ui`, `performance`, `schema_changes`, … forward verbatim unless this revision "
+            "changes them on purpose — then keep the key and change its value. To retire one, set it "
+            "to its empty value explicitly; never leave it out."))
 
     compat_errors = _guarded(_check_endpoint_compat, contract)
     if compat_errors:

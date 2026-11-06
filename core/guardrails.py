@@ -305,6 +305,15 @@ _REG = [
        stacks=("playwright",),
        hooks={"before_tool": "core.guard_hooks:spec_fidelity_before",
               "after_tool": "core.guard_hooks:spec_fidelity_after"}),
+    _g("tool.spec_amend_scope", "tool",
+       "A delivered spec's tests stay byte-identical unless a contract declares them (the card's own "
+       "modifies.cases, or another card's modifies.cards naming the file); additions are free. Warned on "
+       "write, publishing refused until it holds.",
+       "ONODE-16 (6 Nov 2026): one declared row, the whole delivered spec regenerated",
+       {"Artemis": ("core.guard_hooks:_spec_scope_problems", ("allowed_cases", "REMOVED"))},
+       stacks=("playwright",),
+       hooks={"before_tool": "core.guard_hooks:spec_amend_scope_before",
+              "after_tool": "core.guard_hooks:spec_amend_scope_after"}),
     # ── security: the red team's rules, enforced where its requests are made ─────────────
     _g("security.target_allowlist", "tool",
        "A red-team request goes only to the target the project declares (security.targets, else its "
@@ -389,9 +398,10 @@ _REG = [
        {"Artemis": ("agents.artemis.agent:run_robot_test", "the card retires things")},
        stacks=("robot-framework",)),
     _g("tool.amend_scope", "tool",
-       "Rewriting delivered test cases is refused unless the contract declares modifies.cases.",
-       "SCRUM-37: delivered cases silently rewritten",
-       {"Athena": ("agents.athena.agent:_check_amend_scope", ())}),
+       "Rewriting delivered test cases is refused unless a contract declares them: the file's own "
+       "card's modifies.cases, or the current card's modifies.cards[<that card>].",
+       "SCRUM-37: delivered cases silently rewritten; ONODE-23: two broken cards blocked each other's amend rounds",
+       {"Athena": ("agents.athena.agent:_check_amend_scope", "allowed_cases")}),
     _g("tool.sql_read_only", "tool",
        "The database analyst runs read-only SQL; anything that writes is refused.",
        "a KB question must never change data",
@@ -455,6 +465,11 @@ _REG = [
        "Gate 2: the saved CSV is re-validated against the contract before any judgement.",
        "a reviewer cannot approve rows the save gate would refuse",
        {"Themis": ("agents.themis.agent:review_tests", "_validate_saved_csv")}),
+    _g("review.amend_scope", "review",
+       "Gate 2: every CSV on the test-design branch — the card's own and each card its modifies.cards "
+       "names — changed only declared rows, and an amended row of another card passes that card's validators.",
+       "ONODE-23: the card that broke two delivered suites had no way to amend them in its own round",
+       {"Themis": ("agents.themis.agent:review_tests", "_validate_amend_scope")}),
     _g("review.code", "review",
        "Gate 3: the contract's literals must be present in the code before any judgement.",
        "a diff that looked fine and never rendered the contract's text",

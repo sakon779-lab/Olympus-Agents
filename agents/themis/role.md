@@ -32,6 +32,7 @@ guardrails:
 - review.ui
 - review.visual
 - review.tests
+- review.amend_scope
 - review.code
 consumes:
 - artifact: design_contract

@@ -1,0 +1,395 @@
+# -*- coding: utf-8 -*-
+"""Cross-card amendments (core/amend_scope, 6 Nov 2026) — no LLM, no network, no git.
+
+ONODE-23 added a UNIQUE txn_id; ONODE-12's and ONODE-16's delivered suites went red on QA main,
+and each card's amend round was refused by the other card's red. Now the CHANGING card's contract
+declares `modifies.cards`, its own Athena and Artemis amend the other cards' rows and tests in
+its own PR, and a red that sits only in other cards' untouched specs becomes ONE automatic
+design revision of the changing card. This proves every link: the module, Athena's save gate,
+Themis's gate 2, the tests-must-pass hook, the branch-spec list, the choreography and
+Prometheus's save.
+
+    python evals/test_cross_card_amend.py
+"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("LOOP_CHECKPOINT", "0")
+
+FAILURES = []
+
+
+def check(name, cond, detail=""):
+    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"   ← {str(detail)[:300]}"))
+    if not cond:
+        FAILURES.append(name)
+
+
+from core import amend_scope as am  # noqa: E402
+
+C23 = {"modifies": {"cards": {"ONODE-12": ["TC-003", "TC-017"], "ONODE-16": ["TC-016"]}}}
+C12 = {"modifies": {"cases": ["TC-004"]}}
+CONTRACTS = {"ONODE-23": C23, "ONODE-12": C12, "ONODE-16": {}}
+
+print("== 1. the module ==")
+check("declared(): own cases and other cards' rows, keys normalised",
+      am.declared({"modifies": {"cases": ["TC-001"], "cards": {"onode-12": ["TC-003"]}}})
+      == {"cases": ["TC-001"], "cards": {"ONODE-12": ["TC-003"]}})
+check("declared() tolerates a missing / odd `modifies`",
+      am.declared({}) == {"cases": [], "cards": {}} and am.declared({"modifies": "x"}) == {"cases": [], "cards": {}})
+check("problems(): a good declaration passes", am.problems(C23, "ONODE-23") == [])
+check("problems(): a card naming itself in `cards` is refused",
+      any("itself" in p for p in am.problems({"modifies": {"cards": {"ONODE-23": ["TC-001"]}}}, "ONODE-23")))
+check("problems(): a non-key, an empty list and a bad id are each named",
+      len(am.problems({"modifies": {"cards": {"nope": ["TC-1"], "ONODE-1": [], "ONODE-2": ["x"]}}})) == 3,
+      am.problems({"modifies": {"cards": {"nope": ["TC-1"], "ONODE-1": [], "ONODE-2": ["x"]}}}))
+check("problems(): a string `modifies` and an unknown key are refused",
+      am.problems({"modifies": "TC-003"}) and any("unknown" in p or "not a known" in p
+                                                  for p in am.problems({"modifies": {"rows": []}})))
+check("allowed_cases(): own file during its own round = its own modifies.cases",
+      am.allowed_cases("ONODE-12", "ONODE-12", CONTRACTS.get) == ["TC-004"])
+check("allowed_cases(): another card's file during ONODE-23's round = its own ∪ ONODE-23's cards entry",
+      am.allowed_cases("ONODE-12", "ONODE-23", CONTRACTS.get) == ["TC-004", "TC-003", "TC-017"])
+check("allowed_cases(): a card ONODE-23 does not name gets nothing extra",
+      am.allowed_cases("ONODE-9", "ONODE-23", CONTRACTS.get) == [])
+check("allowed_cases(): a loader that raises counts as nothing declared",
+      am.allowed_cases("ONODE-12", "ONODE-23", lambda k: 1 / 0) == [])
+check("brief(): nothing for a card that amends no other card (prompts stay byte-identical)",
+      am.brief(C12, "ONODE-12") == "" and am.brief({}, "ONODE-1", "spec") == "")
+b = am.brief(C23, "ONODE-23", "spec", "node_demo")
+check("brief(spec) names each other card's spec, CSV and ids",
+      "tests/node_demo/ONODE-12.spec.ts" in b and "test_designs/ONODE-16.csv" in b and "TC-016" in b, b)
+b = am.brief(C23, "ONODE-23", "design")
+check("brief(design) names each other card's CSV and ids, and the byte-identical rule",
+      "test_designs/ONODE-12.csv: TC-003, TC-017" in b and "byte-identical" in b, b)
+
+GATE_OUT = """Repo gates: FAILED
+- node_demo-e2e: failed
+    1) [chromium] › tests/node_demo/ONODE-16.spec.ts:453:7 › ONODE-16 — POST /passes › TC-016 reconciliation orders the suspicious list
+       Error: duplicate key value violates unique constraint "passes_txn_id_unique"
+         at tests\\node_demo\\ONODE-16.spec.ts:466:9
+    2) [chromium] › tests/node_demo/ONODE-9.spec.ts:12:3 › something without a case id
+    1 failed
+      tests/node_demo/ONODE-16.spec.ts:453:7 › ONODE-16 › TC-016 reconciliation orders the suspicious list
+    165 passed"""
+reds = am.red_in_other_cards(GATE_OUT, "ONODE-12", ["tests/node_demo/ONODE-12.spec.ts"])
+check("red_in_other_cards(): the other cards' failing tests, by card, ids from the line",
+      reds == {"ONODE-16": ["TC-016"], "ONODE-9": ["?"]}, reds)
+check("…the own card's and a touched file's failures are left out",
+      am.red_in_other_cards(GATE_OUT.replace("ONODE-16", "ONODE-12"), "ONODE-12", []) == {"ONODE-9": ["?"]}
+      and am.red_in_other_cards(GATE_OUT, "ONODE-23", ["tests/node_demo/ONODE-16.spec.ts"]) == {"ONODE-9": ["?"]})
+check("…a green run names nothing", am.red_in_other_cards("Repo gates: PASSED\n- e2e: passed", "ONODE-12") == {})
+line = am.format_red({"ONODE-16": ["TC-016"], "ONODE-9": ["?"]})
+check("format_red / parse_red round-trip", line == "RED ELSEWHERE: ONODE-16: TC-016; ONODE-9: ?"
+      and am.parse_red("⛔ BLOCKED …\n⛔ " + line) == {"ONODE-16": ["TC-016"], "ONODE-9": ["?"]}, line)
+check("parse_red(): no line = {}", am.parse_red("BLOCKED: no CSV") == {})
+req = am.revision_request("ONODE-23", {"ONODE-16": ["TC-016"]})
+check("revision_request() tells Prometheus what to declare and that the code is merged",
+      "modifies" in req and "cards" in req and "ONODE-16: TC-016" in req and "already merged" in req, req)
+
+print("\n== 2. Athena's save gate: the allowed set follows the CURRENT card ==")
+import core.artifact_diff as ad  # noqa: E402
+import core.agent_context as ac  # noqa: E402
+from core.config import settings  # noqa: E402
+settings.CURRENT_AGENT_NAME = "Athena"
+import agents.athena.agent as at  # noqa: E402
+
+DELIVERED = [{"CaseID": "TC-003", "ExpectedResult": "201 txn_1"}, {"CaseID": "TC-004", "ExpectedResult": "201 ' txn_1 '"},
+             {"CaseID": "TC-005", "ExpectedResult": "402"}]
+_orig = (ad.delivered_rows, at._load_contract, ac._issue_key)
+ad.delivered_rows = lambda ws, rel: (list(DELIVERED), True)
+at._load_contract = CONTRACTS.get
+try:
+    ac.set_issue_key("ONODE-23")
+    amended = [dict(r) for r in DELIVERED]
+    amended[0]["ExpectedResult"] = "201 txn_<dynamic_id>"
+    check("ONODE-23's round may change ONODE-12's TC-003 (declared in ONODE-23's modifies.cards)",
+          at._check_amend_scope("ONODE-12.csv", amended, "") == "")
+    amended[2]["ExpectedResult"] = "402 reworded"
+    msg = at._check_amend_scope("ONODE-12.csv", amended, "")
+    check("…but not TC-005, and the refusal names modifies.cards", "TC-005" in msg and "cards" in msg, msg)
+    ac.set_issue_key("ONODE-12")
+    own = [dict(r) for r in DELIVERED]
+    own[1]["ExpectedResult"] = "201 changed"
+    check("ONODE-12's own round may change TC-004 (its own modifies.cases)",
+          at._check_amend_scope("ONODE-12.csv", own, "") == "")
+    own[0]["ExpectedResult"] = "201 changed"
+    check("…and not TC-003 — another card's declaration is not its own",
+          "TC-003" in at._check_amend_scope("ONODE-12.csv", own, ""))
+    ac.set_issue_key(None)
+    check("no card in context = the file's own declaration only",
+          at._check_amend_scope("ONODE-12.csv", own, "") != "" and at._check_amend_scope("ONODE-12.csv", DELIVERED, "") == "")
+finally:
+    ad.delivered_rows, at._load_contract = _orig[0], _orig[1]
+    ac.set_issue_key(_orig[2])
+
+print("\n== 3. Themis gate 2: every CSV on the branch, in scope, the amended rows valid for THEIR card ==")
+settings.CURRENT_AGENT_NAME = "Themis"
+import agents.themis.agent as tm  # noqa: E402
+tmp = tempfile.mkdtemp(prefix="olympus_cross_")
+os.makedirs(os.path.join(tmp, "test_designs"))
+
+
+def write_csv(key, rows):
+    import csv
+    p = os.path.join(tmp, "test_designs", f"{key}.csv")
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["CaseID", "ExpectedResult"])
+        w.writeheader()
+        w.writerows(rows)
+
+
+BASE = {"ONODE-12": list(DELIVERED), "ONODE-16": [{"CaseID": "TC-016", "ExpectedResult": "200 ordered"}],
+        "ONODE-23": []}
+_orig = (tm._athena_csv_path, tm.get_design_contract, tm._row_validator_errors, ad.delivered_rows)
+tm._athena_csv_path = lambda key: os.path.join(tmp, "test_designs", f"{key}.csv")
+tm.get_design_contract = CONTRACTS.get
+tm._row_validator_errors = lambda key, rows, c: []
+ad.delivered_rows = lambda ws, rel: (list(BASE.get(rel.split("/")[-1][:-4], [])), rel.split("/")[-1][:-4] in BASE)
+try:
+    write_csv("ONODE-23", [{"CaseID": "TC-001", "ExpectedResult": "201"}])
+    errs = tm._validate_amend_scope("ONODE-23", C23)
+    check("a declared card whose CSV is not on the branch is a gap",
+          any("ONODE-12" in e and "not on the test-design branch" in e for e in errs)
+          and any("ONODE-16" in e for e in errs), errs)
+    a12 = [dict(r) for r in DELIVERED]
+    a12[0]["ExpectedResult"] = "201 txn_<dynamic_id>"
+    write_csv("ONODE-12", a12)
+    write_csv("ONODE-16", [{"CaseID": "TC-016", "ExpectedResult": "200 ordered, distinct txn_ids"}])
+    errs = tm._validate_amend_scope("ONODE-23", C23)
+    check("declared rows amended, nothing else touched → one gap left: TC-017 declared but unchanged",
+          errs == ["ONODE-12: TC-017 is declared in modifies.cards but the row is unchanged — amend it, "
+                   "or drop it from the declaration"], errs)
+    c23b = {"modifies": {"cards": {"ONODE-12": ["TC-003"], "ONODE-16": ["TC-016"]}}}
+    check("…with the declaration matching the change, gate 2 is clean", tm._validate_amend_scope("ONODE-23", c23b) == [])
+    a12[2]["ExpectedResult"] = "402 reworded"
+    write_csv("ONODE-12", a12)
+    errs = tm._validate_amend_scope("ONODE-23", c23b)
+    check("an undeclared change in another card's CSV is refused, prefixed with that card",
+          any(e.startswith("ONODE-12: TC-005") and "CHANGED" in e for e in errs), errs)
+    tm._row_validator_errors = lambda key, rows, c: ([f"row cites unknown id for {key}"] if key == "ONODE-16" else [])
+    errs = tm._validate_amend_scope("ONODE-23", c23b)
+    check("an amended row that fails ITS card's validators is refused, judged by that card's contract",
+          any(e == "ONODE-16: row cites unknown id for ONODE-16" for e in errs), errs)
+    tm._row_validator_errors = lambda key, rows, c: []
+    ad.delivered_rows = lambda ws, rel: ([], False)
+    check("no baseline readable = fail open (not evidence of a rewrite)",
+          tm._validate_amend_scope("ONODE-23", c23b) == [])
+finally:
+    tm._athena_csv_path, tm.get_design_contract, tm._row_validator_errors, ad.delivered_rows = _orig
+
+print("\n== 4. the tests-must-pass hook names the red that is not this round's ==")
+import core.guard_hooks as gh  # noqa: E402
+from core.guard_runtime import GuardCtx, Note  # noqa: E402
+_orig = (gh._branch_changed_files, ac._issue_key)
+gh._branch_changed_files = lambda: ["tests/node_demo/ONODE-12.spec.ts"]
+try:
+    ac.set_issue_key("ONODE-12")
+    st = {"written": ["tests/node_demo/ONODE-12.spec.ts"]}
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {},
+                                            {"output": GATE_OUT}))
+    check("red only in other cards' untouched specs → a Note telling Artemis to report it, not fix it",
+          isinstance(out, Note) and "RED ELSEWHERE: ONODE-16: TC-016" in out.text and "do NOT edit" in out.text, out)
+    check("…the gate stays shut and the red is in the guard state",
+          st["passed"] is False and st["red_elsewhere"] == {"ONODE-16": ["TC-016"], "ONODE-9": ["?"]}, st)
+    own_red = GATE_OUT + "\n      tests/node_demo/ONODE-12.spec.ts:10:3 › ONODE-12 › TC-001 rejects"
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {},
+                                            {"output": own_red}))
+    check("a red of its own as well → no Note (fix on fail), the others still recorded",
+          out is None and st["red_elsewhere"].get("ONODE-16") == ["TC-016"], (out, st))
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {},
+                                            {"output": "Repo gates: PASSED\n- e2e: passed\nTest files the passing gates ran: ONODE-12.spec.ts (3 lines)"}))
+    check("a green run clears it", out is None and st["passed"] is True and st["red_elsewhere"] == {}, st)
+    # the branch-spec list follows the declaration
+    import core.tools.apollo_client as apc
+    _gdc = apc.get_design_contract
+    apc.get_design_contract = lambda k: C23 if k == "ONODE-23" else {}
+    gh._branch_changed_files = lambda: ["tests/node_demo/ONODE-23.spec.ts", "tests/node_demo/ONODE-12.spec.ts",
+                                        "tests/node_demo/ONODE-9.spec.ts", "test_designs/ONODE-12.csv"]
+    try:
+        ac.set_issue_key("ONODE-23")
+        specs = gh._branch_specs()
+        check("_branch_specs(): the card's own spec and the declared cards' specs, not a third card's",
+              specs == ["tests/node_demo/ONODE-23.spec.ts", "tests/node_demo/ONODE-12.spec.ts"], specs)
+        ac.set_issue_key("ONODE-9")
+        check("…a card that declares nothing lists its own only", gh._branch_specs() == ["tests/node_demo/ONODE-9.spec.ts"])
+    finally:
+        apc.get_design_contract = _gdc
+finally:
+    gh._branch_changed_files = _orig[0]
+    ac.set_issue_key(_orig[1])
+
+print("\n== 5. the choreography: one automatic design revision, then a person ==")
+import a2a.choreography as ch  # noqa: E402
+import agents.artemis.agent as ar  # noqa: E402
+_orig = (ar.run_artemis_task, ch._acceptance_ids, dict(ch._CROSS_CARD_REVISIONS))
+ar.run_artemis_task = lambda task: ("⛔ BLOCKED — my suite is green; the only red is another card's.\n"
+                                    "⛔ RED ELSEWHERE: ONODE-16: TC-016")
+ch._acceptance_ids = lambda key: ["B1"]
+try:
+    ch._CROSS_CARD_REVISIONS.clear()
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-23"}})
+    types = [e["type"] for e in ev]
+    check("red elsewhere → tests.failed AND design.requested for the same card",
+          types == ["tests.failed", "design.requested"], types)
+    dr = ev[1]["payload"]
+    check("…the revision carries the request to declare modifies.cards, from Artemis's run",
+          "modifies" in dr["gaps"][0] and "ONODE-16: TC-016" in dr["gaps"][0]
+          and dr["requested_by"].startswith("Artemis") and dr["revision"] == 0, dr)
+    check("…tests.failed says a revision was started", ev[0]["payload"].get("cross_card_revision") == 1
+          and ev[0]["payload"].get("red_elsewhere") == {"ONODE-16": ["TC-016"]})
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-23"}})
+    check("a second red-elsewhere for the same card = tests.failed only (cap 1, a person decides)",
+          [e["type"] for e in ev] == ["tests.failed"] and "cross_card_revision" not in ev[0]["payload"])
+    ar.run_artemis_task = lambda task: "⛔ BLOCKED — no test design CSV for ONODE-23"
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-24"}})
+    check("a blocked round with no RED ELSEWHERE line = tests.failed as before",
+          [e["type"] for e in ev] == ["tests.failed"] and "cross_card_revision" not in ev[0]["payload"])
+    ar.run_artemis_task = lambda task: "✅ 23/23 passed, PR #1 opened"
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-24"}})
+    check("a green round = tests.passed as before", [e["type"] for e in ev] == ["tests.passed"])
+    # the card hears it in the comment
+    import core.tools.jira_ops as jo
+    NOTES = []
+    _add = getattr(jo, "add_issue_comment", None)
+    jo.add_issue_comment = lambda key, body: NOTES.append((key, body))
+    try:
+        ch.on_tests_failed({"payload": {"issue_key": "ONODE-23", "summary": "⛔ BLOCKED …", "cross_card_revision": 1,
+                                        "red_elsewhere": {"ONODE-16": ["TC-016"]}}})
+        check("the tests.failed comment says the revision was started automatically and why",
+              NOTES and "started automatically" in NOTES[0][1] and "ONODE-16" in NOTES[0][1], NOTES)
+        NOTES.clear()
+        ch.on_tests_failed({"payload": {"issue_key": "ONODE-23", "summary": "⛔ BLOCKED …"}})
+        check("…and the plain red keeps the old wording", NOTES and "Decide:" in NOTES[0][1], NOTES)
+    finally:
+        if _add is not None:
+            jo.add_issue_comment = _add
+finally:
+    ar.run_artemis_task, ch._acceptance_ids = _orig[0], _orig[1]
+    ch._CROSS_CARD_REVISIONS.clear()
+    ch._CROSS_CARD_REVISIONS.update(_orig[2])
+
+print("\n== 6. Prometheus's save judges the declaration's shape ==")
+settings.CURRENT_AGENT_NAME = "Prometheus"
+import agents.prometheus.agent as pr  # noqa: E402
+_orig = ac._issue_key
+try:
+    ac.set_issue_key("ONODE-23")
+    base = {"endpoints": [{"method": "POST", "path": "/passes"}], "error_contract": [{"status": 400, "detail": "x"}]}
+    good = dict(base, modifies={"cards": {"ONODE-12": ["TC-003"]}})
+    check("a well-formed modifies.cards adds no error",
+          not [e for e in pr._validate_contract(good) if "modifies" in e], pr._validate_contract(good))
+    bad = dict(base, modifies={"cards": {"ONODE-23": ["TC-003"], "ONODE-12": "TC-003"}})
+    errs = [e for e in pr._validate_contract(bad) if "modifies" in e]
+    check("naming itself and a non-list are both refused at save", len(errs) == 2, errs)
+finally:
+    ac.set_issue_key(_orig)
+
+print("\n== 8. a delivered spec's undeclared tests stay byte-identical (tool.spec_amend_scope) ==")
+import core.tools.git_ops as go  # noqa: E402
+from core.guard_runtime import Block  # noqa: E402
+DELIVERED_SPEC = """import { test, expect } from "../../resources/playwright/fixtures";
+test.describe("ONODE-16", () => {
+  test("TC-001 keeps me", async ({ api }) => {
+    expect((await api.get("/health")).status()).toBe(200);
+  });
+  test("TC-016 ordering with one txn id", async ({ db }) => {
+    await db.exec("INSERT same txn twice");
+  });
+  test("TC-017 pure read", async ({ api }) => {
+    expect((await api.get("/passes/reconciliation")).status()).toBe(200);
+  });
+});
+"""
+spec_ws = tempfile.mkdtemp(prefix="olympus_spec_")
+os.makedirs(os.path.join(spec_ws, "tests", "node_demo"))
+spec_rel = "tests/node_demo/ONODE-16.spec.ts"
+_orig = (go.run_git_cmd, type(settings).AGENT_WORKSPACE, ac._issue_key)
+go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") else ""
+type(settings).AGENT_WORKSPACE = property(lambda self: spec_ws)   # pydantic property: swap on the class
+import core.tools.apollo_client as apc  # noqa: E402
+_gdc = apc.get_design_contract
+apc.get_design_contract = lambda k: {"modifies": {"cases": ["TC-016"]}} if k == "ONODE-16" else {}
+
+
+def write_spec(text):
+    with open(os.path.join(spec_ws, spec_rel), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+try:
+    ac.set_issue_key("ONODE-16")
+    write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct -a and -b")
+               .replace("TC-016 ordering with one txn id", "TC-016 ordering with distinct txn ids"))
+    check("the declared test may change (title and body)", gh._spec_scope_problems(spec_rel) == [])
+    write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct")
+               .replace('toBe(200);\n  });\n  test("TC-016', 'toBe(201);\n  });\n  test("TC-016'))
+    probs = gh._spec_scope_problems(spec_rel)
+    check("an undeclared delivered test CHANGED is named", probs == ["ONODE-16 TC-001: a DELIVERED test was CHANGED and no contract declares it"], probs)
+    write_spec(DELIVERED_SPEC.split('  test("TC-017')[0] + "});\n")
+    probs = gh._spec_scope_problems(spec_rel)
+    check("an undeclared delivered test REMOVED is named", probs == ["ONODE-16 TC-017: a DELIVERED test was REMOVED and no contract declares it"], probs)
+    write_spec(DELIVERED_SPEC.replace("});\n});", "});\n  test(\"TC-018 new\", async () => {});\n});")
+               .replace("    expect((await api.get(\"/health\")).status()).toBe(200);", "    expect((await api.get(\"/health\")).status()).toBe(200);  "))
+    check("an added test and whitespace-only differences are free", gh._spec_scope_problems(spec_rel) == [],
+          gh._spec_scope_problems(spec_rel))
+    # the hooks
+    write_spec(DELIVERED_SPEC.replace("TC-001 keeps me", "TC-001 reworded"))
+    out = gh.spec_amend_scope_after(GuardCtx("Artemis", "write_file", {"file_path": spec_rel}, "playwright", {}, {}, {"output": "ok"}))
+    check("on write: a Note naming the undeclared change", isinstance(out, Note) and "TC-001" in out.text and "byte for byte" in out.text, out)
+    gh._branch_changed_files = lambda: [spec_rel]
+    out = gh.spec_amend_scope_before(GuardCtx("Artemis", "git_commit", {}, "playwright", {}, {}))
+    check("on publish: a Block", isinstance(out, Block) and "TC-001" in out.message, out)
+    write_spec(DELIVERED_SPEC)
+    check("…and the untouched file publishes", gh.spec_amend_scope_before(GuardCtx("Artemis", "git_commit", {}, "playwright", {}, {})) is None)
+    # ONODE-23 amending ONODE-16's TC-016 through modifies.cards, nothing else
+    apc.get_design_contract = lambda k: ({"modifies": {"cards": {"ONODE-16": ["TC-016"]}}} if k == "ONODE-23" else {})
+    ac.set_issue_key("ONODE-23")
+    write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct"))
+    check("another card's round may change the test its modifies.cards names", gh._spec_scope_problems(spec_rel) == [])
+    write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct").replace("TC-017 pure read", "TC-017 reworded"))
+    check("…and nothing else in that file", [p for p in gh._spec_scope_problems(spec_rel) if "TC-017" in p] != [])
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: "fatal: path not in origin/main"
+    check("a spec with no delivered version has nothing to keep", gh._spec_scope_problems(spec_rel) == [])
+finally:
+    go.run_git_cmd = _orig[0]
+    type(settings).AGENT_WORKSPACE = _orig[1]
+    ac.set_issue_key(_orig[2])
+    apc.get_design_contract = _gdc
+    gh._branch_changed_files = lambda: []
+
+print("\n== 9. a contract revision keeps every key of the published version ==")
+_gdc = apc.get_design_contract
+apc.get_design_contract = lambda k: ({"test_layers": {"E11": "unit"}, "modifies": {"cases": ["TC-003"]},
+                                      "endpoints": [{"method": "POST", "path": "/passes"}]} if k == "ONODE-16" else None)
+try:
+    rev = {"ticket": "ONODE-16", "endpoints": [{"method": "POST", "path": "/passes"}], "modifies": {"cases": ["TC-016"]}}
+    errs = pr._check_revision_drops(rev)
+    check("a revision that leaves out test_layers is refused, naming the published value",
+          len(errs) == 1 and errs[0].startswith("'test_layers' is in the PUBLISHED contract") and '"E11": "unit"' in errs[0], errs)
+    rev["test_layers"] = {}
+    check("…set explicitly to its empty value, it passes (a stated decision)", pr._check_revision_drops(rev) == [])
+    check("a first version (nothing published) has nothing to keep", pr._check_revision_drops({"ticket": "ONODE-99"}) == [])
+    check("the section reaches the save verdict", any("published contract" in e.lower() for e in
+          pr._guarded(pr._check_revision_drops, {"ticket": "ONODE-16", "endpoints": []})))
+finally:
+    apc.get_design_contract = _gdc
+
+print("\n== 7. the registries ==")
+from core.guardrails import REGISTRY  # noqa: E402
+from core.roles import load_role  # noqa: E402
+check("review.amend_scope is registered and declared by Themis",
+      "review.amend_scope" in REGISTRY and "review.amend_scope" in load_role("Themis").guardrails)
+check("tool.amend_scope's rule names modifies.cards", "modifies.cards" in REGISTRY["tool.amend_scope"].rule)
+check("tool.spec_amend_scope is registered for playwright with both hooks and declared by Artemis",
+      "tool.spec_amend_scope" in REGISTRY and "playwright" in REGISTRY["tool.spec_amend_scope"].stacks
+      and set(REGISTRY["tool.spec_amend_scope"].hooks) == {"before_tool", "after_tool"}
+      and "tool.spec_amend_scope" in load_role("Artemis").guardrails)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} failure(s): {FAILURES}")
+    sys.exit(1)
+print("✅ all cross-card amendment checks passed")

@@ -8,8 +8,8 @@ mission: Design data-driven test cases from the approved contract so explicit th
 duties:
 - Read the requirement and the design contract through Apollo.
 - Write rows as a JSON array; let rules-as-code compute every expected value.
-- Cover every error_contract entry verbatim; never rewrite delivered cases unless the contract declares
-  modifies.cases.
+- Cover every error_contract entry verbatim; never rewrite delivered cases unless a contract declares
+  them (the card's own modifies.cases, or another card's modifies.cards naming this file).
 - Save the CSV, commit, push and open the test-design PR.
 entry: agents.athena.agent:run_athena_task
 budget:
