@@ -95,6 +95,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .lp-head{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12.5px;color:var(--muted)}
 .lp-head b{color:var(--text);text-transform:capitalize}
 .lp-file{color:var(--gold)}
+.lp-pin{margin-left:10px;font-size:11px;color:var(--muted);}
 .lp-age{color:var(--muted);font-size:11px}
 .lp-x{margin-left:auto;cursor:pointer;color:var(--muted);padding:0 4px;font-size:14px}
 .lp-x:hover{color:var(--fail)}
@@ -304,8 +305,8 @@ async function tick(){
 
 // --- live agent log: click an agent card to tail its newest job log ---
 let logAgent=null;
-function openLog(a){logAgent=a;document.getElementById('logpanel').style.display='block';refreshLog();}
-function closeLog(){logAgent=null;document.getElementById('logpanel').style.display='none';}
+function openLog(a){if(logAgent!==a){const lp=document.getElementById('logpanel');lp.innerHTML='';delete lp.dataset.body;}logAgent=a;document.getElementById('logpanel').style.display='block';refreshLog();}
+function closeLog(){logAgent=null;const lp=document.getElementById('logpanel');lp.style.display='none';lp.innerHTML='';delete lp.dataset.body;}
 function escHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 async function refreshLog(){
  if(!logAgent)return; const a=logAgent;
@@ -317,8 +318,24 @@ async function refreshLog(){
   const age=(r.age_s!=null)?'<span class="lp-age">· '+r.age_s+'s ago</span>':'';
   const head='<div class="lp-head">'+dot+'<b>'+a+'</b><span class="lp-file">'+(r.file||'no log yet')+'</span>'+age+'<span class="lp-x" onclick="closeLog()">✕</span></div>';
   const body=(r.lines&&r.lines.length)?r.lines.map(escHtml).join('\n'):escHtml(r.error||'— ยังไม่มี log —');
-  lp.innerHTML=head+'<pre class="lp-body">'+body+'</pre>';
-  const pre=lp.querySelector('.lp-body');if(pre)pre.scrollTop=pre.scrollHeight;   // pin to newest
+  // Follow the newest line only while the reader is AT the bottom. Every 1.5 s tick used to
+  // replace the panel and pin it to the end, so scrolling up to read an earlier turn was
+  // impossible (user, 6 Nov 2026). Now: the header is refreshed, the body is touched only when the
+  // text changed, and a reader who scrolled up keeps their place (a 📌 marker says so; scrolling
+  // back to the bottom resumes following).
+  const old=lp.querySelector('.lp-body');
+  const atBottom=!old||(old.scrollHeight-old.scrollTop-old.clientHeight<12);
+  const keepTop=old?old.scrollTop:0;
+  const same=old&&lp.dataset.body===body;
+  const pin=atBottom?'':'<span class="lp-pin" title="เลื่อนลงล่างสุดเพื่อตามบรรทัดใหม่">📌 หยุดตามเพราะคุณเลื่อนขึ้น</span>';
+  let hd=lp.querySelector('.lp-head');
+  if(hd){hd.outerHTML=head.replace('</div>',pin+'</div>');}else{lp.insertAdjacentHTML('afterbegin',head.replace('</div>',pin+'</div>'));}
+  if(!same){
+   if(old){old.innerHTML=body;}else{lp.insertAdjacentHTML('beforeend','<pre class="lp-body">'+body+'</pre>');}
+   lp.dataset.body=body;
+  }
+  const pre=lp.querySelector('.lp-body');
+  if(pre){pre.scrollTop=atBottom?pre.scrollHeight:keepTop;}
  }catch(e){}
 }
 tick();setInterval(tick,1500);
