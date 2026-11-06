@@ -61,6 +61,14 @@ t = f"{D}calls>\n{D}invoke name=\"read_file\">\n{D}parameter name=\"file_path\" 
 a = actions(t)
 check("the value in string= is the argument", a and a[0]["args"] == {"file_path": "tests/x.spec.ts"}, a)
 
+print("\n== 3b. the open-quote shape (Artemis, ONODE-24) ==")
+t = f"{D}calls>\n{D}invoke name=\"read_file\">\n{D}parameter name=\"file_path\" string=\"tests/node_demo/ONODE-15.spec.ts{E}parameter>\n{E}invoke>\n{E}calls>"
+a = actions(t)
+check("the value in an unclosed string= is the argument", a and a[0]["args"] == {"file_path": "tests/node_demo/ONODE-15.spec.ts"}, a)
+t = f"{D}calls>\n{D}invoke name=\"read_file\">\n{D}parameter name=\"file_path\" string=\"true\">tests/x.spec.ts{E}parameter>\n{E}invoke>\n{E}calls>"
+a = actions(t)
+check("...and the proper shape is untouched by it", a and a[0]["args"] == {"file_path": "tests/x.spec.ts"}, a)
+
 print("\n== 4. envelope unwrapped ==")
 t = (f"{D}calls>\n{D}invoke name=\"get_jira_issue\">\n"
      f"{D}parameter name=\"args\" string=\"false\">{{\"issue_key\": \"ONODE-14\"}}{E}parameter>\n"

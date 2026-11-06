@@ -146,31 +146,41 @@ def no_csv_after(ctx):
 
 
 # ─────────────────────────────────────────────────────────── loop.lookup_cap (Artemis)
+# every Artemis tool that only LOOKS — a streak of these with no write is the PLRS-103 /
+# ONODE-24 shape, whatever the tool's name
+READ_ONLY_TOOLS = ("read_file", "list_files", "search_robot_syntax", "get_jira_issue")
+
+
 def lookup_cap_before(ctx):
     """LOOKING THINGS UP IS NOT PROGRESS. PLRS-103's run spent 48 of its 50 steps on
-    search_robot_syntax and never wrote one line. Reading is only ever a means to writing: past
-    ARTEMIS_MAX_LOOKUPS lookups in a row with no write, the lookup is refused with a push to write."""
+    search_robot_syntax and never wrote one line; ONODE-24's (6 Nov 2026, the first [WEB]
+    Playwright card) spent 46 of 50 on read_file — every existing spec and every mobile flow —
+    and this cap, which counted only syntax lookups, never spoke. Reading is only ever a means to
+    writing: past ARTEMIS_MAX_LOOKUPS syntax lookups (6) OR ARTEMIS_MAX_READS read-only calls of
+    any kind (12) in a row with no write, the call is refused with a push to write."""
     import os
     limit = int(os.getenv("ARTEMIS_MAX_LOOKUPS", "6"))
-    if ctx.action != "search_robot_syntax":
+    read_limit = int(os.getenv("ARTEMIS_MAX_READS", "12"))
+    if ctx.action not in READ_ONLY_TOOLS:
         ctx.state["n"] = 0
+        ctx.state["reads"] = 0
         return None
-    ctx.state["n"] = ctx.state.get("n", 0) + 1
-    if ctx.state["n"] <= limit:
+    ctx.state["reads"] = ctx.state.get("reads", 0) + 1
+    if ctx.action == "search_robot_syntax":
+        ctx.state["n"] = ctx.state.get("n", 0) + 1
+    n, reads = ctx.state.get("n", 0), ctx.state["reads"]
+    if n <= limit and reads <= read_limit:
         return None
-    n, ctx.state["n"] = ctx.state["n"], 0
+    ctx.state["n"], ctx.state["reads"] = 0, 0
     left = max(0, int(ctx.info.get("max_steps", 0)) - int(ctx.info.get("step", 0)))
-    print(f"⛔ {n} lookups, no write — pushing to write")
+    what = f"{n} syntax lookups" if n > limit else f"{reads} read-only calls ({ctx.action} was the last)"
+    print(f"⛔ {what}, no write — pushing to write")
     return Block(
-        f"⛔ {n} syntax lookups in a row and not one line "
-        f"written. Stop looking things up — the examples in your instructions "
-        f"already contain the syntax for everything this suite needs, including "
-        f"the Browser library (New Browser / New Context / New Page, Fill Text, "
-        f"Keyboard Key, Get Property, Evaluate JavaScript, Close Browser in the "
-        f"teardown). Write the suite NOW with what you have: a first batch of "
-        f"6-8 cases via write_file, then append_file for the rest, then run it. "
-        f"A run that fails tells you more than another lookup, and you have "
-        f"{left} step(s) left.")
+        f"⛔ {what} in a row and not one line written. Stop reading — you have the CSV, the "
+        f"project's config and fixtures and an example in your instructions; nothing another "
+        f"file could tell you is worth a turn now. Write the suite NOW with what you have: a "
+        f"first batch of 6-8 cases via write_file, then append_file for the rest, then run it. "
+        f"A run that fails tells you more than another read, and you have {left} step(s) left.")
 
 
 # ─────────────────────────────────────────────────────────── loop.repeat_call (Athena)

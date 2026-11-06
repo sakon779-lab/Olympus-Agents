@@ -153,6 +153,18 @@ check("6 lookups run, the 7th is refused with a push to write",
       and "40 step(s) left" in outs[6]["output"] and RAN.count("search_robot_syntax") == 6, outs[6])
 GR.run_tool("Artemis", "write_file", {"file_path": "tests/a.robot"}, fake_exec())
 check("any other action resets the count", not GR.run_tool("Artemis", "search_robot_syntax", {"query": "z"}, fake_exec()).get("blocked"))
+# ONODE-24 (6 Nov 2026): 46 read_file calls in a row, never a write — the cap counted only
+# syntax lookups. Any read-only tool now counts; 12 in a row is the limit.
+GR.run_tool("Artemis", "write_file", {"file_path": "x", "content": "y"}, fake_exec())   # resets
+RAN.clear()
+outs = [GR.run_tool("Artemis", "read_file" if i % 3 else "list_files", {"file_path": f"f{i}", "directory": "."},
+                    fake_exec(), step=20, max_steps=50) for i in range(13)]
+check("12 reads of any kind run, the 13th is refused with a push to write",
+      all(not o.get("blocked") for o in outs[:12]) and outs[12].get("blocked")
+      and "read-only calls" in outs[12]["output"] and "30 step(s) left" in outs[12]["output"]
+      and len([r for r in RAN if r in ("read_file", "list_files")]) == 12, outs[12])
+check("a write resets the read count", not GR.run_tool("Artemis", "write_file", {"file_path": "x", "content": "y"}, fake_exec()).get("blocked")
+      and not GR.run_tool("Artemis", "read_file", {"file_path": "again"}, fake_exec()).get("blocked"))
 
 GR.reset()
 RAN.clear()

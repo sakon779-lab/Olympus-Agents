@@ -34,6 +34,12 @@ _DSML_PARAM_ATTR = re.compile(r'<[^<>]*DSML[^<>]*parameter\s+name="([^"]+)"\s+st
 # The regex above matched one parameter and the call ran as probe(method="POST") — "missing
 # 'path'" five turns in a row. This one reads every `name="…" …>value` up to the next tag.
 _DSML_PARAM_RUNON = re.compile(r'parameter\s+name="([^"]+)"(?:\s+string="[^"]*")?\s*>([^<]*)')
+# A sixth shape (Artemis on ONODE-24, 6 Nov 2026, 8 of 48 replies): the VALUE sits in the `string`
+# attribute whose quote never closes and whose tag never opens — straight into the close tag:
+#   <｜｜DSML｜｜ parameter name="file_path" string="tests/node_demo/ONODE-15.spec.ts</｜｜DSML｜｜ parameter>
+# None of the shapes above read it, so read_file ran with no file_path, the model saw the error
+# and re-sent the same shape — eight turns. The value runs from the open quote to the `</`.
+_DSML_PARAM_OPENQUOTE = re.compile(r'parameter\s+name="([^"]+)"\s+string="([^"<>]+?)\s*</')
 
 
 def _unwrap_action_envelope(tool, args):
@@ -73,6 +79,9 @@ def _dsml_to_action_json(text: str) -> str:
                 args[name] = raw
         for name, value in _DSML_PARAM_ATTR.findall(body):
             # "true"/"false" there is the usual type flag, not a value — nothing to recover
+            if name not in args and value not in ("true", "false"):
+                args[name] = value
+        for name, value in _DSML_PARAM_OPENQUOTE.findall(body):
             if name not in args and value not in ("true", "false"):
                 args[name] = value
         for name, value in _DSML_PARAM_RUNON.findall(body):
