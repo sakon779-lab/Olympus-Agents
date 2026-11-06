@@ -77,8 +77,13 @@ def _as_action_text(content: str, tool_calls: list) -> str:
     tool call is kept; any prose the model wrote before it is kept too (it is where a reference-
     pattern code block would be). The JSON is machine-written here, so it always parses."""
     import json
+    from core.parser import _unwrap_action_envelope
     call = tool_calls[0]
-    action = json.dumps({"action": call.get("name"), "args": call.get("args") or {}}, ensure_ascii=False)
+    # a native call sometimes nests its parameters one level down — {"args": {"file_path": …}} —
+    # the same envelope the DSML translators already flatten (Artemis, ONODE-12 amend round,
+    # 6 Nov 2026: read_file() / run_project_checks() "got an unexpected keyword argument 'args'")
+    name, args = _unwrap_action_envelope(call.get("name"), call.get("args") or {})
+    action = json.dumps({"action": name, "args": args}, ensure_ascii=False)
     text = (content or "").strip()
     if len(tool_calls) > 1:
         logger.warning(f"[native] {len(tool_calls)} tool calls in one reply — keeping the first "

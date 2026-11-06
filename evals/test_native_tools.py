@@ -69,6 +69,12 @@ check("NEVER_GRANT never reaches a schema", not any(
     for s in TS.schemas_for(a, {"browser_run_code_unsafe": lambda code: code, **ap.TOOLS})))
 
 print("\n== 2. a native tool call comes back as the loop's own protocol ==")
+# 6 Nov 2026: a call whose parameters arrive one level down ({"args": {...}}) is flattened
+_env = ll._as_action_text("", [{"name": "read_file", "args": {"args": {"file_path": "x.ts"}}, "id": "e"}])
+check("an {args: {...}} envelope in a native call is flattened",
+      extract_all_jsons(_env) == [{"action": "read_file", "args": {"file_path": "x.ts"}}], _env)
+_env = ll._as_action_text("", [{"name": "run_project_checks", "args": {"args": {}}, "id": "e2"}])
+check("...and an empty one too", extract_all_jsons(_env) == [{"action": "run_project_checks", "args": {}}], _env)
 CODE = 'def f(x):\n    return {"a": "b\\"q", \'k\': [1, 2]}  # LAST_CODE_BLOCK?\n'
 for label, calls, content in (
         ("plain args", [{"name": "ask_guru", "args": {"question": "what is PLRS-50?"}, "id": "1"}], ""),
