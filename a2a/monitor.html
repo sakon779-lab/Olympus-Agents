@@ -311,7 +311,7 @@ function escHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(
 async function refreshLog(){
  if(!logAgent)return; const a=logAgent;
  try{
-  const r=await (await fetch('/logs/'+a+'?lines=60')).json();
+  const r=await (await fetch('/logs/'+a+'?lines=300')).json();   // 300 = the gateway's cap; room to scroll back
   if(a!==logAgent)return;                       // user switched while fetching
   const lp=document.getElementById('logpanel');
   const dot=r.running?'<span class="rdot"></span>':'';
@@ -325,17 +325,21 @@ async function refreshLog(){
   // back to the bottom resumes following).
   const old=lp.querySelector('.lp-body');
   const atBottom=!old||(old.scrollHeight-old.scrollTop-old.clientHeight<12);
-  const keepTop=old?old.scrollTop:0;
   const same=old&&lp.dataset.body===body;
-  const pin=atBottom?'':'<span class="lp-pin" title="เลื่อนลงล่างสุดเพื่อตามบรรทัดใหม่">📌 หยุดตามเพราะคุณเลื่อนขึ้น</span>';
+  // Scrolled up = FROZEN. The server hands back the last 300 lines, a window that slides as the
+  // agent writes: replacing the text while keeping scrollTop still moves what the reader sees and
+  // drops the oldest lines off the top (user, 6 Nov 2026, second report). So nothing in the body
+  // changes until the reader is back at the bottom; the header says new text is waiting.
+  const waiting=(!atBottom&&!same)?' · มี log ใหม่รออยู่ — เลื่อนลงล่างสุดเพื่อดู':'';
+  const pin=atBottom?'':'<span class="lp-pin" title="เลื่อนลงล่างสุดเพื่อตามบรรทัดใหม่">📌 หยุดตามเพราะคุณเลื่อนขึ้น'+waiting+'</span>';
   let hd=lp.querySelector('.lp-head');
   if(hd){hd.outerHTML=head.replace('</div>',pin+'</div>');}else{lp.insertAdjacentHTML('afterbegin',head.replace('</div>',pin+'</div>'));}
-  if(!same){
+  if(atBottom&&!same){
    if(old){old.innerHTML=body;}else{lp.insertAdjacentHTML('beforeend','<pre class="lp-body">'+body+'</pre>');}
    lp.dataset.body=body;
   }
   const pre=lp.querySelector('.lp-body');
-  if(pre){pre.scrollTop=atBottom?pre.scrollHeight:keepTop;}
+  if(pre&&atBottom){pre.scrollTop=pre.scrollHeight;}
  }catch(e){}
 }
 tick();setInterval(tick,1500);
