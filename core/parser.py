@@ -2,6 +2,7 @@ import json
 import re
 import ast
 import sys
+import logging
 from typing import List, Dict, Any
 
 
@@ -221,7 +222,10 @@ def sanitize_json_input(raw_text: str) -> str:
         if isinstance(parsed, (dict, list)):
             return json.dumps(parsed)
     except Exception as e:
-        print(f"⚠️ [Sanitize] AST Parse Failed: {e}", file=sys.stderr)
+        # Not a fault: this branch runs for every reply that is prose + JSON (nearly all of them),
+        # and in native mode for every machine-written action — 17 lines a round of nothing
+        # (ONODE-26, 6 Nov 2026). The JSON path below is the normal one; keep the detail at DEBUG.
+        logging.getLogger("Parser").debug(f"[Sanitize] not a Python literal ({e}); using the JSON path")
 
     # 4. Fallback: Regex Fix (อาจทำลาย string ที่มี " ซ้อนอยู่ข้างใน — ใช้เฉพาะตอนจำเป็น)
     clean_text = re.sub(r"(?<=[\{\[\,\:])\s*'(?![s\w])", ' "', clean_text)

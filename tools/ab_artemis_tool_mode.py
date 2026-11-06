@@ -164,7 +164,7 @@ def run_one(key, mode, max_steps):
     finally:
         aa.query_qwen_with_retry, aa.execute_tool_dynamic = orig_q, orig_exec
     log = buf.getvalue()
-    unparsed[0] = log.count("AST Parse Failed") + log.count("no action JSON") + log.count("content missing")
+    unparsed[0] = log.count("no action JSON") + log.count("content missing")   # (the Sanitize line is DEBUG now)
     finished = bool(out) and not str(out).startswith(("❌", "⛔", "Error"))
     cases_written = len(set(re.findall(r"test\(\s*['\"`](TC-\d{3})", world.written)))
     wasted = max(0, calls[0] - len(world.tools_run) - (1 if finished else 0))
