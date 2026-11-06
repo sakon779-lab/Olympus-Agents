@@ -79,6 +79,41 @@ try:
     out = ch._merge_athena_csv_pr("SCRUM-37")
     check("failure surfaces the reason", "merge failed" in out and "conflicts" in out)
 
+    print("== merge ลงแล้ว แต่ gh exit != 0 (ลบ branch ไม่ได้: GitHub 502) -> ไม่ใช่ merge ล้ม ==")
+    # ONODE-24 (6 Nov 2026): PR #25 merged, `--delete-branch` got HTTP 502, gh exited 1, the chain
+    # logged "merge failed", never emitted code.merged and quiesced with Hermes never started.
+    def run_502(*a, **kw):
+        cmd = a[0]
+        SUBPROC.append(cmd)
+        if cmd[:3] == ["gh", "pr", "view"]:
+            r = FakeCompleted(rc=0); r.stdout = "MERGED\n"; return r
+        if cmd[:3] == ["gh", "pr", "merge"]:
+            return FakeCompleted(rc=1, err="failed to delete remote branch feature/x: HTTP 502: Server Error")
+        return FakeCompleted()
+    _sp.run = run_502
+    GIT_CALLS.clear(); SUBPROC.clear()
+    out = ch._merge_athena_csv_pr("SCRUM-37")
+    check("CSV merge: GitHub says MERGED → reported as merged, Artemis refreshed",
+          "merged" in out and "merge failed" not in out and any("reset --hard origin/main" in c for c, _ in GIT_CALLS))
+    check("...the PR state was actually asked for", any(c[:3] == ["gh", "pr", "view"] for c in SUBPROC))
+    FAKE_BRANCH = "feature/SCRUM-37-hephaestus-x\n"
+    orig_label = ch._label_ai_merged
+    ch._label_ai_merged = lambda key: None
+    try:
+        check("code merge: GitHub says MERGED → True (code.merged can follow)", ch._merge_hephaestus_pr("SCRUM-37") is True)
+        def run_open(*a, **kw):
+            cmd = a[0]
+            if cmd[:3] == ["gh", "pr", "view"]:
+                r = FakeCompleted(rc=0); r.stdout = "OPEN\n"; return r
+            return FakeCompleted(rc=1, err="not mergeable: conflicts")
+        _sp.run = run_open
+        check("code merge: GitHub says OPEN → still a failure", ch._merge_hephaestus_pr("SCRUM-37") is False)
+        out = ch._merge_athena_csv_pr("SCRUM-37")
+        check("CSV merge: GitHub says OPEN → still 'merge failed'", "merge failed" in out)
+    finally:
+        ch._label_ai_merged = orig_label
+    FAKE_BRANCH = "feature/SCRUM-37-Athena-qa_x\n"
+
     print("== handler เรียกใช้จริงตอน testcsv.approved ==")
     called = []
     orig_merge = ch._merge_athena_csv_pr

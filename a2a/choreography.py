@@ -292,6 +292,20 @@ def on_design_approved_hephaestus(event):
     return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
 
 
+def _pr_merged(branch: str, cwd: str) -> bool:
+    """Did the PR of `branch` land? `gh pr merge --delete-branch` exits NON-ZERO when the merge
+    succeeded but the branch delete did not (GitHub answered 502 on the delete — ONODE-24,
+    6 Nov 2026: PR #25 was merged and labelled, the chain logged "merge failed", never emitted
+    code.merged, and quiesced with Hermes never started). The PR's own state is the fact."""
+    import subprocess
+    try:
+        r = subprocess.run(["gh", "pr", "view", branch, "--json", "state", "-q", ".state"],
+                           cwd=cwd, capture_output=True, text=True, timeout=30)
+        return r.returncode == 0 and (r.stdout or "").strip().upper() == "MERGED"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _merge_hephaestus_pr(key: str) -> bool:
     """auto mode: merge the PR of Hephaestus's current feature branch (gh resolves the repo from
     the workspace's git remote). Returns True when the merge landed."""
@@ -308,6 +322,10 @@ def _merge_hephaestus_pr(key: str) -> bool:
                           cwd=ws, capture_output=True, text=True, timeout=60)
         if r.returncode == 0:
             logger.info(f"🔀 gate3 auto: merged PR for {key} (branch {branch})")
+            return True
+        if _pr_merged(branch, ws):   # the merge landed; only what came after it failed
+            logger.warning(f"🔀 gate3 auto: merged PR for {key} (branch {branch}) — gh still exited "
+                           f"non-zero: {(r.stderr or '').strip()[:200]}")
             return True
         logger.warning(f"gate3 auto: merge failed for {key}: {(r.stderr or '')[:300]}")
         return False
@@ -605,8 +623,8 @@ def _merge_athena_csv_pr(key: str) -> str:
             return f"no test-design branch to merge (on '{branch}')"
         r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
                            cwd=ws, capture_output=True, text=True, timeout=90)
-        if r.returncode != 0:
-            return f"merge failed: {(r.stderr or '').strip()[:200]}"
+        if r.returncode != 0 and not _pr_merged(branch, ws):   # see _pr_merged: a 502 on the
+            return f"merge failed: {(r.stderr or '').strip()[:200]}"   # branch delete is not a failed merge
         # Artemis works from its own clone — refresh it so the CSV is on disk before it runs
         settings.CURRENT_AGENT_NAME = "Artemis"
         a_ws = settings.AGENT_WORKSPACE
