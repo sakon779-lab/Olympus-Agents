@@ -294,6 +294,19 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
                                 f"write — the test never names it, so ANY database error (a typo, "
                                 f"a missing column) would pass. Assert the rejection carries it: "
                                 f"`await expect(db.exec(...)).rejects.toThrow(/{name}/)`")
+    # VISIBILITY IS WHAT THE USER SEES, NOT AN ATTRIBUTE. ONODE-24 (6 Nov 2026): the page set
+    # `buyEl.hidden = true` and its CSS `.buy { display:inline-block }` overrode the attribute, so
+    # the buy button sat on every error screen. Artemis's first spec said `toBeHidden()` — red,
+    # correctly — and her next version said `toHaveAttribute("hidden", "")`: green, and the
+    # proposed baselines carried the defect for a person to find. An attribute check proves
+    # nothing about the screen; the row's "shows / does not show" is answered only by
+    # `toBeVisible()` / `toBeHidden()` / `not.toBeVisible()`.
+    for m in re.finditer(r"toHaveAttribute\(\s*['\"]hidden['\"]", spec_text):
+        line = spec_text.count("\n", 0, m.start()) + 1
+        owner = next((cid for cid, b in cases.items() if m.group(0) in b), "a helper")
+        problems.append(f"{owner}: line {line} asserts the `hidden` ATTRIBUTE — CSS can show an "
+                        f"element that carries it (ONODE-24's buy button did exactly that). "
+                        f"Assert what the user sees: `toBeHidden()` or `not.toBeVisible()`.")
     return problems
 
 

@@ -99,6 +99,14 @@ with tempfile.TemporaryDirectory() as ws:
 
     print("\n== 2+3. the faithful spec passes; the shallow one is named ==")
     check("a faithful spec has no problems", problems(GOOD) == [], problems(GOOD))
+    # ONODE-24 (6 Nov 2026): `hidden` attribute asserted after toBeHidden() went red — green on a
+    # button the user could see (CSS beat the attribute)
+    p = problems(GOOD.replace("expect(res.status()).toBe(400)",
+                              "expect(res.status()).toBe(400);\n    await expect(page.getByTestId('buy-button')).toHaveAttribute(\"hidden\", \"\")", 1))
+    check("asserting the `hidden` attribute is refused, with the case and the fix",
+          any("asserts the `hidden` ATTRIBUTE" in x and "toBeHidden()" in x and x.startswith("TC-001") for x in p), p)
+    check("toBeHidden() itself is fine", problems(GOOD.replace("expect(res.status()).toBe(400)",
+          "expect(res.status()).toBe(400);\n    await expect(page.getByTestId('buy-button')).toBeHidden()", 1)) == [])
     p = "\n".join(problems(SHALLOW))
     check("a moved status is caught", "expects HTTP 400 but the test asserts 422" in p, p)
     check("a missing detail is caught", "'plate is required'" in p, p)
