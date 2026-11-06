@@ -157,6 +157,9 @@ import agents.hephaestus.agent as ha  # noqa: E402
 
 orig_cc = ha._card_contract
 ha._card_contract = lambda ws, key: CONTRACT
+import core.contract_store as _cs0
+_orig_dc0 = _cs0.delivered_contracts
+_cs0.delivered_contracts = lambda scope, base_branch="main": []   # hermetic: no clone, nothing delivered
 nodetc = tcm.load("Hephaestus", "node-ts")
 with tempfile.TemporaryDirectory() as ws:
     os.makedirs(os.path.join(ws, "tests"))
@@ -178,8 +181,35 @@ with tempfile.TemporaryDirectory() as ws:
         os.environ["OLYMPUS_OBLIGATIONS"] = "advisory"
         check("advisory: reported, not refused",
               ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"]) == "")
-        ha._card_contract = lambda ws, key: None
+        # 6 Nov 2026 (ONODE-23): an obligation a DELIVERED contract declares word for word, cited
+        # by a test on the branch under THAT card's id (in a file this branch never changed), is
+        # proven — not re-demanded
         os.environ["OLYMPUS_OBLIGATIONS"] = "enforce"
+        ha._card_contract = lambda ws, key: CONTRACT
+        import core.contract_store as _cs
+        orig_dc = _cs.delivered_contracts
+        DELIVERED = {"ticket": "ONODE-8", "edge_cases": ["something else", "vehicle invalid AND months invalid -> vehicle error first"]}
+        _cs.delivered_contracts = lambda scope, base_branch="main": [("ONODE-8", DELIVERED, "2026-11-03")]
+        try:
+            with open(os.path.join(ws, "tests", "passes.test.ts"), "w", encoding="utf-8") as f:
+                f.write(src)                                    # cites W1 W2 E1 E2 X1 — not X2
+            with open(os.path.join(ws, "tests", "old.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("[X2] vehicle error wins (ONODE-8)", ...)\n')   # ONODE-8's X2 = the same text
+            check("inherited: identical text in a delivered contract + cited under its id on the branch → accepted",
+                  ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"]) == "",
+                  ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"]))
+            with open(os.path.join(ws, "tests", "old.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("[X1] something else (ONODE-8)", ...)\n')       # cites the OTHER id
+            msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("...but a delivered id cited for a DIFFERENT text proves nothing", "[X2]" in msg, msg)
+            _cs.delivered_contracts = lambda scope, base_branch="main": (_ for _ in ()).throw(RuntimeError("no clone"))
+            msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("...and when delivered contracts cannot be read, nothing is inherited (strict)", "[X2]" in msg, msg)
+        finally:
+            _cs.delivered_contracts = _cs0.delivered_contracts   # back to the hermetic stub
+            os.remove(os.path.join(ws, "tests", "old.test.ts"))
+            os.remove(os.path.join(ws, "tests", "passes.test.ts"))
+        ha._card_contract = lambda ws, key: None
         check("no contract → nothing to hold the tests to", ha._unit_obligation_gaps(ws, "X-1", nodetc, []) == "")
     finally:
         os.environ.pop("OLYMPUS_OBLIGATIONS", None)

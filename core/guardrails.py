@@ -164,7 +164,8 @@ _REG = [
               "after_tool": "core.guard_hooks:tdd_red_first_after"}),
     _g("completion.unit_obligations", "completion",
        "task_complete is refused while a contract obligation of the unit layer (W/E/X id) is not "
-       "cited, as [id], in the name of a test on the branch.",
+       "cited, as [id], in the name of a test this branch changes — unless a DELIVERED contract declares "
+       "the identical text and a test on the branch cites that card's id (inherited, 6 Nov 2026).",
        "ONODE-2: worked examples proven by both dev and QA, and nothing proved either side "
        "covered all of them",
        {"Hephaestus": ("agents.hephaestus.agent:_unit_obligation_gaps", ("unit_coverage(", "not proven"))}),

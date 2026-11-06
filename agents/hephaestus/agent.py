@@ -286,6 +286,46 @@ def _issue_key_from_workspace(workspace: str) -> str:
     return m.group(1) if m else ""
 
 
+def _norm_obligation(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _inherited_proofs(workspace: str, key: str, tc, missing: list) -> set:
+    """Ids among `missing` that a DELIVERED contract already declares, word for word, and that a
+    test somewhere on this branch cites under THAT contract's id. A hardening card re-declares
+    the endpoint's existing errors for compatibility (ONODE-23 carried E1–E11 from ONODE-8/15);
+    those were proven when they shipped, by tests in files this branch never touches. Identical
+    text is the guarantee it is the same behaviour; the delivered card's own DoD guaranteed its
+    ids were cited. Any failure to look = nothing inherited (the gate stays strict)."""
+    try:
+        from core.contract_store import delivered_contracts
+        from core.test_obligations import obligations, cited_ids
+        by_text = {}
+        for k, contract, _at in delivered_contracts(key) or []:
+            if str(k).upper() == str(key).upper() or not isinstance(contract, dict):
+                continue
+            for o in obligations(contract):
+                by_text.setdefault(_norm_obligation(o.text), set()).add(o.id)
+        if not by_text:
+            return set()
+        cited = set()
+        for root, dirs, files in os.walk(workspace):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", ".venv", "dist", "build", "android", "ios")]
+            for fn in files:
+                rel = os.path.relpath(os.path.join(root, fn), workspace).replace("\\", "/")
+                if tc.classify(rel) != "test":
+                    continue
+                try:
+                    with open(os.path.join(root, fn), encoding="utf-8", errors="replace") as fh:
+                        cited |= cited_ids(fh.read())
+                except OSError:
+                    continue
+        return {o.id for o in missing if by_text.get(_norm_obligation(o.text), set()) & cited}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"inherited obligations: could not look ({e}) — nothing inherited")
+        return set()
+
+
 def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
     """'' when every unit-layer obligation of the contract (W/E/X ids, core/test_obligations) is
     cited as [id] by a test this branch changes; else the rejection. The repo may relax it:
@@ -305,6 +345,12 @@ def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
         except OSError:
             continue
     cov = unit_coverage(contract, texts)
+    if cov["missing"]:
+        inherited = _inherited_proofs(workspace, key, tc, cov["missing"])
+        if inherited:
+            print(f"✅ unit obligations: {sorted(inherited)} already proven by a delivered contract's "
+                  f"tests on this branch (identical text, cited under that card's id)")
+            cov["missing"] = [o for o in cov["missing"] if o.id not in inherited]
     if not cov["missing"]:
         if cov["required"]:
             print(f"✅ unit obligations: all {len(cov['required'])} contract ids cited by a test")
