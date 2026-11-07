@@ -201,12 +201,26 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
             return {"refused": (f"❌ Cannot resume {job_id}: that round ended on its own verdict "
                                 f"({str(saved.get('result'))[:160]}). Start a new job, or continue "
                                 f"this one with follow_up=\"<what changed>\" (--say on the CLI).")}
+        elif follow_up and follow_up.strip():
+            # a job that stopped WITHOUT a verdict (halted, or out of steps) continued with news:
+            # the same reopening as a finished one — history + one message, `max_steps` more
+            # steps from where it stopped. ONODE-29 (7 Nov 2026): Athena's round ended on
+            # max_steps, the follow-up kept the old budget, and the continuation ended at once.
+            print(f"📨 CONTINUING job {job_id} after it stopped at step {saved.get('step')} "
+                  f"({saved.get('halted') or 'max_steps'}) — follow-up: {follow_up.strip()[:200]}")
+            graph.update_state(cfg, continue_state(saved, follow_up, max_steps), as_node="turn")
+            cfg = graph_config(job_id, int(saved.get("step") or 0) + max_steps)
         else:
-            print(f"⏯️ RESUMING job {job_id} at step {saved['step'] + 1} "
-                  f"(stopped because: {saved.get('halted') or 'max_steps'})")
+            stopped = saved.get("halted") or "max_steps"
+            # a plain resume of a job that ran OUT of steps gets `max_steps` more; a halted one
+            # keeps the budget it had (it still has steps left)
+            budget = max_steps if int(saved.get("step") or 0) < max_steps else int(saved.get("step") or 0) + max_steps
+            print(f"⏯️ RESUMING job {job_id} at step {saved['step'] + 1} (stopped because: {stopped}; "
+                  f"budget {budget})")
             # as_node="turn": the routing edge re-evaluates from the restored state, so a
             # thread that reached END (halted / out of steps) can continue.
-            graph.update_state(cfg, {"halted": None, "max_steps": max_steps}, as_node="turn")
+            graph.update_state(cfg, {"halted": None, "max_steps": budget}, as_node="turn")
+            cfg = graph_config(job_id, budget)
     else:
         start = initial_state(task, job_id, max_steps)
 
