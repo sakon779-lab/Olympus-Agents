@@ -177,6 +177,18 @@ try:
 finally:
     _ad6.delivered_rows, apc.get_design_contract = _dr6, _g6
 
+print("\n== 6c. a business rule is a behaviour, not a statement (ONODE-32) ==")
+c6 = {"business_rules": ["NEW (mask the by-id txn_id): GET /passes/{id} returns '****' + the last 2 characters",
+                         "UNCHANGED (reconciliation): keeps its ONODE-29 behaviour",
+                         "AMENDMENT (this card's round): the hardening tests must be amended",
+                         "NEW (runbook): extend docs/runbook-txn-id-enumeration.md",
+                         "the rate limit allows 60 reads per minute"]}
+errs = pr._check_rules_are_behaviours(c6)
+check("UNCHANGED → out_of_scope, AMENDMENT → notes, NEW (runbook) → files_to_touch; behaviours pass",
+      len(errs) == 3 and "business_rules[1]" in errs[0] and "out_of_scope" in errs[0]
+      and "business_rules[2]" in errs[1] and "notes" in errs[1] and "business_rules[3]" in errs[2] and "files_to_touch" in errs[2], errs)
+check("…and a clean list passes", pr._check_rules_are_behaviours({"business_rules": [c6["business_rules"][0], c6["business_rules"][4]]}) == [])
+
 print("\n== 7. the registries ==")
 from core.roles import load_role  # noqa: E402
 from core.guardrails import REGISTRY  # noqa: E402

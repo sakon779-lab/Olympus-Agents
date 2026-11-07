@@ -1136,6 +1136,30 @@ def _check_changed_vs_delivered(contract: dict) -> list:
             f"(with the cases already declared) so the test designer re-checks them."]
 
 
+_NOT_A_BEHAVIOUR = re.compile(
+    r"^\s*(?:(UNCHANGED|AMENDMENT)\b|NEW\s*\(\s*(runbook|docs?|documentation)\b)", re.I)
+
+
+def _check_rules_are_behaviours(contract: dict) -> list:
+    """Every business rule is an OBLIGATION somebody must prove with a test (B = acceptance, or unit
+    through test_layers). A statement that is not a behaviour — "UNCHANGED: …" (a regression guard),
+    "AMENDMENT (this round): …" (a note about the revision), "NEW (runbook): …" (a document to write)
+    — cannot be proven, and it blocks whoever is asked to: ONODE-32 (7 Nov 2026) put four of them in
+    business_rules, Hephaestus's Definition of Done demanded a unit test citing each, and the round
+    ended after three identical refusals. They belong in `out_of_scope` (unchanged behaviour other
+    cards' tests already pin), `notes` (the amendment) and `files_to_touch` (the runbook)."""
+    out = []
+    for i, r in enumerate(contract.get("business_rules") or []):
+        m = _NOT_A_BEHAVIOUR.match(str(r))
+        if not m:
+            continue
+        kind = (m.group(1) or m.group(2) or "").upper()
+        where = {"UNCHANGED": "out_of_scope (a regression guard — the delivered tests of the card that owns it already pin it)",
+                 "AMENDMENT": "notes (what this revision does is not a behaviour to test)"}.get(kind, "files_to_touch (a document is a deliverable, not a behaviour)")
+        out.append(f"business_rules[{i}] '{str(r)[:90]}…' is not a behaviour a test can prove — move it to {where}")
+    return out
+
+
 def _check_ids_stable(contract: dict) -> list:
     """Obligation ids are POSITIONAL (E<n> = error_contract[n-1], B<n> = business_rules[n-1],
     X<n>, W<n>), and every delivered test row cites them. A revision that inserts, removes or
@@ -1463,6 +1487,13 @@ def save_design_contract(filename: str, content) -> str:
             "`modifies`, `ui`, `performance`, `schema_changes`, … forward verbatim unless this revision "
             "changes them on purpose — then keep the key and change its value. To retire one, set it "
             "to its empty value explicitly; never leave it out."))
+
+    rule_errors = _guarded(_check_rules_are_behaviours, contract)
+    if rule_errors:
+        sections.append((
+            "Business rules that are not behaviours", rule_errors,
+            "Every business rule becomes a test obligation. A statement nobody can test goes where it belongs; "
+            "in a revision, retire it with revise_design_contract and add it to that key with `set`."))
 
     stable_errors = _guarded(_check_ids_stable, contract)
     if stable_errors:
