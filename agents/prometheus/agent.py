@@ -1891,6 +1891,18 @@ def _turn(st: dict) -> dict:
         args = tool_call.get("args", {}) or {}
 
         if action == "task_complete":
+            if not contract_saved and repeated_rejections >= 3:
+                # The escalation below told the model "say so in task_complete and stop" — and
+                # this branch then refused the task_complete. ONODE-29: a correct oracle was
+                # refused 10 times by one gate, the model asked to stop at #9 and #10, was sent
+                # back both times, and the round died at max_steps saying nothing. A BLOCKED
+                # verdict naming the gate is the honest exit; a person reads it, not a dead log.
+                final_result = ("❌ BLOCKED — save_design_contract rejected the same problems "
+                                f"{repeated_rejections}× in a row; the model stopped on purpose. "
+                                f"Last rejection: {str(last_save_rejection)[:300]} … "
+                                f"Model: {args.get('summary') or args.get('result') or ''}")
+                print(f"⛔ BLOCKED after {repeated_rejections} identical save rejections")
+                raise Done(final_result)
             if not contract_saved:
                 history.append({"role": "assistant", "content": json.dumps(tool_call, ensure_ascii=False)})
                 history.append({"role": "user", "content":
@@ -1974,8 +1986,10 @@ def _turn(st: dict) -> dict:
                     f"the summary, not the rules, not the examples that were never mentioned.\n"
                     f"  3. Before sending, re-read those specific fields and confirm the "
                     f"error no longer applies to them.\n"
-                    f"If an error names a value you cannot find, say so in task_complete and "
-                    f"stop — a sixth identical attempt costs the round and delivers nothing.")
+                    f"If an error names a value you cannot find, or you are sure the rule is "
+                    f"right and the gate is wrong, call task_complete with a summary saying so "
+                    f"and stop — it is accepted now, as a BLOCKED verdict a person reads. A sixth "
+                    f"identical attempt costs the round and delivers nothing.")
                 print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
 
         # Cache read results so a repeat request can be answered with the content itself —

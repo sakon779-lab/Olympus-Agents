@@ -118,6 +118,47 @@ c16 = {"endpoints": [{"method": "GET", "path": "/passes/reconciliation", "succes
 check("reasons quoted (with spaces) in the endpoint's success spec are mandated → not flagged",
       lookup_table_oracle(c16) is None)
 
+print("== a bound is not a key (ONODE-29: `months > 12` with an example sending months=12) ==")
+BOUND = '''
+def expected(payload):
+    months = payload.get("months")
+    plate = payload.get("plate")
+    existing = payload.get("existing")
+    if not isinstance(months, int) or months < 1 or months > 12:
+        return None
+    if not isinstance(plate, str) or len(plate.strip()) > 10:
+        return None
+    if existing is None:
+        return {"outcome": "new", "status": 201}
+    if existing.get("months") == months and existing.get("plate") == plate.strip():
+        return {"outcome": "idempotent", "status": 200}
+    return {"outcome": "conflict", "status": 409, "detail": "txn_id already used for a different purchase"}
+'''
+c29 = {
+    "ticket": "ONODE-29",
+    "endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "pass"}}],
+    "error_contract": [{"status": 409, "body": {"detail": "txn_id already used for a different purchase"}}],
+    "rules_code": BOUND,
+    "worked_examples": [
+        {"input": {"months": 12, "plate": "A1", "existing": {"months": 1, "plate": "V1"}},
+         "expected": {"outcome": "conflict", "status": 409, "detail": "txn_id already used for a different purchase"}},
+        {"input": {"months": 1, "plate": " V1 ", "existing": {"months": 1, "plate": "V1"}},
+         "expected": {"outcome": "idempotent", "status": 200}},
+        {"input": {"months": 1, "plate": "V1", "existing": None}, "expected": {"outcome": "new", "status": 201}},
+    ],
+}
+check("a validation bound equal to an example input is not a lookup key -> not flagged",
+      lookup_table_oracle(c29) is None)
+KEYED = BOUND.replace("if existing is None:", "if months == 12:\n        return {\"outcome\": \"conflict\", \"status\": 409, \"detail\": \"txn_id already used for a different purchase\"}\n    if existing is None:")
+c29k = dict(c29, rules_code=KEYED)
+check("...the same oracle branching on `months == 12` IS keyed on the example -> flagged",
+      lookup_table_oracle(c29k) is not None and "12" in lookup_table_oracle(c29k)["keys"])
+from core.rules_sandbox import _lookup_keys  # noqa: E402
+check("keys: ==, in, dict key, subscript count; <, >, <=, >= do not",
+      _lookup_keys({12, 7, 3, 9, 5}, "x == 12\ny in (7,)\nt = {3: 1}\nu = t[9]\nif z > 5: pass") == {12, 7, 3, 9})
+check("unparsable source falls back to the textual test",
+      _lookup_keys({12}, "def expected(payload): if months > 12") == {12})
+
 print("== a lookup table is still caught (PLRS-22 shape) ==")
 TABLE = '''
 def expected(payload):

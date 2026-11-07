@@ -124,6 +124,43 @@ def _appears_verbatim(value, src: str) -> bool:
     return _re.search(r"(?<![\w.])%s(?![\w.])" % _re.escape(str(value)), src) is not None
 
 
+def _lookup_keys(values, src: str):
+    """The subset of `values` the source uses AS A KEY: compared with == / != / in / not in,
+    a dict key, a `match` case, or a subscript. A value that only sets a BOUND (`months > 12`,
+    `len(plate) <= 10`) is a rule constant, not a key — ONODE-29's oracle validated `1..12`
+    and was refused 10 times because one worked example happened to send months=12.
+    Falls back to the textual test when the source does not parse (the sandbox reports that)."""
+    import ast
+    try:
+        tree = ast.parse(src)
+    except Exception:
+        return {v for v in values if _appears_verbatim(v, src)}
+
+    def const_in(node):
+        out = set()
+        for n in ast.walk(node):
+            if isinstance(n, ast.Constant) and not isinstance(n.value, bool) and n.value in values:
+                out.add(n.value)
+        return out
+
+    keys = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Compare):
+            sides = [n.left] + list(n.comparators)
+            for i, op in enumerate(n.ops):
+                if isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+                    keys |= const_in(sides[i]) | const_in(sides[i + 1])
+        elif isinstance(n, ast.Dict):
+            for k in n.keys:
+                if k is not None:
+                    keys |= const_in(k)
+        elif isinstance(n, ast.Subscript):
+            keys |= const_in(n.slice)
+        elif isinstance(n, ast.match_case):
+            keys |= const_in(n.pattern)
+    return keys
+
+
 def _mandated_literals(contract: dict):
     """Quoted string literals in the contract's response spec (`success`, each endpoint's
     `success`) — the values the contract obliges every success answer to carry verbatim."""
@@ -156,7 +193,7 @@ def lookup_table_oracle(contract: dict):
         return None
 
     inputs = _leaves([w.get("input") for w in successes], [])
-    keys = {v for v in _significant(inputs) if _appears_verbatim(v, src)}
+    keys = _lookup_keys(_significant(inputs), src)
     if not keys:
         return None
 
