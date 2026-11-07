@@ -60,7 +60,7 @@ def _run_resuming(run_fn, task: str, agent: str, key: str, **kw):
     job_id = f"{agent.lower()[:4]}_{key.lower().replace('-', '')}_{uuid.uuid4().hex[:6]}"
     res = run_fn(task, job_id=job_id, **kw)
     tries = 0
-    while res is None and tries < CHAIN_RESUMES:
+    while res is None and tries < CHAIN_RESUMES and not _run_cap_reached():
         tries += 1
         logger.warning(f"⏸️ {agent} halted on {key} (job {job_id}) — resuming from its checkpoint in "
                        f"{CHAIN_RESUME_DELAY_S}s ({tries}/{CHAIN_RESUMES})")
@@ -70,6 +70,19 @@ def _run_resuming(run_fn, task: str, agent: str, key: str, **kw):
         logger.error(f"⏸️ {agent} still halted on {key} after {tries} resume(s) — the chain pauses; "
                      f"resume by hand: job_id={job_id!r}")
     return res
+
+
+def _run_cap_reached() -> bool:
+    """The run's token cap is spent — a halt no resume can cure (every call is refused until a
+    person raises the cap). r20: three resumes against a spent cap, two minutes apart."""
+    try:
+        from core.agent_context import get_run_id
+        from core.token_usage import run_total_tokens
+        cap = settings.RUN_TOKEN_CAP
+        rid = get_run_id()
+        return bool(cap > 0 and rid and run_total_tokens(rid) >= cap)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _ok(result: str) -> bool:

@@ -92,16 +92,28 @@ def ensure_table():
 
 
 def run_total_tokens(run_id) -> int:
-    """ยอด token รวม (in+out) ของ run หนึ่ง — ตัวตรวจ RUN_TOKEN_CAP อ่านก่อนทุก LLM call.
-    fail-open: อ่านไม่ได้คืน 0 (ตัวเซฟเงินห้ามทำงานจริงล่ม)."""
+    """ยอด token ของ run หนึ่ง — ตัวตรวจ RUN_TOKEN_CAP อ่านก่อนทุก LLM call.
+    fail-open: อ่านไม่ได้คืน 0 (ตัวเซฟเงินห้ามทำงานจริงล่ม).
+
+    BILLED tokens, not raw ones (7 Nov 2026): a prompt-cache hit is billed at a fraction of fresh
+    input (DeepSeek: 0.006 vs 0.30 per 1M = 2%), so it counts as RUN_CAP_CACHE_WEIGHT (0.02) of a
+    token. With the context budget raised to the model's 1M window, a long round's history is
+    mostly cache hits; ONODE-29's Hephaestus was halted at 4M raw tokens while the run had spent
+    cents, and the cap that exists to stop a runaway loop stopped a working round."""
     if not run_id:
         return 0
+    import os
+    try:
+        weight = float(os.getenv("RUN_CAP_CACHE_WEIGHT", "0.02"))
+    except ValueError:
+        weight = 0.02
     try:
         conn = _connect()
         try:
             with conn, conn.cursor() as cur:
-                cur.execute("SELECT COALESCE(SUM(input_tokens + output_tokens), 0) "
-                            "FROM agent_token_usage WHERE run_id = %s", (run_id,))
+                cur.execute("SELECT COALESCE(SUM(input_tokens - COALESCE(cached_input_tokens, 0) "
+                            "+ %s * COALESCE(cached_input_tokens, 0) + output_tokens), 0) "
+                            "FROM agent_token_usage WHERE run_id = %s", (weight, run_id))
                 return int(cur.fetchone()[0])
         finally:
             conn.close()
