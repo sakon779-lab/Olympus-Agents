@@ -113,8 +113,9 @@ finally:
 
 src = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()
 save = src.split("def save_test_design", 1)[1].split("\ndef ", 1)[0]
-check("save_test_design runs the gate before it writes",
-      "_validate_covers(" in save and save.index("_validate_covers(") < save.index("open(full_path"))
+rowerr = src.split("def _row_errors", 1)[1].split("\ndef ", 1)[0]
+check("save_test_design runs the gate (through _row_errors) before it writes",
+      "_validate_covers(" in rowerr and "_row_errors(" in save and save.index("_row_errors(") < save.index("open(full_path"))
 
 print("\n== 4. the column ==")
 row = {"CaseID": "TC-001", "TestType": "Positive", "Description": "Verify refund", "PreRequisites": "Mock: None",
@@ -164,7 +165,7 @@ check("a <dynamic_id>-keyed query and a row with no DB check pass", not any("TC-
 two = {"CaseID": "TC-007", "Post-Assertions": "Execute SQL: SELECT count(*) FROM passes WHERE txn_id = "
        "'txn_<dynamic_id>' -> Expected: 1; Execute SQL: SELECT status FROM passes -> Expected: 'ACTIVE'"}
 check("every query in the cell is judged, not just the first", len(aa._validate_parallel_safe([two])) == 1)
-check("save_test_design runs it", "_validate_parallel_safe(" in save)
+check("save_test_design runs it (through _row_errors)", "_validate_parallel_safe(" in rowerr)
 
 print("\n== 7. one rule for which errors QA owns: coverage honours test_layers ==")
 # ONODE-10: "E4": "unit" — Covers refused the row, the older coverage gate demanded it
@@ -183,7 +184,7 @@ try:
 finally:
     os.environ.pop("OLYMPUS_COVERS", None)
 check("without test_layers every error is still QA's", len(aa._acceptance_errors(CONTRACT, CONTRACT["error_contract"])) == 2)
-check("save_test_design uses it", "_acceptance_errors(contract, error_contract)" in save)
+check("save_test_design uses it (through _row_errors)", "_acceptance_errors(contract, error_contract)" in rowerr)
 tsrc = open(os.path.join(ROOT, "agents", "themis", "agent.py"), encoding="utf-8").read()
 check("Themis gate 2 runs the same rules (acceptance errors, Covers, parallel-safe)",
       "_acceptance_errors(contract" in tsrc and "_validate_covers(" in tsrc and "_validate_parallel_safe(" in tsrc)

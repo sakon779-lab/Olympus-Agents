@@ -146,6 +146,23 @@ try:
 finally:
     ad.delivered_rows = _orig2b[0]
 
+print("\n== 2c. Athena's save judges an amendment by what it changes (ONODE-32 / ONODE-8) ==")
+_o2c = (ad.delivered_rows, at._row_errors)
+LEGACY = [{"CaseID": "TC-001", "ExpectedResult": "201", "Post-Assertions": "constant"}, {"CaseID": "TC-014", "ExpectedResult": "200 clear txn"}]
+ad.delivered_rows = lambda ws, rel: (list(LEGACY), True) if rel.endswith("ONODE-8.csv") else ([], False)
+at._row_errors = lambda fn, rows, c: [f"[{r['CaseID']}] not scoped" for r in rows if r.get("Post-Assertions") == "constant"] \
+    + [f"[{r['CaseID']}] bad mask" for r in rows if "WRONG" in str(r.get("ExpectedResult"))]
+try:
+    from core.artifact_diff import delta_errors as _de
+    rows_ok = [LEGACY[0], {"CaseID": "TC-014", "ExpectedResult": "200 ****_6"}]
+    check("a legacy row's old finding is the file's, not the amendment's",
+          _de(lambda rs: at._row_errors("ONODE-8.csv", rs, None), LEGACY, rows_ok) == [])
+    rows_bad = [LEGACY[0], {"CaseID": "TC-014", "ExpectedResult": "200 WRONG"}]
+    check("…a finding the amendment introduces still refuses",
+          _de(lambda rs: at._row_errors("ONODE-8.csv", rs, None), LEGACY, rows_bad) == ["[TC-014] bad mask"])
+finally:
+    ad.delivered_rows, at._row_errors = _o2c
+
 print("\n== 3. Themis gate 2: every CSV on the branch, in scope, the amended rows valid for THEIR card ==")
 settings.CURRENT_AGENT_NAME = "Themis"
 import agents.themis.agent as tm  # noqa: E402

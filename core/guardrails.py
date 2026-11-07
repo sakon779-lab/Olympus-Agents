@@ -497,7 +497,7 @@ _REG = [
        "save_test_design validates rows, error-contract coverage, schema, parallel-safe DB checks, "
        "constraint names, mock paths the app is declared to call, and amend scope before saving.",
        "error rows that did not match the contract verbatim (72b ignored the prose rule)",
-       {"Athena": ("agents.athena.agent:save_test_design",
+       {"Athena": ("agents.athena.agent:_row_errors",
                    ("_validate_rows", "_validate_error_contract", "_validate_error_coverage",
                     "_validate_row_schema", "_validate_parallel_safe",
                     "_validate_constraint_rows", "_validate_mock_paths"))}),

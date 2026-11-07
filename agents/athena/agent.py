@@ -1212,6 +1212,34 @@ def _merge_partial_amendment(filename: str, rows):
                     f"{len(prev) - len(replaced)} delivered row(s) kept verbatim from origin/main")
 
 
+def _row_errors(filename: str, rows: list, contract) -> list:
+    """Every save-time validator over `rows` — one list, so an amendment can be judged as a delta."""
+    errors = _validate_rows(rows)
+    error_contract = (contract or {}).get("error_contract")
+    error_contract = error_contract if isinstance(error_contract, list) else []
+    # this CSV is the acceptance layer — rows cite what they prove
+    errors += _validate_covers(filename, rows, contract)
+    # a DB check asks about THIS test's rows, never the whole table
+    errors += _validate_parallel_safe(rows)
+    # a constraint row names a constraint the deploy really applies
+    errors += _validate_constraint_rows(rows, contract)
+    # a stub is on a path the app is declared to call
+    errors += _validate_mock_paths(filename, rows, contract)
+    # a screen row drives only testIDs Iris's ui declares; what a covered state HIDES is asserted hidden
+    errors += _validate_screen_testids(rows, contract)
+    errors += _validate_screen_hides(rows, contract)
+    if error_contract:
+        # error rows match the contract verbatim; every declared error (not unit-only) is covered
+        errors += _validate_error_contract(rows, error_contract)
+        errors += _validate_error_coverage(rows, _acceptance_errors(contract, error_contract))
+        errors += _validate_env_gated_endpoints(rows, error_contract)
+        # an env-gated error must NOT be asserted positively (the suite cannot set env)
+        errors += _validate_env_gated(rows, error_contract)
+    # seed/cleanup SQL matches the project's real schema
+    errors += _validate_row_schema(filename, rows)
+    return errors
+
+
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
@@ -1292,34 +1320,20 @@ def save_test_design(filename: str, content) -> str:
 
         # ── GUARDRAIL: validate before saving ──────────────────────────
         if rows is not None:
-            validation_errors = _validate_rows(rows)
-            # deterministic gate: error rows must match the contract's error_contract verbatim
             contract = _contract_for_file(filename)
-            error_contract = (contract or {}).get("error_contract")
-            error_contract = error_contract if isinstance(error_contract, list) else []
-            # deterministic gate: this CSV is the acceptance layer — rows cite what they prove
-            validation_errors = validation_errors + _validate_covers(filename, rows, contract)
-            # deterministic gate: a DB check asks about THIS test's rows, never the whole table
-            validation_errors = validation_errors + _validate_parallel_safe(rows)
-            # deterministic gate: a constraint row names a constraint the deploy really applies
-            validation_errors = validation_errors + _validate_constraint_rows(rows, contract)
-            # deterministic gate: a stub is on a path the app is declared to call
-            validation_errors = validation_errors + _validate_mock_paths(filename, rows, contract)
-            # deterministic gate: a screen row drives only testIDs Iris's ui declares
-            validation_errors = validation_errors + _validate_screen_testids(rows, contract)
-            # deterministic gate: what a covered state HIDES, the row asserts hidden (6 Nov 2026)
-            validation_errors = validation_errors + _validate_screen_hides(rows, contract)
-            if error_contract:
-                validation_errors = validation_errors + _validate_error_contract(rows, error_contract)
-                # …and every declared error must actually BE covered, not merely worded right —
-                # except the ones the contract assigns to the unit layer (test_layers)
-                validation_errors = validation_errors + _validate_error_coverage(
-                    rows, _acceptance_errors(contract, error_contract))
-                validation_errors = validation_errors + _validate_env_gated_endpoints(rows, error_contract)
-                # …but an env-gated error must NOT be asserted positively (robot can't set env)
-                validation_errors = validation_errors + _validate_env_gated(rows, error_contract)
-            # deterministic gate: seed/cleanup SQL must match the project's real schema
-            validation_errors = validation_errors + _validate_row_schema(filename, rows)
+            # AN AMENDMENT IS JUDGED BY WHAT IT CHANGES (artifact_diff.delta_errors) — the same rule
+            # gate 2 follows. ONODE-32 (7 Nov 2026): amending one row of ONODE-8.csv, the save ran
+            # today's validators over the whole file and refused it for 14 legacy rows written
+            # before the parallel-safety rule existed; the amend-scope gate forbade touching them.
+            # Errors the delivered file already had are the file's, not this save's.
+            ticket_rel = f"test_designs/{os.path.basename(filename)}"
+            try:
+                from core.artifact_diff import delivered_rows, delta_errors
+                prev_rows, prev_found = delivered_rows(settings.AGENT_WORKSPACE, ticket_rel)
+            except Exception:  # noqa: BLE001
+                prev_rows, prev_found = [], False
+            validation_errors = delta_errors(lambda rs: _row_errors(filename, rs, contract),
+                                             prev_rows if prev_found and prev_rows else None, rows)
             case_count = len(rows)
             final_content = None if validation_errors else _rows_to_csv(rows)
         else:
