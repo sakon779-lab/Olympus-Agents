@@ -395,11 +395,11 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         new_round = bool(job_id) and last_job != str(job_id)
         leftovers_note = ""
         if current_branch == feature_branch and new_round:
-            dirty = str(run_git_cmd("git status --porcelain", cwd=agent_workspace, check=False) or "").strip()
+            dirty = str(run_git_cmd("git status --porcelain", cwd=agent_workspace, check=False) or "").rstrip()
             if dirty and not dirty.startswith("fatal"):
                 stash_name = f"auto/{feature_branch}/{int(time.time())}-previous-round"
                 run_git_cmd(f'git stash push -u -m "{stash_name}"', cwd=agent_workspace, check=False)
-                files = [ln[3:].strip() for ln in dirty.splitlines()][:8]
+                files = [ln[3:].strip() for ln in dirty.splitlines() if ln.strip()][:8]  # "XY path": never strip the X
                 leftovers_note = (f"📦 A previous round left UNCOMMITTED changes ({', '.join(files)}); they are "
                                   f"stashed as '{stash_name}' (a person can recover them: git stash list). This "
                                   f"round starts from the last commit on the branch.")
