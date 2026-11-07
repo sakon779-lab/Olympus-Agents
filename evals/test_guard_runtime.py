@@ -205,6 +205,9 @@ finally:
 
 # the PR save_test_design opens itself counts for completion.pr_required (ONODE-29: PR #253 open, task_complete refused)
 import agents.athena.agent as _ath  # noqa: E402
+check("Athena: a reply cut at the output cap (an unclosed fence) is recognised",
+      _ath._looks_truncated('{"action": "save_test_design"}\n```json\n[{"CaseID": "TC-001"') is True
+      and _ath._looks_truncated('x\n```json\n[]\n```\n') is False and _ath._looks_truncated("") is False)
 check("Athena: a save output carrying the delivered PR counts as the PR",
       _ath._delivered_pr("[SUCCESS] Test Design Saved …\n✅ PR Created: https://github.com/sakon779-lab/qa-automation-repo/pull/253")
       and _ath._delivered_pr("✅ PR already exists for this branch — nothing to create")

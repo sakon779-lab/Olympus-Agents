@@ -579,6 +579,11 @@ def _error_contract_for_file(filename: str) -> list:
     return ec if isinstance(ec, list) else []
 
 
+def _looks_truncated(text: str) -> bool:
+    """An odd number of ``` fences = a block that never closed = a reply cut at the output cap."""
+    return str(text or "").count("```") % 2 == 1
+
+
 def _validate_covers(filename: str, rows: list, contract) -> list:
     """Deterministic gate: the CSV is the ACCEPTANCE layer, and each row says which contract
     obligations it proves in `Covers` (core/test_obligations). Refused: a row that cites nothing,
@@ -1880,8 +1885,24 @@ def _turn(st: dict) -> dict:
                     args["content"] = detached
                     print("📝 Extracted test cases from Markdown block.")
                 elif "content" not in args or len(str(args.get("content", ""))) < 10:
-                    print("⚠️ Warning: No test case content found in markdown.")
-                    step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
+                    # A reply CUT at the output cap leaves an unclosed fence; the save then sees no
+                    # rows and the model re-sends the identical oversized reply. ONODE-29 (7 Nov 2026):
+                    # 7 turns of a 28-row CSV cut at 8192 output tokens, nothing counted, nothing said.
+                    if _looks_truncated(content):
+                        print("⚠️ the reply was cut at the output limit — the JSON block never closed")
+                        step_outputs.append(
+                            "Error: your reply was CUT at the output limit — the ```json block never closed, so "
+                            "no rows reached the tool. Do not resend the same reply. Send FEWER rows: amend "
+                            "only the file you change (another card's CSV needs only that file), and never "
+                            "re-emit a CSV that is already delivered on origin/main.")
+                    else:
+                        print("⚠️ Warning: No test case content found in markdown.")
+                        step_outputs.append("Error: Test case content missing from Markdown block below the action JSON.")
+                    consecutive_save_rejects += 1
+                    if consecutive_save_rejects >= max_save_rejects:
+                        raise Done(f"❌ Stalled: {consecutive_save_rejects} consecutive save_test_design "
+                                   f"attempts with no rows reaching the tool"
+                                   + (" (the replies are cut at the output limit)" if _looks_truncated(content) else "") + ".")
                     continue
 
                 # 🧾 GATE 1 — Rules-as-code (authority หลัก): exec กฎที่ model เขียนจาก ticket
