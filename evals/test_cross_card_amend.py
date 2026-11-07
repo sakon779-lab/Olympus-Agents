@@ -576,7 +576,8 @@ try:
                                                         "the rate limiter allows 30 per minute", "audit every 409"])
     errs = pr._check_ids_stable(rev)
     check("a reordered rule is named with where it went (B2 ↔ B3)",
-          len(errs) == 1 and "re-labels" in errs[0] and "B2 (" in errs[0] and "is now B3" in errs[0] and "B3 (" in errs[0], errs)
+          len(errs) == 1 and "re-labels" in errs[0] and "B2: its published text is now at B3" in errs[0]
+          and "B3: its published text is now at B2" in errs[0] and 'Published B2 = "the rate limiter' in errs[0], errs)
     rev = dict(PUB2, ticket="ONODE-29", business_rules=PUB2["business_rules"] + ["audit every 409"])
     check("appending a rule is fine", pr._check_ids_stable(rev) == [])
     rev = dict(PUB2, ticket="ONODE-29", business_rules=["the price is rate times months (THB, integer)", "the rate limiter allows 30 requests per minute per client", "reconciliation masks txn_id"])
@@ -590,7 +591,7 @@ try:
           pr._check_ids_stable(rev) == [])
     rev = dict(PUB2, ticket="ONODE-29", error_contract=[PUB2["error_contract"][1], PUB2["error_contract"][0]])
     errs = pr._check_ids_stable(rev)
-    check("swapped error rows re-label E1/E2", len(errs) == 1 and "E1 (" in errs[0] and "E2 (" in errs[0], errs)
+    check("swapped error rows re-label E1/E2", len(errs) == 1 and "E1: its published text is now at E2" in errs[0] and "E2: its published text is now at E1" in errs[0], errs)
 finally:
     apc.get_design_contract = _gdc9d
 
