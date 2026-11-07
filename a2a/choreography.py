@@ -105,8 +105,9 @@ def on_design_requested(event):
         who = payload.get("requested_by") or "Themis"
         task += (f"\n\nTHIS IS A REVISION. {who} REJECTED the previous contract: "
                  f"{payload.get('summary', '')}\n{gaps}\n"
-                 f"Read the ticket and the published contract, then save + publish a version "
-                 f"that closes every gap above.")
+                 f"Read the published contract (get_design_contract), then send ONLY the changes with "
+                 f"revise_design_contract (set / append / replace / retire — never a rewrite of the whole "
+                 f"contract), and publish_design_contract when it saves.")
     res = _run_resuming(run_prometheus_task, task, "Prometheus", key)
     if _ok(res):
         # early blast radius (advisory, never a gate): เดินกราฟจาก files_to_touch ของ contract

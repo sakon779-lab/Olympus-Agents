@@ -97,6 +97,19 @@ def delivered_rows(workspace: str, rel_path: str) -> tuple:
         return [], False
 
 
+def delta_errors(validate, baseline, current) -> list:
+    """What a validator says about `current` that it did not already say about `baseline` — the
+    one way an amendment is judged: a legacy file's old findings are the file's, the new ones are
+    the amendment's. ONODE-29 (7 Nov 2026): judged whole, a cross-card file refused the round on
+    23 untouched rows; judged by its changed rows alone, the file-level coverage check saw a
+    two-row file. `baseline` may be None (nothing delivered): everything is new."""
+    now = list(validate(current) or [])
+    if baseline is None:
+        return now
+    before = set(validate(baseline) or [])
+    return [e for e in now if e not in before]
+
+
 def check_amend_scope(d: dict, allowed) -> list:
     """Entries this save changed or dropped that the card never declared. [] = in scope.
 

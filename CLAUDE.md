@@ -462,6 +462,25 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `design.ready`. Iris follows the card's APP stack (`stack: {axis: app}`): `react-native` = phone-screen
   mockup rules, `python-fastapi` / `node-ts` = web-page rules (`skills/stacks/<stack>/mockup-rules.md`);
   a human mockup (`source: human`) requires `ui.notes` saying what it left unshown. `evals/test_iris.py`.
+- **Obligation ids travel with their text; a revision is a patch (since 7 Nov 2026, evening).** The user,
+  after sixteen ONODE-29 rounds: fix it so it cannot recur, per the AIDLC-that-gets-smarter concept. Root
+  cause of most rounds: E<n>/B<n>/X<n>/W<n> were POSITIONS, so a revision that inserted or re-ordered an
+  item silently re-labelled every citation downstream (CSV Covers, test_layers, test names, DoD). Now
+  (A) `core/test_obligations.assign_ids` runs at every Prometheus save: a first version gets positional ids
+  written into `obligation_ids` (one list per field + `retired`); a revision carries each id by its TEXT
+  (exact, then the best pair above 0.45 by token overlap/char ratio, best pair first), a new item gets the
+  next free number, a removed one is retired and its number never re-used; `obligations()` reads the map,
+  `id_of()` replaces every hand-built `E{i}`; contracts published before migrate at their first revision.
+  (B) `revise_design_contract(changes)` — `set` (test_layers entry by entry) / `append` / `replace` by id /
+  `retire` — applied to the PUBLISHED contract and saved through the same gates; the chain's revision
+  prompt asks for it; `save_design_contract` is for first versions. (C) `artifact_diff.delta_errors` is
+  the one way an amendment is judged (gate 2 uses it). (D) `evals/test_chain_replay_onode29.py` replays
+  the day's real artifacts (`evals/fixtures/onode29/`) through the gates — the day's v1..v7 all trip a
+  named gate, v8 passes. (E) `a2a.choreography._run_resuming`: a round that halts on an LLM transport
+  failure is resumed from its checkpoint (`CHAIN_RESUMES`, `CHAIN_RESUME_DELAY_S`). (F) the ritual:
+  `evals/incidents/<date>-<card>.md` names the guardrails and the replay an incident produced;
+  `python -m tools.aidlc_map --incidents` shows which rule came from which day. `evals/test_contract_ids_and_patch.py`.
+
 - **Iris designs, not just declares (since 7 Nov 2026, `core/design_system.py`).** Every mockup had come out
   as a white card on grey with one blue — the user: "ห่างชั้นกับ web ต่างๆ มาก". Her skills said nothing about
   how a page looks. Now: (1) `agents/iris/skills/20-design-principles.md` (a design plan first, grounded in

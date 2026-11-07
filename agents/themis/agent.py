@@ -705,9 +705,9 @@ def _validate_amend_scope(issue_key: str, contract: dict) -> list:
             # rounds). The validators run over the whole file, twice — the branch's and the
             # delivered one — and an error the delivered file already had is not the amendment's.
             other = get_design_contract(key) if isinstance(get_design_contract(key), dict) else None
-            cur = _row_validator_errors(key, rows, other)
-            base = set(_row_validator_errors(key, prev, other)) if found else set()
-            errors += [f"{key}: {e}" for e in cur if e not in base]
+            from core.artifact_diff import delta_errors
+            errors += [f"{key}: {e}" for e in delta_errors(lambda rs: _row_validator_errors(key, rs, other),
+                                                            prev if found else None, rows)]
         if d is None:
             continue
         allowed = allowed_cases(key, issue_key, get_design_contract)

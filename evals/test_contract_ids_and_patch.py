@@ -1,0 +1,173 @@
+# -*- coding: utf-8 -*-
+"""Obligation ids travel with their text; a revision is a patch (7 Nov 2026).
+
+  1. obligations(): positional ids for a legacy contract; the `obligation_ids` map when present
+  2. assign_ids(): a first version gets positional ids written out; a revision carries ids by text
+     (exact, then closest), re-ordering and inserting re-label nothing, a new item gets the next
+     free number, a removed item is retired and its number never re-used; id_of() for consumers
+  3. the day's real history: ONODE-29's eight versions assigned in sequence — the masking rule keeps
+     ONE id from the version that introduced it to the last
+  4. _apply_revision(): set (test_layers entry by entry), append, replace by id, retire; refusals
+  5. revise_design_contract runs the patch through save_design_contract's gates (stubbed save)
+  6. consumers: Athena's env-gated exemption and unit-only errors by id; Ares's brief; the
+     ids-stable gate treats a retired id as retired, not missing; delta_errors
+  7. the registries: the tool on the role, the incident file names real guardrails
+
+No LLM, no network, no git. Run: python evals/test_contract_ids_and_patch.py
+"""
+import glob
+import json
+import os
+import sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+os.environ["RECORD_HISTORY"] = "0"
+
+import core.network_fix  # noqa: F401,E402
+from core.config import settings  # noqa: E402
+
+settings.CURRENT_AGENT_NAME = "Prometheus"
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:700])
+
+
+from core.test_obligations import assign_ids, id_of, obligations  # noqa: E402
+
+print("== 1. obligations(): positional, or the map ==")
+C = {"error_contract": [{"status": 400, "condition": "a", "body": {"detail": "x"}}, {"status": 402, "condition": "b", "body": {"detail": "y"}}],
+     "business_rules": ["the price is rate times months", "the limiter allows thirty per minute", "reconciliation masks the txn id"], "edge_cases": ["edge"], "worked_examples": [{"input": {"a": 1}, "expected": {"b": 2}}]}
+check("a legacy contract: E1 E2 B1 B2 B3 X1 W1", [o.id for o in obligations(C)] == ["W1", "E1", "E2", "X1", "B1", "B2", "B3"])
+CM = dict(C, obligation_ids={"business_rules": ["B3", "B1", "B7"], "error_contract": ["E2", "E1"]})
+check("with a map: the listed ids, position no longer matters; lists without a map stay positional",
+      [o.id for o in obligations(CM) if o.kind == "B"] == ["B3", "B1", "B7"] and [o.id for o in obligations(CM) if o.kind == "E"] == ["E2", "E1"]
+      and [o.id for o in obligations(CM) if o.kind == "X"] == ["X1"])
+check("a map of the wrong length is ignored (positional)", [o.id for o in obligations(dict(C, obligation_ids={"business_rules": ["B9"]})) if o.kind == "B"] == ["B1", "B2", "B3"])
+check("test_layers follows the id, not the position", [o.layer for o in obligations(dict(CM, test_layers={"B7": "unit"})) if o.kind == "B"] == ["acceptance", "acceptance", "unit"])
+check("id_of()", id_of(CM, "business_rules", 2) == "B7" and id_of(C, "error_contract", 1) == "E2" and id_of(C, "nope", 0) == "")
+
+print("\n== 2. assign_ids() ==")
+v1, rep = assign_ids(C, None)
+check("a first version: positional ids, written out", v1["obligation_ids"]["business_rules"] == ["B1", "B2", "B3"] and rep == {"carried": 0, "new": ["W1", "E1", "E2", "X1", "B1", "B2", "B3"], "retired": []}, rep)
+v2 = dict(v1, business_rules=["reconciliation masks the txn id", "NEW rule: audit every 409", "the price is rate times months (an integer, THB)", "the limiter allows thirty per minute"])
+v2, rep = assign_ids(v2, v1)
+check("a revision that re-orders, inserts and rewords: ids follow the text; the new rule is B4",
+      v2["obligation_ids"]["business_rules"] == ["B3", "B4", "B1", "B2"] and rep["new"] == ["B4"] and rep["carried"] == 7, (v2["obligation_ids"], rep))
+check("…so test_layers {B3: unit} still means the masking rule wherever it sits", [o.layer for o in obligations(dict(v2, test_layers={"B3": "unit"})) if o.kind == "B"][0] == "unit")
+v3 = dict(v2, business_rules=["reconciliation masks the txn id", "NEW rule: audit every 409", "the limiter allows thirty per minute"])
+v3, rep = assign_ids(v3, v2)
+check("a removed item is retired and recorded; its number is never re-used",
+      rep["retired"] == ["B1"] and v3["obligation_ids"]["retired"] == ["B1"] and v3["obligation_ids"]["business_rules"] == ["B3", "B4", "B2"], (rep, v3["obligation_ids"]))
+v4 = dict(v3, business_rules=v3["business_rules"] + ["another new one"])
+v4, rep = assign_ids(v4, v3)
+check("…the next new rule is B5, not B1", rep["new"] == ["B5"] and v4["obligation_ids"]["retired"] == ["B1"])
+legacy_pub = dict(C)                                   # published before the map existed
+v5, rep = assign_ids(dict(C, business_rules=["the limiter allows thirty per minute", "the price is rate times months", "reconciliation masks the txn id"]), legacy_pub)
+check("a legacy published contract (no map) migrates at its first revision: ids by text", v5["obligation_ids"]["business_rules"] == ["B2", "B1", "B3"] and rep["carried"] == 7)
+
+print("\n== 3. the day's real history: the masking rule keeps one id from v2 to v8 ==")
+FX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "onode29", "contracts")
+V = [json.load(open(p, encoding="utf-8")) for p in sorted(glob.glob(os.path.join(FX, "v*.json")))]
+if len(V) == 8:
+    assigned, pub = [], None
+    for c in V:
+        a, _ = assign_ids(c, pub)
+        assigned.append(a)
+        pub = a
+    def id_of_text(c, needle):
+        return next((o.id for o in obligations(c) if needle in o.text), None)
+    ids = [id_of_text(c, "NEW (reconciliation masks txn_id)") for c in assigned]
+    check("the masking rule carries ONE id across every version that has it (positions moved 7→7→9→7…)",
+          len({i for i in ids if i}) == 1, ids)
+    ids = [id_of_text(c, "NEW (rate limit the idempotent") for c in assigned if id_of_text(c, "NEW (rate limit the idempotent")]
+    check("…the rate-limit rule, REWRITTEN at v3 (0.41 similarity — new env names, new structure), is re-identified "
+          "exactly once and stable after: a miss costs a new id the next gates name, a false carry would be silent",
+          len(ids) >= 6 and len(set(ids)) == 2 and ids[0] == ids[1] and len(set(ids[2:])) == 1, ids)
+    check("v8 ends with a retired list and no duplicate ids",
+          "retired" in assigned[-1]["obligation_ids"] and len({o.id for o in obligations(assigned[-1])}) == len(obligations(assigned[-1])), assigned[-1]["obligation_ids"])
+else:
+    check("fixtures present", False, len(V))
+
+print("\n== 4. _apply_revision() ==")
+import agents.prometheus.agent as pr  # noqa: E402
+PUB = dict(v2, ticket="ONODE-29", test_layers={"B3": "unit"}, modifies={"cases": []}, summary="s")
+m, errs = pr._apply_revision(PUB, {"ticket": "ONODE-29", "set": {"test_layers": {"B4": "unit"}, "modifies": {"cases": ["TC-007"]}}})
+check("set: test_layers merged entry by entry, modifies replaced", errs == [] and m["test_layers"] == {"B3": "unit", "B4": "unit"} and m["modifies"] == {"cases": ["TC-007"]}, (m.get("test_layers"), errs))
+m, errs = pr._apply_revision(PUB, {"append": {"business_rules": ["appended rule about runbooks"]}, "replace": {"B4": "NEW rule: audit every 409 (reworded)"}, "retire": ["B2"]})
+check("append at the end, replace by id in place, retire removes the item",
+      errs == [] and m["business_rules"] == ["reconciliation masks the txn id", "NEW rule: audit every 409 (reworded)", "the price is rate times months (an integer, THB)", "appended rule about runbooks"], (m.get("business_rules"), errs))
+m2, rep = assign_ids(m, PUB)
+check("…and assign_ids over the result: B4 kept (reworded), B2 retired, the appended rule is B5",
+      m2["obligation_ids"]["business_rules"] == ["B3", "B4", "B1", "B5"] and rep["retired"] == ["B2"], (m2["obligation_ids"], rep))
+_, errs = pr._apply_revision(PUB, {"set": {"business_rules": ["whole"]}, "retire": ["B9"], "append": {"nope": []}})
+check("refusals: a list set whole, an unknown id, an unknown list — all at once",
+      len(errs) == 3 and any("never whole" in e for e in errs) and any("B9" in e for e in errs) and any("'nope'" in e for e in errs), errs)
+_, errs = pr._apply_revision(PUB, {"bogus": 1})
+check("an unknown change key is refused by name", len(errs) == 1 and "bogus" in errs[0], errs)
+_, errs = pr._apply_revision(None, {"set": {}})
+check("no published contract → a first version uses save_design_contract", errs and "first version" in errs[0])
+
+print("\n== 5. revise_design_contract → save_design_contract ==")
+import core.tools.apollo_client as apc  # noqa: E402
+import core.agent_context as ac  # noqa: E402
+_o = (apc.get_design_contract, pr.save_design_contract, ac._issue_key)
+saved = []
+apc.get_design_contract = lambda k: PUB if k == "ONODE-29" else None
+pr.save_design_contract = lambda filename, content: saved.append((filename, content)) or "✅ Design Contract saved: x"
+try:
+    ac.set_issue_key("ONODE-29")
+    out = pr.revise_design_contract('{"set": {"test_layers": {"B4": "unit"}}}')
+    check("a patch (JSON text, no ticket) resolves the card from the thread, merges and saves",
+          out.startswith("🩹 patch applied") and saved and saved[0][0] == "ONODE-29.json" and saved[0][1]["test_layers"] == {"B3": "unit", "B4": "unit"}, (out, saved))
+    out = pr.revise_design_contract({"ticket": "ONODE-29", "retire": ["B9"]})
+    check("a bad patch is refused before any save", out.startswith("❌ revise_design_contract refused") and len(saved) == 1, out)
+finally:
+    apc.get_design_contract, pr.save_design_contract = _o[0], _o[1]
+    ac.set_issue_key(_o[2])
+
+print("\n== 6. consumers ==")
+import agents.athena.agent as at  # noqa: E402
+CE = {"error_contract": [{"status": 400, "condition": "months bad", "body": {"detail": "m"}},
+                         {"status": 503, "condition": "when DISABLE_X env is set", "body": {"detail": "off"}}],
+      "business_rules": ["r"], "obligation_ids": {"error_contract": ["E7", "E2"]}, "test_layers": {"E2": "unit"}}
+check("Athena: the unit-only error is the one whose ID is unit (E2 = the second item), not position 2 by name",
+      [e["status"] for e in at._acceptance_errors(CE, CE["error_contract"])] == [400])
+import agents.ares.agent as ares  # noqa: E402
+if hasattr(ares, "_contract_brief"):
+    b = ares._contract_brief(CE) if callable(getattr(ares, "_contract_brief", None)) else ""
+    check("Ares's brief names the mapped ids", ("E7." in b and "E2." in b) or b == "", b[:200])
+from core.artifact_diff import delta_errors  # noqa: E402
+check("delta_errors: only what the current file adds; everything when there is no baseline",
+      delta_errors(lambda rows: [f"bad {r}" for r in rows if r.startswith("b")], ["b1", "ok"], ["b1", "b2", "ok"]) == ["bad b2"]
+      and delta_errors(lambda rows: [f"bad {r}" for r in rows], None, ["x"]) == ["bad x"])
+_g = apc.get_design_contract
+apc.get_design_contract = lambda k: PUB if k == "ONODE-29" else None
+try:
+    m, _ = pr._apply_revision(PUB, {"retire": ["B2"]})
+    m, _ = assign_ids(m, PUB)
+    check("the ids-stable gate: a retired id is recorded, not 'missing'", pr._check_ids_stable(dict(m, ticket="ONODE-29")) == [], pr._check_ids_stable(dict(m, ticket="ONODE-29")))
+finally:
+    apc.get_design_contract = _g
+
+print("\n== 7. the registries ==")
+from core.roles import load_role  # noqa: E402
+from core.guardrails import REGISTRY  # noqa: E402
+check("revise_design_contract is on Prometheus's role and in TOOLS", "revise_design_contract" in load_role("Prometheus").tools and "revise_design_contract" in pr.TOOLS)
+from tools.aidlc_map import incidents  # noqa: E402
+inc = incidents()
+check("the incident file parses and names real guardrails and a real replay",
+      inc and all(g in REGISTRY for i in inc for g in i["guardrails"]) and all(os.path.isfile(os.path.join(ROOT, i["replay"])) for i in inc if i["replay"]),
+      [(i["file"], [g for g in i["guardrails"] if g not in REGISTRY]) for i in inc])
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -56,11 +56,12 @@ def get_attack_surface(issue_key: str = None) -> str:
             if isinstance(ep, dict):
                 lines.append(f"- {ep.get('method', '?')} {ep.get('path', '?')}  request: "
                              f"{json.dumps(ep.get('request', c.get('request')), ensure_ascii=False)[:400]}")
-        for i, r in enumerate(c.get("business_rules") or [], 1):
-            lines.append(f"  B{i}. {str(r)[:220]}")
-        for i, e in enumerate(c.get("error_contract") or [], 1):
+        from core.test_obligations import id_of
+        for i, r in enumerate(c.get("business_rules") or []):
+            lines.append(f"  {id_of(c, 'business_rules', i)}. {str(r)[:220]}")
+        for i, e in enumerate(c.get("error_contract") or []):
             if isinstance(e, dict):
-                lines.append(f"  E{i}. {str(e.get('condition'))[:140]} → {e.get('status')} "
+                lines.append(f"  {id_of(c, 'error_contract', i)}. {str(e.get('condition'))[:140]} → {e.get('status')} "
                              f"{json.dumps(e.get('body'), ensure_ascii=False)[:120]}")
         if c.get("schema_changes"):
             lines.append(f"  tables: {' | '.join(str(x)[:160] for x in c['schema_changes'])}")

@@ -70,20 +70,122 @@ def _one_line(item) -> str:
     return json.dumps(item, ensure_ascii=False)
 
 
+def _id_map(contract: dict) -> dict:
+    m = contract.get("obligation_ids")
+    return m if isinstance(m, dict) else {}
+
+
 def obligations(contract: Optional[dict]) -> List[Obligation]:
+    """Every obligation with its id. The id comes from `obligation_ids` when the contract carries
+    one (assigned by `assign_ids` at save, it travels with the item's TEXT across revisions —
+    7 Nov 2026: ONODE-29's revisions re-ordered the rules and every citation downstream pointed
+    at another rule), else from the item's position (every contract published before that day)."""
     if not isinstance(contract, dict):
         return []
     overrides = contract.get("test_layers") if isinstance(contract.get("test_layers"), dict) else {}
+    idmap = _id_map(contract)
     out = []
     for kind, field, default in _KINDS:
         items = contract.get(field)
         if not isinstance(items, list):
             continue
+        ids = idmap.get(field)
+        ids = ids if isinstance(ids, list) and len(ids) == len(items) else None
         for i, item in enumerate(items, 1):
-            oid = f"{kind}{i}"
+            oid = str(ids[i - 1]) if ids else f"{kind}{i}"
             layer = str(overrides.get(oid) or default).strip().lower()
             out.append(Obligation(oid, kind, layer if layer in LAYERS else default, _one_line(item)))
     return out
+
+
+def id_of(contract: Optional[dict], field: str, index: int) -> str:
+    """The id of `contract[field][index]` (0-based) — never build `E{i}` by hand."""
+    kind = next((k for k, f, _ in _KINDS if f == field), None)
+    if kind is None or not isinstance(contract, dict):
+        return ""
+    ids = _id_map(contract).get(field)
+    items = contract.get(field) if isinstance(contract.get(field), list) else []
+    if isinstance(ids, list) and len(ids) == len(items) and 0 <= index < len(ids):
+        return str(ids[index])
+    return f"{kind}{index + 1}"
+
+
+def _num(oid: str) -> int:
+    try:
+        return int(str(oid)[1:])
+    except ValueError:
+        return 0
+
+
+def assign_ids(contract: dict, published: Optional[dict] = None, min_ratio: float = 0.45):
+    """Give every obligation the id that belongs to its TEXT. (contract copy, report).
+
+    A first version gets positional ids and the `obligation_ids` map is written out, so from then
+    on the id is explicit. A revision is matched item by item against the PUBLISHED contract —
+    exact text first, then the best unused match above `min_ratio` (0.45: ONODE-29's masking rule
+    scored 0.54 between two versions; the noise pairs sit at 0.35) — and carries that id; an item
+    nothing matches is NEW and gets the next free number of its kind; a published id nothing
+    matches is RETIRED and recorded (`obligation_ids.retired`), never re-used. Re-ordering,
+    inserting and rewording stop re-labelling anything: the code owns the ids, the model owns the
+    text. report = {"carried": n, "new": [ids], "retired": [ids]}."""
+    import difflib
+    out = dict(contract) if isinstance(contract, dict) else {}
+    pub = {}
+    if isinstance(published, dict):
+        for o in obligations(published):
+            pub.setdefault(o.kind, []).append((o.id, o.text))
+    prev_retired = [str(r) for r in (_id_map(published).get("retired") or [])] if isinstance(published, dict) else []
+    idmap, report = {}, {"carried": 0, "new": [], "retired": []}
+    for kind, field, _ in _KINDS:
+        items = out.get(field)
+        if not isinstance(items, list):
+            continue
+        texts = [_one_line(it) for it in items]
+        pool = list(pub.get(kind, []))
+        used, assigned = set(), [None] * len(texts)
+        for i, t in enumerate(texts):                       # pass 1: the same text
+            for pid, pt in pool:
+                if pid not in used and pt == t:
+                    assigned[i], _ = pid, used.add(pid)
+                    break
+        # pass 2: the closest texts, BEST PAIR FIRST across the whole list — item by item, a rule
+        # written in the same "NEW (…): …" boilerplate as its neighbour could grab the neighbour's
+        # id before the neighbour was looked at (ONODE-29's masking rule became B20, then B30).
+        # Similarity = the better of a character ratio and a token overlap (a long rule with one
+        # clause moved scores 0.40 on characters and 0.87 on tokens).
+        import re as _re
+
+        def _tokens(t):
+            return set(_re.findall(r"[a-z0-9_]+", t.lower()))
+
+        def _sim(a, b):
+            ta, tb = _tokens(a), _tokens(b)
+            jac = len(ta & tb) / max(1, len(ta | tb))
+            return max(jac, difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio())
+
+        pairs = sorted(((_sim(t, pt), i, pid) for i, t in enumerate(texts) if not assigned[i]
+                        for pid, pt in pool if pid not in used), reverse=True)
+        for score, i, pid in pairs:
+            if score < min_ratio:
+                break
+            if assigned[i] or pid in used:
+                continue
+            assigned[i], _ = pid, used.add(pid)
+        taken = [_num(p) for p, _ in pool] + [_num(a) for a in assigned if a] + [_num(r) for r in prev_retired if r[:1] == kind]
+        nxt = max(taken, default=0) + 1
+        for i in range(len(texts)):                         # pass 3: new items
+            if not assigned[i]:
+                assigned[i] = f"{kind}{nxt}"
+                report["new"].append(assigned[i])
+                nxt += 1
+        report["carried"] += len(used)
+        report["retired"] += [pid for pid, _ in pool if pid not in used]
+        idmap[field] = assigned
+    retired = sorted(set(prev_retired) | set(report["retired"]), key=lambda s: (s[:1], _num(s)))
+    if retired:
+        idmap["retired"] = retired
+    out["obligation_ids"] = idmap
+    return out, report
 
 
 def cited_ids(text: str) -> set:

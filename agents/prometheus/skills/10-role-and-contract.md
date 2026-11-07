@@ -34,6 +34,9 @@ Output ONE JSON object with EXACTLY these keys:
   a real error case is the single most common way a card ships an untestable failure path.
 - `business_rules` — the computation/validation rules stated precisely enough that code and tests can BOTH derive from them (list of strings). If the feature COMPUTES a result (score, total, label), state every rule, threshold, and the exact output strings.
 - `edge_cases`  — enumerated inputs that MUST be covered (list of strings): boundaries, empty/whitespace, injection/XSS, not-found, etc.
+- `obligation_ids` — written by the SYSTEM at save, never by you: the id of every worked example / error /
+  edge case / business rule, carried by its text across revisions. Do not write, renumber or re-order to
+  manage ids; a revision changes items through `revise_design_contract` (append / replace / retire).
 - `test_layers` (optional) — who must prove an item, when the default is wrong. Every item gets an id from its position — `W1…` worked_examples, `E1…` error_contract, `X1…` edge_cases, `B1…` business_rules — and a default layer: W and X = `unit` (the developer, exhaustively), E = `both` (unit + ONE acceptance case on the deployed system), B = `acceptance` (QA). QA's test design is REFUSED until every `both`/`acceptance` id has a case, so an item QA cannot induce from outside MUST be moved to `unit`:
   - an error only a fault can cause — "the database raises", "an unexpected exception", a disk or network failure inside the app → `"E4": "unit"`
   - a rule about the code's structure or its tests — "the database is injected so unit tests can fake it", "no query is made for an invalid id" → `"B8": "unit"`

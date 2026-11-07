@@ -105,10 +105,44 @@ def render_map(roles) -> str:
     return "\n".join(lines)
 
 
+def incidents(root: str = None) -> list:
+    """[{date, title, guardrails, replay, file}] from evals/incidents/*.md — the ritual: an incident
+    names the rules it produced and the replay case that keeps them honest (7 Nov 2026)."""
+    import glob
+    import yaml
+    root = root or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "evals", "incidents")
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, "*.md"))):
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        if not text.startswith("---"):
+            continue
+        head = text.split("---", 2)[1]
+        meta = yaml.safe_load(head) or {}
+        out.append({"date": str(meta.get("date", "")), "title": str(meta.get("title", "")),
+                    "guardrails": list(meta.get("guardrails") or []), "replay": str(meta.get("replay", "")),
+                    "file": os.path.basename(p)})
+    return out
+
+
+def render_incidents() -> str:
+    from core.guardrails import REGISTRY
+    lines = ["## Incidents → rules"]
+    for inc in incidents():
+        lines.append(f"- {inc['date']} {inc['title']} ({inc['file']}; replay: {inc['replay'] or '—'})")
+        for g in inc["guardrails"]:
+            lines.append(f"    {g}" + ("" if g in REGISTRY else "   ⚠️ not in the registry"))
+    return "\n".join(lines) if len(lines) > 1 else "## Incidents → rules\nnone"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--agent", help="print one role card, as the model sees it")
+    ap.add_argument("--incidents", action="store_true", help="which guardrails came from which incident")
     a = ap.parse_args()
+    if a.incidents:
+        print(render_incidents())
+        return 0
     if a.agent:
         r = load_role(a.agent)
         print(r.identity + "\n\n" + render_role_card(r))

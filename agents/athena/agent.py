@@ -599,7 +599,8 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
     mode = policy(ticket, "covers")
     if mode == "off" or not obligations(contract):
         return []
-    exempt = [f"E{i}" for i, e in enumerate(contract.get("error_contract") or [], 1)
+    from core.test_obligations import id_of
+    exempt = [id_of(contract, "error_contract", i) for i, e in enumerate(contract.get("error_contract") or [])
               if isinstance(e, dict) and _ENV_GATED_RE.search(str(e.get("condition") or ""))]
     covers = {}
     for i, row in enumerate(rows, 1):
@@ -733,9 +734,9 @@ def _acceptance_errors(contract, error_contract: list) -> list:
     Covers gate refused an acceptance row for it — while this coverage gate, which predates
     test_layers, demanded one. No CSV could pass both; Athena reported the contradiction and the
     round ended BLOCKED (3 Nov 2026). One rule for which errors QA owns, read from one place."""
-    from core.test_obligations import obligations
+    from core.test_obligations import id_of, obligations
     unit_only = {o.id for o in obligations(contract) if o.kind == "E" and not o.acceptance}
-    return [e for i, e in enumerate(error_contract or [], 1) if f"E{i}" not in unit_only]
+    return [e for i, e in enumerate(error_contract or []) if id_of(contract, "error_contract", i) not in unit_only]
 
 
 def _validate_error_coverage(rows: list, error_contract: list) -> list:

@@ -27,6 +27,7 @@ tools:
 - get_design_contract
 - read_source_file
 - save_design_contract
+- revise_design_contract
 - publish_design_contract
 scripts:
 - run: python -m tools.check_contract_drift <KEY>

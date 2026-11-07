@@ -1120,10 +1120,13 @@ def _check_ids_stable(contract: dict) -> list:
     # under this id is another published item's. An in-place rewrite that resembles nothing
     # else is the author's call (r12: B13, a note about "this revision", is reworded every time
     # and was refused five times by a plain similarity threshold).
+    retired = {str(r) for r in ((contract.get("obligation_ids") or {}).get("retired") or [])} \
+        if isinstance(contract.get("obligation_ids"), dict) else set()
     moved, gone = [], []
     for oid, text in before.items():
         if oid not in after:
-            gone.append(oid)
+            if oid not in retired:
+                gone.append(oid)
             continue
         if sim(text, after[oid]) >= 0.5:
             continue
@@ -1349,6 +1352,18 @@ def save_design_contract(filename: str, content) -> str:
         return (f"❌ Contract Validation Failed (1 error(s)). Fix and call save_design_contract "
                 f"again:\n  - could not parse the JSON block: {parse_error}"
                 f"{_parse_error_hint(content, parse_error)}")
+    # IDS BELONG TO THE CODE. Every obligation gets the id that belongs to its text — carried from
+    # the published version, new for a new item, retired for one that is gone — BEFORE any gate
+    # reads the contract (core/test_obligations.assign_ids, 7 Nov 2026).
+    id_report = {}
+    if isinstance(contract, dict):
+        try:
+            from core.tools.apollo_client import get_design_contract as _gdc_ids
+            _pub = _gdc_ids(str(contract.get("ticket") or filename.rsplit(".", 1)[0]).strip().upper())
+        except Exception:  # noqa: BLE001 — a first version, or the KB unreachable: positional ids
+            _pub = None
+        from core.test_obligations import assign_ids
+        contract, id_report = assign_ids(contract, _pub if isinstance(_pub, dict) else None)
 
     # ── ALL FOUR GATES RUN, THEN REPORT ONCE ──────────────────────────────────────────────────
     # These used to early-return one at a time, so a contract with a structural slip AND a bad
@@ -1472,14 +1487,113 @@ def save_design_contract(filename: str, content) -> str:
                 f"   This is an environment problem (repo URL, token, network), not something to "
                 f"fix in the contract. Do not retry blindly — report it.")
 
+    ids_line = ""
+    if id_report:
+        ids_line = (f"   obligation ids: {id_report.get('carried', 0)} carried from the published version"
+                    + (f", new {id_report['new']}" if id_report.get("new") else "")
+                    + (f", retired {id_report['retired']}" if id_report.get("retired") else "") + "\n")
     return (f"✅ Design Contract saved: {json_path} (branch {_current_branch()})\n"
             f"   ({len(contract.get('error_contract', []))} error cases, "
             f"{len(contract.get('worked_examples', []))} worked examples, "
-            f"{len(contract.get('edge_cases', []))} edge cases)\n"
+            f"{len(contract.get('edge_cases', []))} edge cases)\n" + ids_line
             + (diff_line + "\n" if diff_line else "")
             + f"   Rendered: {md_path}\n"
             f"   Next: publish_design_contract — commits + pushes it on this branch, then KB + "
             f"Jira sub-ticket; Hephaestus resumes this very branch, Athena reads the KB.")
+
+
+_REVISION_KEYS = ("ticket", "set", "append", "replace", "retire")
+
+
+def _apply_revision(published: dict, changes: dict):
+    """The published contract + a patch → (merged contract, errors).
+
+    `set`     {top-level key: value}; `test_layers` is merged ENTRY BY ENTRY (a layer moves by
+              being written, an omission changes nothing); every other key is replaced whole.
+    `append`  {list field: [items]} — new rules / errors / edge cases / worked examples, at the end.
+    `replace` {obligation id: item} — reword or reshape one item in place.
+    `retire`  [obligation ids] — remove those items (their ids are recorded as retired).
+    A revision is a patch because re-emitting 20 KB of JSON from a compacted memory is how
+    ONODE-29's revisions dropped keys, dropped layers and re-ordered the rules (7 Nov 2026)."""
+    from core.test_obligations import _KINDS, obligations
+    if not isinstance(published, dict) or not published:
+        return None, ["no PUBLISHED contract to revise — a first version uses save_design_contract"]
+    if not isinstance(changes, dict):
+        return None, ["changes must be an object with any of: set, append, replace, retire"]
+    unknown = sorted(k for k in changes if k not in _REVISION_KEYS)
+    if unknown:
+        return None, [f"unknown change key(s) {unknown} — use set / append / replace / retire"]
+    merged = json.loads(json.dumps(published, ensure_ascii=False))
+    errors = []
+    fields = {k: f for k, f, _ in _KINDS}
+    where = {}
+    for kind, field, _ in _KINDS:
+        for i, o in enumerate([o for o in obligations(published) if o.kind == kind]):
+            where[o.id] = (field, i)
+    for oid in (changes.get("retire") or []):
+        if str(oid) not in where:
+            errors.append(f"retire: {oid} is not an obligation of the published contract")
+    for oid, item in (changes.get("replace") or {}).items():
+        if str(oid) not in where:
+            errors.append(f"replace: {oid} is not an obligation of the published contract")
+    for field, items in (changes.get("append") or {}).items():
+        if field not in fields.values():
+            errors.append(f"append: {field!r} is not a list the ids are drawn from ({sorted(fields.values())})")
+        elif not isinstance(items, list):
+            errors.append(f"append: {field} needs a list")
+    sets = changes.get("set") or {}
+    if not isinstance(sets, dict):
+        errors.append("set must be an object of top-level keys")
+        sets = {}
+    for k in sets:
+        if k in fields.values() or k == "obligation_ids":
+            errors.append(f"set: {k} is an obligation list — change it with append / replace / retire, never whole")
+    if errors:
+        return None, errors
+    for oid, item in (changes.get("replace") or {}).items():
+        field, i = where[str(oid)]
+        merged[field][i] = item
+    retire = {str(o) for o in (changes.get("retire") or [])}
+    for kind, field, _ in _KINDS:
+        drop = sorted((i for o, (f, i) in where.items() if f == field and o in retire), reverse=True)
+        for i in drop:
+            del merged[field][i]
+    for field, items in (changes.get("append") or {}).items():
+        merged.setdefault(field, [])
+        merged[field] = list(merged[field]) + list(items)
+    for k, v in sets.items():
+        if k == "test_layers" and isinstance(v, dict) and isinstance(merged.get("test_layers"), dict):
+            merged["test_layers"] = {**merged["test_layers"], **{str(a): b for a, b in v.items()}}
+        else:
+            merged[k] = v
+    merged["ticket"] = str(changes.get("ticket") or published.get("ticket") or "").strip().upper() or merged.get("ticket")
+    return merged, []
+
+
+def revise_design_contract(changes) -> str:
+    """REVISE the published contract with a patch — set / append / replace / retire — and save
+    the result through the same gates as save_design_contract. Send only what changes."""
+    if isinstance(changes, str):
+        changes, err = _parse_contract_arg(changes)
+        if err is not None:
+            return f"❌ revise_design_contract: the changes JSON could not be parsed: {err}"
+    key = str((changes or {}).get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return "❌ revise_design_contract: no ticket — pass \"ticket\": \"<KEY>\" in the changes"
+    try:
+        from core.tools.apollo_client import get_design_contract as _gdc_rev
+        published = _gdc_rev(key)
+    except Exception as e:  # noqa: BLE001
+        return f"❌ revise_design_contract: the published contract could not be read: {e}"
+    merged, errors = _apply_revision(published if isinstance(published, dict) else None, changes)
+    if errors:
+        return "❌ revise_design_contract refused:\n" + "\n".join(f"  - {e}" for e in errors)
+    touched = {k: (len(v) if isinstance(v, (list, dict)) else 1) for k, v in (changes or {}).items() if k != "ticket"}
+    out = save_design_contract(f"{key}.json", merged)
+    return (f"🩹 patch applied to the published {key} ({touched}) → " + out) if out.startswith("✅") else out
 
 
 def _persist_contract(contract: dict, filename: str) -> tuple:
@@ -1584,6 +1698,7 @@ TOOLS = {
     "get_design_contract": get_design_contract,
     "read_source_file": read_source_file,
     "save_design_contract": save_design_contract,
+    "revise_design_contract": revise_design_contract,
     "publish_design_contract": publish_design_contract,
 }
 
@@ -1664,6 +1779,13 @@ Use these EXACT argument names:
    ⚠️ **Look it up by ENDPOINT, not by guessing ticket numbers** — you usually do not know which card owns a behaviour: `get_design_contract("/sessions/checkin")` or `get_design_contract("POST /bookings")`. Guessing numbers is how PLRS-48 burned its whole step budget. Any miss prints the full endpoint -> ticket index, so ONE wrong call tells you every answer.
 3. `read_source_file(path)` — read a file from the dev repo's CURRENT main (path relative to repo root, e.g. "templates/booking_new.html" or "src/routers/sessions.py"). **MANDATORY for a [WEB] card or any card EXTENDING an existing handler/template**: element ids, hx-* attributes, and error strings in your contract must be QUOTED from the real file, never invented. A contract that names an id the page does not have sends Hephaestus to rename a div that a shipped feature already posts into.
 4. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.
+   FIRST VERSIONS ONLY. Obligation ids (W/E/X/B) are assigned by the system and travel with each item's text
+   across revisions — never renumber, never re-order to "fix" an id.
+4b. `revise_design_contract(changes)` — A REVISION IS A PATCH on the published contract, never a rewrite:
+   {{"ticket": "<KEY>", "set": {{"test_layers": {{"B8": "unit"}}, "modifies": {{...}}}}, "append": {{"business_rules": ["…"]}},
+   "replace": {{"B7": "reworded rule"}}, "retire": ["X3"]}} — only the keys that change. `set.test_layers` merges entry by
+   entry; the lists (rules, errors, edge cases, examples) change only through append / replace / retire. The result
+   passes every gate save_design_contract runs, then publish_design_contract as usual.
 5. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
 6. `task_complete(summary)`
 
