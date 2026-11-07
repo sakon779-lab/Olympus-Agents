@@ -463,6 +463,8 @@ try:
     write_spec(DELIVERED_SPEC.replace("TC-001 keeps me", "TC-001 reworded"))
     out = gh.spec_amend_scope_after(GuardCtx("Artemis", "write_file", {"file_path": spec_rel}, "playwright", {}, {}, {"output": "ok"}))
     check("on write: a Note naming the undeclared change", isinstance(out, Note) and "TC-001" in out.text and "byte for byte" in out.text, out)
+    check("…carrying the DELIVERED text of that test to restore (Artemis could not read origin/main)",
+          "--- DELIVERED ONODE-16 TC-001 (restore it exactly) ---" in out.text and 'test("TC-001 keeps me"' in out.text, out)
     gh._branch_changed_files = lambda: [spec_rel]
     out = gh.spec_amend_scope_before(GuardCtx("Artemis", "git_commit", {}, "playwright", {}, {}))
     check("on publish: a Block", isinstance(out, Block) and "TC-001" in out.message, out)

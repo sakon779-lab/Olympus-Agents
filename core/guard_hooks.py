@@ -620,27 +620,39 @@ def _spec_scope_problems(path: str) -> list:
         # as a change to it. Trailing closers are not the test.
         norm = lambda s: re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()  # noqa: E731
         problems = []
+        _SPEC_DELIVERED.clear()
         for tc, body in old.items():
             if tc in allowed:
                 continue
             if tc not in new:
                 problems.append(f"{file_key} {tc}: a DELIVERED test was REMOVED and no contract declares it")
+                _SPEC_DELIVERED[f"{file_key} {tc}"] = body
             elif norm(new[tc]) != norm(body):
                 problems.append(f"{file_key} {tc}: a DELIVERED test was CHANGED and no contract declares it")
+                _SPEC_DELIVERED[f"{file_key} {tc}"] = body
         return problems
     except Exception:  # noqa: BLE001 — the scope check is a gate on evidence; no evidence, no gate
         return []
 
 
+_SPEC_DELIVERED: dict = {}   # "<KEY> <TC>" -> the delivered body, for the report (7 Nov 2026)
+
+
 def _spec_scope_report(problems: list) -> str:
     shown = "\n".join(f"  - {p}" for p in problems[:15])
     more = f"\n  … and {len(problems) - 15} more" if len(problems) > 15 else ""
-    return (f"{shown}{more}\n👉 A delivered test is the spec: reproduce it from origin/main byte for "
-            f"byte (`git show origin/main:<path>` through read_file is not available — re-read the "
-            f"delivered file you were given, keep every test you were not asked to change exactly as "
-            f"it was). Only the CaseIDs a contract declares (this card's `modifies.cases`, or another "
-            f"card's `modifies.cards` naming this file) may change or go; adding tests is always fine. "
-            f"If a delivered test is wrong, that is a finding for task_complete, not an edit.")
+    # the delivered text of each offending test, so it can be restored exactly — ONODE-29 r22:
+    # Artemis said "I cannot diff against origin/main", guessed for six turns and ran out of steps
+    restore = ""
+    for name in [p.split(":", 1)[0] for p in problems[:4]]:
+        body = _SPEC_DELIVERED.get(name)
+        if body:
+            restore += f"\n\n--- DELIVERED {name} (restore it exactly) ---\n{body.rstrip()[:3000]}"
+    return (f"{shown}{more}\n👉 A delivered test is the spec: reproduce it byte for byte — its "
+            f"delivered text is below. Keep every test you were not asked to change exactly as it was. "
+            f"Only the CaseIDs a contract declares (this card's `modifies.cases`, or another card's "
+            f"`modifies.cards` naming this file) may change or go; adding tests is always fine. If a "
+            f"delivered test is wrong, that is a finding for task_complete, not an edit.{restore}")
 
 
 def spec_amend_scope_after(ctx):
