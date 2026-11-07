@@ -260,7 +260,36 @@ def other_csv_cap_before(ctx):
         f"modifies.cards stays readable — you must rewrite rows there.)")
 
 
-# ─────────────────────────────────────────────────────────── loop.repeat_call (Athena)
+# ─────────────────────────────────────────────────────────── loop.read_cap (Iris)
+IRIS_READS = ("read_source", "get_jira_issue", "get_design_contract", "get_design_system", "read_card_mockups")
+
+
+def read_cap_before(ctx):
+    """READING IS NOT DESIGNING. Iris's first dry run on ONODE-24 (7 Nov 2026) spent all 20 steps
+    on read_source — five existing mockups and contracts, two test files, then the same contract
+    three times — and never saved. Past IRIS_MAX_READS (8) read-only calls with no save, the
+    read is refused with a push to draw: she has the card, the contract, the design system (or
+    the brief to create it) and the existing screen; the save gate names every gap at once."""
+    import os
+    if ctx.action not in IRIS_READS:
+        ctx.state["reads"] = 0
+        return None
+    ctx.state["reads"] = ctx.state.get("reads", 0) + 1
+    limit = int(os.getenv("IRIS_MAX_READS", "8"))
+    if ctx.state["reads"] <= limit:
+        return None
+    ctx.state["reads"] = 0
+    left = max(0, int(ctx.info.get("max_steps", 0)) - int(ctx.info.get("step", 0)))
+    print(f"⛔ {limit}+ reads, nothing saved — pushing Iris to draw")
+    return Block(
+        f"⛔ {limit} read-only calls in a row and no mockup saved ({ctx.action} was the last). Stop reading: "
+        f"you have the card, the contract, the design system (or the brief to create it) and the screen "
+        f"the app already has. Write the design plan, the tokens, the guide and the mockup NOW and call "
+        f"save_ui_contract — its ❌ lists every gap at once, which is worth more than another file. "
+        f"You have {left} step(s) left.")
+
+
+# ─────────────────────────────────────────────────────────── loop.repeat_call (Athena, Iris)
 def _repeat_guard(ctx):
     from core.progress import RepeatedCallGuard
     return RepeatedCallGuard.from_state(ctx.state.get("guard") or {})

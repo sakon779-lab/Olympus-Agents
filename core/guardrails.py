@@ -142,10 +142,15 @@ _REG = [
        "ONODE-29: 12 other cards' CSVs, 14 of 25 steps; the CSV PR opened at step 24 and no step was left to finish",
        {"Athena": _turn("Athena", "run_tool(")},
        hooks={"before_tool": "core.guard_hooks:other_csv_cap_before"}),
+    _g("loop.read_cap", "loop",
+       "Past IRIS_MAX_READS (8) read-only calls with no save, the next read is refused with a push to draw.",
+       "ONODE-24 dry run (7 Nov 2026): 20 of 20 steps on read_source, the same contract three times, nothing saved",
+       {"Iris": _turn("Iris", "run_tool(")},
+       hooks={"before_tool": "core.guard_hooks:read_cap_before"}),
     _g("loop.repeat_call", "loop",
        "A call that already returned the same answer three times is skipped, not re-run.",
-       "SCRUM-37: 14 of 25 steps on git_pull answering 'Nothing to pull'",
-       {"Athena": _turn("Athena", "run_tool(")},
+       "SCRUM-37: 14 of 25 steps on git_pull answering 'Nothing to pull'; Iris re-read one contract three times (7 Nov 2026)",
+       {"Athena": _turn("Athena", "run_tool("), "Iris": _turn("Iris", "run_tool(")},
        hooks={"before_tool": "core.guard_hooks:repeat_call_before", "after_tool": "core.guard_hooks:repeat_call_after"}),
 
     # ── completion: no finish line without the deliverable ────────────────────────────────

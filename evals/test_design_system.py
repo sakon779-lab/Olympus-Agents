@@ -273,6 +273,31 @@ try:
 finally:
     th.get_design_contract, cs.ui_mockup_from_git, ds.design_system_from_git, ia.run_iris_task = _o
 
+print("\n== 10. Iris reads with a cap, and never the same answer thrice ==")
+from core import guard_runtime as GR  # noqa: E402
+RAN = []
+
+
+def fake_exec(outputs=None):
+    def run(name, args):
+        RAN.append(name)
+        return {"success": True, "output": (outputs or {}).get(name, f"[SUCCESS] {name} {args}")}
+    return run
+
+
+GR.reset()
+outs = [GR.run_tool("Iris", "read_source", {"issue_key": "ONODE-24", "path": f"f{i}"}, fake_exec(), step=i, max_steps=20) for i in range(9)]
+check("8 reads run, the 9th is refused with a push to draw",
+      not any(o.get("blocked") for o in outs[:8]) and outs[8].get("blocked") and "save_ui_contract" in outs[8]["output"]
+      and "12 step(s) left" in outs[8]["output"], outs[8])
+GR.run_tool("Iris", "save_ui_contract", {}, fake_exec())
+check("a save resets the count", not GR.run_tool("Iris", "read_source", {"issue_key": "ONODE-24", "path": "x"}, fake_exec()).get("blocked"))
+GR.reset()
+RAN.clear()
+same = fake_exec({"read_source": "[SUCCESS] the same contract"})
+r = [GR.run_tool("Iris", "read_source", {"issue_key": "ONODE-24", "path": "c.json"}, same) for _ in range(4)]
+check("the same read thrice carries the STOP directive, the 4th is skipped", "STOP REPEATING" in r[2]["output"] and r[3].get("blocked") and RAN.count("read_source") == 3, (r[3], RAN))
+
 print("\n== 9. the prompt and the role ==")
 p = ia.build_system_prompt("node-ts")
 check("the prompt carries the design principles, the required tokens and the new tool",

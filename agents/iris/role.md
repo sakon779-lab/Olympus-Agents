@@ -41,6 +41,8 @@ guardrails:
 - runtime.token_cap
 - runtime.role_tools
 - loop.no_action_cap
+- loop.read_cap
+- loop.repeat_call
 - artifact.ui_contract
 - artifact.ui_mockup
 - artifact.ui_design
