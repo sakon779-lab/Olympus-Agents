@@ -986,6 +986,32 @@ def extract_code_block(text: str) -> str:
 _PROJECT_SERVICE = {"PLRS": "parking_service", "SCRUM": "payment_service"}
 
 
+def _resumed_suite_note(workspace: str, issue_key) -> str:
+    """When the resumed QA branch already carries this card's suite, the round VERIFIES before it
+    writes. ONODE-29 r24 (7 Nov 2026): the branch held a green 878-line spec and its open PR; the
+    fresh round rewrote the spec whole, every write was cut at the output limit, `--list` refused
+    eight syntax errors and the round ended BLOCKED — with a passing suite already on the branch."""
+    import glob as _glob
+    key = str(issue_key or "").strip().upper()
+    if not key:
+        return ""
+    try:
+        from core.tools.git_ops import run_git_cmd
+        ahead = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=workspace, check=False) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+    mine = [n.strip() for n in ahead.splitlines()
+            if n.strip().replace("\\", "/").rsplit("/", 1)[-1].upper().startswith(f"{key}.")
+            and re.search(r"\.(spec|test)\.[cm]?[jt]sx?$|\.robot$|\.ya?ml$", n.strip(), re.I)]
+    if not mine:
+        return ""
+    return (f"\n\n♻️ THIS BRANCH ALREADY CARRIES {key}'s SUITE ({', '.join(mine)}). VERIFY BEFORE YOU WRITE: "
+            f"your FIRST action is run_project_checks. If it PASSES and every CSV row has its test, the work is "
+            f"done — git_push / create_pr only if something is unpushed, then task_complete. Rewrite NOTHING "
+            f"that passes; a whole-file rewrite of a long spec is cut at the output limit. If it fails, fix only "
+            f"the failing tests (edit in place, or write_file + append_file in batches).")
+
+
 def _service_for(issue_key: str) -> str:
     """env → the project's own declaration → the legacy table → REFUSED (ValueError).
     The last step used to be "payment_service" for ANY unknown project, then `<prefix>_service`:
@@ -1277,6 +1303,11 @@ def _turn(st: dict) -> dict:
             if res_data.get("blocked"):
                 step_outputs.append(f"Tool Output ({action}): {result}")
                 break
+            if action == "git_setup_workspace" and res_data.get("success"):
+                _note = _resumed_suite_note(settings.AGENT_WORKSPACE, args.get("issue_key"))
+                if _note:
+                    result = f"{result}{_note}"
+                    print("♻️ resumed branch already carries this card's suite — verify first")
 
             if action in ("write_file", "append_file") and _is_test_file(args.get("file_path", "")):
                 if "REJECTED" in str(result):

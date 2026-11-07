@@ -681,6 +681,21 @@ try:
 finally:
     _go10.run_git_cmd = _rg10
 
+print("\n== 10b. Artemis: a resumed branch that already carries the card's suite verifies first ==")
+import agents.artemis.agent as _ar10  # noqa: E402
+import core.tools.git_ops as _go10b  # noqa: E402
+_rg10b = _go10b.run_git_cmd
+try:
+    _go10b.run_git_cmd = lambda cmd, cwd=None, **kw: "tests/node_demo/ONODE-29.spec.ts\ntests/node_demo/ONODE-16.spec.ts\n"
+    n = _ar10._resumed_suite_note("ws", "ONODE-29")
+    check("the card's spec on the branch -> run_project_checks first, rewrite nothing that passes",
+          "ALREADY CARRIES ONODE-29" in n and "run_project_checks" in n and "Rewrite NOTHING" in n
+          and "ONODE-16" not in n, n)
+    _go10b.run_git_cmd = lambda cmd, cwd=None, **kw: "tests/node_demo/ONODE-16.spec.ts\n"
+    check("only another card's spec on the branch -> no note", _ar10._resumed_suite_note("ws", "ONODE-29") == "")
+finally:
+    _go10b.run_git_cmd = _rg10b
+
 print("\n== 7. the registries ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402
