@@ -580,6 +580,19 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   PASSES_RATE_LIMIT_MAX=1000000", nobody added it (infra is a person's change), and the fully-parallel suite
   — one client — tripped the real 30/min limiter. Now `deploy.qa_isolation` (Hermes, `_qa_isolation_gaps`)
   halts the deploy when a `shared_state[].qa_isolation` claim `NAME=VALUE` is not set by the compose.
+  **The rest of that day's ONODE-29 rounds (r5–r11) added:** a card DECLARED in `modifies.cards` is this
+  round's own work — its red gets a Note to amend those tests, never `RED ELSEWHERE`; Athena's
+  `save_test_design` accepts a PARTIAL amendment (send only the rows you change, the rest stay verbatim from
+  origin/main — re-typing 25 rows to change one drifted TC-023 and blocked a round); a revision must declare
+  in `modifies.cases` every delivered row its layer move strands (`_check_layers_vs_delivered`) and may never
+  empty the acceptance layer or move more than half of it to unit (`_check_acceptance_kept` — r6 moved all 35
+  to unit and QA was skipped); an Athena round that ends BLOCKED on a contract gap becomes ONE
+  `design.requested` for Prometheus (`_blocked_on_contract`), gate 2 rejecting with the identical gaps twice
+  stops for a person, and a reply cut at the output cap (an unclosed fence) is named and counted
+  (`_looks_truncated`); a resumed branch that carries only the contract is told CONTRACT-ONLY REVISION ROUND
+  (run once, cite if needed, open the PR — r9 spent 40 identical failing `run_command`s instead);
+  `loop.repeat_call` now covers Hephaestus and Iris; a job that stopped on max_steps continues with
+  `--say` and gets `max_steps` more; `run_fullchain` accepts `testcsv.approved`.
 
 ## Roadmap (from PLAN.md)
 
