@@ -1087,6 +1087,46 @@ def _check_layers_vs_delivered(contract: dict) -> list:
             f"without that her save refuses the edit and her Covers gate refuses the file."]
 
 
+def _check_acceptance_kept(contract: dict) -> list:
+    """A revision keeps the ACCEPTANCE layer. ONODE-29 r6 (7 Nov 2026): told that five delivered
+    rows were stranded by a layer move, the revision moved all 35 obligations to `unit` and
+    declared every stranded row — the stranded-rows gate was satisfied, the card lost its QA
+    round entirely ("no acceptance obligations") and a regression red went unexplained.
+    Refused: a revision that empties the published acceptance set, or moves more than half of
+    it to the unit layer. An id QA truly cannot induce moves one at a time, with its reason."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.test_obligations import obligations
+        published = get_design_contract(key)
+        if not isinstance(published, dict) or not published:
+            return []
+        before = [o.id for o in obligations(published) if o.acceptance]
+        after = {o.id for o in obligations(contract) if o.acceptance}
+    except Exception:  # noqa: BLE001
+        return []
+    if not before:
+        return []
+    moved = [i for i in before if i not in after]
+    if not moved:
+        return []
+    if not after:
+        return [f"this revision leaves NO acceptance obligation — the published contract had {len(before)} "
+                f"({', '.join(before[:12])}{'…' if len(before) > 12 else ''}). A card does not lose its QA round in a "
+                f"revision: keep the published layers and move an id to `unit` only when QA cannot induce it "
+                f"(fault-only, environment-only), one at a time."]
+    if len(moved) * 2 > len(before):
+        return [f"this revision moves {len(moved)} of the {len(before)} published acceptance obligations to the "
+                f"unit layer ({', '.join(moved[:12])}{'…' if len(moved) > 12 else ''}) — more than half. Keep the "
+                f"published layers; move an id only when QA cannot induce it, one at a time, with its reason."]
+    return []
+
+
 def _short(value) -> str:
     try:
         s = json.dumps(value, ensure_ascii=False)
@@ -1268,6 +1308,13 @@ def save_design_contract(filename: str, content) -> str:
             "`modifies`, `ui`, `performance`, `schema_changes`, … forward verbatim unless this revision "
             "changes them on purpose — then keep the key and change its value. To retire one, set it "
             "to its empty value explicitly; never leave it out."))
+
+    kept_errors = _guarded(_check_acceptance_kept, contract)
+    if kept_errors:
+        sections.append((
+            "Revision removes the acceptance layer", kept_errors,
+            "The test layers are a contract with QA: a revision keeps them. Fix the stranded rows by "
+            "declaring them in `modifies.cases`, never by moving everything to `unit`."))
 
     stranded_errors = _guarded(_check_layers_vs_delivered, contract)
     if stranded_errors:

@@ -477,6 +477,29 @@ try:
 finally:
     _ad9.delivered_rows = _dr
 
+print("\n== 9c. a revision keeps the acceptance layer ==")
+PUB = {"error_contract": [{"status": 400, "body": {"detail": f"e{i}"}} for i in range(1, 7)],
+       "business_rules": ["b1", "b2", "b3", "b4"], "worked_examples": [], "test_layers": {"E6": "unit"}}
+_gdc9 = apc.get_design_contract
+apc.get_design_contract = lambda k: PUB if k == "ONODE-29" else None
+try:
+    rev = dict(PUB, ticket="ONODE-29", test_layers={f"E{i}": "unit" for i in range(1, 7)} | {f"B{i}": "unit" for i in range(1, 5)})
+    errs = pr._check_acceptance_kept(rev)
+    check("a revision that empties the acceptance set is refused, naming what the published contract had",
+          len(errs) == 1 and "NO acceptance obligation" in errs[0] and "had 9" in errs[0] and "E1, E2" in errs[0], errs)
+    rev = dict(PUB, ticket="ONODE-29", test_layers={"E6": "unit", "E1": "unit", "E2": "unit", "E3": "unit", "B1": "unit", "B2": "unit"})
+    errs = pr._check_acceptance_kept(rev)
+    check("moving more than half (5 of 9) is refused with the moved ids", len(errs) == 1 and "5 of the 9" in errs[0] and "E1, E2, E3, B1, B2" in errs[0], errs)
+    rev = dict(PUB, ticket="ONODE-29", test_layers={"E6": "unit", "B4": "unit"})
+    check("moving one id (B4) with the rest kept passes", pr._check_acceptance_kept(rev) == [])
+    check("the same layers as published pass", pr._check_acceptance_kept(dict(PUB, ticket="ONODE-29")) == [])
+    apc.get_design_contract = lambda k: None
+    check("a first version (nothing published) has nothing to keep", pr._check_acceptance_kept(dict(PUB, ticket="ONODE-29", test_layers={"E1": "unit"})) == [])
+    apc.get_design_contract = lambda k: dict(PUB, test_layers={f"E{i}": "unit" for i in range(1, 7)} | {f"B{i}": "unit" for i in range(1, 5)})
+    check("a published contract with no acceptance has nothing to keep", pr._check_acceptance_kept(dict(PUB, ticket="ONODE-29")) == [])
+finally:
+    apc.get_design_contract = _gdc9
+
 print("\n== 5b. Athena BLOCKED on the contract → a design revision for Prometheus, once ==")
 import agents.athena.agent as _ath5  # noqa: E402
 _orig5 = (_ath5.run_athena_task, ch._acceptance_ids, dict(ch._ATHENA_CONTRACT_REVISIONS))
