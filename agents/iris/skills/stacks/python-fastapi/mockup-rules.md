@@ -11,3 +11,6 @@
   named for its destination, not an error text.
 - A list/table page: the empty state is a state (`empty`, with its exact text), and one row of
   the populated state carries representative values from the contract's worked_examples.
+- The mockup's `<style>` IS the page's stylesheet: the coder serves `.olympus/design/tokens.css`
+  verbatim (static CSS or the template's :root block) plus your rules, so write CSS you would ship —
+  tokens on `:root`, `var(--…)` everywhere, `:focus-visible`, no colour literal outside `:root`.

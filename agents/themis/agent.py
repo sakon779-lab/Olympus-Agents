@@ -488,6 +488,13 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
                     gaps.append(f"ui.mockup {contract['ui'].get('mockup')} is not on the card's branch")
                 else:
                     gaps += [f"mockup: {g}" for g in _uc.validate_mockup(html, contract["ui"])]
+                    # the design checks (7 Nov 2026): tokens, contrast, the project's system unchanged
+                    from core.design_system import design_system_from_git, validate_design
+                    try:
+                        _dsys = design_system_from_git(issue_key)
+                    except Exception:  # noqa: BLE001
+                        _dsys = None
+                    gaps += [f"design: {g}" for g in validate_design(html, (_dsys or {}).get("tokens_css"))]
 
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})

@@ -13,12 +13,16 @@ duties:
   verbatim - and render it as a static HTML mockup next to the contract.
 - When a person attached a mockup, follow it (it wins on conflict) and say where it leaves a state
   or an error unshown.
+- Design it, not just declare it - a design plan first, the project's design system embedded
+  (.olympus/design/tokens.css + design.md, created by the first UI card and inherited by every
+  later one), every colour a token, readable contrast, real faces, every state designed.
 - Save until the checks pass, then publish on the card's branch; never write app code or tests.
 entry: agents.iris.agent:run_iris_task
 budget:
   max_steps: 20
 skills:
 - 10-ui-contract.md
+- 20-design-principles.md
 stack:
   axis: app
   default: python-fastapi
@@ -26,6 +30,7 @@ tools:
 - get_jira_issue
 - get_design_contract
 - read_card_mockups
+- get_design_system
 - read_source
 - save_ui_contract
 scripts:
@@ -38,6 +43,8 @@ guardrails:
 - loop.no_action_cap
 - artifact.ui_contract
 - artifact.ui_mockup
+- artifact.ui_design
+- artifact.design_tokens
 consumes:
 - artifact: jira_ticket
   via: get_jira_issue (+ attached mockup images through the VLM)

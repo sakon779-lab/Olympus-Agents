@@ -364,9 +364,21 @@ _REG = [
        "every shown text verbatim, no script.",
        "a picture nobody checks is admired, not reviewed",
        {"Iris": ("agents.iris.agent:save_ui_contract", ("uc.validate_mockup(", "not saved"))}),
+    _g("artifact.ui_design", "artifact",
+       "The mockup is refused unless its colours are :root tokens (the required roles, every pair people read "
+       "at >= 4.5:1), the project's tokens are embedded unchanged, no colour literal sits outside :root, its "
+       "faces are loaded and it pulls nothing external but Google Fonts.",
+       "every mockup was a white card on grey with one blue — the user: 'ห่างชั้นกับ web ต่างๆ มาก' (7 Nov 2026)",
+       {"Iris": ("agents.iris.agent:save_ui_contract", ("ds.validate_design(", "not saved"))}),
+    _g("artifact.design_tokens", "artifact",
+       "A project's design system (.olympus/design/tokens.css + design.md) is created once, by the first UI card, "
+       "with the required token roles and readable contrast; a later card embeds and may extend it, never changes it.",
+       "one system per project, or every page looks like a different app (7 Nov 2026)",
+       {"Iris": ("agents.iris.agent:save_ui_contract", ("ds.validate_tokens_css(", "a person's PR"))}),
     _g("review.ui", "review",
-       "Gate 1 rejects a UI card without a ui section, a ui that fails its checks, or a mockup missing "
-       "from the branch or disagreeing with the ui.",
+       "Gate 1 rejects a UI card without a ui section, a ui that fails its checks, a mockup missing from the "
+       "branch or disagreeing with the ui, or a mockup that fails the design checks (tokens, contrast, the "
+       "project's system).",
        "the screen is where a person meets every error; a contract without one tests nothing visible",
        {"Themis": ("agents.themis.agent:review_design", ("_uc.is_ui_card(", "ui_mockup_from_git"))}),
     _g("tool.visual_review", "tool",
@@ -389,10 +401,16 @@ _REG = [
        "an id the test designer invents is an element the coder never built (5 Nov 2026)",
        {"Athena": ("agents.athena.agent:_validate_screen_testids", ("testids_in_steps(", "not in the contract's ui"))}),
     _g("completion.ui_testids", "completion",
-       "On react-native the DoD refuses while a ui testID appears in no source file on the branch.",
-       "QA taps by testID; an element without one cannot be driven (5 Nov 2026)",
+       "On a UI card the DoD refuses while a ui testID appears in no source file on the branch.",
+       "QA taps by testID; an element without one cannot be driven (5 Nov 2026; web stacks too since 7 Nov)",
        {"Hephaestus": _turn("Hephaestus", ("_ui_missing_testids(", "ui testID"))},
-       stacks=("react-native",)),
+       stacks=("react-native", "node-ts", "python-fastapi")),
+    _g("completion.ui_tokens", "completion",
+       "On a UI card the DoD refuses while a token the project's tokens.css declares is defined in no source "
+       "file on the branch — the mockup's stylesheet is the page's stylesheet.",
+       "a beautiful mockup and an ugly app: the coder had never been told the mockup was the spec for how it looks (7 Nov 2026)",
+       {"Hephaestus": _turn("Hephaestus", ("_ui_missing_tokens(", "design token"))},
+       stacks=("react-native", "node-ts", "python-fastapi")),
     _g("security.dismiss_not_reachable", "completion",
        "A finding the attacker's own steps reproduce cannot be dismissed as a false positive.",
        "SEC-ONODE-15-1 needed a stubbed dependency; a hole an outsider can cause is fixed, not dismissed",

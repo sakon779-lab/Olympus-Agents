@@ -264,9 +264,10 @@ def _ui_missing_testids(workspace: str, stack: str, key: str = None) -> list:
     source file on the branch carries. QA drives the device by testID, so an element without its
     id cannot be tapped or asserted — the suite fails for a reason nobody designed. Other stacks
     (and a card with no ui) get []. Uses the contract on the branch (Prometheus + Iris commit it there)."""
-    if stack != "react-native":
-        return []
     try:
+        from core.guardrails import REGISTRY
+        if stack not in (REGISTRY["completion.ui_testids"].stacks or ()):   # web stacks too (7 Nov 2026)
+            return []
         key = key or _issue_key_from_workspace(workspace)
         contract = _card_contract(workspace, key) if key else None
         ui = (contract or {}).get("ui")
@@ -274,6 +275,25 @@ def _ui_missing_testids(workspace: str, stack: str, key: str = None) -> list:
             return []
         from core.ui_contract import missing_testids_in_source
         return missing_testids_in_source(ui, workspace)
+    except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
+        return []
+
+
+def _ui_missing_tokens(workspace: str, stack: str, key: str = None) -> list:
+    """completion.ui_tokens (7 Nov 2026): the design tokens the project's .olympus/design/tokens.css
+    declares that no source file on the branch defines. The mockup's stylesheet is the page's
+    stylesheet — a token that lives only in the mockup is a page that looks nothing like it.
+    Only a card with a ui; [] when the project has no design system or the check cannot run."""
+    try:
+        from core.guardrails import REGISTRY
+        if stack not in (REGISTRY["completion.ui_tokens"].stacks or ()):
+            return []
+        key = key or _issue_key_from_workspace(workspace)
+        contract = _card_contract(workspace, key) if key else None
+        if not isinstance((contract or {}).get("ui"), dict) or not contract["ui"]:
+            return []
+        from core.design_system import missing_tokens_in_source, tokens_in_workspace
+        return missing_tokens_in_source(tokens_in_workspace(workspace).keys(), workspace)
     except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
         return []
 
@@ -841,10 +861,24 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
             _obl = _obl_brief(contract_from_git(_km.group(1)), "unit")
         except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
             _obl = ""
+    # A UI CARD: Iris's screens, ids and states — and the rule that the mockup's stylesheet is the
+    # page's stylesheet (7 Nov 2026: until then the coder was never told the ui existed at all; he
+    # found the mockup on the branch by luck or built the page from the API alone)
+    _ui = ""
+    if _km:
+        try:
+            from core.contract_store import contract_from_git as _cfg
+            _c = _cfg(_km.group(1)) or {}
+            if isinstance(_c.get("ui"), dict) and _c["ui"]:
+                from core.ui_contract import brief as _ui_brief, mockup_rel as _mockup_rel
+                from core.design_system import coder_brief as _coder_brief
+                _ui = _ui_brief(_c["ui"]) + "\n\n" + _coder_brief(_km.group(1), stack, _mockup_rel(_km.group(1)))
+        except Exception:  # noqa: BLE001
+            _ui = ""
     history = [
         {"role": "system", "content": build_system_prompt(stack)
          + (f"\n\n{facts}" if facts else "")},
-        {"role": "user", "content": task + (f"\n\n{_obl}" if _obl else "")}
+        {"role": "user", "content": task + (f"\n\n{_obl}" if _obl else "") + (f"\n\n{_ui}" if _ui else "")}
     ]
 
     # EXPLORATION BUDGET. Compaction drops old tool results, so a file read early falls out of
@@ -1305,6 +1339,17 @@ def _turn(st: dict) -> dict:
                                 "Every element Iris declared carries exactly that `testID=\"…\"` in the "
                                 "component that renders it — add them, run the tests, commit + push, then "
                                 "task_complete again."
+                            )
+                        elif _ui_missing_tokens(workspace, stack):
+                            # completion.ui_tokens (7 Nov 2026): the mockup's stylesheet is the page's
+                            _missing = _ui_missing_tokens(workspace, stack)
+                            validation_error = (
+                                f"❌ REJECTED: {len(_missing)} design token(s) the project's "
+                                f".olympus/design/tokens.css declares are defined in NO source file on your "
+                                f"branch: {_missing}.\n"
+                                "The mockup's stylesheet is the page's stylesheet: serve tokens.css verbatim "
+                                "(a theme module with the same names on react-native) and build the page on "
+                                "those tokens, run the tests, commit + push, then task_complete again."
                             )
                         elif test_files and not source_files:
                             # กัน PR ที่มีแต่ test แต่ source fix หายไป (เคยเกิด: agent revert fix ตัวเอง

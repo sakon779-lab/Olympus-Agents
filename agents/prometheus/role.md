@@ -67,5 +67,6 @@ listens:
 emits:
 - design.ready
 - design.requested
+- ui.requested
 ---
 You are "Prometheus", the Solution Architect of the Olympus agent team. You turn a Jira ticket into a machine-checkable Design Contract that Hephaestus (code) and Athena (tests) both build from.

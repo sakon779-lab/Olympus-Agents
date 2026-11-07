@@ -11,3 +11,8 @@
   and the element that opens it is a `button` with a testID.
 - Keep the ids the app already has (`read_source` the screen first when it exists): renaming a
   testID breaks every QA flow that drives it.
+- The tokens become the app's theme module: the coder declares every token of
+  `.olympus/design/tokens.css` under its camelCase name (`--color-accent` → `colorAccent`) and every
+  screen reads from it. So the mockup's colours, faces, spacing and radius are tokens on `:root`
+  (`var(--…)` everywhere, no literal outside `:root`), with a face that has Thai glyphs when the
+  screen is Thai.

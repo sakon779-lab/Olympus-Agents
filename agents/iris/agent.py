@@ -21,6 +21,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 from core.ticket_key import TICKET_KEY
 from core.tool_result import is_success_output
 from core import ui_contract as uc
+from core import design_system as ds
 
 # the first agent module imported in a process sets the root log format; without this line the
 # save tool's lazy import of agents.prometheus.agent did, and every later line of an Iris or
@@ -74,9 +75,37 @@ def read_card_mockups(issue_key: str) -> str:
             + "\n\n".join(out) + "".join(f"\n⚠️ {w}" for w in warnings))
 
 
-def save_ui_contract(issue_key: str, ui, mockup_html: str) -> str:
-    """Validate ui + mockup against the contract, write both into the contract on the card's
-    branch (the `ui` section of <KEY>.json + <KEY>.ui.html), commit, push, publish to the KB."""
+def get_design_system(issue_key: str) -> str:
+    """The project's design system — `.olympus/design/tokens.css` + `design.md` on the card's
+    branch, else main. When it exists the mockup EMBEDS the tokens verbatim and follows the guide;
+    when it does not, this card creates it (tokens_css + design_md in the same save)."""
+    key = (issue_key or "").strip().upper()
+    try:
+        found = ds.design_system_from_git(key)
+    except Exception as e:  # noqa: BLE001
+        return f"[ERROR] could not read the project's design system: {e}"
+    if not found:
+        floor = "\n".join(f"  {n}: {what}" for n, what in ds.REQUIRED_TOKENS.items())
+        return ("[SUCCESS] no design system in this project yet — THIS CARD CREATES IT. In the same "
+                "save_ui_contract call pass `tokens_css` (a ```css block → \"tokens_css\": \"LAST_CSS_BLOCK\") "
+                "and `design_md` (a ```markdown block → \"design_md\": \"LAST_MD_BLOCK\"); the mockup's :root "
+                "carries the same tokens. Required token roles:\n" + floor
+                + "\nContrast checked at save: ink / muted / danger on bg and surface, on-accent on accent — ≥ 4.5:1.")
+    guide = found.get("guide") or "(no design.md — follow the tokens)"
+    return (f"[SUCCESS] the project HAS a design system ({found['ref']}). Embed these tokens VERBATIM in the "
+            f"mockup's :root (you may add tokens, never change one — a change is a person's PR), follow the "
+            f"guide, and make this screen look like a page of the same app. Save WITHOUT tokens_css.\n\n"
+            f"### {ds.TOKENS_REL}\n```css\n{found['tokens_css'].strip()}\n```\n\n### {ds.GUIDE_REL}\n{guide.strip()}")
+
+
+def _norm(text) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "", design_md: str = "") -> str:
+    """Validate ui + mockup (+ the design floor and the project's design system) against the
+    contract, write them on the card's branch (the `ui` section of <KEY>.json + <KEY>.ui.html,
+    and — the first UI card only — .olympus/design/tokens.css + design.md), commit, push, publish."""
     key = (issue_key or "").strip().upper()
     if isinstance(ui, str):
         try:
@@ -89,11 +118,39 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str) -> str:
     if not contract:
         return f"[ERROR] ❌ no Design Contract for {key} — nothing to attach a ui to"
     ui = dict(ui, mockup=uc.mockup_rel(key))
+    # the project's design system: embedded verbatim when it exists, created by this card when not
+    gaps, project_css, creating = [], None, False
+    try:
+        existing = ds.design_system_from_git(key)
+    except Exception:  # noqa: BLE001 — a read that cannot run is "none known"
+        existing = None
+    if existing:
+        project_css = existing["tokens_css"]
+        if _norm(tokens_css) and _norm(tokens_css) != _norm(project_css):
+            gaps.append(f"the project already has {ds.TOKENS_REL} ({existing['ref']}); a change to the design "
+                        f"system is a person's PR, not this card's — save WITHOUT tokens_css and embed the "
+                        f"project's tokens verbatim (you may add tokens inside the mockup's :root)")
+    else:
+        creating = True
+        if not _norm(tokens_css):
+            gaps.append(f"this project has no design system yet — this card creates it: pass tokens_css "
+                        f"(```css block → \"tokens_css\": \"LAST_CSS_BLOCK\") and design_md "
+                        f"(```markdown block → \"design_md\": \"LAST_MD_BLOCK\") in this same save")
+        else:
+            gaps += [f"tokens.css: {g}" for g in ds.validate_tokens_css(tokens_css)]
+            project_css = tokens_css
+        if _norm(tokens_css) and not _norm(design_md):
+            gaps.append("design_md is empty — the design plan (palette with what each colour is for, the two "
+                        "faces and their roles, type scale, spacing, layout concept, three principles) is "
+                        "what the next card's designer reads")
+    ui["design"] = {"tokens": ds.TOKENS_REL, "guide": ds.GUIDE_REL, "created_by": key if creating else "project"}
     merged = dict(contract, ui=ui)
-    gaps = uc.validate_ui(merged) + uc.validate_mockup(mockup_html, ui)
+    gaps += uc.validate_ui(merged) + uc.validate_mockup(mockup_html, ui)
+    gaps += [f"design: {g}" for g in ds.validate_design(mockup_html, project_css)]
     if gaps:
         return ("[ERROR] ❌ UI contract not saved (" + str(len(gaps)) + " gap(s)). Fix ALL and save again:\n"
                 + "\n".join(f"  - {g}" for g in gaps))
+    look = ""
     try:
         with _as("Prometheus"):
             from agents.prometheus.agent import _ensure_design_workspace, _persist_contract
@@ -105,8 +162,18 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str) -> str:
             os.makedirs(os.path.dirname(html_path), exist_ok=True)
             with open(html_path, "w", encoding="utf-8") as f:
                 f.write(mockup_html)
-            rel = os.path.relpath(html_path, ws).replace("\\", "/")
-            note = str(commit_and_push_paths(ws, [rel], f"Design({key}): UI mockup"))
+            rels = [os.path.relpath(html_path, ws).replace("\\", "/")]
+            if creating:
+                for rel, text in ((ds.TOKENS_REL, tokens_css), (ds.GUIDE_REL, design_md)):
+                    p = os.path.join(ws, rel.replace("/", os.sep))
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    with open(p, "w", encoding="utf-8") as f:
+                        f.write(str(text).rstrip() + "\n")
+                    rels.append(rel)
+            note = str(commit_and_push_paths(ws, rels, f"Design({key}): UI mockup"
+                                             + (" + the project's design system" if creating else "")))
+            ds.forget(key)
+            look = ds.impression(html_path)
             if note.startswith("❌"):
                 return f"[ERROR] {note}"
             pub = str(publish_design_contract(key))
@@ -117,8 +184,12 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str) -> str:
     n_screens = len(ui.get("screens") or [])
     _ACTIONS.append(f"🎨 {key}: ui ({n_screens} screen(s), {len(uc.testids(ui))} testIDs) + mockup published")
     return (f"[SUCCESS] ✅ UI contract saved and published for {key}: {n_screens} screen(s), "
-            f"{len(uc.testids(ui))} testIDs, mockup {uc.mockup_rel(key)} on the card's branch.\n{pub[:300]}\n"
-            f"Next: task_complete.")
+            f"{len(uc.testids(ui))} testIDs, mockup {uc.mockup_rel(key)} on the card's branch"
+            + (f" — and the project's design system {ds.TOKENS_REL} + {ds.GUIDE_REL} (created by this card)"
+               if creating else "")
+            + f".\n{pub[:300]}\n"
+            + (f"🖼️ Impression (VLM, advisory): {look}\n" if look else "")
+            + "Next: task_complete — unless the impression scores 2/5 or less: then redraw and save again first.")
 
 
 from agents.aegis.agent import read_source  # noqa: E402 — the project's main through Apollo's clone
@@ -127,6 +198,7 @@ TOOLS = {
     "get_jira_issue": get_jira_issue,
     "get_design_contract": get_design_contract,
     "read_card_mockups": read_card_mockups,
+    "get_design_system": get_design_system,
     "read_source": read_source,
     "save_ui_contract": save_ui_contract,
 }
@@ -162,15 +234,22 @@ _TOOLS_TEXT = """
 2. `get_design_contract(issue_key)` — Prometheus's contract: endpoints, error_contract (the details
    your states must show verbatim), worked_examples (the results your states show), obligation ids.
 3. `read_card_mockups(issue_key)` — what a person attached, read by the VLM.
-4. `read_source(issue_key, path="")` — a file of the project's main (no path = the file list). For a
+4. `get_design_system(issue_key)` — the project's design system (`.olympus/design/tokens.css` +
+   `design.md`). Call it FIRST: when it exists, embed the tokens verbatim and follow the guide; when
+   the project has none, this card creates it (tokens_css + design_md in the same save).
+5. `read_source(issue_key, path="")` — a file of the project's main (no path = the file list). For a
    card that changes a screen the app ALREADY has, read that screen first and keep its existing
    `testID`s — renaming an id breaks every QA flow that drives it.
-5. `save_ui_contract(issue_key, ui, mockup_html)` — validates, writes, commits, publishes.
-6. `task_complete(summary)` — after a ✅ save only.
+6. `save_ui_contract(issue_key, ui, mockup_html, tokens_css="", design_md="")` — validates (ui,
+   mockup, the design floor and contrast, the project's tokens unchanged), writes, commits, publishes.
+   `tokens_css` + `design_md` only when the project has no design system yet.
+7. `task_complete(summary)` — after a ✅ save only.
 
 *** ⚠️ PROTOCOL (content detachment) ***
-The mockup HTML never goes inside the JSON. Write it in a ```html block FIRST, then the action with
-"mockup_html": "LAST_CODE_BLOCK" — the loop substitutes the block. The `ui` object goes inline in args.
+No HTML, CSS or Markdown goes inside the JSON. Write each in its own fenced block FIRST, then the action
+with the placeholder — the loop substitutes the LAST block of each kind:
+  ```html → "mockup_html": "LAST_CODE_BLOCK" · ```css → "tokens_css": "LAST_CSS_BLOCK" ·
+  ```markdown → "design_md": "LAST_MD_BLOCK". The `ui` object goes inline in args.
 One action per turn, strict JSON, wait for the result:
 
 ```html
@@ -187,6 +266,7 @@ def build_system_prompt(stack: str = None) -> str:
     skills = _skill_texts("Iris", stack)
     head = _prompt_head("Iris", stack)
     return (head + "\n\n" + skills["10-ui-contract.md"]
+            + "\n\n" + skills["20-design-principles.md"]
             + ("\n\n" + skills["mockup-rules.md"] if skills["mockup-rules.md"] else "")
             + _TOOLS_TEXT)
 
@@ -194,14 +274,28 @@ def build_system_prompt(stack: str = None) -> str:
 SYSTEM_PROMPT = build_system_prompt()
 
 _HTML_BLOCK_RE = re.compile(r"```html\s*\n(.*?)```", re.DOTALL)
+# one placeholder per kind of block: the mockup, the project's tokens, its design guide
+_BLOCK_RES = {
+    "LAST_CODE_BLOCK": _HTML_BLOCK_RE,
+    "LAST_CSS_BLOCK": re.compile(r"```css\s*\n(.*?)```", re.DOTALL),
+    "LAST_MD_BLOCK": re.compile(r"```(?:markdown|md)\s*\n(.*?)```", re.DOTALL),
+}
+_FENCES_RE = re.compile(r"```(?:html|css|markdown|md)\s*\n.*?```", re.DOTALL)
 
 
-def _substitute_html(content: str, args: dict) -> dict:
-    if any(v == "LAST_CODE_BLOCK" for v in (args or {}).values()):
-        blocks = _HTML_BLOCK_RE.findall(content)
-        if blocks:
-            args = {k: (blocks[-1] if v == "LAST_CODE_BLOCK" else v) for k, v in args.items()}
-    return args
+def _substitute_blocks(content: str, args: dict) -> dict:
+    """Each placeholder value in args becomes the LAST fenced block of its kind in the reply."""
+    out = dict(args or {})
+    for k, v in list(out.items()):
+        rx = _BLOCK_RES.get(v) if isinstance(v, str) else None
+        if rx:
+            blocks = rx.findall(content)
+            if blocks:
+                out[k] = blocks[-1]
+    return out
+
+
+_substitute_html = _substitute_blocks
 
 
 # ==============================================================================
@@ -250,7 +344,7 @@ def _turn(st: dict) -> dict:
             raise Halt(f"LLM query failed after retries: {e}")
         print(f"🤖 Iris: {content[:120]}...")
         # the HTML block is not JSON: strip it before the parser looks for the action
-        tool_calls = _extract_all_jsons(sanitize_json_input(_HTML_BLOCK_RE.sub("", content)))
+        tool_calls = _extract_all_jsons(sanitize_json_input(_FENCES_RE.sub("", content)))
         if not tool_calls:
             history.append({"role": "assistant", "content": content})
             no_action_turns += 1
@@ -263,7 +357,7 @@ def _turn(st: dict) -> dict:
             raise Next()
         no_action_turns = 0
         call = tool_calls[0]
-        action, args = call.get("action"), _substitute_html(content, call.get("args", {}) or {})
+        action, args = call.get("action"), _substitute_blocks(content, call.get("args", {}) or {})
         if action == "task_complete":
             if not saved:
                 history.append({"role": "assistant", "content": content})

@@ -65,6 +65,16 @@ HTML = """<!doctype html><html><body>
  <section data-state="result"><p data-testid="price-text">4500 THB</p></section>
  <section data-state="error:months"><p data-testid="error-text">months must be an integer from 1 to 12</p></section>
 </article></body></html>"""
+# the design checks (7 Nov 2026) want tokens on :root and no colour literal elsewhere; the project's
+# system is stubbed in section 7, and this mockup embeds it with system faces (nothing to load)
+TOKENS = """:root { --color-bg: #f6f3ee; --color-surface: #ffffff; --color-ink: #1f1b16; --color-muted: #6b6259;
+  --color-line: #e2dbd1; --color-accent: #0b6e4f; --color-on-accent: #ffffff; --color-danger: #a23b2a;
+  --font-display: "Segoe UI", sans-serif; --font-body: system-ui, sans-serif; --text-base: 16px;
+  --space-1: 6px; --space-2: 12px; --space-3: 20px; --space-4: 32px; --radius: 10px; }"""
+STYLED = HTML.replace("<html><body>", "<html><head><style>" + TOKENS + """
+body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-body); }
+h1 { font-family: var(--font-display); } button { background: var(--color-accent); color: var(--color-on-accent); }
+</style></head><body>""")
 
 print("== 0. Themis: publish-time review (pre_ui) vs gate 1 ==")
 # ONODE-24 (6 Nov 2026): the review Prometheus runs at publish said "UI card without a `ui`
@@ -238,16 +248,18 @@ placed, published = [], []
 import agents.prometheus.agent as pa  # noqa: E402
 import core.tools.apollo_client as ac  # noqa: E402
 import core.tools.git_ops as go  # noqa: E402
-orig2 = (ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths)
+orig2 = (ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths,
+         ia.ds.design_system_from_git)
+ia.ds.design_system_from_git = lambda key, base_branch="main": {"tokens_css": TOKENS, "guide": "# g", "ref": "origin/main"}
 ia._get_contract = lambda key: dict(CONTRACT)
 pa._ensure_design_workspace = lambda key: ws
 pa._persist_contract = lambda c, fn: placed.append((fn, c)) or (os.path.join(ws, fn), os.path.join(ws, fn[:-5] + ".md"))
 ac.publish_design_contract = lambda key: published.append(key) or "✅ published"
 go.commit_and_push_paths = lambda w, rels, msg: placed.append(("commit", rels, msg)) or "✅ pushed"
 try:
-    out = ia.save_ui_contract("ONODE-14", dict(UI, screens=[]), HTML)
+    out = ia.save_ui_contract("ONODE-14", dict(UI, screens=[]), STYLED)
     check("gaps refuse the save and nothing is written", out.startswith("[ERROR]") and "ui.screens is empty" in out and placed == [], (out, placed))
-    out = ia.save_ui_contract("onode-14", json.dumps(UI), HTML)
+    out = ia.save_ui_contract("onode-14", json.dumps(UI), STYLED)
     check("a sound ui + mockup: contract merged with ui, mockup committed, contract published",
           out.startswith("[SUCCESS]") and placed[0][0] == "ONODE-14.json" and placed[0][1]["ui"]["screens"] == UI["screens"]
           and placed[1][0] == "commit" and placed[1][1] == [".olympus/contracts/ONODE-14.ui.html"]
@@ -256,7 +268,8 @@ try:
     check("LAST_CODE_BLOCK is substituted from the last ```html block",
           ia._substitute_html("x\n```html\n<a>\n```\ny\n```html\n<b>\n```\n{}", {"mockup_html": "LAST_CODE_BLOCK", "k": 1}) == {"mockup_html": "<b>\n", "k": 1})
 finally:
-    ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths = orig2
+    (ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract, go.commit_and_push_paths,
+     ia.ds.design_system_from_git) = orig2
 
 print("\n== 8. the role ==")
 from core.roles import load_role  # noqa: E402

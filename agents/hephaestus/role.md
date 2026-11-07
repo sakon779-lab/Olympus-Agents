@@ -79,6 +79,7 @@ guardrails:
 - tool.preexisting_tests_are_spec
 - tool.dangerous_command
 - completion.ui_testids
+- completion.ui_tokens
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB) + .olympus/contracts/ on the branch

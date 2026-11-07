@@ -10,3 +10,6 @@
   rows (exact text), and one populated row with values from the contract's worked_examples.
 - Navigation: a view reached from another gets its own `<article data-screen>`, and the element
   that opens it is a `link` or `button` with a testID.
+- The mockup's `<style>` IS the page's stylesheet: the coder serves `.olympus/design/tokens.css`
+  verbatim plus your rules (same class names, same tokens), so write CSS you would ship — tokens on
+  `:root`, `var(--…)` everywhere, `:focus-visible`, no colour literal outside `:root`.

@@ -454,6 +454,29 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `design.ready`. Iris follows the card's APP stack (`stack: {axis: app}`): `react-native` = phone-screen
   mockup rules, `python-fastapi` / `node-ts` = web-page rules (`skills/stacks/<stack>/mockup-rules.md`);
   a human mockup (`source: human`) requires `ui.notes` saying what it left unshown. `evals/test_iris.py`.
+- **Iris designs, not just declares (since 7 Nov 2026, `core/design_system.py`).** Every mockup had come out
+  as a white card on grey with one blue — the user: "ห่างชั้นกับ web ต่างๆ มาก". Her skills said nothing about
+  how a page looks. Now: (1) `agents/iris/skills/20-design-principles.md` (a design plan first, grounded in
+  the subject, honor what is there, one accent, two real faces, every state designed, the generated-page
+  tells to avoid — ported from Anthropic's public `frontend-design` skill); (2) **one design system per
+  project** in the project repo, `.olympus/design/tokens.css` + `design.md`, created by the FIRST UI card
+  (`tokens_css` + `design_md` in the same `save_ui_contract`, riding its commit) and EMBEDDED verbatim by
+  every later card — a token may be added, never changed (a change is a person's PR; `get_design_system`
+  reads it from the card's branch, else main); (3) **the mockup's stylesheet is the page's stylesheet**:
+  Hephaestus's first message now carries `ui_contract.brief` + `design_system.coder_brief` (serve tokens.css
+  verbatim on web stacks, a camelCase theme module on react-native), and two DoD guards — `completion.ui_tokens`
+  (every project token defined in the app source) and `completion.ui_testids`, now on web stacks too
+  (templates/.py count); (4) **machine checks, not reviews** — `validate_tokens_css` (the `REQUIRED_TOKENS`
+  roles, WCAG 4.5:1 on every pair people read, computed) and `validate_design` (no colour literal outside
+  `:root`, the project's tokens unchanged, faces loaded from Google Fonts or a system face, nothing external
+  but fonts) run at Iris's save (`artifact.ui_design`, `artifact.design_tokens`) and at Themis gate 1
+  (`review.ui`); a VLM `impression` of the rendered page (QA repo's Playwright CLI, fail-open,
+  `DESIGN_IMPRESSION=0` to skip) rides the save output as advice. Gate 1's ui-only gaps now go back to
+  **Iris** (`ui.requested` with the gaps), not to Prometheus, who cannot fix a picture. Fenced blocks:
+  ```html → `LAST_CODE_BLOCK`, ```css → `LAST_CSS_BLOCK`, ```markdown → `LAST_MD_BLOCK`.
+  `evals/test_design_system.py` (9 sections). Limit stated to the user: the floor is enforced, taste is not —
+  a stronger model for Iris (`IRIS_MODEL`) is the next lever and a spending decision.
+
 - **The board follows the chain — Themis moves the card (since 5 Nov 2026).** Found that day: every
   ONODE card delivered since 2 Nov (merged, deployed, QA green) still read "To Do"; no handler had
   ever moved a card, and `sync_ticket_status` copied the stale board into the KB every 30 min, so

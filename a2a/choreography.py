@@ -129,7 +129,12 @@ def on_ui_requested(event):
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Iris"
     from agents.iris.agent import run_iris_task
-    res = run_iris_task(f"Design the UI contract and mockup for Jira ticket {key}.")
+    gaps = event.get("payload", {}).get("gaps") or []
+    task = f"Design the UI contract and mockup for Jira ticket {key}."
+    if gaps:
+        task += ("\n\nGate 1 REJECTED the ui/mockup already on the branch — fix every gap below and save again:\n"
+                 + "\n".join(f"  - {g}" for g in gaps))
+    res = run_iris_task(task)
     if _ok(res):
         return [make_event("design.ready", {"issue_key": key, "ui_done": True,
                                             "revision": event.get("payload", {}).get("revision", 0)})]
@@ -154,6 +159,12 @@ def on_design_rejected(event):
         logger.error(f"⛔ {key}: {MAX_DESIGN_REVISIONS} revisions did not satisfy Themis — "
                      f"stopping. A human decides whether the contract or the reviewer is wrong.")
         return []
+    gaps = [str(g) for g in (payload.get("gaps") or [])]
+    if gaps and all(g.startswith(("ui:", "mockup:", "design:", "ui.")) for g in gaps):
+        # every gap is Iris's (the section, the mockup, its design): Prometheus cannot fix a picture,
+        # and sending him the gaps re-published the same contract until MAX_DESIGN_REVISIONS (7 Nov 2026)
+        logger.warning(f"🎨 {key}: gate 1's gaps are all in the ui/mockup — back to Iris, not Prometheus")
+        return [make_event("ui.requested", {"issue_key": key, "revision": revision, "gaps": gaps})]
     return [make_event("design.requested", {"issue_key": key,
                                             "gaps": payload.get("gaps", []),
                                             "summary": payload.get("summary", ""),

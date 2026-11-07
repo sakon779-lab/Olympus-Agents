@@ -269,8 +269,11 @@ def testids_in_steps(steps: str) -> set:
     return {t for t in re.findall(r"'([a-z0-9]+(?:-[a-z0-9]+)+)'", str(steps or ""))}
 
 
-def missing_testids_in_source(ui: dict, workspace: str, exts=(".tsx", ".ts", ".jsx", ".js")) -> list:
-    """ui testIDs that appear in no source file under the workspace (react-native DoD)."""
+def missing_testids_in_source(ui: dict, workspace: str,
+                              exts=(".tsx", ".ts", ".jsx", ".js", ".html", ".jinja", ".jinja2", ".j2", ".py",
+                                    ".vue", ".svelte")) -> list:
+    """ui testIDs that appear in no source file under the workspace (the coder's DoD on every UI
+    stack since 7 Nov 2026 — a web page's data-testid lives in a template or a TS string)."""
     wanted = testids(ui)
     if not wanted:
         return []
