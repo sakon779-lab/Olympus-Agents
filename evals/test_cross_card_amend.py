@@ -564,6 +564,25 @@ out = ch.on_testcsv_rejected({"payload": {"issue_key": "ONODE-29", "revision": 1
 check("different gaps still go back (within MAX_TEST_REVISIONS)", out and out[0]["type"] == "design.approved")
 ch._LAST_TEST_GAPS.clear()
 
+print("\n== 9e. a revision carries test_layers forward entry by entry ==")
+PUB3 = {"error_contract": [{"status": 400, "condition": "c1", "body": {"detail": "d1"}}] * 13,
+        "business_rules": ["b"] * 13, "worked_examples": [], "edge_cases": ["x"] * 10,
+        "test_layers": {"E12": "unit", "E13": "unit", "X1": "unit", "X2": "unit"}}
+_gdc9e = apc.get_design_contract
+apc.get_design_contract = lambda k: PUB3 if k == "ONODE-29" else None
+try:
+    errs = pr._check_unit_layers_kept(dict(PUB3, ticket="ONODE-29", test_layers={"B8": "unit", "B10": "unit"}))
+    check("unit ids left out of the revision's test_layers are named with the entries to restore",
+          len(errs) == 1 and "['E12', 'E13', 'X1', 'X2']" in errs[0] and '"E13": "unit"' in errs[0], errs)
+    check("carried forward (plus new entries) passes",
+          pr._check_unit_layers_kept(dict(PUB3, ticket="ONODE-29", test_layers=dict(PUB3["test_layers"], B8="unit"))) == [])
+    check("moved back to QA EXPLICITLY passes",
+          pr._check_unit_layers_kept(dict(PUB3, ticket="ONODE-29", test_layers=dict(PUB3["test_layers"], E13="both"))) == [])
+    apc.get_design_contract = lambda k: None
+    check("a first version has nothing to keep", pr._check_unit_layers_kept(dict(PUB3, ticket="ONODE-29", test_layers={})) == [])
+finally:
+    apc.get_design_contract = _gdc9e
+
 print("\n== 9d. obligation ids are positional: a revision appends, never inserts or reorders ==")
 PUB2 = {"error_contract": [{"status": 400, "condition": "vehicle key absent or blank", "body": {"detail": "vehicle is required"}},
                            {"status": 402, "condition": "the gateway answers DECLINED", "body": {"detail": "payment declined"}}],

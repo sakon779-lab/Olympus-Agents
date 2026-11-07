@@ -1147,6 +1147,37 @@ def _check_ids_stable(contract: dict) -> list:
     return out
 
 
+def _check_unit_layers_kept(contract: dict) -> list:
+    """An id the published contract put in the UNIT layer stays there unless the revision says
+    otherwise EXPLICITLY (`"E13": "both"` / `"acceptance"`). ONODE-29 r13 (7 Nov 2026): asked to
+    add B8/B10/B13 to test_layers, the revision wrote only those three and dropped E12, E13 and
+    X1–X10 — so the rate limiter (E13, not inducible on the functional stack) and ten edge cases
+    silently became acceptance obligations, and the test designer was asked for rows nobody can
+    run. An omission is indistinguishable from a decision; the decision has to be written."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        published = get_design_contract(key)
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(published, dict) or not published:
+        return []
+    before = published.get("test_layers") if isinstance(published.get("test_layers"), dict) else {}
+    after = contract.get("test_layers") if isinstance(contract.get("test_layers"), dict) else {}
+    was_unit = sorted(i for i, v in before.items() if str(v).strip().lower() == "unit")
+    dropped = [i for i in was_unit if i not in after]
+    if not dropped:
+        return []
+    return [f"published unit-layer ids missing from this revision's test_layers: {dropped} — carry them forward "
+            f"({json.dumps({i: 'unit' for i in dropped})}); to move one back to QA, set it explicitly to "
+            f"\"both\" or \"acceptance\" — an omission makes it an acceptance obligation nobody may be able to run"]
+
+
 def _check_acceptance_kept(contract: dict) -> list:
     """A revision keeps the ACCEPTANCE layer. ONODE-29 r6 (7 Nov 2026): told that five delivered
     rows were stranded by a layer move, the revision moved all 35 obligations to `unit` and
@@ -1374,6 +1405,12 @@ def save_design_contract(filename: str, content) -> str:
         sections.append((
             "Revision re-labels obligations", stable_errors,
             "E<n>/B<n>/X<n>/W<n> are positions. A revision appends; it never inserts, removes or reorders."))
+
+    unit_errors = _guarded(_check_unit_layers_kept, contract)
+    if unit_errors:
+        sections.append((
+            "Revision drops unit-layer ids", unit_errors,
+            "test_layers is carried forward entry by entry; a change of layer is written, never implied."))
 
     kept_errors = _guarded(_check_acceptance_kept, contract)
     if kept_errors:
