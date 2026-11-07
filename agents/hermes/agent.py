@@ -368,7 +368,26 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
     return True, f"all {checked} declared endpoint(s) answer by the declared method"
 
 
-def _missing_success_fields(happy: dict, expected_html, response) -> list:
+def _declared_success_names(contract: dict, method: str = "", path: str = ""):
+    """The field names the contract's success body DECLARES (a dict spec), or None when the
+    spec is prose. ONODE-29 (7 Nov 2026): the oracle's examples named `status_field` because
+    `status` was taken by the HTTP code — an oracle convention, not a body field — and the smoke
+    failed a correct deploy for a name no handler could return. When the spec is a dict, only
+    names it declares are demanded; a prose spec keeps the example's names (the old behaviour)."""
+    specs = []
+    for ep in (contract or {}).get("endpoints") or []:
+        if isinstance(ep, dict) and (not method or str(ep.get("method", "")).upper() == method.upper())                 and (not path or str(ep.get("path", "")) == path):
+            specs.append(ep.get("success"))
+    specs.append((contract or {}).get("success"))
+    names = set()
+    for spec in specs:
+        body = spec.get("body") if isinstance(spec, dict) else None
+        if isinstance(body, dict):
+            names |= {str(k) for k in body}
+    return names or None
+
+
+def _missing_success_fields(happy: dict, expected_html, response, declared_spec=None) -> list:
     """Field NAMES the contract's success body declares that the response does not have.
 
     Names only, never values. A declared `session_id` comes back as whatever id the seed
@@ -389,6 +408,8 @@ def _missing_success_fields(happy: dict, expected_html, response) -> list:
     # An error-wrapper example nests the real body under "body"; unwrap before reading names.
     declared = expected.get("body") if isinstance(expected.get("body"), dict) else expected
     names = [k for k in declared if k not in ("status", "html_contains")]
+    if declared_spec is not None:            # the contract's own shape decides what is demanded
+        names = [k for k in names if k in declared_spec]
     if not names:
         return []
     try:
@@ -570,7 +591,8 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
                         # a web/page card asserts the rendered markers, not a JSON body
                         missing = [a for a in (expected_html or [])
                                    if isinstance(a, str) and a not in r.text]
-                        missing_fields = _missing_success_fields(happy, expected_html, r)
+                        missing_fields = _missing_success_fields(
+                            happy, expected_html, r, _declared_success_names(contract, method, str(ep.get("path", ""))))
                         if missing:
                             lines.append(f"  BAD happy-path: 2xx but HTML lacks {missing!r}")
                         elif missing_fields:

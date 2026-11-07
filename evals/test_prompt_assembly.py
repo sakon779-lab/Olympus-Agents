@@ -203,6 +203,24 @@ check("page card is skipped",
       not _missing_success_fields({"expected": {"html_contains": ["x"]}}, ["x"], _Resp(None)))
 check("non-JSON response is skipped",
       not _missing_success_fields(_happy, None, _Resp(None)))
+# ONODE-29 (7 Nov 2026): the oracle's example named `status_field` (status = the HTTP code) and the
+# smoke failed a correct deploy for a name no handler returns. When the contract's success body is a
+# dict, only the names IT declares are demanded; a prose spec keeps the example's names.
+from agents.hermes.agent import _declared_success_names  # noqa: E402
+_c29 = {"endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "prose: {id, vehicle, status}"}}],
+        "success": {"status": 201, "body": {"id": "serial", "vehicle": "echo", "status": "always ACTIVE"}}}
+_h29 = {"input": {"vehicle": "car"}, "expected": {"status": 200, "vehicle": "car", "status_field": "ACTIVE"}}
+check("declared names come from the dict success spec, not the prose one",
+      _declared_success_names(_c29, "POST", "/passes") == {"id", "vehicle", "status"})
+check("an oracle-only name (status_field) is not demanded when the spec is a dict",
+      _missing_success_fields(_h29, None, _Resp({"id": 1, "vehicle": "car", "status": "ACTIVE"}),
+                              _declared_success_names(_c29, "POST", "/passes")) == [])
+check("...but a declared field the handler drops still is",
+      _missing_success_fields(_h29, None, _Resp({"id": 1, "status": "ACTIVE"}),
+                              _declared_success_names(_c29, "POST", "/passes")) == ["vehicle"])
+check("a prose-only spec keeps the old behaviour (every example name demanded)",
+      _declared_success_names({"success": {"body": "prose"}}) is None
+      and _missing_success_fields(_h29, None, _Resp({"id": 1, "vehicle": "car", "status": "ACTIVE"}), None) == ["status_field"])
 
 # ---------------------------------------------------------------------------------------------
 # Athena: env-gated errors. PLRS-83's coverage gate DEMANDED a row for an error that only
