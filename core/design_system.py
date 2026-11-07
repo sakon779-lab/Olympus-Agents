@@ -408,6 +408,7 @@ def render(html_path: str, png_path: str, width: int = 1000, height: int = 1400)
         return False
     cwd, exe = cli
     url = "file:///" + os.path.abspath(html_path).replace("\\", "/")
+    png_path = os.path.abspath(png_path)      # the CLI runs in the QA repo: a relative path lands there
     try:
         subprocess.run([exe, "screenshot", f"--viewport-size={width},{height}", "--full-page", url, png_path],
                        cwd=cwd, capture_output=True, timeout=90, check=False, shell=exe.endswith(".cmd"))
