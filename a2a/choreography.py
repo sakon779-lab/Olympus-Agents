@@ -1143,6 +1143,44 @@ def on_tests_passed_ares(event):
                                             "severity": f.get("severity")}) for f in new]
 
 
+def on_tests_passed_close_findings(event):
+    """A fix card that passed QA has its finding REPLAYED — no LLM — and closed only on a CLOSED
+    replay, through Aegis's own close_finding (the one door, `security.close_requires_replay`).
+
+    Nobody did this: a finding sat in `fixing` after its fix card went Done (SEC-ONODE-23-1 and
+    SEC-ONODE-29-1, 7 Nov 2026, were replayed and closed by hand). OPEN or INCONCLUSIVE is said on
+    the fix card with the transcript; the finding stays as it is for Aegis or a person — a replay
+    that is not CLOSED is never read as closed, and nothing here re-labels a step."""
+    key = _key(event)
+    from core import security_probe as sp
+    mine = [f for f in sp.load_findings()
+            if str(f.get("fix_card") or "").upper() == key and f.get("status") not in ("closed", "false_positive")]
+    if not mine:
+        return []
+    settings.CURRENT_AGENT_NAME = "Aegis"
+    from agents.aegis.agent import close_finding
+    for f in mine:
+        try:
+            out = close_finding(f["id"], f"fix card {key} passed QA")
+        except Exception as e:  # noqa: BLE001 — a replay that cannot run decides nothing
+            out = f"[ERROR] the replay could not run: {e}"
+        if out.startswith("[SUCCESS]"):
+            logger.info(f"🟢 {f['id']}: closed on a CLOSED replay after {key} passed QA")
+            note = f"🟢 {f['id']} ปิดแล้ว / closed — the replay no longer shows the hole after this card passed QA."
+        else:
+            logger.warning(f"🛡️ {f['id']}: {key} passed QA but the replay is not CLOSED — left for Aegis / a person")
+            note = (f"🛡️ {f['id']}: this card passed QA but the finding's replay is NOT CLOSED, so the finding "
+                    f"stays open. An OPEN replay means the hole is still there. INCONCLUSIVE means some "
+                    f"evidence steps still hold — often a step that only sets the scene (it holds before "
+                    f"and after the fix) and should be marked `setup`; that is a person's call.")
+        try:
+            from core.tools.jira_ops import add_issue_comment
+            add_issue_comment(key, f"{note}\n\n{out[:1800]}")
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"🛡️ {f['id']}: the fix card could not be told: {e}")
+    return []
+
+
 def on_security_finding(event):
     """The blue team takes a fresh finding: triage, the layered defense, ONE fix card. The card
     starts its own design round only where the project says so (security.auto_fix) — otherwise a
@@ -1256,7 +1294,7 @@ CHOREOGRAPHY = {
     "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
     "tests.failed": [on_tests_failed],                                # Themis: red after merge
-    "tests.passed": [on_tests_passed_done, on_tests_passed_ares],     # Themis: card Done · red team
+    "tests.passed": [on_tests_passed_done, on_tests_passed_ares, on_tests_passed_close_findings],     # Themis: card Done · red team
     "security.finding": [on_security_finding],                        # blue team
 }
 

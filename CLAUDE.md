@@ -367,7 +367,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   red/blue box (`/security/stats`) read it. `evals/test_aegis.py`.
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
-  `design.requested` for it only when the project sets `security.auto_fix: true`. Both run as their
+  `design.requested` for it only when the project sets `security.auto_fix: true`. When the FIX card
+  passes QA, `on_tests_passed_close_findings` (7 Nov 2026) replays its finding with no LLM and closes it
+  only on CLOSED through Aegis's `close_finding`; OPEN/INCONCLUSIVE is a comment on the card (a scene
+  step that holds before and after the fix wants `"setup": true`, a person's call). Ares/Aegis run as their
   OWN process (`run_agent_process`): run id / issue key are process-wide globals and each agent
   tags a fresh run, which in the chain's process would re-tag every other agent's tokens. Each
   child gets its own `RUN_TOKEN_CAP` (`ARES_RUN_TOKEN_CAP` 1M, `AEGIS_RUN_TOKEN_CAP` 600k,

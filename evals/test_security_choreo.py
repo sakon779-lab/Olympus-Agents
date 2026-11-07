@@ -104,6 +104,36 @@ try:
           ch.on_tests_passed_ares in ch.CHOREOGRAPHY["tests.passed"]
           and ch.on_security_finding in ch.CHOREOGRAPHY["security.finding"])
 
+    print("\n== 3b. a fix card that passed QA has its finding replayed and closed only on CLOSED ==")
+    import core.tools.jira_ops as jo
+    _o3b = (sp.replay, sp.Session, sp.update_finding, getattr(jo, "add_issue_comment", None))
+    COMMENTS, UPD3 = [], []
+    jo.add_issue_comment = lambda key, body: COMMENTS.append((key, body))
+    sp.update_finding = lambda fid, **kw: UPD3.append((fid, kw))
+    sp.Session = lambda key: object()
+    try:
+        FINDINGS[:] = [{"id": "SEC-X-1-5", "issue_key": "X-1", "status": "fixing", "fix_card": "X-9", "steps": [{"x": 1}]},
+                       {"id": "SEC-X-1-6", "issue_key": "X-1", "status": "closed", "fix_card": "X-9", "steps": [{"x": 1}]},
+                       {"id": "SEC-X-1-7", "issue_key": "X-1", "status": "fixing", "fix_card": "X-8", "steps": [{"x": 1}]}]
+        sp.replay = lambda steps, s: (sp.CLOSED, "1. GET /x → 200  ✗")
+        out = ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-9"}))
+        check("CLOSED replay → closed through Aegis's close_finding; only this card's open finding",
+              out == [] and [u[0] for u in UPD3] == ["SEC-X-1-5"] and UPD3[0][1]["status"] == "closed"
+              and COMMENTS and COMMENTS[0][0] == "X-9" and "closed" in COMMENTS[0][1], (UPD3, COMMENTS))
+        UPD3.clear(), COMMENTS.clear()
+        sp.replay = lambda steps, s: (sp.INCONCLUSIVE, "1. ✓ 2. ✗")
+        ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-9"}))
+        check("INCONCLUSIVE → NOT closed; the fix card hears it with the transcript and the setup hint",
+              UPD3 == [] and COMMENTS and "NOT CLOSED" in COMMENTS[0][1] and "setup" in COMMENTS[0][1] and "1. ✓ 2. ✗" in COMMENTS[0][1], COMMENTS)
+        UPD3.clear(), COMMENTS.clear()
+        check("a card with no finding of its own = nothing happens",
+              ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-1"})) == [] and not UPD3 and not COMMENTS)
+        check("it runs on tests.passed", ch.on_tests_passed_close_findings in ch.CHOREOGRAPHY["tests.passed"])
+    finally:
+        sp.replay, sp.Session, sp.update_finding = _o3b[0], _o3b[1], _o3b[2]
+        if _o3b[3] is not None:
+            jo.add_issue_comment = _o3b[3]
+
     print("\n== 4. nightly regression: a closed hole that opens again is reopened ==")
     import tools.security_nightly as sn
     FINDINGS[:] = [{"id": "SEC-A", "issue_key": "X-1", "status": "closed", "steps": []},

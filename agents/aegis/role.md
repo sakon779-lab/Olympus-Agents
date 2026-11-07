@@ -50,6 +50,7 @@ produces:
   where: a Jira card in the finding's project, linked to the attacked card, labelled security
 listens:
   security.finding: on_security_finding
+  tests.passed: on_tests_passed_close_findings   # a fix card passed QA → replay its finding, close only on CLOSED
 emits:
 - design.requested
 ---
