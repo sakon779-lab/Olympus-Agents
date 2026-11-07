@@ -349,7 +349,7 @@ print("\n== 5. the choreography: one automatic design revision, then a person ==
 import a2a.choreography as ch  # noqa: E402
 import agents.artemis.agent as ar  # noqa: E402
 _orig = (ar.run_artemis_task, ch._acceptance_ids, dict(ch._CROSS_CARD_REVISIONS))
-ar.run_artemis_task = lambda task: ("⛔ BLOCKED — my suite is green; the only red is another card's.\n"
+ar.run_artemis_task = lambda task, **kw: ("⛔ BLOCKED — my suite is green; the only red is another card's.\n"
                                     "⛔ RED ELSEWHERE: ONODE-16: TC-016")
 ch._acceptance_ids = lambda key: ["B1"]
 try:
@@ -367,11 +367,11 @@ try:
     ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-23"}})
     check("a second red-elsewhere for the same card = tests.failed only (cap 1, a person decides)",
           [e["type"] for e in ev] == ["tests.failed"] and "cross_card_revision" not in ev[0]["payload"])
-    ar.run_artemis_task = lambda task: "⛔ BLOCKED — no test design CSV for ONODE-23"
+    ar.run_artemis_task = lambda task, **kw: "⛔ BLOCKED — no test design CSV for ONODE-23"
     ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-24"}})
     check("a blocked round with no RED ELSEWHERE line = tests.failed as before",
           [e["type"] for e in ev] == ["tests.failed"] and "cross_card_revision" not in ev[0]["payload"])
-    ar.run_artemis_task = lambda task: "✅ 23/23 passed, PR #1 opened"
+    ar.run_artemis_task = lambda task, **kw: "✅ 23/23 passed, PR #1 opened"
     ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-24"}})
     check("a green round = tests.passed as before", [e["type"] for e in ev] == ["tests.passed"])
     # the card hears it in the comment
@@ -613,10 +613,31 @@ try:
 finally:
     apc.get_design_contract = _gdc9d
 
+print("\n== 5d. a round that halts on an LLM transport failure is resumed once by the chain ==")
+calls5d = []
+
+
+def _flaky(task, job_id=None, resume=False, **kw):
+    calls5d.append((job_id, resume))
+    return None if len(calls5d) == 1 else "✅ done after resume"
+
+
+ch.CHAIN_RESUME_DELAY_S = 0
+res = ch._run_resuming(_flaky, "Implement X", "Hephaestus", "ONODE-29")
+check("halt → one resume under the SAME job id → the round's result",
+      res == "✅ done after resume" and len(calls5d) == 2 and calls5d[0][0] == calls5d[1][0]
+      and calls5d[0][1] is False and calls5d[1][1] is True and calls5d[0][0].startswith("heph_onode29_"), calls5d)
+calls5d.clear()
+res = ch._run_resuming(lambda task, job_id=None, resume=False, **kw: calls5d.append(1) or None, "x", "Athena", "ONODE-29")
+check("still halted after the resume → None (the chain pauses for a person)", res is None and len(calls5d) == 2)
+calls5d.clear()
+res = ch._run_resuming(lambda task, job_id=None, resume=False, **kw: calls5d.append(1) or "❌ verdict", "x", "Athena", "ONODE-29")
+check("a verdict (even a failing one) is never resumed", res == "❌ verdict" and len(calls5d) == 1)
+
 print("\n== 5b. Athena BLOCKED on the contract → a design revision for Prometheus, once ==")
 import agents.athena.agent as _ath5  # noqa: E402
 _orig5 = (_ath5.run_athena_task, ch._acceptance_ids, dict(ch._ATHENA_CONTRACT_REVISIONS))
-_ath5.run_athena_task = lambda task: ("ℹ️ NOTHING TO DELIVER — BLOCKED — contract gap, cannot deliver a valid CSV: five delivered "
+_ath5.run_athena_task = lambda task, **kw: ("ℹ️ NOTHING TO DELIVER — BLOCKED — contract gap, cannot deliver a valid CSV: five delivered "
                                       "rows cite only unit ids; resolution requires Prometheus to declare modifies.cases [TC-007]")
 ch._acceptance_ids = lambda key: ["B1"]
 try:
@@ -627,7 +648,7 @@ try:
           and "Athena" in out[0]["payload"]["requested_by"], out)
     out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-29"}})
     check("…the second time on the same card the chain stops for a person", out == [])
-    _ath5.run_athena_task = lambda task: "✅ Designed 21 cases, PR #253"
+    _ath5.run_athena_task = lambda task, **kw: "✅ Designed 21 cases, PR #253"
     out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-30"}})
     check("a delivered round is testcsv.ready as before", out and out[0]["type"] == "testcsv.ready")
     check("_blocked_on_contract matches only her contract-gap exit",

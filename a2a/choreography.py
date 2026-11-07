@@ -45,6 +45,33 @@ logger = logging.getLogger("A2A.choreography")
 _DIFF_CAP = settings.THEMIS_GATE3_DIFF_CAP
 
 
+CHAIN_RESUME_DELAY_S = int(os.getenv("CHAIN_RESUME_DELAY_S", "90"))
+CHAIN_RESUMES = int(os.getenv("CHAIN_RESUMES", "1"))
+
+
+def _run_resuming(run_fn, task: str, agent: str, key: str, **kw):
+    """Run an agent's round under a job id the chain knows, and when the round HALTS (None: an
+    LLM transport failure, never a verdict) wait and resume it from its checkpoint — once by
+    default. ONODE-29 (7 Nov 2026): DeepSeek answered 500 for a few minutes twice in one hour;
+    Athena at step 18 with her CSV already pushed and Hephaestus at step 3 each halted, the
+    chain quiesced, and a person had to restart it — the checkpoint had everything."""
+    import time
+    import uuid
+    job_id = f"{agent.lower()[:4]}_{key.lower().replace('-', '')}_{uuid.uuid4().hex[:6]}"
+    res = run_fn(task, job_id=job_id, **kw)
+    tries = 0
+    while res is None and tries < CHAIN_RESUMES:
+        tries += 1
+        logger.warning(f"⏸️ {agent} halted on {key} (job {job_id}) — resuming from its checkpoint in "
+                       f"{CHAIN_RESUME_DELAY_S}s ({tries}/{CHAIN_RESUMES})")
+        time.sleep(CHAIN_RESUME_DELAY_S)
+        res = run_fn(task, job_id=job_id, resume=True, **kw)
+    if res is None:
+        logger.error(f"⏸️ {agent} still halted on {key} after {tries} resume(s) — the chain pauses; "
+                     f"resume by hand: job_id={job_id!r}")
+    return res
+
+
 def _ok(result: str) -> bool:
     """Did the agent's round deliver? A round that ended with NO result is not a success: every
     agent returns None when its loop HALTED (token cap, LLM outage, kill — resumable, not done).
@@ -80,7 +107,7 @@ def on_design_requested(event):
                  f"{payload.get('summary', '')}\n{gaps}\n"
                  f"Read the ticket and the published contract, then save + publish a version "
                  f"that closes every gap above.")
-    res = run_prometheus_task(task)
+    res = _run_resuming(run_prometheus_task, task, "Prometheus", key)
     if _ok(res):
         # early blast radius (advisory, never a gate): เดินกราฟจาก files_to_touch ของ contract
         # ที่เพิ่ง publish แล้วแปะบนการ์ด — เตือน "ใบนี้ย่านเดียวกับการ์ดไหน" ก่อนเขียนโค้ด
@@ -134,7 +161,7 @@ def on_ui_requested(event):
     if gaps:
         task += ("\n\nGate 1 REJECTED the ui/mockup already on the branch — fix every gap below and save again:\n"
                  + "\n".join(f"  - {g}" for g in gaps))
-    res = run_iris_task(task)
+    res = _run_resuming(run_iris_task, task, "Iris", key)
     if _ok(res):
         return [make_event("design.ready", {"issue_key": key, "ui_done": True,
                                             "revision": event.get("payload", {}).get("revision", 0)})]
@@ -207,7 +234,7 @@ def on_design_approved_athena(event):
                  f"{payload.get('summary', '')}\n{gaps}\n"
                  f"Your previous CSV is on your branch — read it, close every gap above, and "
                  f"save + commit + push again (the open PR updates).")
-    res = run_athena_task(task)
+    res = _run_resuming(run_athena_task, task, "Athena", key)
     blocked = _blocked_on_contract(res)
     if blocked:
         # Her honest exit: the contract itself stops a valid CSV (ONODE-29, 7 Nov 2026: a revision
@@ -316,8 +343,9 @@ def on_design_approved_hephaestus(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
-    res = run_hephaestus_task(f"Implement {key}. Read the design contract via ask_apollo, code it, "
-                              f"run pytest (in-memory DB), commit, push, open a PR.")
+    res = _run_resuming(run_hephaestus_task,
+                        f"Implement {key}. Read the design contract via ask_apollo, code it, "
+                        f"run pytest (in-memory DB), commit, push, open a PR.", "Hephaestus", key)
     if not _ok(res):
         # a failed round leaves no honest PR to review — firing gate 3 anyway made Themis judge
         # whatever the workspace happened to diff to (SCRUM-37 round 2) and muddied the verdict log
@@ -646,14 +674,14 @@ def on_code_rejected(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     listed = "\n".join(f"  - {g}" for g in gaps)
-    res = run_hephaestus_task(
+    res = _run_resuming(run_hephaestus_task,
         f"REVISION for {key}. Your branch is already open and its code is otherwise accepted — "
         f"git_setup_workspace will check that branch out again and list what is on it. "
         f"The reviewer asked for these specific fixes:\n{listed}\n\n"
         f"Make ONLY those changes on the SAME branch (do not restart the feature), run pytest, "
         f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
         f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "
-        f"contract, say so in your summary instead of inventing a test for it.")
+        f"contract, say so in your summary instead of inventing a test for it.", "Hephaestus", key)
     if not _ok(res):
         logger.warning(f"gate3: revision round for {key} did not finish cleanly")
         return []
@@ -831,7 +859,8 @@ def on_deploy_done(event):
                                                          + report[:260]})]
     settings.CURRENT_AGENT_NAME = "Artemis"
     from agents.artemis.agent import run_artemis_task
-    res = run_artemis_task(f"Automate the test cases for ticket {key} against the deployed QA env.")
+    res = _run_resuming(run_artemis_task, f"Automate the test cases for ticket {key} against the deployed QA env.",
+                        "Artemis", key)
     # `_ok` asks "does this look like an error?" — for a TEST result that is the wrong question.
     # A round that stopped without running (no CSV to work from) returns a calm sentence, and the
     # chain recorded tests.passed for a suite that never executed (SCRUM-37, 25 Aug). Green needs
