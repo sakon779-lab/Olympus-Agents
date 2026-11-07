@@ -831,6 +831,42 @@ def propose_baselines(issue_key: str = "") -> str:
     return "\n".join(lines)
 
 
+def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, rule: str = "") -> str:
+    """The run shows a CSV row's OWN expectation is wrong — say so, never bend the test to the app.
+
+    ONODE-32 r6 (7 Nov 2026): Athena's amended ONODE-8 TC-014 expected '****n6' for the stored
+    'txn_6' — her own rule ("****" + the last 2 characters) gives '****_6'. Artemis wrote the test
+    as the row said, saw it red, refused to change the expectation (right) and explained it in his
+    summary (a sentence the chain cannot read). The chain acted only on RED ELSEWHERE, so the finding
+    reached nobody and the next round ran the same wrong row. A dispute is recorded here, ends the
+    round as a line the chain routes to Athena's next round, and never counts as a pass."""
+    from core.guard_runtime import guard_state as _gs, run_state as _rs
+    card = str(card or "").strip().upper()
+    case_id = str(case_id or "").strip().upper()
+    if not card or not case_id or not str(row_expects or "").strip() or not str(run_shows or "").strip():
+        return "❌ dispute_test_row: card, case_id, row_expects and run_shows are all required"
+    if "passed" not in _gs("completion.tests_must_pass"):
+        return ("❌ dispute_test_row refused: no suite run in this round yet — a dispute rests on what a "
+                "RUN showed. Write the test exactly as the row says, run it, then dispute if it is red.")
+    workspace = settings.AGENT_WORKSPACE
+    csv_path = os.path.join(workspace, "test_designs", f"{card}.csv")
+    try:
+        import csv as _csv
+        with open(csv_path, encoding="utf-8") as f:
+            ids = {str(r.get("CaseID") or "").strip().upper() for r in _csv.DictReader(f)}
+    except OSError:
+        return f"❌ dispute_test_row: no test design CSV for {card} at test_designs/{card}.csv"
+    if case_id not in ids:
+        return f"❌ dispute_test_row: {card}.csv has no row {case_id} (rows: {', '.join(sorted(ids)[:30])})"
+    disputes = _rs("artemis.csv_disputes").setdefault("rows", [])
+    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
+             "run_shows": str(run_shows).strip()[:300], "rule": str(rule or "").strip()[:300]}
+    disputes[:] = [d for d in disputes if (d["card"], d["case_id"]) != (card, case_id)] + [entry]
+    return (f"✅ Dispute recorded: {card} {case_id}. Keep the test exactly as the row says — the round "
+            f"is NOT a pass while it is red. Finish with task_complete: the chain hands every dispute "
+            f"to Athena's next round, and the test is rewritten from her corrected row.")
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue,
     "list_files": list_files,
@@ -847,6 +883,7 @@ TOOLS = {
     "run_project_checks": run_project_checks,
     "run_k6": run_k6,
     "propose_baselines": propose_baselines,
+    "dispute_test_row": dispute_test_row,
     "install_package": install_package_wrapper,
     "search_robot_syntax": search_robot_syntax_wrapper
 }
@@ -940,6 +977,7 @@ You MUST use these exact argument names — any other argument name FAILS:
 7. `git_push()` — fallback only; call with NO arguments (auto-detects the CURRENT branch). NEVER pass a branch name.
 8. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
 9. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
+10. `dispute_test_row(card, case_id, row_expects, run_shows, rule="")` — when a run shows a CSV row's OWN expectation is wrong (it contradicts the contract's rule or worked example it cites), NEVER change the expectation to match the app: record the dispute (what the row expects, what the run shows, the rule) and finish. Athena's next round corrects the row. Only after a run, only for a row that exists.
 
 {_SKILLS["30-coding-standards.md"]}
 
@@ -1269,6 +1307,12 @@ def _turn(st: dict) -> dict:
                     result_summary = f"{result_summary}\n⛔ {format_red(_tm['red_elsewhere'])}"
                 elif _tm.get("env_red") and not _tm.get("passed"):
                     result_summary = f"{result_summary}\n⛔ {_tm['env_red']}"
+                # every row the run disputed ends the round as a line the chain routes to Athena
+                from core.guard_runtime import run_state as _run_state
+                _disputes = (_run_state("artemis.csv_disputes").get("rows") or []) if not _tm.get("passed") else []
+                if _disputes:
+                    from core.amend_scope import format_disputes
+                    result_summary = f"{result_summary}\n" + format_disputes(_disputes)
                 final_result = result_summary
                 step_outputs.append(f"Task Completed: {result_summary}")
                 break

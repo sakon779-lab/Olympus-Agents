@@ -251,6 +251,24 @@ def format_red(reds: dict) -> str:
     return "RED ELSEWHERE: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(reds.items()))
 
 
+def format_disputes(disputes: list) -> str:
+    """One line per disputed row, read back by the chain:
+    `CSV DISPUTE: ONODE-8: TC-014 — the row expects '****n6'; the run shows '****_6' (…rule…)`."""
+    out = []
+    for d in disputes or []:
+        line = (f"CSV DISPUTE: {d.get('card')}: {d.get('case_id')} — the row expects "
+                f"{d.get('row_expects')!r}; the run shows {d.get('run_shows')!r}")
+        if d.get("rule"):
+            line += f" ({d['rule']})"
+        out.append(line)
+    return "\n".join(out)
+
+
+def parse_disputes(text) -> list:
+    """The inverse of `format_disputes` — the lines themselves, [] when there are none."""
+    return [m.group(0).strip() for m in re.finditer(r"CSV DISPUTE:[^\n]+", str(text or ""))]
+
+
 def parse_red(text) -> dict:
     """The inverse of `format_red` — {} when the text carries no such line."""
     m = re.search(r"RED ELSEWHERE:\s*([^\n]+)", str(text or ""))

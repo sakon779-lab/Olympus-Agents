@@ -678,6 +678,65 @@ finally:
     ch._ATHENA_CONTRACT_REVISIONS.clear()
     ch._ATHENA_CONTRACT_REVISIONS.update(_orig5[2])
 
+print("\n== 5e. a row the RUN shows is wrong in itself reaches Athena (ONODE-32 r6: '****n6' for 'txn_6') ==")
+from core import guard_runtime as _gr5e  # noqa: E402
+from core.config import settings as _st5e  # noqa: E402
+_ws5e = tempfile.mkdtemp(prefix="dispute_ws_")
+os.makedirs(os.path.join(_ws5e, "test_designs"))
+with open(os.path.join(_ws5e, "test_designs", "ONODE-8.csv"), "w", encoding="utf-8") as f:
+    f.write("CaseID,TestType,Description\nTC-014,Positive,GET returns the masked txn_id\n")
+_owf5e = type(_st5e).AGENT_WORKSPACE
+type(_st5e).AGENT_WORKSPACE = property(lambda self: _ws5e)
+_gr5e.reset()
+try:
+    out = ar.dispute_test_row("ONODE-8", "TC-014", "****n6", "****_6", "B18: **** + last 2 chars")
+    check("a dispute before any suite run is refused (it rests on what a RUN showed)", out.startswith("❌") and "no suite run" in out, out)
+    _gr5e._state()["completion.tests_must_pass"] = {"passed": False}
+    check("…a row that does not exist is refused", ar.dispute_test_row("ONODE-8", "TC-099", "a", "b").startswith("❌"))
+    check("…a card with no CSV is refused", ar.dispute_test_row("ONODE-77", "TC-001", "a", "b").startswith("❌"))
+    out = ar.dispute_test_row("onode-8", "tc-014", "****n6", "****_6", "B18: **** + last 2 chars")
+    rows = _gr5e.run_state("artemis.csv_disputes").get("rows")
+    check("after a red run, a real row is recorded once (re-disputing replaces it)",
+          out.startswith("✅") and len(rows) == 1 and rows[0]["card"] == "ONODE-8" and rows[0]["case_id"] == "TC-014", (out, rows))
+    line = am.format_disputes(rows)
+    check("…and ends the round as a line the chain parses back", am.parse_disputes("⛔ NOT A PASS\n" + line) == [line] and "'****_6'" in line, line)
+finally:
+    type(_st5e).AGENT_WORKSPACE = _owf5e
+    _gr5e.reset()
+
+_orig5e = (ar.run_artemis_task, _ath5.run_athena_task, ch._acceptance_ids, dict(ch._CROSS_CARD_REVISIONS))
+ch._acceptance_ids = lambda key: ["B1"]
+DISPUTE = "CSV DISPUTE: ONODE-8: TC-014 — the row expects '****n6'; the run shows '****_6' (B18)"
+tasks5e = []
+_ath5.run_athena_task = lambda task, **kw: tasks5e.append(task) or "✅ Designed 11 cases, PR #261"
+try:
+    ch._CSV_DISPUTE_ROUNDS.clear(), ch._CSV_DISPUTES.clear(), ch._CROSS_CARD_REVISIONS.clear()
+    ar.run_artemis_task = lambda task, **kw: "⛔ NOT A PASS — 221 passed, 1 failed\n" + DISPUTE
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-32"}})
+    check("dispute only → tests.failed + design.approved for Athena carrying the dispute as the gap",
+          [e["type"] for e in ev] == ["tests.failed", "design.approved"] and ev[1]["payload"]["gaps"] == [DISPUTE]
+          and ev[1]["payload"]["requested_by"].startswith("Artemis"), ev)
+    ch.on_design_approved_athena(ev[1])
+    check("…Athena's task says who disputed and carries the line once", tasks5e and "Artemis's run REJECTED" in tasks5e[-1]
+          and tasks5e[-1].count("TC-014") == 1, tasks5e[-1][-600:] if tasks5e else None)
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-32"}})
+    check("a second dispute-only round for the card = tests.failed only (cap 1, a person decides)",
+          [e["type"] for e in ev] == ["tests.failed"] and ev[0]["payload"]["csv_disputes"] == [DISPUTE])
+    ch._CSV_DISPUTES.clear()
+    ar.run_artemis_task = lambda task, **kw: ("⛔ NOT A PASS\n⛔ RED ELSEWHERE: ONODE-10: TC-006\n" + DISPUTE)
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-33"}})
+    check("dispute + red elsewhere → the cross-card revision, the dispute kept for the next Athena round",
+          [e["type"] for e in ev] == ["tests.failed", "design.requested"] and ch._CSV_DISPUTES.get("ONODE-33") == [DISPUTE], ev)
+    tasks5e.clear()
+    ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-33"}})
+    check("…which reads it after the design revision (a first round, no gaps) and consumes it",
+          tasks5e and "ARTEMIS'S RUN DISPUTES" in tasks5e[-1] and "TC-014" in tasks5e[-1] and "ONODE-33" not in ch._CSV_DISPUTES)
+finally:
+    ar.run_artemis_task, _ath5.run_athena_task, ch._acceptance_ids = _orig5e[0], _orig5e[1], _orig5e[2]
+    ch._CROSS_CARD_REVISIONS.clear()
+    ch._CROSS_CARD_REVISIONS.update(_orig5e[3])
+    ch._CSV_DISPUTE_ROUNDS.clear(), ch._CSV_DISPUTES.clear()
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402

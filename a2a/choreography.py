@@ -240,15 +240,24 @@ def on_design_approved_athena(event):
     from agents.athena.agent import run_athena_task
     task = (f"Design test cases for {key}. Read the design contract via ask_apollo, "
             f"derive expected values with rules-as-code, then save/commit/push/PR.")
+    disputes = _CSV_DISPUTES.pop(key, [])
     # A revision carries the reviewer's words, the same way a design revision does — Athena
     # starts from the gaps, on the branch her last round pushed (git_setup_workspace resumes it).
     if payload.get("gaps"):
         gaps = "\n".join(f"  - {g}" for g in payload["gaps"])
-        task += (f"\n\nTHIS IS A REVISION. Themis REJECTED the test design: "
+        task += (f"\n\nTHIS IS A REVISION. {payload.get('requested_by') or 'Themis'} REJECTED the test design: "
                  f"{payload.get('summary', '')}\n{gaps}\n"
                  f"Your previous CSV is on your branch — read it, close every gap above, and "
                  f"save + commit + push again (the open PR updates). Send ONLY the rows you change or "
                  f"add: the save keeps every other delivered row verbatim.")
+    disputes = [d for d in disputes if d not in (payload.get("gaps") or [])]
+    if disputes:
+        # rows Artemis's RUN showed to be wrong in themselves, carried across a design revision
+        # (ONODE-32 r6: the dispute was in his summary, the next round ran the same wrong row)
+        task += ("\n\nARTEMIS'S RUN DISPUTES THESE ROWS — each expectation contradicts the rule it "
+                 "cites. Re-derive each from the contract (run its rules_code on the stored value) and "
+                 "fix the row, or keep it and say in the PR why the run is wrong:\n"
+                 + "\n".join(f"  - {d}" for d in disputes))
     res = _run_resuming(run_athena_task, task, "Athena", key)
     blocked = _blocked_on_contract(res)
     if blocked:
@@ -895,6 +904,26 @@ def on_deploy_done(event):
     # Artemis amend those rows and tests in this card's round and PR (6 Nov 2026).
     failed = {"issue_key": key, "summary": str(res or "")[:300]}
     reds = parse_red(res)
+    # A row Artemis's RUN disputes (dispute_test_row) goes back to Athena — through the cross-card
+    # revision when there is one (the next Athena round reads _CSV_DISPUTES), else on its own.
+    from core.amend_scope import parse_disputes
+    disputes = parse_disputes(res)
+    if disputes:
+        _CSV_DISPUTES[key] = disputes
+        failed["csv_disputes"] = disputes
+    if disputes and not reds:
+        n = _CSV_DISPUTE_ROUNDS.get(key, 0)
+        if n < MAX_CSV_DISPUTE_ROUNDS:
+            _CSV_DISPUTE_ROUNDS[key] = n + 1
+            _CSV_DISPUTES.pop(key, None)
+            logger.warning(f"🔁 {key}: Artemis's run disputes {len(disputes)} CSV row(s) — back to Athena "
+                           f"({n + 1}/{MAX_CSV_DISPUTE_ROUNDS})")
+            return [make_event("tests.failed", failed),
+                    make_event("design.approved", {
+                        "issue_key": key, "gaps": disputes,
+                        "summary": "the QA run shows these rows' own expectations are wrong",
+                        "requested_by": "Artemis's run", "revision": 0})]
+        logger.error(f"⛔ {key}: CSV rows still disputed after {MAX_CSV_DISPUTE_ROUNDS} round(s) — a person decides")
     if reds:
         n = _CROSS_CARD_REVISIONS.get(key, 0)
         if n < MAX_CROSS_CARD_REVISIONS:
@@ -917,6 +946,11 @@ def on_deploy_done(event):
 # red-elsewhere after the amendment is a person's call, not another round
 MAX_CROSS_CARD_REVISIONS = int(os.getenv("MAX_CROSS_CARD_REVISIONS", "1"))
 _CROSS_CARD_REVISIONS: dict = {}
+# rows Artemis's run disputed (CSV DISPUTE lines), waiting for the card's next Athena round; one
+# dispute-only round back to Athena per card per process — a second is a person's call
+MAX_CSV_DISPUTE_ROUNDS = int(os.getenv("MAX_CSV_DISPUTE_ROUNDS", "1"))
+_CSV_DISPUTE_ROUNDS: dict = {}
+_CSV_DISPUTES: dict = {}
 
 
 def on_tests_failed(event):

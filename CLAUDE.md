@@ -630,6 +630,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (run once, cite if needed, open the PR — r9 spent 40 identical failing `run_command`s instead);
   `loop.repeat_call` now covers Hephaestus and Iris; a job that stopped on max_steps continues with
   `--say` and gets `max_steps` more; `run_fullchain` accepts `testcsv.approved`.
+  **ONODE-32 (same evening) added:** Athena's SAVE judges an amendment by its delta too (`_row_errors` +
+  `delta_errors`, the rule gate 2 follows); a successful `revise_design_contract` counts as the save;
+  `set.modifies.cards` merges card by card (a declared card stays; `"<KEY>": []` removes it); and a row
+  whose OWN expectation a run shows wrong goes back to Athena: Artemis's `dispute_test_row` (only after
+  a run, only a real row, never a pass) ends the round with `CSV DISPUTE: <KEY>: <CaseID> — …`, and
+  `on_deploy_done` routes it to her next round, alone (`design.approved` with the dispute as the gap,
+  `MAX_CSV_DISPUTE_ROUNDS` 1) or riding a cross-card revision (`_CSV_DISPUTES`).
+  `evals/incidents/2026-11-07-onode32.md`, `evals/test_cross_card_amend.py` §5e.
 
 ## Roadmap (from PLAN.md)
 

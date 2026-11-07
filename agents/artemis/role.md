@@ -35,6 +35,7 @@ tools:
 - run_project_checks
 - run_k6
 - propose_baselines
+- dispute_test_row
 - install_package
 - search_robot_syntax
 scripts:
@@ -91,6 +92,7 @@ listens:
   deploy.done: on_deploy_done
 emits:
 - design.requested   # a red only in other cards' untouched suites → ONE revision of this card (core/amend_scope)
+- design.approved    # rows the run disputes (dispute_test_row) → back to Athena once, with the dispute as the gap
 - tests.passed
 - tests.failed
 ---

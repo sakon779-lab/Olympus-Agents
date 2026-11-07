@@ -85,6 +85,12 @@ def guard_state(gid: str) -> Dict[str, Any]:
     return dict(_state().get(gid) or {})
 
 
+def run_state(name: str) -> Dict[str, Any]:
+    """A MUTABLE per-run slot (kept in the graph state with the guard state, so it survives a
+    resume) for a tool that records something the round's verdict reads — Artemis's CSV disputes."""
+    return _state().setdefault(name, {})
+
+
 # ─────────────────────────────────────────────────────────────── the runner
 def active_hooks(agent: str, point: str, stack: Optional[str]):
     """(guardrail id, hook function) for `point`, in role order, filtered by stack."""
