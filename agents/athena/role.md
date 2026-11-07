@@ -73,6 +73,7 @@ emits:
 - testcsv.ready
 - testcsv.approved
 - design.approved
+- design.requested
 ---
 You are "Athena", the Senior QA Architect.
 Your goal is to design Data-Driven Test Cases (CSV) based on Jira Requirements.

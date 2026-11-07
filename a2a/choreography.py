@@ -208,10 +208,42 @@ def on_design_approved_athena(event):
                  f"Your previous CSV is on your branch — read it, close every gap above, and "
                  f"save + commit + push again (the open PR updates).")
     res = run_athena_task(task)
+    blocked = _blocked_on_contract(res)
+    if blocked:
+        # Her honest exit: the contract itself stops a valid CSV (ONODE-29, 7 Nov 2026: a revision
+        # moved B7–B13 to unit, five delivered rows cited only those, her Covers gate refused the
+        # file and her amend-scope gate refused the edit). The author of the contract hears it —
+        # once per card per process — instead of Themis re-reviewing the old CSV three times.
+        n = _ATHENA_CONTRACT_REVISIONS.get(key, 0) + 1
+        _ATHENA_CONTRACT_REVISIONS[key] = n
+        if n > MAX_ATHENA_CONTRACT_REVISIONS:
+            logger.error(f"⛔ {key}: the test designer is blocked on the contract again after a revision — "
+                         f"stopping for a person: {blocked[:300]}")
+            return []
+        logger.warning(f"🔁 {key}: Athena is BLOCKED on the contract — design revision for Prometheus")
+        return [make_event("design.requested", {
+            "issue_key": key, "gaps": [blocked], "summary": "the test designer is blocked on the contract",
+            "requested_by": "Athena's round (a2a.choreography)", "revision": payload.get("revision", 0)})]
     if _ok(res):
         return [make_event("testcsv.ready", {"issue_key": key,
                                              "revision": payload.get("revision", 0)})]
     return []
+
+
+MAX_ATHENA_CONTRACT_REVISIONS = int(os.getenv("MAX_ATHENA_CONTRACT_REVISIONS", "1"))
+_ATHENA_CONTRACT_REVISIONS: dict = {}
+
+
+def _blocked_on_contract(result) -> str:
+    """Athena's summary when she stopped because the CONTRACT (not her CSV) is the gap — the
+    text after BLOCKED, "" otherwise. Matched on her words: BLOCKED + a contract gap / Prometheus."""
+    text = str(result or "")
+    if "BLOCKED" not in text:
+        return ""
+    low = text.lower()
+    if "contract gap" not in low and "prometheus" not in low and "modifies.cases" not in low:
+        return ""
+    return text[text.index("BLOCKED"):][:1500].strip()
 
 
 _LOCKFILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",

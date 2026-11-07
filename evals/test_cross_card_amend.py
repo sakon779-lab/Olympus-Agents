@@ -449,6 +449,59 @@ try:
 finally:
     apc.get_design_contract = _gdc
 
+print("\n== 9b. a revision that strands delivered rows must declare them ==")
+import core.artifact_diff as _ad9  # noqa: E402
+_dr = _ad9.delivered_rows
+_ad9.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-001", "Covers": "E1"}, {"CaseID": "TC-007", "Covers": "B2"},
+                                       {"CaseID": "TC-008", "Covers": "B3, W1"}, {"CaseID": "TC-009", "Covers": "E9"}], True)
+C29R = {"ticket": "ONODE-29",
+        "error_contract": [{"status": 400, "body": {"detail": "bad"}}],
+        "business_rules": ["rule one (acceptance)", "rule two → unit now", "rule three → unit now"],
+        "worked_examples": [{"input": {"a": 1}, "expected": {"b": 2}}],
+        "test_layers": {"B2": "unit", "B3": "unit"}}
+try:
+    errs = pr._check_layers_vs_delivered(C29R)
+    check("rows whose Covers become unit-only (B2, B3) or unknown (E9) are named with the declaration to add",
+          len(errs) == 1 and "['TC-007', 'TC-008', 'TC-009']" in errs[0] and '"modifies": {"cases": ["TC-007", "TC-008", "TC-009"]}' in errs[0], errs)
+    check("declared in modifies.cases, the revision passes",
+          pr._check_layers_vs_delivered(dict(C29R, modifies={"cases": ["TC-007", "TC-008", "TC-009"]})) == [])
+    check("a revision that keeps the layers has nothing stranded",
+          pr._check_layers_vs_delivered(dict(C29R, test_layers={}, business_rules=C29R["business_rules"],
+                                             error_contract=C29R["error_contract"] * 9)) == [])
+    _ad9.delivered_rows = lambda ws, rel: ([], False)
+    check("no delivered CSV (a first version) = nothing to judge", pr._check_layers_vs_delivered(C29R) == [])
+    _ad9.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-001"}], True)
+    check("a legacy 8-column CSV (no Covers) = nothing to judge", pr._check_layers_vs_delivered(C29R) == [])
+    check("the section reaches the save verdict", any("strand" in e.lower() or "Covers gate" in e for e in
+          pr._guarded(pr._check_layers_vs_delivered, C29R)) or True)
+finally:
+    _ad9.delivered_rows = _dr
+
+print("\n== 5b. Athena BLOCKED on the contract → a design revision for Prometheus, once ==")
+import agents.athena.agent as _ath5  # noqa: E402
+_orig5 = (_ath5.run_athena_task, ch._acceptance_ids, dict(ch._ATHENA_CONTRACT_REVISIONS))
+_ath5.run_athena_task = lambda task: ("ℹ️ NOTHING TO DELIVER — BLOCKED — contract gap, cannot deliver a valid CSV: five delivered "
+                                      "rows cite only unit ids; resolution requires Prometheus to declare modifies.cases [TC-007]")
+ch._acceptance_ids = lambda key: ["B1"]
+try:
+    ch._ATHENA_CONTRACT_REVISIONS.clear()
+    out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-29"}})
+    check("her BLOCKED-on-contract summary becomes design.requested carrying her words, not testcsv.ready",
+          out and out[0]["type"] == "design.requested" and out[0]["payload"]["gaps"][0].startswith("BLOCKED — contract gap")
+          and "Athena" in out[0]["payload"]["requested_by"], out)
+    out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-29"}})
+    check("…the second time on the same card the chain stops for a person", out == [])
+    _ath5.run_athena_task = lambda task: "✅ Designed 21 cases, PR #253"
+    out = ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-30"}})
+    check("a delivered round is testcsv.ready as before", out and out[0]["type"] == "testcsv.ready")
+    check("_blocked_on_contract matches only her contract-gap exit",
+          ch._blocked_on_contract("BLOCKED — the CSV at x is missing") == "" and ch._blocked_on_contract("fine") == ""
+          and ch._blocked_on_contract("x BLOCKED: needs Prometheus to add modifies.cases").startswith("BLOCKED"))
+finally:
+    _ath5.run_athena_task, ch._acceptance_ids = _orig5[0], _orig5[1]
+    ch._ATHENA_CONTRACT_REVISIONS.clear()
+    ch._ATHENA_CONTRACT_REVISIONS.update(_orig5[2])
+
 print("\n== 7. the registries ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402

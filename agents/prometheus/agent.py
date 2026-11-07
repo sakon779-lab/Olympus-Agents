@@ -1039,6 +1039,54 @@ def _check_revision_drops(contract: dict) -> list:
             f"revision retires it on purpose" for k in dropped]
 
 
+def _athena_workspace() -> str:
+    """The test designer's QA clone ({qa-repo}_Athena) — read-only here, `git show origin/main`."""
+    qa_repo = settings.QA_REPO_URL.split("@")[-1].split("/")[-1].replace(".git", "")
+    return os.path.join(settings.BASE_WORKSPACE_DIR, f"{qa_repo}_Athena")
+
+
+def _check_layers_vs_delivered(contract: dict) -> list:
+    """A revision that moves an obligation to the UNIT layer (`test_layers`), or removes it, must
+    declare in `modifies.cases` every DELIVERED acceptance row of this card whose `Covers` would
+    then cite only unit ids (or ids that no longer exist) — so the test designer may drop or
+    re-aim them. ONODE-29 (7 Nov 2026): the revision moved B7–B13 to unit; five delivered rows
+    cited only those; Athena's Covers gate refused the file and her amend-scope gate refused the
+    edit, and three rounds ended BLOCKED on a gap only this contract could open. Fails open when
+    the delivered CSV cannot be read (a first version, no QA clone)."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.artifact_diff import delivered_rows
+        from core.test_obligations import acceptance_review, obligations
+        rows, found = delivered_rows(_athena_workspace(), f"test_designs/{key}.csv")
+        if not found or not rows or not obligations(contract):
+            return []
+        covers = {}
+        for i, row in enumerate(rows, 1):
+            if isinstance(row, dict):
+                case = str(row.get("CaseID") or "").strip() or f"row {i}"
+                covers[case] = str(row.get("Covers") or "").strip()
+        if not any(covers.values()):
+            return []                                   # a legacy 8-column CSV: nothing to judge
+        r = acceptance_review(contract, covers, exempt=[])
+    except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
+        return []
+    stranded = sorted({c for c, _ in r.get("unit_only") or []} | {c for c, _ in r.get("unknown") or []})
+    mods = contract.get("modifies") if isinstance(contract.get("modifies"), dict) else {}
+    declared = {str(c) for c in (mods.get("cases") or [])}
+    missing = [c for c in stranded if c not in declared]
+    if not missing:
+        return []
+    return [f"delivered rows {missing} of test_designs/{key}.csv would fail the Covers gate under THIS "
+            f"revision — the ids they cite are now unit-layer or gone. Declare them in "
+            f"\"modifies\": {{\"cases\": {json.dumps(missing)}}} so the test designer may drop or re-aim them; "
+            f"without that her save refuses the edit and her Covers gate refuses the file."]
+
+
 def _short(value) -> str:
     try:
         s = json.dumps(value, ensure_ascii=False)
@@ -1220,6 +1268,13 @@ def save_design_contract(filename: str, content) -> str:
             "`modifies`, `ui`, `performance`, `schema_changes`, … forward verbatim unless this revision "
             "changes them on purpose — then keep the key and change its value. To retire one, set it "
             "to its empty value explicitly; never leave it out."))
+
+    stranded_errors = _guarded(_check_layers_vs_delivered, contract)
+    if stranded_errors:
+        sections.append((
+            "Revision strands delivered test rows", stranded_errors,
+            "A test layer you move to `unit` (or an id you remove) takes the acceptance rows that cite it "
+            "with it: name those rows in `modifies.cases` in this same revision."))
 
     compat_errors = _guarded(_check_endpoint_compat, contract)
     if compat_errors:
