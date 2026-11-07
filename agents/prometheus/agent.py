@@ -1087,6 +1087,54 @@ def _check_layers_vs_delivered(contract: dict) -> list:
             f"without that her save refuses the edit and her Covers gate refuses the file."]
 
 
+def _check_ids_stable(contract: dict) -> list:
+    """Obligation ids are POSITIONAL (E<n> = error_contract[n-1], B<n> = business_rules[n-1],
+    X<n>, W<n>), and every delivered test row cites them. A revision that inserts, removes or
+    reorders an item silently re-labels every item after it: ONODE-29 r8 (7 Nov 2026) "restored"
+    `test_layers` by id while the rules had been reordered since, so B7 (unit: the rate limiter)
+    became the masking rule (acceptance), the delivered rows' Covers pointed at other rules, and
+    the test designer was refused eight times. A revision may APPEND items and may change an
+    item's wording in place; an id whose text no longer resembles the published one is named."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.test_obligations import obligations
+        published = get_design_contract(key)
+        if not isinstance(published, dict) or not published:
+            return []
+        before = {o.id: str(o.text or "") for o in obligations(published)}
+        after = {o.id: str(o.text or "") for o in obligations(contract)}
+    except Exception:  # noqa: BLE001
+        return []
+    import difflib
+    moved, gone = [], []
+    for oid, text in before.items():
+        if oid not in after:
+            gone.append(oid)
+            continue
+        if difflib.SequenceMatcher(None, text.lower(), after[oid].lower()).ratio() < 0.5:
+            # the text under this id is something else now — was it just shifted?
+            where = next((o for o, t in after.items() if o[0] == oid[0] and t == text), None)
+            moved.append(f"{oid} ('{text[:50]}…' is now {where or 'gone'}; {oid} now reads '{after[oid][:50]}…')")
+    if not moved and not gone:
+        return []
+    out = []
+    if moved:
+        out.append("obligation ids are positional and the delivered tests cite them — this revision re-labels "
+                   + "; ".join(moved[:6]) + (f"; +{len(moved) - 6} more" if len(moved) > 6 else "")
+                   + ". Keep every published item at its position (reword in place if you must), APPEND new "
+                   "items at the end, and retire an item by leaving its text with '(retired)' rather than deleting it.")
+    if gone:
+        out.append(f"published obligation ids missing from this revision: {gone} — an item is retired in place, never removed "
+                   f"(the delivered rows that cite it would point at nothing)")
+    return out
+
+
 def _check_acceptance_kept(contract: dict) -> list:
     """A revision keeps the ACCEPTANCE layer. ONODE-29 r6 (7 Nov 2026): told that five delivered
     rows were stranded by a layer move, the revision moved all 35 obligations to `unit` and
@@ -1308,6 +1356,12 @@ def save_design_contract(filename: str, content) -> str:
             "`modifies`, `ui`, `performance`, `schema_changes`, … forward verbatim unless this revision "
             "changes them on purpose — then keep the key and change its value. To retire one, set it "
             "to its empty value explicitly; never leave it out."))
+
+    stable_errors = _guarded(_check_ids_stable, contract)
+    if stable_errors:
+        sections.append((
+            "Revision re-labels obligations", stable_errors,
+            "E<n>/B<n>/X<n>/W<n> are positions. A revision appends; it never inserts, removes or reorders."))
 
     kept_errors = _guarded(_check_acceptance_kept, contract)
     if kept_errors:

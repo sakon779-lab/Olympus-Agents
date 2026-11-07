@@ -139,7 +139,9 @@ try:
     full = [dict(r) for r in DELIVERED]
     check("every CaseID given → a whole-file save, untouched", at._merge_partial_amendment("ONODE-12.csv", full) == (full, ""))
     new = [dict(DELIVERED[0], CaseID="TC-099")]
-    check("a CaseID the delivered file does not have → not a partial amendment", at._merge_partial_amendment("ONODE-12.csv", new) == (new, ""))
+    merged, note = at._merge_partial_amendment("ONODE-12.csv", new)
+    check("a new CaseID alone → ADDED at the end, the delivered rows kept (r11: adding one row meant re-typing 25)",
+          len(merged) == len(DELIVERED) + 1 and merged[-1]["CaseID"] == "TC-099" and "['TC-099'] added" in note, (merged, note))
     check("no delivered version → untouched", at._merge_partial_amendment("ONODE-99.csv", [amended]) == ([amended], ""))
 finally:
     ad.delivered_rows = _orig2b[0]
@@ -561,6 +563,32 @@ check("the same gaps again → nothing (a person reads it)", out == [])
 out = ch.on_testcsv_rejected({"payload": {"issue_key": "ONODE-29", "revision": 1, "gaps": ["different"], "summary": "s"}})
 check("different gaps still go back (within MAX_TEST_REVISIONS)", out and out[0]["type"] == "design.approved")
 ch._LAST_TEST_GAPS.clear()
+
+print("\n== 9d. obligation ids are positional: a revision appends, never inserts or reorders ==")
+PUB2 = {"error_contract": [{"status": 400, "condition": "vehicle key absent or blank", "body": {"detail": "vehicle is required"}},
+                           {"status": 402, "condition": "the gateway answers DECLINED", "body": {"detail": "payment declined"}}],
+        "business_rules": ["the price is rate times months", "the rate limiter allows 30 per minute", "reconciliation masks txn_id"],
+        "worked_examples": []}
+_gdc9d = apc.get_design_contract
+apc.get_design_contract = lambda k: PUB2 if k == "ONODE-29" else None
+try:
+    rev = dict(PUB2, ticket="ONODE-29", business_rules=["the price is rate times months", "reconciliation masks txn_id",
+                                                        "the rate limiter allows 30 per minute", "audit every 409"])
+    errs = pr._check_ids_stable(rev)
+    check("a reordered rule is named with where it went (B2 ↔ B3)",
+          len(errs) == 1 and "re-labels" in errs[0] and "B2 (" in errs[0] and "is now B3" in errs[0] and "B3 (" in errs[0], errs)
+    rev = dict(PUB2, ticket="ONODE-29", business_rules=PUB2["business_rules"] + ["audit every 409"])
+    check("appending a rule is fine", pr._check_ids_stable(rev) == [])
+    rev = dict(PUB2, ticket="ONODE-29", business_rules=["the price is rate times months (THB, integer)", "the rate limiter allows 30 requests per minute per client", "reconciliation masks txn_id"])
+    check("rewording in place is fine", pr._check_ids_stable(rev) == [])
+    rev = dict(PUB2, ticket="ONODE-29", business_rules=PUB2["business_rules"][:2])
+    errs = pr._check_ids_stable(rev)
+    check("removing a rule is named as a missing id", any("missing from this revision: ['B3']" in e for e in errs), errs)
+    rev = dict(PUB2, ticket="ONODE-29", error_contract=[PUB2["error_contract"][1], PUB2["error_contract"][0]])
+    errs = pr._check_ids_stable(rev)
+    check("swapped error rows re-label E1/E2", len(errs) == 1 and "E1 (" in errs[0] and "E2 (" in errs[0], errs)
+finally:
+    apc.get_design_contract = _gdc9d
 
 print("\n== 5b. Athena BLOCKED on the contract → a design revision for Prometheus, once ==")
 import agents.athena.agent as _ath5  # noqa: E402

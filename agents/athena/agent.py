@@ -1195,14 +1195,20 @@ def _merge_partial_amendment(filename: str, rows):
         return rows, ""
     prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
     given = {_normalize_cell(r.get("CaseID")): r for r in rows}
-    if not given or not set(given) <= set(prev_ids) or len(given) >= len(prev_ids):
+    if not given or len(given) >= len(prev_ids):
         return rows, ""
+    # fewer rows than delivered = an amendment: known CaseIDs replace their row, unknown ones are
+    # ADDED at the end (r11: adding one row to a 25-row file meant re-typing all 25, and the reply
+    # was cut at the output cap four times)
     merged = [given.get(cid, dict(r)) for cid, r in zip(prev_ids, prev)]
+    added = [cid for cid in given if cid not in set(prev_ids)]
+    merged += [given[cid] for cid in added]
+    replaced = sorted(cid for cid in given if cid in set(prev_ids))
     # the delivered rows keep only the columns the writer knows (a BOM-folded or stray column
     # would otherwise travel into the new file)
     merged = [{k: v for k, v in r.items() if k in CSV_COLUMNS} for r in merged]
-    return merged, (f"ℹ️ partial amendment: {sorted(given)} replaced, the other {len(prev) - len(given)} "
-                    f"delivered row(s) kept verbatim from origin/main")
+    return merged, (f"ℹ️ partial amendment: {replaced} replaced, {added} added, the other "
+                    f"{len(prev) - len(replaced)} delivered row(s) kept verbatim from origin/main")
 
 
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
