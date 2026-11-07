@@ -173,6 +173,15 @@ try:
     errs = tm._validate_amend_scope("ONODE-23", c23b)
     check("an amended row that fails ITS card's validators is refused, judged by that card's contract",
           any(e == "ONODE-16: row cites unknown id for ONODE-16" for e in errs), errs)
+    # ONODE-29's first live cross-card round (7 Nov 2026): the whole ONODE-8 file was re-validated
+    # under today's rules and 23 untouched legacy rows refused the round twice. Only the AMENDED
+    # rows of another card are judged; an unchanged delivered row is what it was.
+    seen = {}
+    tm._row_validator_errors = lambda key, rows, c: seen.__setitem__(key, [r["CaseID"] for r in rows]) or []
+    tm._validate_amend_scope("ONODE-23", c23b)
+    check("only the CHANGED rows of another card are judged by its validators (TC-003 declared, TC-005 the "
+          "undeclared edit above) — never its untouched legacy rows",
+          seen.get("ONODE-12") == ["TC-003", "TC-005"] and seen.get("ONODE-16") == ["TC-016"], seen)
     tm._row_validator_errors = lambda key, rows, c: []
     ad.delivered_rows = lambda ws, rel: ([], False)
     check("no baseline readable = fail open (not evidence of a rewrite)",
