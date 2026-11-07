@@ -1,0 +1,62 @@
+# The QA environments Hermes deploys after a merge (see .olympus/project.json "deploy" and
+# "environments"). ONE file, several stacks: each environment is its own compose project with its
+# own ports, database and MockServer — the functional suite, the red team and load tests never
+# share a stack. Defaults = the functional QA stack:
+#   app :8006 · Postgres :5442 (onode/onode/onode) · MockServer :1087 (the external services).
+# The schema is NOT created here: each card's design contract declares its tables in
+# `schema_changes` and Hermes applies them to every environment's database after it is up.
+services:
+  app:
+    build: .
+    environment:
+      - PORT=3000
+      - DATABASE_URL=postgres://onode:onode@db:5432/onode
+      # every external service the app calls lives behind this base URL; in QA it is MockServer,
+      # and the app forwards the caller's X-Request-Id so each test's stubs stay its own
+      - PAYMENT_GATEWAY_URL=http://mockserver:1080
+      # The circuit breaker (ONODE-15) is process-wide state. The functional suite runs in
+      # parallel and makes the gateway fail ON PURPOSE in many tests, so with the real threshold
+      # it opens its own breaker and every other test gets 503. The functional stack therefore
+      # keeps it out of the suite's reach; the breaker's behaviour is proven by unit tests, and
+      # the security stack runs the real threshold.
+      - PAYMENT_GATEWAY_BREAKER_THRESHOLD=${BREAKER_THRESHOLD:-1000000}
+      # The per-client rate limiter on POST /passes (ONODE-29) is process-wide state too, and the
+      # functional suite is ONE client firing in parallel: with the real limit (30/min) the 31st
+      # request of every minute got 429 and 146 tests across 9 cards went red (7 Nov 2026). The
+      # functional stack lifts it; the security stack keeps the real limit (environments.security.env
+      # in .olympus/project.json); the limiter itself is proven by unit tests with a fake clock.
+      - PASSES_RATE_LIMIT_MAX=${PASSES_RATE_LIMIT_MAX:-1000000}
+    ports:
+      - "${APP_PORT:-8006}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mockserver:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=onode
+      - POSTGRES_PASSWORD=onode
+      - POSTGRES_DB=onode
+    ports:
+      - "${DB_PORT:-5442}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onode -d onode"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - onode_qa_db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  mockserver:
+    image: mockserver/mockserver:5.15.0
+    ports:
+      - "${MOCK_PORT:-1087}:1080"
+    restart: unless-stopped
+
+volumes:
+  onode_qa_db:

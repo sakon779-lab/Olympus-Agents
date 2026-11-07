@@ -1,0 +1,323 @@
+{
+  "ticket": "ONODE-29",
+  "app": "api",
+  "summary": "Bind the POST /passes idempotent-200 replay to the original request: a reused txn_id whose stored pass differs in vehicle, months, plate or price now returns 409 'txn_id already used for a different purchase' instead of disclosing another purchase's pass; reconciliation masks txn_ids and the idempotent path is rate limited.",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/passes",
+      "request": {
+        "vehicle": "any JSON value — must be exactly the string \"car\" or \"motorcycle\" (case-sensitive); unchanged from ONODE-15/ONODE-23",
+        "months": "number — must be an integer from 1 to 12 inclusive; unchanged from ONODE-15/ONODE-23",
+        "plate": "string — required; trimmed; after trim must be 1..10 characters; unchanged from ONODE-15/ONODE-23"
+      },
+      "success": {
+        "status": 201,
+        "body": "UNCHANGED from ONODE-23: for a NEW txn_id, 201 with {id: number, vehicle: string, months: number, plate: string (trimmed), price: number, currency: \"THB\", txn_id: string (stored exactly as the gateway returned it), status: \"ACTIVE\"} and exactly one new passes row. For a reused txn_id whose stored pass MATCHES this request on vehicle, months, plate (after trim) and price, 200 with that ALREADY-STORED pass (same id, vehicle, months, plate, price, currency \"THB\", txn_id, status) and NO new passes row. NEW: a reused txn_id whose stored pass DIFFERS on any of those four fields is NOT returned — it is the 409 in error_contract."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/passes/reconciliation",
+      "request": {},
+      "success": {
+        "status": 200,
+        "body": "UNCHANGED from ONODE-23 except the txn_id value is now MASKED: object of {checked: number (count of passes rows with status = 'ACTIVE'), suspicious: list of {pass_id: number, plate: string, txn_id: string (masked — see business_rules), reason: \"blank txn_id\" | \"no successful payment attempt\" | \"duplicate txn_id\"} ordered by pass_id ascending}. pass_id, plate and reason are unchanged and stay in clear."
+      }
+    }
+  ],
+  "request": {
+    "vehicle": "any JSON value — must be exactly the string \"car\" or \"motorcycle\" (case-sensitive); non-string values are present-but-invalid, not missing",
+    "months": "number — must be an integer from 1 to 12 inclusive",
+    "plate": "string — required; trimmed; after trim must be 1..10 characters"
+  },
+  "success": {
+    "status": 201,
+    "body": {
+      "id": "database-assigned serial id of the passes row (runtime value, not derivable from the request)",
+      "vehicle": "echo of the request vehicle (\"car\" or \"motorcycle\")",
+      "months": "echo of the request months (integer 1-12)",
+      "plate": "the request plate after trimming leading/trailing whitespace",
+      "price": "quotePass price for (vehicle, months): monthly_rate * months * (100 - discount_percent) / 100 as an integer (THB)",
+      "currency": "always the literal string \"THB\"",
+      "txn_id": "the txn_id returned by the payment gateway on a SUCCESS charge — stored and echoed exactly as received (NOT trimmed)",
+      "status": "always the literal string \"ACTIVE\" for a newly bought pass"
+    }
+  },
+  "error_contract": [
+    {
+      "condition": "vehicle key absent, null, empty string, or whitespace-only string (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "vehicle is required"
+      }
+    },
+    {
+      "condition": "vehicle present and non-null but not exactly the string \"car\" or \"motorcycle\" — includes any non-string JSON value (number, boolean, object, array) and any other string (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "vehicle must be car or motorcycle"
+      }
+    },
+    {
+      "condition": "months missing or null (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "months is required"
+      }
+    },
+    {
+      "condition": "months present but not an integer number in 1..12 (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "months must be an integer from 1 to 12"
+      }
+    },
+    {
+      "condition": "plate key absent, null, empty string, or whitespace-only string (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "plate is required"
+      }
+    },
+    {
+      "condition": "plate present and non-empty after trim but not a string, or longer than 10 characters after trim (POST /passes)",
+      "status": 400,
+      "body": {
+        "detail": "plate must be a string of at most 10 characters"
+      }
+    },
+    {
+      "condition": "payment gateway responded 200 with a JSON body whose status is not \"SUCCESS\" (e.g. \"DECLINED\") (POST /passes)",
+      "status": 402,
+      "body": {
+        "detail": "payment declined"
+      }
+    },
+    {
+      "condition": "payment gateway responded non-2xx, could not be reached, or its body is not JSON (POST /passes)",
+      "status": 502,
+      "body": {
+        "detail": "payment gateway unavailable"
+      }
+    },
+    {
+      "condition": "gateway responds 2xx with status \"SUCCESS\" but txn_id is absent, not a string, empty, or whitespace-only (POST /passes) — no row is written to passes",
+      "status": 502,
+      "body": {
+        "detail": "payment gateway unavailable"
+      }
+    },
+    {
+      "condition": "the gateway call exceeds PAYMENT_GATEWAY_TIMEOUT_MS (default 3000) — the call is aborted and treated exactly like an unreachable gateway (POST /passes) — no row is written to passes",
+      "status": 502,
+      "body": {
+        "detail": "payment gateway unavailable"
+      }
+    },
+    {
+      "condition": "the circuit breaker is OPEN (5 consecutive gateway failures reached PAYMENT_GATEWAY_BREAKER_THRESHOLD, cooldown PAYMENT_GATEWAY_BREAKER_COOLDOWN_MS not yet elapsed) and the request passed validation (POST /passes) — the gateway is NOT called and no row is written to passes",
+      "status": 503,
+      "body": {
+        "detail": "payment gateway temporarily unavailable"
+      }
+    },
+    {
+      "condition": "gateway returns a valid SUCCESS txn_id that already backs a pass whose vehicle, months, plate or price differs from this request (POST /passes) — no new passes row is written; the payment_attempts audit row for this gateway call is still written exactly once",
+      "status": 409,
+      "body": {
+        "detail": "txn_id already used for a different purchase"
+      }
+    },
+    {
+      "condition": "the caller exceeds PASSES_RATE_LIMIT_MAX POST /passes requests within the PASSES_RATE_LIMIT_WINDOW_MS window (default 30 per 60000 ms) — the request is rejected before validation and before the gateway is called; no passes row and no payment_attempts row is written",
+      "status": 429,
+      "body": {
+        "detail": "too many requests"
+      }
+    }
+  ],
+  "business_rules": [
+    "POST /passes validation (vehicle -> months -> plate), the price computation, the gateway outcome handling, the timeout, the circuit breaker and the ONODE-23 idempotency branch are UNCHANGED. This card adds a request-binding check on the idempotent path, masks txn_ids in reconciliation, and adds a per-client rate limit; it changes no existing status code or error string.",
+    "NEW (bind the replay to the original request): after findByTxnId returns a stored pass for the gateway's txn_id, the route compares the stored row against THIS request before returning it: existing.vehicle === vehicle, existing.months === months, existing.plate === plate (the request plate AFTER trim, i.e. the value that would have been inserted), existing.price === price (the quote computed for this request).",
+    "NEW (all four match -> unchanged idempotent 200): when every one of the four comparisons matches, respond 200 with the stored pass exactly as ONODE-23 does and write no new passes row. ONODE-23 B2/B3 are unchanged.",
+    "NEW (any one differs -> 409, never the stored row): when at least one of the four comparisons differs, do NOT return the stored pass. Respond 409 with detail \"txn_id already used for a different purchase\". No new passes row is written.",
+    "NEW (audit still written once on the 409 path): the payment_attempts row for this gateway call is written exactly once, exactly as on the 200 path (ONODE-16 behaviour: one row per gateway call). The 409 does not suppress or duplicate the audit row.",
+    "NEW (409 audit signal): when the 409 fires, a security log line is emitted recording the timestamp, the REQUEST plate, the REQUEST vehicle and months, the txn_id, and the fact that it collided with a different stored pass. The other user's plate and price are NEVER logged.",
+    "NEW (repository stays a dumb lookup): findByTxnId remains exact string equality on txn_id with no trimming, and the request-field comparison lives in the route, not in SQL — so the binding rule is testable without a database.",
+    "NEW (reconciliation masks txn_id): GET /passes/reconciliation no longer returns a clear txn_id. Each suspicious[].txn_id is replaced by a stable masked form that keeps at most the last 4 characters and masks the rest with '*': a txn_id of 6 or more characters becomes '*' repeated (len - 4) times followed by its last 4 characters (e.g. \"txn-77B2C7\" -> \"******B2C7\", and the card's own example \"****C7\" is the same rule applied to a 6-character txn_id); a txn_id of 4 or fewer characters becomes '*' repeated len times (e.g. \"ab\" -> \"**\"). A blank txn_id stays the empty string \"\". pass_id, plate and reason are unchanged and stay in clear.",
+    "NEW (masking is stable): the same txn_id always masks to the same string, so an operator can correlate two suspicious rows without the clear value ever leaving the service.",
+    "NEW (per-client rate limit on POST /passes): at most PASSES_RATE_LIMIT_MAX requests (default 30) per client per PASSES_RATE_LIMIT_WINDOW_MS (default 60000) are accepted; the client is identified by source IP. The (N+1)th request inside the window is rejected with 429 detail \"too many requests\" BEFORE validation and BEFORE the gateway is called, so it writes no passes row and no payment_attempts row. The counter resets when the window elapses.",
+    "NEW (rate limit is containment, not the fix): the 409 binding is the security fix; the limiter only slows enumeration. A request that is under the limit is processed exactly as before.",
+    "NEW (reconciliation keeps duplicate txn_id): the ONODE-23 reason \"duplicate txn_id\" is unchanged and still flags a txn_id appearing on more than one ACTIVE pass — it is the recovery check for a regression.",
+    "POST /passes remains STATEFUL (writes passes + payment_attempts, calls the external gateway, keeps an in-process rate-limit counter). The database, gateway and clock are injected into buildApp so unit tests substitute fakes; unit tests must not touch a real database or network.",
+    "GET /passes/reconciliation takes no request body and no query parameters; it is a pure read (no writes)."
+  ],
+  "edge_cases": [
+    "same txn_id + identical request (vehicle, months, plate, price all equal) -> 200 with the stored pass, passes count unchanged",
+    "same txn_id + different plate -> 409 \"txn_id already used for a different purchase\", no new passes row",
+    "same txn_id + different vehicle (car vs motorcycle) -> 409",
+    "same txn_id + different months (1 vs 12) -> 409",
+    "same txn_id + different price implied by a different vehicle/months combination -> 409",
+    "request plate with surrounding whitespace that trims to the stored plate -> 200 (the comparison uses the trimmed plate)",
+    "request plate that differs from the stored plate only by case -> 409 (comparison is exact, case-sensitive)",
+    "two different txn_ids for the same plate -> two separate passes, both 201",
+    "reconciliation suspicious[].txn_id is masked, never the clear gateway value; a 6+ character txn_id keeps only its last 4 characters (e.g. \"****C7\")",
+    "reconciliation suspicious[].txn_id for a blank txn_id is the empty string, not a mask",
+    "reconciliation pass_id, plate and reason remain in clear and unchanged",
+    "the (PASSES_RATE_LIMIT_MAX + 1)th POST /passes inside the window -> 429 \"too many requests\", no passes row and no payment_attempts row written",
+    "a POST /passes after the rate-limit window elapses is accepted again",
+    "the 409 path writes exactly one payment_attempts row for the gateway call (not zero, not two)",
+    "the 409 security log line contains the request plate/vehicle/months and the txn_id but never the other user's plate or price"
+  ],
+  "test_layers": {
+    "E12": "unit",
+    "E13": "unit",
+    "X8": "unit",
+    "X9": "unit",
+    "X12": "unit",
+    "X13": "unit",
+    "X14": "unit",
+    "X15": "unit",
+    "B7": "unit",
+    "B8": "unit",
+    "B9": "unit",
+    "B10": "unit",
+    "B11": "unit",
+    "B12": "unit",
+    "B13": "unit"
+  },
+  "shared_state": [
+    {
+      "what": "the per-client rate-limit counter in the POST /passes route (in-process, keyed by source IP, window PASSES_RATE_LIMIT_WINDOW_MS)",
+      "qa_isolation": "QA compose sets PASSES_RATE_LIMIT_MAX=1000000 so the parallel suite never trips the limiter (node-demo PR #34: compose default 1000000, security env 30). The limiter itself is proven by unit tests with an injected fake clock and a fake client key, never by the deployed suite."
+    }
+  ],
+  "worked_examples": [
+    {
+      "input": {
+        "vehicle": "car",
+        "months": 1,
+        "plate": "V77B2C7",
+        "txn_id": "txn-77B2C7",
+        "existing": {
+          "vehicle": "car",
+          "months": 1,
+          "plate": "V77B2C7",
+          "price": 1000
+        },
+        "price": 1000
+      },
+      "expected": {
+        "outcome": "idempotent",
+        "status": 200,
+        "vehicle": "car",
+        "months": 1,
+        "plate": "V77B2C7",
+        "price": 1000,
+        "currency": "THB",
+        "txn_id": "txn-77B2C7",
+        "pass_status": "ACTIVE"
+      }
+    },
+    {
+      "input": {
+        "vehicle": "motorcycle",
+        "months": 12,
+        "plate": "A77B2C7",
+        "txn_id": "txn-77B2C7",
+        "existing": {
+          "vehicle": "car",
+          "months": 1,
+          "plate": "V77B2C7",
+          "price": 1000
+        },
+        "price": 6000
+      },
+      "expected": {
+        "outcome": "conflict",
+        "status": 409,
+        "detail": "txn_id already used for a different purchase"
+      }
+    },
+    {
+      "input": {
+        "vehicle": "car",
+        "months": 1,
+        "plate": "  V77B2C7  ",
+        "txn_id": "txn-77B2C7",
+        "existing": {
+          "vehicle": "car",
+          "months": 1,
+          "plate": "V77B2C7",
+          "price": 1000
+        },
+        "price": 1000
+      },
+      "expected": {
+        "outcome": "idempotent",
+        "status": 200,
+        "vehicle": "car",
+        "months": 1,
+        "plate": "V77B2C7",
+        "price": 1000,
+        "currency": "THB",
+        "txn_id": "txn-77B2C7",
+        "pass_status": "ACTIVE"
+      }
+    },
+    {
+      "input": {
+        "vehicle": "car",
+        "months": 1,
+        "plate": "V77B2C7",
+        "txn_id": "txn-77B2C7",
+        "existing": {
+          "vehicle": "car",
+          "months": 1,
+          "plate": "V77B2C7",
+          "price": 1000
+        },
+        "price": 1000,
+        "mask_txn_id": "txn-77B2C7"
+      },
+      "expected": {
+        "outcome": "idempotent",
+        "status": 200,
+        "vehicle": "car",
+        "months": 1,
+        "plate": "V77B2C7",
+        "price": 1000,
+        "currency": "THB",
+        "txn_id": "txn-77B2C7",
+        "pass_status": "ACTIVE",
+        "masked_txn_id": "******B2C7"
+      }
+    }
+  ],
+  "rules_code": "def expected(payload):\n    vehicle = payload.get(\"vehicle\")\n    months = payload.get(\"months\")\n    plate = payload.get(\"plate\")\n    txn_id = payload.get(\"txn_id\")\n    existing = payload.get(\"existing\")\n    price = payload.get(\"price\")\n\n    if vehicle is None or months is None or plate is None or txn_id is None:\n        return None\n    if not isinstance(plate, str) or plate.strip() == \"\":\n        return None\n    if not isinstance(months, int) or isinstance(months, bool) or months < 1 or months > 12:\n        return None\n    if vehicle not in (\"car\", \"motorcycle\"):\n        return None\n\n    trimmed = plate.strip()\n    result = None\n\n    if existing is not None:\n        same = (\n            existing.get(\"vehicle\") == vehicle\n            and existing.get(\"months\") == months\n            and existing.get(\"plate\") == trimmed\n            and existing.get(\"price\") == price\n        )\n        if not same:\n            result = {\n                \"outcome\": \"conflict\",\n                \"status\": 409,\n                \"detail\": \"txn_id already used for a different purchase\",\n            }\n        else:\n            result = {\n                \"outcome\": \"idempotent\",\n                \"status\": 200,\n                \"vehicle\": vehicle,\n                \"months\": months,\n                \"plate\": trimmed,\n                \"price\": price,\n                \"currency\": \"THB\",\n                \"txn_id\": txn_id,\n                \"pass_status\": \"ACTIVE\",\n            }\n\n    if result is not None and payload.get(\"mask_txn_id\") is not None:\n        raw = payload.get(\"mask_txn_id\")\n        if raw == \"\":\n            masked = \"\"\n        elif len(raw) <= 4:\n            masked = \"*\" * len(raw)\n        else:\n            masked = \"*\" * (len(raw) - 4) + raw[-4:]\n        result[\"masked_txn_id\"] = masked\n\n    return result",
+  "files_to_touch": [
+    "api/src/routes/passes.ts — add the request-binding comparison on the idempotent branch (409) and the per-client rate limit on POST /passes",
+    "api/src/passes/postgresPassesRepository.ts — keep findByTxnId an exact-equality lookup (no trim, no request matching in SQL)",
+    "api/src/routes/reconciliation.ts — mask suspicious[].txn_id in the GET /passes/reconciliation response",
+    "api/src/security/rateLimit.ts — new per-client fixed-window limiter (PASSES_RATE_LIMIT_MAX / PASSES_RATE_LIMIT_WINDOW_MS) with an injectable clock",
+    "api/docs/runbook-txn-id-enumeration.md — runbook for a 409 spike"
+  ],
+  "out_of_scope": [
+    "ONODE-23 idempotency: same txn_id + identical request still returns 200 with the stored pass and writes no second row",
+    "ONODE-23 reconciliation reason \"duplicate txn_id\" and the passes_txn_id_unique UNIQUE constraint / migration are unchanged",
+    "ONODE-15 validation messages and the price computation are unchanged",
+    "ONODE-16 payment_attempts audit write (one row per gateway call, best-effort) is unchanged",
+    "ONODE-12/ONODE-15/ONODE-16 gateway client, circuit breaker, timeout and blank-txn_id handling are unchanged",
+    "the 201 response body for a genuinely new txn_id is unchanged",
+    "no authentication is added to POST /passes",
+    "the mobile app is not touched"
+  ],
+  "notes": [
+    "The card's red-team evidence block is NARRATION, not a specification: the `arm` step (POST /charge -> 200 {status: SUCCESS, txn_id: txn-{{run}}}), the two `request` steps (POST /passes with plate V{{run}} expecting 201 body_contains V{{run}}, then POST /passes with plate A{{run}} expecting 200 body_contains V{{run}}), and the `sql` step (SELECT count(*) FROM passes WHERE txn_id = 'txn-{{run}}' expecting value 1) are the reproduction of the OPEN finding. They are what the fix must make CLOSED, not new endpoints or fields this card adds.",
+    "The card's closing condition `python -m tools.replay_finding SEC-ONODE-23-1` reports CLOSED is run by a tool against the deployed QA environment, not by an API call this contract defines; it is the QA acceptance gate, not a test obligation of the unit suite.",
+    "The card's masked-txn_id example `****C7` is the same masking rule as business_rules (keep at most the last 4 characters, mask the rest with '*') applied to a 6-character txn_id; the worked example uses the longer txn-77B2C7 -> ******B2C7 to show the rule on a realistic gateway reference.",
+    "The card's `body_contains` key is the red-team replay's assertion vocabulary (a substring check on the response body), not a field this API returns."
+  ],
+  "modifies": {}
+}
