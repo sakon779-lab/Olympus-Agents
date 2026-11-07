@@ -756,6 +756,7 @@ def on_testcsv_approved(event):
 
 
 MAX_TEST_REVISIONS = int(os.getenv("MAX_TEST_REVISIONS", "2"))
+_LAST_TEST_GAPS: dict = {}
 
 
 def on_testcsv_rejected(event):
@@ -776,6 +777,14 @@ def on_testcsv_rejected(event):
         logger.error(f"⛔ {key}: {MAX_TEST_REVISIONS} test-design revisions did not satisfy Themis — "
                      f"stopping. A human decides whether the CSV or the reviewer is wrong.")
         return []
+    # the SAME gaps as last time: the gate, not the CSV, is what did not move (ONODE-29 r5 and r8
+    # each spent three identical rounds on a gate bug) — a person reads it, not Athena again
+    gaps_now = [str(g) for g in (payload.get("gaps") or [])]
+    if gaps_now and _LAST_TEST_GAPS.get(key) == gaps_now:
+        logger.error(f"⛔ {key}: gate 2 rejected with the IDENTICAL gaps twice — stopping for a person "
+                     f"(the gate or the contract, not the CSV): {gaps_now[0][:200]}")
+        return []
+    _LAST_TEST_GAPS[key] = gaps_now
     return [make_event("design.approved", {"issue_key": key,
                                            "gaps": payload.get("gaps", []),
                                            "summary": payload.get("summary", ""),

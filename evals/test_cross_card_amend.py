@@ -169,19 +169,34 @@ try:
     errs = tm._validate_amend_scope("ONODE-23", c23b)
     check("an undeclared change in another card's CSV is refused, prefixed with that card",
           any(e.startswith("ONODE-12: TC-005") and "CHANGED" in e for e in errs), errs)
-    tm._row_validator_errors = lambda key, rows, c: ([f"row cites unknown id for {key}"] if key == "ONODE-16" else [])
+    tm._row_validator_errors = lambda key, rows, c: ([f"row cites unknown id for {key}"] if key == "ONODE-16"
+                                                     and any("distinct" in str(r.get("ExpectedResult")) for r in rows) else [])
     errs = tm._validate_amend_scope("ONODE-23", c23b)
     check("an amended row that fails ITS card's validators is refused, judged by that card's contract",
           any(e == "ONODE-16: row cites unknown id for ONODE-16" for e in errs), errs)
     # ONODE-29's first live cross-card round (7 Nov 2026): the whole ONODE-8 file was re-validated
     # under today's rules and 23 untouched legacy rows refused the round twice. Only the AMENDED
     # rows of another card are judged; an unchanged delivered row is what it was.
+    # r8 (7 Nov 2026): judging the changed rows ALONE made the file-level Covers check report every
+    # other id of the card uncovered. The validators see the WHOLE file, branch and delivered, and
+    # only an error the delivered file did not already have is the amendment's.
+    def _val(key, rows, c):
+        errs = []
+        if key == "ONODE-12":
+            errs.append("3 legacy rows have no Covers")                       # pre-existing, both versions
+            if any("<dynamic_id>" in str(r.get("ExpectedResult")) for r in rows):
+                errs.append("[TC-003] Post-Assertions query is not scoped")  # introduced by the amendment
+        return errs
+    tm._row_validator_errors = _val
+    errs = tm._validate_amend_scope("ONODE-23", c23b)
+    check("an error the delivered file already had is not reported; one the amendment introduced is",
+          "ONODE-12: [TC-003] Post-Assertions query is not scoped" in errs
+          and not any("legacy rows have no Covers" in e for e in errs), errs)
     seen = {}
-    tm._row_validator_errors = lambda key, rows, c: seen.__setitem__(key, [r["CaseID"] for r in rows]) or []
+    tm._row_validator_errors = lambda key, rows, c: seen.setdefault(key, []).append(len(rows)) or []
     tm._validate_amend_scope("ONODE-23", c23b)
-    check("only the CHANGED rows of another card are judged by its validators (TC-003 declared, TC-005 the "
-          "undeclared edit above) — never its untouched legacy rows",
-          seen.get("ONODE-12") == ["TC-003", "TC-005"] and seen.get("ONODE-16") == ["TC-016"], seen)
+    check("…the validators ran over the whole file both times (branch, then delivered)",
+          seen.get("ONODE-12") == [len(a12), len(DELIVERED)] and seen.get("ONODE-16") == [1, 1], seen)
     tm._row_validator_errors = lambda key, rows, c: []
     ad.delivered_rows = lambda ws, rel: ([], False)
     check("no baseline readable = fail open (not evidence of a rewrite)",
@@ -499,6 +514,17 @@ try:
     check("a published contract with no acceptance has nothing to keep", pr._check_acceptance_kept(dict(PUB, ticket="ONODE-29")) == [])
 finally:
     apc.get_design_contract = _gdc9
+
+print("\n== 5c. gate 2 rejecting with the identical gaps twice stops for a person ==")
+ch._LAST_TEST_GAPS.clear()
+ev = {"payload": {"issue_key": "ONODE-29", "revision": 0, "gaps": ["amend scope: 2 problem(s); first: x"], "summary": "s"}}
+out = ch.on_testcsv_rejected(ev)
+check("the first rejection goes back to Athena", out and out[0]["type"] == "design.approved" and out[0]["payload"]["revision"] == 1)
+out = ch.on_testcsv_rejected(dict(ev, payload=dict(ev["payload"], revision=1)))
+check("the same gaps again → nothing (a person reads it)", out == [])
+out = ch.on_testcsv_rejected({"payload": {"issue_key": "ONODE-29", "revision": 1, "gaps": ["different"], "summary": "s"}})
+check("different gaps still go back (within MAX_TEST_REVISIONS)", out and out[0]["type"] == "design.approved")
+ch._LAST_TEST_GAPS.clear()
 
 print("\n== 5b. Athena BLOCKED on the contract → a design revision for Prometheus, once ==")
 import agents.athena.agent as _ath5  # noqa: E402

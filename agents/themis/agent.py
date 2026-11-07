@@ -698,14 +698,16 @@ def _validate_amend_scope(issue_key: str, contract: dict) -> list:
         d = (diff_by_key(rows_by_case_id(_without_covers(prev)), rows_by_case_id(_without_covers(rows)))
              if found else None)
         if declared_ids:   # another card's rows: still that card's contract that judges them —
-            # the AMENDED rows only. ONODE-29's first live cross-card round (7 Nov 2026): the whole
-            # ONODE-8 file was re-validated under today's rules and 23 legacy rows nobody touched
-            # (post-assertions scoped by a constant, written before that rule existed) refused the
-            # round twice. A delivered row the branch did not change is what it was.
-            other = get_design_contract(key)
-            changed = (set(d["modified"]) | set(d["added"])) if d else None
-            judged = [r for r in rows if changed is None or str(r.get("CaseID") or "") in changed]
-            errors += [f"{key}: {e}" for e in _row_validator_errors(key, judged, other if isinstance(other, dict) else None)]
+            # and only what the AMENDMENT introduced. ONODE-29's first live cross-card round
+            # (7 Nov 2026): the whole ONODE-8 file re-validated under today's rules refused the round
+            # on 23 legacy rows nobody touched; the first fix judged the changed rows ALONE, and the
+            # file-level Covers check then said every other ONODE-16 id was uncovered (r8, three
+            # rounds). The validators run over the whole file, twice — the branch's and the
+            # delivered one — and an error the delivered file already had is not the amendment's.
+            other = get_design_contract(key) if isinstance(get_design_contract(key), dict) else None
+            cur = _row_validator_errors(key, rows, other)
+            base = set(_row_validator_errors(key, prev, other)) if found else set()
+            errors += [f"{key}: {e}" for e in cur if e not in base]
         if d is None:
             continue
         allowed = allowed_cases(key, issue_key, get_design_contract)
