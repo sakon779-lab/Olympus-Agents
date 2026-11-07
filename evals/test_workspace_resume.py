@@ -135,6 +135,21 @@ r2 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new1")
 check("ยังอยู่ branch เดิม", current_branch() == "feature/RSM-1-hephaestus-manual_old1")
 check("ไฟล์ที่กำลังทำยังอยู่", os.path.exists(os.path.join(ws, "src", "wip.py")))
 
+# ---------------------------------------------------------------- 3b: a NEW round on the same branch
+print("\n== 3b. a NEW round on the branch it is already on starts from the last commit ==")
+# ONODE-29 r25 (7 Nov 2026): a BLOCKED round left a truncated spec uncommitted; the next round
+# resumed the same branch, skipped the reset, read the broken file and rewrote a passing suite
+r2b = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_newround")
+check("same branch, new job: the leftovers are stashed and named in the result",
+      current_branch() == "feature/RSM-1-hephaestus-manual_old1" and not os.path.exists(os.path.join(ws, "src", "wip.py"))
+      and "previous round left UNCOMMITTED" in r2b and "src/wip.py" in r2b, r2b[-400:])
+check("…recoverable from the stash", "previous-round" in git(ws, "stash", "list"))
+io.open(os.path.join(ws, "src", "wip2.py"), "w", encoding="utf-8").write("WIP = 2\n")
+r2c = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_newround")
+check("the same job calling again mid-round keeps its work", os.path.exists(os.path.join(ws, "src", "wip2.py"))
+      and "UNCOMMITTED" not in r2c)
+os.remove(os.path.join(ws, "src", "wip2.py"))
+
 # ---------------------------------------------------------------- 4+5: fresh start แบบตั้งใจ
 print("\n== 4-5. OLYMPUS_FRESH_START=1 → เริ่มจาก main แต่งานค้างไม่หาย ==")
 os.environ["OLYMPUS_FRESH_START"] = "1"

@@ -381,6 +381,29 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
         except Exception:
             current_branch = ""
 
+        # A NEW round on the branch the workspace is already on starts from what was COMMITTED,
+        # not from a previous round's half-written leftovers. ONODE-29 r25 (7 Nov 2026): r24 ended
+        # BLOCKED with a truncated spec in the working tree (-241 lines, uncommitted); r25 resumed
+        # the same branch, "already on it, skipping reset", read the broken file, concluded six
+        # tests were missing and spent the round rewriting a suite that passed at HEAD. The job id
+        # tells a re-call mid-round (same job: leave everything) from a new round (stash, reset).
+        marker = os.path.join(agent_workspace, ".git", "olympus_job")
+        try:
+            last_job = open(marker, encoding="utf-8").read().strip() if os.path.exists(marker) else ""
+        except OSError:
+            last_job = ""
+        new_round = bool(job_id) and last_job != str(job_id)
+        leftovers_note = ""
+        if current_branch == feature_branch and new_round:
+            dirty = str(run_git_cmd("git status --porcelain", cwd=agent_workspace, check=False) or "").strip()
+            if dirty and not dirty.startswith("fatal"):
+                stash_name = f"auto/{feature_branch}/{int(time.time())}-previous-round"
+                run_git_cmd(f'git stash push -u -m "{stash_name}"', cwd=agent_workspace, check=False)
+                files = [ln[3:].strip() for ln in dirty.splitlines()][:8]
+                leftovers_note = (f"📦 A previous round left UNCOMMITTED changes ({', '.join(files)}); they are "
+                                  f"stashed as '{stash_name}' (a person can recover them: git stash list). This "
+                                  f"round starts from the last commit on the branch.")
+                logger.info(leftovers_note)
         if current_branch == feature_branch:
             logger.info(f"✅ Already on {feature_branch}, skipping branch reset")
         else:
@@ -509,6 +532,14 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                     f"📦 Setup: {', '.join(toolchain.setup) or 'nothing declared'}"))
         if setup_notes:
             ready += "\n" + "\n".join(setup_notes)
+        if leftovers_note:
+            ready += "\n" + leftovers_note
+        if job_id:
+            try:
+                with open(marker, "w", encoding="utf-8") as f:
+                    f.write(str(job_id))
+            except OSError:
+                pass
         if resumed:
             ready += "\n\n" + _resume_brief(agent_workspace, feature_branch, base_branch)
             if catch_up:
