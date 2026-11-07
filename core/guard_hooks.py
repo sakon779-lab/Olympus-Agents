@@ -208,6 +208,58 @@ def lookup_cap_before(ctx):
         f"A run that fails tells you more than another read, and you have {left} step(s) left.")
 
 
+# ─────────────────────────────────────────────────────────── loop.other_csv_cap (Athena)
+_OTHER_CSV = re.compile(r"(?:^|/)test_designs/([A-Z][A-Z0-9]+-\d+)\.csv$")
+
+
+def other_csv_cap_before(ctx):
+    """OTHER CARDS' CSVs ARE NOT THE SPEC. ONODE-29 (7 Nov 2026): Athena read the CSV of every
+    delivered card in the project — 12 files, 14 of her 25 steps — saved at step 24 and had no
+    step left to finish; the save gate judges format, Covers and amend scope by code, so the
+    13th CSV taught her nothing the 2nd had not. Past ATHENA_MAX_OTHER_CSV (3) reads of another
+    card's CSV the read is refused with a push to design from the contract. Her own card's CSV
+    and the cards her contract's `modifies.cards` names (she must rewrite rows there) are free."""
+    import os
+    if ctx.action != "read_file":
+        return None
+    path = str((ctx.args or {}).get("file_path") or "").replace("\\", "/")
+    m = _OTHER_CSV.search(path)
+    if not m:
+        return None
+    from core.agent_context import get_issue_key
+    own = get_issue_key()
+    if not own:
+        return None                                   # no card on the thread: nothing to compare
+    key = m.group(1)
+    if key == own:
+        return None
+    try:
+        from core.amend_scope import cross_cards
+        from core.tools.apollo_client import get_design_contract
+        if key in cross_cards(get_design_contract(own) or {}):
+            return None
+    except Exception:                                  # noqa: BLE001 — fail-open on the lookup
+        pass
+    limit = int(os.getenv("ATHENA_MAX_OTHER_CSV", "3"))
+    seen = list(ctx.state.get("others") or [])
+    if key in seen[:limit]:
+        return None                                   # one of the allowed few, read again
+    if key not in seen:
+        seen.append(key)
+    ctx.state["others"] = seen
+    if len(seen) <= limit:
+        return None
+    left = max(0, int(ctx.info.get("max_steps", 0)) - int(ctx.info.get("step", 0)))
+    print(f"⛔ {len(seen)} other cards' CSVs requested ({key} refused) — pushing to design")
+    return Block(
+        f"⛔ Refused: {path} is the {len(seen)}th OTHER card's CSV you asked for "
+        f"({', '.join(seen[:-1])} already read). Another card's CSV is not your spec — the save "
+        f"gate checks the row shape, Covers and amend scope by code, and {own}'s contract is the "
+        f"only source of its cases. Design {own}'s rows from the contract NOW and call "
+        f"save_test_design; you have {left} step(s) left. (A card named in your contract's "
+        f"modifies.cards stays readable — you must rewrite rows there.)")
+
+
 # ─────────────────────────────────────────────────────────── loop.repeat_call (Athena)
 def _repeat_guard(ctx):
     from core.progress import RepeatedCallGuard

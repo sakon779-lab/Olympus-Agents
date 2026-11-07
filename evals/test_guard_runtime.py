@@ -173,6 +173,43 @@ r = [GR.run_tool("Athena", "git_pull", {}, same) for _ in range(4)]
 check("repeat-call: the 3rd identical answer carries the STOP directive", "STOP REPEATING" in r[2]["output"], r[2])
 check("…and the 4th is skipped without running", r[3].get("blocked") and RAN.count("git_pull") == 3, (r[3], RAN))
 
+# ONODE-29 (7 Nov 2026): 12 other cards' CSVs, 14 of 25 steps. Own card and modifies.cards free;
+# the 4th other card is refused with a push to design.
+GR.reset()
+RAN.clear()
+import core.agent_context as _ac  # noqa: E402
+import core.tools.apollo_client as _apc  # noqa: E402
+_prev_key, _prev_gdc = _ac.get_issue_key(), _apc.get_design_contract
+_ac.set_issue_key("ONODE-29")
+_apc.get_design_contract = lambda k: {"modifies": {"cards": {"ONODE-23": ["TC-003"]}}} if k == "ONODE-29" else {}
+try:
+    free = [GR.run_tool("Athena", "read_file", {"file_path": p}, fake_exec(), step=5, max_steps=25) for p in
+            ("test_designs/ONODE-29.csv", "test_designs/ONODE-23.csv", "test_designs/ONODE-23.csv", "test_designs/ONODE-29.csv")]
+    others = [GR.run_tool("Athena", "read_file", {"file_path": f"test_designs/ONODE-{k}.csv"}, fake_exec(), step=10, max_steps=25)
+              for k in (12, 15, 16, 24)]
+    check("own card's CSV and a modifies.cards card are always readable", not any(o.get("blocked") for o in free))
+    check("3 other cards' CSVs run, the 4th is refused naming the three and the steps left",
+          not any(o.get("blocked") for o in others[:3]) and others[3].get("blocked")
+          and "ONODE-12, ONODE-15, ONODE-16" in others[3]["output"] and "15 step(s) left" in others[3]["output"]
+          and "modifies.cards" in others[3]["output"], others[3])
+    check("a re-read of one already counted is not a new card",
+          not GR.run_tool("Athena", "read_file", {"file_path": "test_designs/ONODE-12.csv"}, fake_exec()).get("blocked"))
+    check("a non-CSV read and the own CSV are untouched after the cap",
+          not GR.run_tool("Athena", "read_file", {"file_path": ".olympus/gates.json"}, fake_exec()).get("blocked")
+          and not GR.run_tool("Athena", "read_file", {"file_path": "test_designs/ONODE-29.csv"}, fake_exec()).get("blocked"))
+    _ac.set_issue_key(None)
+    check("no card on the thread: no cap", not GR.run_tool("Athena", "read_file", {"file_path": "test_designs/ONODE-99.csv"}, fake_exec()).get("blocked"))
+finally:
+    _ac.set_issue_key(_prev_key)
+    _apc.get_design_contract = _prev_gdc
+
+# the PR save_test_design opens itself counts for completion.pr_required (ONODE-29: PR #253 open, task_complete refused)
+import agents.athena.agent as _ath  # noqa: E402
+check("Athena: a save output carrying the delivered PR counts as the PR",
+      _ath._delivered_pr("[SUCCESS] Test Design Saved …\n✅ PR Created: https://github.com/sakon779-lab/qa-automation-repo/pull/253")
+      and _ath._delivered_pr("✅ PR already exists for this branch — nothing to create")
+      and not _ath._delivered_pr("[SUCCESS] Test Design Saved\n⚠️ Auto-delivery failed: boom"))
+
 GR.reset()
 res = GR.run_tool("Hephaestus", "save_test_design", {}, fake_exec())
 check("role tools: a tool the role does not grant is refused before it runs",

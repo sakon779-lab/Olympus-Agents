@@ -1657,6 +1657,15 @@ def extract_csv_block(text: str) -> str:
 from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
+_PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+
+
+def _delivered_pr(text: str) -> bool:
+    """True when a tool's output shows the PR exists — created now or already open."""
+    t = str(text or "")
+    return "✅ PR Created" in t or "PR already exists" in t or _PR_URL.search(t) is not None
+
+
 _STATE_KEYS = ('history', 'final_result', 'pr_created', '_already_delivered', 'no_action_turns', 'max_no_action', 'consecutive_save_rejects', 'max_save_rejects')
 _EXTRA_KEYS = ()
 
@@ -1922,8 +1931,13 @@ def _turn(st: dict) -> dict:
                 step_outputs.append(f"Tool Output ({action}): {result_for_ai}")
                 continue
 
-            # 🛡️ DoD gate tracking
+            # 🛡️ DoD gate tracking — save_test_design commits, pushes and opens the PR itself
+            # (its delivery block) since the KB-sync merge; the gate below only ever looked for an
+            # explicit create_pr. ONODE-29: PR #253 open at step 24, task_complete at 25 refused
+            # ("no successful create_pr yet"), round FAILED at max_steps with the deliverable done.
             if action == "create_pr" and res_data.get("success"):
+                pr_created = True
+            if action == "save_test_design" and res_data.get("success") and _delivered_pr(str(result_for_ai)):
                 pr_created = True
 
             if action == "save_test_design" and "already DELIVERED" in str(result_for_ai):

@@ -42,6 +42,7 @@ guardrails:
 - loop.no_action_cap
 - loop.save_reject_cap
 - loop.repeat_call
+- loop.other_csv_cap
 - completion.pr_required
 - completion.honest_nothing_to_deliver
 - tool.no_push_protected
