@@ -110,16 +110,29 @@ def run_tool(agent: str, action: str, args: Dict[str, Any],
     from core.roles import stack_for
     stack = stack_for(agent)
     state = _state()
+    from core.policy import mode_for
+    notes = []
     for gid, hook in active_hooks(agent, "before_tool", stack):
+        mode = mode_for(gid)
+        if mode == "off":
+            continue
         verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info))
         if isinstance(verdict, Block):
+            if mode == "advisory":       # the project chose to be told, not stopped
+                notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.message}")
+                continue
             return {"success": False, "output": verdict.message, "blocked": True, "guardrail": gid}
     res_data = execute(action, args)
-    notes = []
     for gid, hook in active_hooks(agent, "after_tool", stack):
+        mode = mode_for(gid)
+        if mode == "off":
+            continue
         verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info, res_data))
         if isinstance(verdict, Rewrite):
-            res_data = dict(res_data, output=verdict.output)
+            if mode == "advisory":
+                notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.output}")
+            else:
+                res_data = dict(res_data, output=verdict.output)
         elif isinstance(verdict, Note) and verdict.text:
             notes.append(verdict.text)
     if notes:

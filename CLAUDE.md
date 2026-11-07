@@ -462,6 +462,24 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `design.ready`. Iris follows the card's APP stack (`stack: {axis: app}`): `react-native` = phone-screen
   mockup rules, `python-fastapi` / `node-ts` = web-page rules (`skills/stacks/<stack>/mockup-rules.md`);
   a human mockup (`source: human`) requires `ui.notes` saying what it left unshown. `evals/test_iris.py`.
+- **Teams adopt Olympus without editing it — four layers (since 7 Nov 2026, `docs/TEAM_ADOPTION.md`).** The user:
+  every team will meet different conditions and business rules; design for it, do not lock things in.
+  (1) **Platform invariants** (`core/policy.INVARIANTS`: token cap, role tools, no push to main,
+  dangerous commands, changed baselines, security evidence) — a project cannot lower them. (2) **Default
+  guardrails** — every check registered with an id in `core/guardrails.py` and declared in role.md; its
+  MODE per project is `core/policy.mode_for(id)`: env `OLYMPUS_POLICY_<ID>` → `.olympus/project.json`
+  `"policy": {"<id>" | "<prefix>*": "enforce"|"advisory"|"off"}` → enforce. `guard_runtime.run_tool`
+  honours it (advisory: a Block/Rewrite becomes a note and the tool runs; off: the hook is skipped);
+  Prometheus's revision gates (`revision.*`, `contract.rules_are_behaviours`) run through
+  `_policy_gate`. **A new gate is registered and declared, never only inline.** (3) **Team steering** —
+  `.olympus/steering/all.md` + `<agent>.md` in the project repo (origin/main via git) appended to the
+  agent's prompt by `roles.prompt_head` (`project_steering`, capped by `STEERING_MAX_CHARS`): the team's
+  business vocabulary and conventions; advice, not enforcement. (4) **The card** (its contract). Also:
+  `MODEL_LIMITS` in .env names a team's own model's window. Prior art: AWS AI-DLC rule files, Kiro
+  steering, Spec Kit's constitution, policy-as-code grading. Not yet policy-aware: guards written inline
+  in tools (file_ops write guards, DoD checks) — they honour their `testing.*` keys only; move one to
+  `mode_for` when a team needs it. `evals/test_team_layers.py`.
+
 - **Obligation ids travel with their text; a revision is a patch (since 7 Nov 2026, evening).** The user,
   after sixteen ONODE-29 rounds: fix it so it cannot recur, per the AIDLC-that-gets-smarter concept. Root
   cause of most rounds: E<n>/B<n>/X<n>/W<n> were POSITIONS, so a revision that inserted or re-ordered an

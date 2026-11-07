@@ -23,12 +23,34 @@ _LIMITS = (
 )
 
 
+def _env_limits():
+    """`MODEL_LIMITS` in .env — a team's own models, no code change:
+    MODEL_LIMITS={"my-model": [200000, 8192], "gpt-x": [128000, 16384]}  (context, max output).
+    Entries here win over the built-in table (prefix match, longest first)."""
+    import json
+    try:
+        from core.config import env_value
+        raw = env_value("MODEL_LIMITS") or ""
+    except Exception:  # noqa: BLE001
+        import os
+        raw = os.getenv("MODEL_LIMITS", "")
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return ()
+    out = []
+    for k, v in (data.items() if isinstance(data, dict) else []):
+        if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, int) for x in v):
+            out.append((str(k).lower(), v[0], v[1]))
+    return tuple(sorted(out, key=lambda t: len(t[0]), reverse=True))
+
+
 def _lookup(model: Optional[str]):
     m = str(model or "").strip().lower()
     if not m:
         return None
     m = m.rsplit("/", 1)[-1]           # "deepseek/deepseek-v4-pro" (OpenRouter-style) reads the same
-    for prefix, ctx, out in _LIMITS:
+    for prefix, ctx, out in _env_limits() + _LIMITS:
         if m.startswith(prefix):
             return ctx, out
     return None

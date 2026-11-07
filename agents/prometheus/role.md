@@ -50,6 +50,13 @@ guardrails:
 - artifact.contract_gates
 - artifact.contract_structure
 - artifact.contract_covers_card
+- revision.keeps_keys
+- revision.ids_stable
+- revision.unit_layers_kept
+- revision.acceptance_kept
+- revision.declares_stranded_rows
+- revision.declares_changed_rows
+- contract.rules_are_behaviours
 consumes:
 - artifact: jira_ticket
   via: get_jira_issue

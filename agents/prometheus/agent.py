@@ -1418,6 +1418,28 @@ def _oracle_hints(contract: dict) -> str:
     return ("\n" + "\n".join(hints)) if hints else ""
 
 
+def _policy_gate(gid: str, fn, contract, advisory: list) -> list:
+    """Run one registered gate under the project's policy (core/policy): [] when the role does not
+    declare it or the project turned it off; its findings as a NOTE (into `advisory`) when the
+    project made it advisory; its findings as refusals otherwise. A team relaxes a gate in its own
+    repo (`.olympus/project.json` "policy") — never by editing Olympus."""
+    try:
+        from core.roles import load_role
+        if gid not in load_role("Prometheus").guardrails:
+            return []
+    except Exception:  # noqa: BLE001
+        pass
+    from core.policy import mode_for
+    mode = mode_for(gid, str(contract.get("ticket") or "") if isinstance(contract, dict) else None)
+    if mode == "off":
+        return []
+    found = _guarded(fn, contract)
+    if found and mode == "advisory":
+        advisory.extend(f"[{gid}] {f}" for f in found)
+        return []
+    return found
+
+
 def save_design_contract(filename: str, content) -> str:
     """Validate the design contract JSON and persist it (JSON + rendered Markdown)."""
     contract, parse_error = _parse_contract_arg(content)
@@ -1446,6 +1468,7 @@ def save_design_contract(filename: str, content) -> str:
     # one list. Later gates are guarded: a structural failure can make them raise (no rules_code,
     # worked_examples not a list), and a crash there must not swallow the findings we already have.
     sections = []
+    advisory = []      # findings of gates the project set to advisory (core/policy)
 
     structural = _validate_contract(contract)
     if structural:
@@ -1479,7 +1502,7 @@ def save_design_contract(filename: str, content) -> str:
             "Schema (setup/teardown SQL)", schema_errors,
             "Rewrite the SQL against the REAL schema listed above."))
 
-    drop_errors = _guarded(_check_revision_drops, contract)
+    drop_errors = _policy_gate("revision.keeps_keys", _check_revision_drops, contract, advisory)
     if drop_errors:
         sections.append((
             "Revision drops keys of the published contract", drop_errors,
@@ -1488,39 +1511,39 @@ def save_design_contract(filename: str, content) -> str:
             "changes them on purpose — then keep the key and change its value. To retire one, set it "
             "to its empty value explicitly; never leave it out."))
 
-    rule_errors = _guarded(_check_rules_are_behaviours, contract)
+    rule_errors = _policy_gate("contract.rules_are_behaviours", _check_rules_are_behaviours, contract, advisory)
     if rule_errors:
         sections.append((
             "Business rules that are not behaviours", rule_errors,
             "Every business rule becomes a test obligation. A statement nobody can test goes where it belongs; "
             "in a revision, retire it with revise_design_contract and add it to that key with `set`."))
 
-    stable_errors = _guarded(_check_ids_stable, contract)
+    stable_errors = _policy_gate("revision.ids_stable", _check_ids_stable, contract, advisory)
     if stable_errors:
         sections.append((
             "Revision re-labels obligations", stable_errors,
             "E<n>/B<n>/X<n>/W<n> are positions. A revision appends; it never inserts, removes or reorders."))
 
-    unit_errors = _guarded(_check_unit_layers_kept, contract)
+    unit_errors = _policy_gate("revision.unit_layers_kept", _check_unit_layers_kept, contract, advisory)
     if unit_errors:
         sections.append((
             "Revision drops unit-layer ids", unit_errors,
             "test_layers is carried forward entry by entry; a change of layer is written, never implied."))
 
-    kept_errors = _guarded(_check_acceptance_kept, contract)
+    kept_errors = _policy_gate("revision.acceptance_kept", _check_acceptance_kept, contract, advisory)
     if kept_errors:
         sections.append((
             "Revision removes the acceptance layer", kept_errors,
             "The test layers are a contract with QA: a revision keeps them. Fix the stranded rows by "
             "declaring them in `modifies.cases`, never by moving everything to `unit`."))
 
-    changed_errors = _guarded(_check_changed_vs_delivered, contract)
+    changed_errors = _policy_gate("revision.declares_changed_rows", _check_changed_vs_delivered, contract, advisory)
     if changed_errors:
         sections.append((
             "Revision changes obligations delivered tests cite", changed_errors,
             "A changed rule is a changed test: declare the rows that cite it in `modifies.cases`."))
 
-    stranded_errors = _guarded(_check_layers_vs_delivered, contract)
+    stranded_errors = _policy_gate("revision.declares_stranded_rows", _check_layers_vs_delivered, contract, advisory)
     if stranded_errors:
         sections.append((
             "Revision strands delivered test rows", stranded_errors,
@@ -1573,9 +1596,11 @@ def save_design_contract(filename: str, content) -> str:
                 f"   This is an environment problem (repo URL, token, network), not something to "
                 f"fix in the contract. Do not retry blindly — report it.")
 
-    ids_line = ""
+    adv_line = ("   ℹ️ advisory (project policy) — not blocking:\n" + "\n".join(f"     - {a}" for a in advisory[:10]) + "\n") \
+        if advisory else ""
+    ids_line = adv_line
     if id_report:
-        ids_line = (f"   obligation ids: {id_report.get('carried', 0)} carried from the published version"
+        ids_line = adv_line + (f"   obligation ids: {id_report.get('carried', 0)} carried from the published version"
                     + (f", new {id_report['new']}" if id_report.get("new") else "")
                     + (f", retired {id_report['retired']}" if id_report.get("retired") else "") + "\n")
     return (f"✅ Design Contract saved: {json_path} (branch {_current_branch()})\n"

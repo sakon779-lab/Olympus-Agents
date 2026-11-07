@@ -440,6 +440,53 @@ def identity_for(agent: str, stack: str = None) -> str:
     return fill(load_role(agent).identity, stack_vars(agent, stack))
 
 
+_STEERING_CACHE: Dict[tuple, str] = {}
+
+
+def project_steering(agent: str, issue_key: str = None) -> str:
+    """The TEAM's own words for this agent — `.olympus/steering/all.md` and
+    `.olympus/steering/<agent>.md` in the card's project repo (origin/main of a dev clone, read
+    through git like the manifest; no checkout). Business vocabulary, conventions, rules this team
+    holds that Olympus cannot know. "" when the project has none (7 Nov 2026).
+
+    Kiro's per-workspace steering files and AWS AI-DLC's repo rule files are the same idea: the
+    repo, not the tool, says how this team works. Steering is ADVICE in the prompt; a rule the team
+    wants ENFORCED is a guardrail plus a project policy (core/policy)."""
+    key = (issue_key or "").strip().upper()
+    if not key:
+        try:
+            from core.agent_context import get_issue_key
+            key = str(get_issue_key() or "").strip().upper()
+        except Exception:  # noqa: BLE001
+            key = ""
+    if not key:
+        return ""
+    ck = (agent.lower(), key)
+    if ck in _STEERING_CACHE:
+        return _STEERING_CACHE[ck]
+    from core.config import settings
+    limit = int(os.getenv("STEERING_MAX_CHARS", "6000") or 6000)
+    parts = []
+    for owner in ("Hephaestus", "Prometheus"):
+        ws = settings.workspace_for(owner, key)
+        if not os.path.isdir(os.path.join(ws, ".git")):
+            continue
+        from core.tools.git_ops import run_git_cmd
+        for name in ("all.md", f"{agent.lower()}.md"):
+            text = str(run_git_cmd(f'git show "origin/main:.olympus/steering/{name}"', cwd=ws, check=False) or "")
+            if not text.strip() or text.startswith("fatal"):
+                continue
+            if len(text) > limit:
+                text = text[:limit] + f"\n… (.olympus/steering/{name} is longer than STEERING_MAX_CHARS={limit}; the rest is not shown)"
+            parts.append(f"### .olympus/steering/{name}\n{text.strip()}")
+        break
+    out = ("*** 🧭 THIS TEAM'S STEERING (the project repo's own conventions — follow them; where they "
+           "contradict a general rule above, the team's wins unless a guardrail refuses) ***\n"
+           + "\n\n".join(parts)) if parts else ""
+    _STEERING_CACHE[ck] = out
+    return out
+
+
 def prompt_head(agent: str, stack: str = None) -> str:
     """What opens the agent's system prompt: its identity (role.md body) and, unless ROLE_CARD=0,
     the generated role card and the shared engineering principles right under it."""
@@ -450,4 +497,8 @@ def prompt_head(agent: str, stack: str = None) -> str:
     if not role_card_enabled():
         return head
     parts = [head, render_role_card(role, stack)] + shared_skill_texts(agent)
+    try:
+        parts.append(project_steering(agent))
+    except Exception:  # noqa: BLE001 — steering is advice; failing to read it never stops a round
+        pass
     return "\n\n".join(p for p in parts if p)
