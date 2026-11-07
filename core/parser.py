@@ -199,6 +199,22 @@ def _markdown_action_to_action_json(text: str) -> Dict[str, Any]:
     return {"action": tool, "args": args}
 
 
+_PY_LITERAL_OUTSIDE_STRINGS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\b(true|false|null)\b')
+
+
+def _json_literals_to_python(text: str) -> str:
+    """`true`/`false`/`null` → `True`/`False`/`None` OUTSIDE string literals only. The old blanket
+    str.replace also rewrote them INSIDE strings: ONODE-32 (7 Nov 2026) appended the card's literal
+    'PASSES_GET_TXN_ID_VISIBLE=false' to the contract ten times and every copy arrived as '=False'
+    (and 'nullable' would arrive as 'Noneable') — the gate kept saying the literal was missing."""
+    def sub(m):
+        lit = m.group(1)
+        if lit is None:
+            return m.group(0)                  # a quoted string: untouched
+        return {"true": "True", "false": "False", "null": "None"}[lit]
+    return _PY_LITERAL_OUTSIDE_STRINGS.sub(sub, text)
+
+
 def sanitize_json_input(raw_text: str) -> str:
     """Cleans LLM response to produce extractable JSON (strips markdown, fixes quotes)."""
     raw_text = _xml_tool_to_action_json(_dsml_to_action_json(raw_text))
@@ -215,9 +231,15 @@ def sanitize_json_input(raw_text: str) -> str:
     clean_text = re.sub(r'"""(.*?)"""', fix_triple_quotes, clean_text, flags=re.DOTALL)
     clean_text = clean_text.strip()
 
-    # 3. Python Dict -> JSON Auto-Fix
+    # 3. Python Dict -> JSON Auto-Fix — only when the text is NOT already valid JSON (valid JSON is
+    #    returned as it is: re-encoding it through Python literals is how strings got rewritten)
     try:
-        py_compatible_text = clean_text.replace("true", "True").replace("false", "False").replace("null", "None")
+        json.loads(clean_text)
+        return clean_text
+    except (ValueError, TypeError):
+        pass
+    try:
+        py_compatible_text = _json_literals_to_python(clean_text)
         parsed = ast.literal_eval(py_compatible_text)
         if isinstance(parsed, (dict, list)):
             return json.dumps(parsed)
@@ -266,7 +288,7 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
             matches = re.findall(r"(\{.*?\})", text, re.DOTALL)
             for match in matches:
                 try:
-                    clean = match.replace("true", "True").replace("false", "False").replace("null", "None")
+                    clean = _json_literals_to_python(match)
                     obj = ast.literal_eval(clean)
                     if isinstance(obj, dict) and "action" in obj:
                         results.append(obj)

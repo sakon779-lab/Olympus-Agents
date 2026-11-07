@@ -10,6 +10,7 @@
 
 No LLM. Run: python evals/test_parser_dsml.py
 """
+import json
 import os
 import sys
 
@@ -77,6 +78,17 @@ a = actions(t)
 check("{action, args} inside the args is flattened", a and a[0] == {"action": "get_jira_issue", "args": {"issue_key": "ONODE-14"}}, a)
 
 print()
+
+# ONODE-32 (7 Nov 2026): the Python-literal repair rewrote true/false/null INSIDE strings too
+from core.parser import _json_literals_to_python, sanitize_json_input as _sji  # noqa: E402
+_t = '{"action": "revise_design_contract", "args": {"changes": {"append": {"notes": ["the card quotes PASSES_GET_TXN_ID_VISIBLE=false; nullable stays true"]}}, "flag": true}}'
+check("valid JSON comes back as it is — strings untouched", json.loads(_sji(_t))["args"]["changes"]["append"]["notes"][0].endswith("=false; nullable stays true"))
+check("python-style dict: literals converted outside strings only",
+      _json_literals_to_python("{'a': 'x=false', 'b': false, 'c': null, 'd': 'nullable'}") == "{'a': 'x=false', 'b': False, 'c': None, 'd': 'nullable'}")
+_py = "{'action': 'save', 'args': {'note': 'keep=false', 'ok': true}}"
+check("a python-style action still parses, its string intact",
+      json.loads(_sji(_py))["args"] == {"note": "keep=false", "ok": True})
+
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")
     sys.exit(1)
