@@ -283,16 +283,35 @@ _BLOCK_RES = {
 _FENCES_RE = re.compile(r"```(?:html|css|markdown|md)\s*\n.*?```", re.DOTALL)
 
 
-def _substitute_blocks(content: str, args: dict) -> dict:
-    """Each placeholder value in args becomes the LAST fenced block of its kind in the reply."""
-    out = dict(args or {})
-    for k, v in list(out.items()):
-        rx = _BLOCK_RES.get(v) if isinstance(v, str) else None
-        if rx:
-            blocks = rx.findall(content)
-            if blocks:
-                out[k] = blocks[-1]
+def _blocks_in(content: str) -> dict:
+    """{placeholder: last block of that kind} for every kind the reply carries."""
+    out = {}
+    for ph, rx in _BLOCK_RES.items():
+        blocks = rx.findall(content or "")
+        if blocks:
+            out[ph] = blocks[-1]
     return out
+
+
+def _substitute_blocks(content: str, args: dict, remembered: dict = None) -> dict:
+    """Each placeholder value in args becomes the LAST fenced block of its kind in the reply —
+    or, when this reply has none of that kind, the block the PREVIOUS replies carried. ONODE-24's
+    dry run (7 Nov 2026): the model wrote the three blocks in one reply whose action JSON did not
+    parse, then re-sent the action alone; the placeholders went to the tool as literal text and it
+    answered "89 gaps". A block already written is not asked for twice."""
+    out = dict(args or {})
+    here = _blocks_in(content)
+    for k, v in list(out.items()):
+        if isinstance(v, str) and v in _BLOCK_RES:
+            if v in here:
+                out[k] = here[v]
+            elif remembered and remembered.get(v):
+                out[k] = remembered[v]
+    return out
+
+
+def _unsubstituted(args: dict) -> list:
+    return [k for k, v in (args or {}).items() if isinstance(v, str) and v in _BLOCK_RES]
 
 
 _substitute_html = _substitute_blocks
@@ -304,7 +323,7 @@ _substitute_html = _substitute_blocks
 from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-_STATE_KEYS = ("history", "no_action_turns", "max_no_action", "saved")
+_STATE_KEYS = ("history", "no_action_turns", "max_no_action", "saved", "last_blocks")
 _EXTRA_KEYS = ()
 
 
@@ -316,6 +335,7 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     no_action_turns = 0
     max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
     saved = False
+    last_blocks = {}        # the newest ```html / ```css / ```markdown block seen, per kind
     # the card's app stack picks the mockup rules (phone screen vs web page)
     history = [{"role": "system", "content": build_system_prompt(_stack_for_task("Iris", task))},
                {"role": "user", "content": task}]
@@ -331,6 +351,7 @@ def _turn(st: dict) -> dict:
     no_action_turns = st["no_action_turns"]
     max_no_action = st["max_no_action"]
     saved = st["saved"]
+    last_blocks = dict(st.get("last_blocks") or {})
     step = st["step"]
     max_steps = st["max_steps"]
     _advance = True
@@ -343,6 +364,7 @@ def _turn(st: dict) -> dict:
         except LLMQueryError as e:
             raise Halt(f"LLM query failed after retries: {e}")
         print(f"🤖 Iris: {content[:120]}...")
+        last_blocks.update(_blocks_in(content))
         # the HTML block is not JSON: strip it before the parser looks for the action
         tool_calls = _extract_all_jsons(sanitize_json_input(_FENCES_RE.sub("", content)))
         if not tool_calls:
@@ -357,7 +379,18 @@ def _turn(st: dict) -> dict:
             raise Next()
         no_action_turns = 0
         call = tool_calls[0]
-        action, args = call.get("action"), _substitute_blocks(content, call.get("args", {}) or {})
+        action, args = call.get("action"), _substitute_blocks(content, call.get("args", {}) or {}, last_blocks)
+        missing_blocks = _unsubstituted(args)
+        if missing_blocks:
+            kinds = {"LAST_CODE_BLOCK": "```html", "LAST_CSS_BLOCK": "```css", "LAST_MD_BLOCK": "```markdown"}
+            want = ", ".join(f"{k} ← {kinds[args[k]]}" for k in missing_blocks)
+            history.append({"role": "assistant", "content": content})
+            history.append({"role": "user", "content": (
+                f"Tool Output ({action}): ❌ NOT RUN — {want}: no such fenced block in this reply or any "
+                f"earlier one, so the placeholder would have gone to the tool as literal text. Write the "
+                f"block(s) in this reply, directly above the action JSON, and send the action again.")})
+            print(f"🚫 {action}: placeholder(s) without a block — {want}")
+            raise Next()
         if action == "task_complete":
             if not saved:
                 history.append({"role": "assistant", "content": content})

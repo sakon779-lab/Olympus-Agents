@@ -221,6 +221,15 @@ args = ia._substitute_blocks(reply, {"mockup_html": "LAST_CODE_BLOCK", "tokens_c
 check("html / css / markdown placeholders take the last block of their kind",
       args == {"mockup_html": "<b>\n", "tokens_css": ":root{--a:1}\n", "design_md": "# guide\n", "k": 1}, args)
 check("the fences are stripped before the parser looks for the action", ia._FENCES_RE.sub("", reply).strip() == 'plan…\n\n\n\n{"action": "save_ui_contract"}'.replace("\n\n\n\n", "\n\n\n\n"))
+# ONODE-24 dry run: blocks in one reply, the action alone in the next → the previous blocks serve
+remembered = ia._blocks_in(reply)
+args = ia._substitute_blocks('{"action": "save_ui_contract"}', {"mockup_html": "LAST_CODE_BLOCK", "design_md": "LAST_MD_BLOCK"}, remembered)
+check("a reply with the action alone takes the blocks remembered from earlier replies",
+      args == {"mockup_html": "<b>\n", "design_md": "# guide\n"}, args)
+args = ia._substitute_blocks("```html\n<new>\n```\n{}", {"mockup_html": "LAST_CODE_BLOCK", "design_md": "LAST_MD_BLOCK"}, remembered)
+check("…this reply's own block wins over the remembered one", args["mockup_html"] == "<new>\n" and args["design_md"] == "# guide\n", args)
+check("a placeholder with no block anywhere is named, never sent to the tool",
+      ia._unsubstituted(ia._substitute_blocks("{}", {"mockup_html": "LAST_CODE_BLOCK", "k": 1}, {})) == ["mockup_html"])
 
 print("\n== 7. Hephaestus: the DoD names the tokens missing from the source ==")
 import agents.hephaestus.agent as ha  # noqa: E402
