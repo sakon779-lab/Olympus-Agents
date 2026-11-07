@@ -101,11 +101,20 @@ def tests_must_pass_after(ctx):
         if not passed:
             try:
                 from core.agent_context import get_issue_key
-                from core.amend_scope import format_red, red_in_other_cards
+                from core.amend_scope import environment_red, failing_count, format_red, red_in_other_cards
                 own = get_issue_key() or ""
                 touched = _branch_changed_files()
                 reds = red_in_other_cards(out, own, touched)
                 every = red_in_other_cards(out, "", ())
+                # many cards red at once = the environment, never one card's amendment to make
+                # (ONODE-29 r4: a rate limiter the QA compose never lifted — 146 tests, 9 cards)
+                env = environment_red({k: v for k, v in every.items() if k != own}, failing_count(out))
+                ctx.state["env_red"] = env
+                if env:
+                    return Note(f"⛔ {env}. Not yours to fix and not any card's to amend: do NOT edit "
+                                f"a spec, do NOT loosen anything. Call task_complete now with status "
+                                f"'blocked' and a summary that starts with BLOCKED and quotes that line "
+                                f"verbatim — a person fixes the environment and redeploys.")
                 ctx.state["red_elsewhere"] = reds
                 if reds and set(every) == set(reds):
                     return Note(f"⛔ The ONLY red is in other cards' specs that this branch did not "

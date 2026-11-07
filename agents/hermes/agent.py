@@ -270,6 +270,37 @@ def _query_params(declared: list, payload) -> tuple:
 _DATE_FIELDS = ("date", "day", "on_date", "report_date", "summary_date")
 
 
+_ENV_CLAIM = re.compile(r"\b([A-Z][A-Z0-9_]{2,})\s*=\s*([\w.\-]+)")
+
+
+def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
+    """deploy.qa_isolation (7 Nov 2026): a contract's `shared_state[].qa_isolation` that says the
+    QA stack sets NAME=VALUE must be true of the compose Hermes deploys. ONODE-29's contract
+    promised `PASSES_RATE_LIMIT_MAX=1000000`; nobody had added it (infra is a person's change),
+    the functional suite — ONE client, fully parallel — tripped the real 30/min limiter, 146 tests
+    went red across 9 cards and the chain revised a card for it. [] when there is no claim or no
+    compose to judge."""
+    claims = []
+    for s in (contract or {}).get("shared_state") or []:
+        if isinstance(s, dict):
+            for m in _ENV_CLAIM.finditer(str(s.get("qa_isolation") or "")):
+                claims.append((m.group(1), m.group(2), str(s.get("what") or "")[:60]))
+    if not claims:
+        return []
+    try:
+        with open(compose_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    gaps = []
+    for name, value, what in claims:
+        if not re.search(r"\b" + re.escape(name) + r"\s*[:=]", text):
+            gaps.append(f"{name}={value} ({what}) — the contract says the QA stack sets it; "
+                        f"{os.path.basename(compose_path)} never does, so the functional suite meets the "
+                        f"real behaviour")
+    return gaps
+
+
 def _smoke_body(request_shape, payload) -> tuple:
     """Build the smoke's request BODY from the contract's declared `request` shape.
 
@@ -841,6 +872,17 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                         f"   Fix whichever is wrong. Every downstream artifact (Athena's cases, "
                         f"the robot suite) is written from the contract, so shipping the other "
                         f"shape fails all of them at once, far from here.")
+
+            # 3.9 the contract's QA-isolation claims are true of this compose (deploy.qa_isolation)
+            iso_gaps = _qa_isolation_gaps(_contract, os.path.join(ws, str(cfg.get("compose") or "")))
+            print(f"{'✅' if not iso_gaps else '❌'} QA isolation: "
+                  + ("every variable the contract claims is set" if not iso_gaps else "; ".join(iso_gaps)))
+            if iso_gaps:
+                return ("❌ Deploy halted — the contract's shared_state promises QA isolation the compose "
+                        "does not provide:\n" + "\n".join(f"  - {g}" for g in iso_gaps)
+                        + "\n   Fix: a person adds the variable to the compose (infra, not the card's code) — "
+                        "the functional stack lifts the limit, the security stack keeps the real one — then "
+                        "redeploy (python run_fullchain.py <KEY> code.merged).")
 
             # 4. contract-driven smoke test (angle 2)
             smoke_ok, smoke_report = _smoke_test(issue_key, cfg, ws)

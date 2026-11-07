@@ -21,6 +21,7 @@ scripts:
   for: enter the chain for PRs merged while no engine ran
 guardrails:
 - deploy.gates
+- deploy.qa_isolation
 consumes:
 - artifact: pr_merge
   via: code.merged

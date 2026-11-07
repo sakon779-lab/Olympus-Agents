@@ -186,6 +186,64 @@ def red_in_other_cards(gate_output, own_key, branch_files=()) -> dict:
     return {k: sorted(v) for k, v in sorted(out.items())}
 
 
+def failures_from_report(path: str) -> list:
+    """`<file>:<line>:<col> › <suite> › <spec title>` for every test a Playwright JSON report marks
+    unexpected — the FULL list. A gate's text report is truncated: ONODE-29 r4 (7 Nov 2026) named
+    ONODE-8's 8 tests while the report held 146 failures across 9 cards (a rate limiter the QA
+    compose never lifted), and the chain revised one card for an environment's red."""
+    import json
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+
+    def walk(suites, trail):
+        for s in suites or []:
+            if not isinstance(s, dict):
+                continue
+            here = trail + ([s.get("title")] if s.get("title") else [])
+            for sp in s.get("specs") or []:
+                tests = sp.get("tests") or []
+                bad = any(t.get("status") == "unexpected" or
+                          (not t.get("status") and any(r.get("status") not in ("passed", "skipped")
+                                                        for r in t.get("results") or []))
+                          for t in tests)
+                if bad:
+                    out.append(f"{sp.get('file')}:{sp.get('line')}:{sp.get('column')} › "
+                               + " › ".join(str(t) for t in here + [sp.get("title") or ""]))
+            walk(s.get("suites"), here)
+
+    walk(d.get("suites"), [])
+    return out
+
+
+_FAILING_COUNT = re.compile(r"Failing tests \((\d+)")
+
+
+def failing_count(gate_output) -> int:
+    """The count the failure section of a gate report carries (0 when there is none)."""
+    m = _FAILING_COUNT.search(str(gate_output or ""))
+    return int(m.group(1)) if m else 0
+
+
+def environment_red(every: dict, failing: int = 0) -> str:
+    """A red across MANY cards at once is the environment — the deployment, its configuration, a
+    shared dependency — not a behaviour change one card's contract can amend. Past
+    OLYMPUS_RED_CARDS_MAX cards (2) or OLYMPUS_RED_TESTS_MAX tests (20) the red is named as such
+    and the chain asks a person, instead of revising one card to rewrite everyone's tests."""
+    import os
+    max_cards = int(os.getenv("OLYMPUS_RED_CARDS_MAX", "2"))
+    max_tests = int(os.getenv("OLYMPUS_RED_TESTS_MAX", "20"))
+    n_tests = max(failing, sum(len(v) for v in (every or {}).values()))
+    if len(every or {}) > max_cards or n_tests > max_tests:
+        return (f"ENVIRONMENT RED: {n_tests} failing test(s) across {len(every)} card(s) "
+                f"({', '.join(sorted(every))}) — the deployment or its configuration, not a "
+                f"behaviour change one card's contract can amend")
+    return ""
+
+
 def format_red(reds: dict) -> str:
     """One machine-readable line the chain parses back: `RED ELSEWHERE: ONODE-16: TC-016; …`"""
     if not reds:

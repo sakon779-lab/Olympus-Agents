@@ -455,6 +455,8 @@ def run_project_checks() -> str:
             files[f] = files.get(f, 0) + 1
     ran = ", ".join(f"{f} ({n} line{'s' if n > 1 else ''})" for f, n in sorted(files.items()))
     report = format_gate_report(res) + (f"\nTest files the passing gates ran: {ran}" if ran else "")
+    if not res.get("ok"):
+        report += _failures_section(workspace, started)
     if res.get("ok"):
         report += _sync_changed_specs(workspace)
     # every run's verdicts — red ones too — are the latest word on those cases
@@ -474,6 +476,25 @@ def _own_suite_dirs(workspace: str) -> list:
         return [f"tests/{_service_for(m.group(1))}/"]
     except Exception:  # noqa: BLE001 — no folder = no forcing, never a crash
         return []
+
+
+def _failures_section(workspace: str, since: float) -> str:
+    """Every failing test from the JSON reports THIS run wrote — the gate's text is truncated,
+    and the red-elsewhere / environment-red judgement needs the whole list (7 Nov 2026)."""
+    import glob
+    from core.amend_scope import failures_from_report
+    lines = []
+    for path in sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json"))):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+        except OSError:
+            continue
+        lines += failures_from_report(path)
+    if not lines:
+        return ""
+    return (f"\nFailing tests ({len(lines)}, from the JSON report; the gate's text above is truncated):\n"
+            + "\n".join(f"  {ln}" for ln in lines))
 
 
 def _sync_run_results(workspace: str, since: float) -> str:
@@ -1220,6 +1241,8 @@ def _turn(st: dict) -> dict:
                 if _tm.get("red_elsewhere") and not _tm.get("passed"):
                     from core.amend_scope import format_red
                     result_summary = f"{result_summary}\n⛔ {format_red(_tm['red_elsewhere'])}"
+                elif _tm.get("env_red") and not _tm.get("passed"):
+                    result_summary = f"{result_summary}\n⛔ {_tm['env_red']}"
                 final_result = result_summary
                 step_outputs.append(f"Task Completed: {result_summary}")
                 break

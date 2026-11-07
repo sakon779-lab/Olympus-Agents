@@ -230,6 +230,69 @@ finally:
     gh._branch_changed_files = _orig[0]
     ac.set_issue_key(_orig[1])
 
+print("\n== 4b. many cards red at once = the environment, not a card's amendment ==")
+import json as _json  # noqa: E402
+from core.amend_scope import environment_red, failing_count, failures_from_report, parse_red, red_in_other_cards  # noqa: E402
+rep = os.path.join(tempfile.mkdtemp(prefix="olympus_rep_"), "node_demo.json")
+with open(rep, "w", encoding="utf-8") as f:
+    _json.dump({"suites": [{"title": "ONODE-8 — buy", "file": "ONODE-8.spec.ts", "specs": [
+        {"title": "TC-008 whitespace plate", "file": "ONODE-8.spec.ts", "line": 162, "column": 7,
+         "tests": [{"status": "unexpected", "results": [{"status": "failed"}]}]},
+        {"title": "TC-001 fine", "file": "ONODE-8.spec.ts", "line": 10, "column": 7,
+         "tests": [{"status": "expected", "results": [{"status": "passed"}]}]},
+        {"title": "TC-002 flaky then green", "file": "ONODE-8.spec.ts", "line": 20, "column": 7,
+         "tests": [{"status": "flaky", "results": [{"status": "failed"}, {"status": "passed"}]}]}],
+        "suites": [{"title": "nested", "specs": [{"title": "TC-009 x", "file": "ONODE-8.spec.ts", "line": 30, "column": 7,
+                                                  "tests": [{"status": "unexpected", "results": [{"status": "failed"}]}]}]}]},
+        {"title": "ONODE-12 — txn", "file": "ONODE-12.spec.ts", "specs": [
+            {"title": "TC-021 reads back", "file": "ONODE-12.spec.ts", "line": 394, "column": 7,
+             "tests": [{"status": "unexpected", "results": [{"status": "failed"}]}]}]}]}, f)
+fl = failures_from_report(rep)
+check("every unexpected test, nested suites included, as `file:line:col › suite › title`; flaky/passed left out",
+      fl == ["ONODE-8.spec.ts:162:7 › ONODE-8 — buy › TC-008 whitespace plate",
+             "ONODE-8.spec.ts:30:7 › ONODE-8 — buy › nested › TC-009 x",
+             "ONODE-12.spec.ts:394:7 › ONODE-12 — txn › TC-021 reads back"], fl)
+check("an unreadable report is an empty list", failures_from_report(rep + ".nope") == [])
+section = f"Repo gates: FAILED\n- e2e: failed\nFailing tests ({len(fl)}, from the JSON report; the gate's text above is truncated):\n" + "\n".join(f"  {x}" for x in fl)
+every = red_in_other_cards(section, "", ())
+check("the section feeds the red detector with every card", every == {"ONODE-12": ["TC-021"], "ONODE-8": ["TC-008", "TC-009"]}, every)
+check("failing_count reads the section's count", failing_count(section) == 3 and failing_count("Repo gates: FAILED") == 0)
+check("2 cards / 3 tests is a card's red, not the environment", environment_red(every, 3) == "")
+big = {f"ONODE-{i}": ["TC-001"] for i in range(1, 10)}
+msg = environment_red(big, 146)
+check("9 cards / 146 tests is named ENVIRONMENT RED", msg.startswith("ENVIRONMENT RED: 146 failing test(s) across 9 card(s)") and "ONODE-1, " in msg, msg)
+check("…and so is one card with more than OLYMPUS_RED_TESTS_MAX tests", environment_red({"ONODE-8": ["?"]}, 40).startswith("ENVIRONMENT RED"))
+_orig = (gh._branch_changed_files, ac._issue_key)
+gh._branch_changed_files = lambda: ["tests/node_demo/ONODE-29.spec.ts"]
+try:
+    ac.set_issue_key("ONODE-29")
+    st = {"written": ["tests/node_demo/ONODE-29.spec.ts"]}
+    wide = "Repo gates: FAILED\n- e2e: failed\nFailing tests (146, from the JSON report; the gate's text above is truncated):\n" + "\n".join(
+        f"  ONODE-{i}.spec.ts:{10 + i}:7 › ONODE-{i} › TC-00{i % 9 + 1} x" for i in range(1, 10))
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {}, {"output": wide}))
+    check("the hook: ENVIRONMENT RED → a Note to report it to a person, no red_elsewhere (no auto revision)",
+          isinstance(out, Note) and "ENVIRONMENT RED: 146" in out.text and "do NOT edit" in out.text
+          and st["red_elsewhere"] == {} and st["env_red"].startswith("ENVIRONMENT RED"), (out, st))
+    check("...and on_deploy_done sees no RED ELSEWHERE line in such a summary", parse_red("BLOCKED — " + st["env_red"]) == {})
+finally:
+    gh._branch_changed_files = _orig[0]
+    ac.set_issue_key(_orig[1])
+
+print("\n== 4c. Hermes: the contract's QA-isolation claims must be true of the compose ==")
+import agents.hermes.agent as hm  # noqa: E402
+comp = os.path.join(tempfile.mkdtemp(prefix="olympus_comp_"), "docker-compose.qa.yml")
+open(comp, "w", encoding="utf-8").write("services:\n  app:\n    environment:\n      - PAYMENT_GATEWAY_BREAKER_THRESHOLD=${BREAKER_THRESHOLD:-1000000}\n")
+C29 = {"shared_state": [
+    {"what": "the per-client rate limiter on POST /passes", "qa_isolation": "QA compose sets PASSES_RATE_LIMIT_MAX=1000000 so the parallel regression never trips it"},
+    {"what": "the breaker", "qa_isolation": "QA compose sets PAYMENT_GATEWAY_BREAKER_THRESHOLD=1000000; proven by unit tests"}]}
+g = hm._qa_isolation_gaps(C29, comp)
+check("a claimed variable the compose never sets is named; the one it sets is not",
+      len(g) == 1 and g[0].startswith("PASSES_RATE_LIMIT_MAX=1000000 (the per-client rate limiter") and "never does" in g[0], g)
+open(comp, "a", encoding="utf-8").write("      - PASSES_RATE_LIMIT_MAX=${PASSES_RATE_LIMIT_MAX:-1000000}\n")
+check("…set, the claim holds", hm._qa_isolation_gaps(C29, comp) == [])
+check("no claims / no compose = nothing to say", hm._qa_isolation_gaps({"shared_state": [{"what": "x", "qa_isolation": "the suite uses unique plates"}]}, comp) == []
+      and hm._qa_isolation_gaps(C29, comp + ".nope") == [])
+
 print("\n== 5. the choreography: one automatic design revision, then a person ==")
 import a2a.choreography as ch  # noqa: E402
 import agents.artemis.agent as ar  # noqa: E402

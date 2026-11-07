@@ -504,6 +504,11 @@ _REG = [
        {"Themis": ("agents.themis.agent:review_code", "_code_rules_gate")}),
 
     # ── deploy: Hermes ────────────────────────────────────────────────────────────────────
+    _g("deploy.qa_isolation", "deploy",
+       "A contract's shared_state[].qa_isolation claim `NAME=VALUE` must be set by the compose Hermes deploys; "
+       "otherwise the deploy halts for a person (infra), before the suite meets the real behaviour.",
+       "ONODE-29: the contract promised PASSES_RATE_LIMIT_MAX=1000000, nobody added it, 146 tests red across 9 cards (7 Nov 2026)",
+       {"Hermes": ("agents.hermes.agent:run_hermes_deploy", ("_qa_isolation_gaps(", "Deploy halted"))}),
     _g("deploy.gates", "deploy",
        "Deploy halts on: failed healthcheck, failed migration, ORM columns the contract never "
        "declared, missing routes, failed smoke.",

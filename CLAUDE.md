@@ -560,7 +560,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `test_layers`, `modifies`, `ui`, `performance`, `schema_changes`, …; retire one by setting its empty
   value explicitly) — the ONODE-16 revision had dropped `test_layers`, E11's breaker 503 fell back to
   acceptance, Athena added a QA row nobody can run and the suite went red on it. Cross-card CSVs reach
-  the KB on `testcsv.ready`. `evals/test_cross_card_amend.py` (9 sections, no LLM, no git).
+  the KB on `testcsv.ready`. `evals/test_cross_card_amend.py` (9 sections, no LLM, no git). **First live
+  run, ONODE-29 (7 Nov 2026), taught three things:** (a) gate 2 judges only the CHANGED rows of another
+  card's CSV — re-validating ONODE-8's whole file under today's rules refused the round twice on 23 legacy
+  rows nobody touched; (b) the gate's text is truncated, so `run_project_checks` now appends every failing
+  test from the Playwright JSON report (`amend_scope.failures_from_report`) — the text had named ONODE-8's
+  8 tests while the report held 146 across 9 cards; (c) **many cards red at once is the ENVIRONMENT**, never
+  one card's amendment: past `OLYMPUS_RED_CARDS_MAX` (2, own card excluded) or `OLYMPUS_RED_TESTS_MAX` (20)
+  the hook says `ENVIRONMENT RED: …`, Artemis reports BLOCKED, no revision fires, a person fixes the stack
+  (`environment_red`). The cause that day: ONODE-29's contract promised "QA compose sets
+  PASSES_RATE_LIMIT_MAX=1000000", nobody added it (infra is a person's change), and the fully-parallel suite
+  — one client — tripped the real 30/min limiter. Now `deploy.qa_isolation` (Hermes, `_qa_isolation_gaps`)
+  halts the deploy when a `shared_state[].qa_isolation` claim `NAME=VALUE` is not set by the compose.
 
 ## Roadmap (from PLAN.md)
 
