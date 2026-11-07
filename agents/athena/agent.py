@@ -1176,6 +1176,35 @@ def _without_covers(rows) -> list:
             for r in (rows or [])]
 
 
+def _merge_partial_amendment(filename: str, rows):
+    """A save that carries only SOME of a delivered file's rows is a PARTIAL amendment: the rows
+    it carries replace their CaseIDs, every other delivered row is kept VERBATIM from origin/main
+    (its order too). (rows, note). ONODE-29 r10 (7 Nov 2026): amending one row of ONODE-12.csv,
+    the model re-typed all 25, TC-023 drifted in the re-typing, three saves were refused for the
+    drift and the round ended BLOCKED — a row nobody meant to touch. A save that carries every
+    CaseID (or new ones) is a whole-file save as before; a file with no delivered version too."""
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return rows, ""
+    ticket = filename[:-4] if filename.endswith(".csv") else filename
+    try:
+        from core.artifact_diff import delivered_rows
+        prev, found = delivered_rows(settings.AGENT_WORKSPACE, f"test_designs/{ticket}.csv")
+    except Exception:  # noqa: BLE001 — no baseline readable = a whole-file save
+        return rows, ""
+    if not found or not prev:
+        return rows, ""
+    prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
+    given = {_normalize_cell(r.get("CaseID")): r for r in rows}
+    if not given or not set(given) <= set(prev_ids) or len(given) >= len(prev_ids):
+        return rows, ""
+    merged = [given.get(cid, dict(r)) for cid, r in zip(prev_ids, prev)]
+    # the delivered rows keep only the columns the writer knows (a BOM-folded or stray column
+    # would otherwise travel into the new file)
+    merged = [{k: v for k, v in r.items() if k in CSV_COLUMNS} for r in merged]
+    return merged, (f"ℹ️ partial amendment: {sorted(given)} replaced, the other {len(prev) - len(given)} "
+                    f"delivered row(s) kept verbatim from origin/main")
+
+
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
@@ -1250,6 +1279,9 @@ def save_test_design(filename: str, content) -> str:
 
         if parse_error:
             return f"❌ CSV Validation Failed (1 error(s)). Fix ALL issues and call save_test_design again:\n  - {parse_error}"
+        rows, _partial_note = _merge_partial_amendment(filename, rows)
+        if _partial_note:
+            print(_partial_note)
 
         # ── GUARDRAIL: validate before saving ──────────────────────────
         if rows is not None:

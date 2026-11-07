@@ -125,6 +125,25 @@ finally:
     ad.delivered_rows, at._load_contract = _orig[0], _orig[1]
     ac.set_issue_key(_orig[2])
 
+print("\n== 2b. a save carrying only some rows is a partial amendment: the rest stay verbatim ==")
+_orig2b = (ad.delivered_rows,)
+ad.delivered_rows = lambda ws, rel: (list(DELIVERED), True) if rel.endswith("ONODE-12.csv") else ([], False)
+try:
+    amended = dict(DELIVERED[2], ExpectedResult="402 masked")
+    merged, note = at._merge_partial_amendment("ONODE-12.csv", [amended])
+    check("one row given → merged over the delivered file: same count and order, that row replaced, the rest verbatim",
+          len(merged) == len(DELIVERED) and merged[2]["ExpectedResult"] == "402 masked"
+          and [r["CaseID"] for r in merged] == [r["CaseID"] for r in DELIVERED]
+          and merged[0] == {k: v for k, v in DELIVERED[0].items() if k in at.CSV_COLUMNS}
+          and "partial amendment" in note and "TC-005" in note, (merged, note))
+    full = [dict(r) for r in DELIVERED]
+    check("every CaseID given → a whole-file save, untouched", at._merge_partial_amendment("ONODE-12.csv", full) == (full, ""))
+    new = [dict(DELIVERED[0], CaseID="TC-099")]
+    check("a CaseID the delivered file does not have → not a partial amendment", at._merge_partial_amendment("ONODE-12.csv", new) == (new, ""))
+    check("no delivered version → untouched", at._merge_partial_amendment("ONODE-99.csv", [amended]) == ([amended], ""))
+finally:
+    ad.delivered_rows = _orig2b[0]
+
 print("\n== 3. Themis gate 2: every CSV on the branch, in scope, the amended rows valid for THEIR card ==")
 settings.CURRENT_AGENT_NAME = "Themis"
 import agents.themis.agent as tm  # noqa: E402
