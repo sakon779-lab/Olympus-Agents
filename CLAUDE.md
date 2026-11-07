@@ -435,6 +435,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
   can write (ONODE-10: "drop the passes table during the call").
+- **Gate 3 auto meets a conflicting branch (since 7 Nov 2026).** ONODE-29 r6: Themis approved PR #35, GitHub
+  said "merge conflicts" on the card's own `.olympus/contracts/ONODE-29.json/.md` alone (the revision branch
+  was cut from a stale main), and the chain paused "merge manually". Now `_resolve_contract_conflicts`
+  merges origin/main into the branch: a conflict in THIS card's contract files resolves to the branch's
+  version (a revision is newer by construction), the merge is pushed and `gh pr merge` retried once; a
+  conflict anywhere else aborts, names the files, and the approved-but-unmergeable PR becomes `code.rejected`
+  for Hephaestus (rebase) — any other merge failure stays `code.approved` for a person.
+  `evals/test_gate3_merge_conflicts.py` (real git on a temp remote).
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

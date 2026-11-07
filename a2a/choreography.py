@@ -349,11 +349,46 @@ def _pr_merged(branch: str, cwd: str) -> bool:
         return False
 
 
+_MERGE_FAILURE: dict = {}      # key -> why the last auto-merge could not land (for the event)
+
+
+def _resolve_contract_conflicts(ws: str, key: str, branch: str, base: str = "main") -> tuple:
+    """Bring origin/<base> into the branch. A conflict in THIS card's own contract files
+    (.olympus/contracts/<KEY>.*) resolves to the branch's version — a revision is newer than what
+    main holds by construction. Any other conflict aborts the merge and is named: the coder's to
+    resolve. (ok, note). ONODE-29 r6 (7 Nov 2026): gate 3 approved PR #35, GitHub said
+    "merge conflicts" on ONODE-29.json/.md alone, and the chain paused for a person."""
+    key = str(key or "").strip().upper()
+    run_git_cmd(f"git fetch origin {base}", cwd=ws, check=False)
+    out = str(run_git_cmd(f"git merge --no-edit origin/{base} 2>&1", cwd=ws, check=False) or "")
+    conflicted = [f.strip() for f in str(run_git_cmd("git diff --name-only --diff-filter=U", cwd=ws, check=False) or "").splitlines() if f.strip()]
+    if not conflicted and ("CONFLICT" in out or "Automatic merge failed" in out):
+        run_git_cmd("git merge --abort", cwd=ws, check=False)
+        return False, f"merge of origin/{base} failed: {out[:200]}"
+    own = {f for f in conflicted if f.replace("\\", "/").startswith(f".olympus/contracts/{key}.")}
+    if set(conflicted) - own:
+        run_git_cmd("git merge --abort", cwd=ws, check=False)
+        return False, (f"conflicts with origin/{base} outside the card's contract: "
+                       f"{sorted(set(conflicted) - own)} — rebase the branch onto origin/{base} and resolve them")
+    for f in sorted(own):
+        run_git_cmd(f'git checkout --ours -- "{f}"', cwd=ws, check=False)
+        run_git_cmd(f'git add -- "{f}"', cwd=ws, check=False)
+    if own:
+        run_git_cmd(f'git commit --no-edit -m "Merge origin/{base} into {branch} — the card\'s contract files keep the branch\'s newer version"',
+                    cwd=ws, check=False)
+    push = str(run_git_cmd("git push origin HEAD 2>&1", cwd=ws, check=False) or "")
+    if "error:" in push.lower() or "rejected" in push.lower() or "fatal:" in push.lower():
+        return False, f"push after merging origin/{base} failed: {push[:200]}"
+    return True, (f"merged origin/{base} into {branch}" + (f" (contract files {sorted(own)} kept the branch's version)" if own else ""))
+
+
 def _merge_hephaestus_pr(key: str) -> bool:
     """auto mode: merge the PR of Hephaestus's current feature branch (gh resolves the repo from
-    the workspace's git remote). Returns True when the merge landed."""
+    the workspace's git remote). A merge GitHub refuses for conflicts is retried once after
+    `_resolve_contract_conflicts`. Returns True when the merge landed."""
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     ws = settings.AGENT_WORKSPACE
+    _MERGE_FAILURE.pop(key, None)
     try:
         import subprocess
         branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
@@ -361,19 +396,31 @@ def _merge_hephaestus_pr(key: str) -> bool:
             logger.warning(f"gate3 auto: no feature branch to merge for {key} (on '{branch}')")
             return False
         _label_ai_merged(key)
-        r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
-                          cwd=ws, capture_output=True, text=True, timeout=60)
-        if r.returncode == 0:
-            logger.info(f"🔀 gate3 auto: merged PR for {key} (branch {branch})")
-            return True
-        if _pr_merged(branch, ws):   # the merge landed; only what came after it failed
-            logger.warning(f"🔀 gate3 auto: merged PR for {key} (branch {branch}) — gh still exited "
-                           f"non-zero: {(r.stderr or '').strip()[:200]}")
-            return True
-        logger.warning(f"gate3 auto: merge failed for {key}: {(r.stderr or '')[:300]}")
+        for attempt in (1, 2):
+            r = subprocess.run(["gh", "pr", "merge", branch, "--merge", "--delete-branch"],
+                              cwd=ws, capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                logger.info(f"🔀 gate3 auto: merged PR for {key} (branch {branch})" + (" after resolving conflicts" if attempt == 2 else ""))
+                return True
+            if _pr_merged(branch, ws):   # the merge landed; only what came after it failed
+                logger.warning(f"🔀 gate3 auto: merged PR for {key} (branch {branch}) — gh still exited "
+                               f"non-zero: {(r.stderr or '').strip()[:200]}")
+                return True
+            err = (r.stderr or "")[:300]
+            if attempt == 1 and "conflict" in err.lower():
+                ok, note = _resolve_contract_conflicts(ws, key, branch)
+                logger.warning(f"gate3 auto: {key} has merge conflicts — {note}")
+                if ok:
+                    continue
+                _MERGE_FAILURE[key] = note
+                return False
+            logger.warning(f"gate3 auto: merge failed for {key}: {err}")
+            _MERGE_FAILURE[key] = err.strip()
+            return False
         return False
     except Exception as e:
         logger.warning(f"gate3 auto: merge error for {key}: {e}")
+        _MERGE_FAILURE[key] = str(e)
         return False
 
 
@@ -442,10 +489,17 @@ def on_code_ready_review(event):
             return [make_event("code.merged", {"issue_key": key,
                                                "summary": f"gate3 auto-merge: {res.get('summary', '')}"})]
         if approved:
+            why = _MERGE_FAILURE.get(key, "")
+            if "conflict" in why.lower():
+                # conflicts the chain could not resolve itself (outside the card's contract) are
+                # the coder's work: one revision with the files named, then a person
+                return [make_event("code.rejected", {"issue_key": key, "gaps": [f"auto-merge failed: {why}"],
+                                                     "summary": "approved, but the branch conflicts with origin/main",
+                                                     "revision": int(payload.get("revision", 0))})]
             # review passed but the merge itself failed → surface as approved, human completes it
             return [make_event("code.approved", {"issue_key": key,
                                                  "summary": res.get("summary", "") +
-                                                 " (auto-merge FAILED — merge manually)"})]
+                                                 f" (auto-merge FAILED — merge manually: {why[:160]})"})]
         return [make_event("code.rejected", {"issue_key": key,
                                              "gaps": res.get("gaps", []),
                                              "summary": res.get("summary", ""),
