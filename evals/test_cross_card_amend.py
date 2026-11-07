@@ -226,6 +226,23 @@ try:
     out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {},
                                             {"output": "Repo gates: PASSED\n- e2e: passed\nTest files the passing gates ran: ONODE-12.spec.ts (3 lines)"}))
     check("a green run clears it", out is None and st["passed"] is True and st["red_elsewhere"] == {}, st)
+    # ONODE-29 r10: a card DECLARED in modifies.cards is this round's work, never "elsewhere"
+    import core.tools.apollo_client as apc  # noqa: E402
+    _gdc4 = apc.get_design_contract
+    apc.get_design_contract = lambda k: {"modifies": {"cards": {"ONODE-16": ["TC-016"]}}} if k == "ONODE-12" else {}
+    try:
+        st = {"written": ["tests/node_demo/ONODE-12.spec.ts"]}
+        declared_only = "Repo gates: FAILED\n- e2e: failed\n      tests/node_demo/ONODE-16.spec.ts:40:3 › ONODE-16 › TC-016 ordering"
+        out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {}, {"output": declared_only}))
+        check("a red only in a DECLARED card → a Note to amend those tests herself, no red_elsewhere",
+              isinstance(out, Note) and "YOURS to amend" in out.text and "ONODE-16: TC-016" in out.text
+              and st["red_elsewhere"] == {}, (out, st))
+        out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st, {}, {"output": GATE_OUT}))
+        check("…with an undeclared card red as well, the undeclared one is RED ELSEWHERE and the declared one is not",
+              isinstance(out, Note) and "RED ELSEWHERE" in out.text and "ONODE-9" in st["red_elsewhere"]
+              and "ONODE-16" not in st["red_elsewhere"], (out, st))
+    finally:
+        apc.get_design_contract = _gdc4
     # the branch-spec list follows the declaration
     import core.tools.apollo_client as apc
     _gdc = apc.get_design_contract

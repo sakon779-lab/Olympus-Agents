@@ -106,6 +106,20 @@ def tests_must_pass_after(ctx):
                 touched = _branch_changed_files()
                 reds = red_in_other_cards(out, own, touched)
                 every = red_in_other_cards(out, "", ())
+                # a card this contract DECLARES in modifies.cards is this round's own work: its red
+                # tests are hers to amend (tool.spec_amend_scope allows exactly those CaseIDs), never
+                # "elsewhere". ONODE-29 r10: ONODE-16 was declared, Athena had amended its rows, and
+                # the hook still reported it as RED ELSEWHERE — a second automatic revision for
+                # work already assigned to this round.
+                try:
+                    from core.amend_scope import cross_cards
+                    from core.tools.apollo_client import get_design_contract
+                    declared = cross_cards(get_design_contract(own) or {}) if own else {}
+                except Exception:  # noqa: BLE001
+                    declared = {}
+                mine = {k: v for k, v in reds.items() if k in declared}
+                reds = {k: v for k, v in reds.items() if k not in declared}
+                every = {k: v for k, v in every.items() if k not in declared}
                 # many cards red at once = the environment, never one card's amendment to make
                 # (ONODE-29 r4: a rate limiter the QA compose never lifted — 146 tests, 9 cards)
                 env = environment_red({k: v for k, v in every.items() if k != own}, failing_count(out))
@@ -116,6 +130,13 @@ def tests_must_pass_after(ctx):
                                 f"'blocked' and a summary that starts with BLOCKED and quotes that line "
                                 f"verbatim — a person fixes the environment and redeploys.")
                 ctx.state["red_elsewhere"] = reds
+                if mine and not reds and set(every) <= set(mine) | {own}:
+                    what = "; ".join(f"{k}: {', '.join(declared.get(k) or v)}" for k, v in sorted(mine.items()))
+                    return Note(f"⛔ The red in {sorted(mine)} is DECLARED in this card's contract (modifies.cards) — "
+                                f"those tests are YOURS to amend in this round, not someone else's: rewrite exactly "
+                                f"{what} in their spec files to the amended CSV rows (tool.spec_amend_scope allows "
+                                f"exactly those CaseIDs and nothing else in those files), then run_project_checks "
+                                f"again. Do not report them as RED ELSEWHERE.")
                 if reds and set(every) == set(reds):
                     return Note(f"⛔ The ONLY red is in other cards' specs that this branch did not "
                                 f"touch — {format_red(reds)}. Those tests encode behaviour this card "
