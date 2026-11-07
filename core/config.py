@@ -379,17 +379,22 @@ class Settings(BaseSettings):
         cfg_provider = pick("PROVIDER", self.LLM_PROVIDER, str).strip().lower()
         cfg_base_url = pick("BASE_URL", self.LLM_BASE_URL or self.OLLAMA_BASE_URL, str)
         _warn_provider_url_mismatch(agent, cfg_provider, cfg_base_url)
+        model = self.get_model_for(agent)
+        # the trim budget follows the MODEL (7 Nov 2026, core/model_limits): an explicit
+        # <AGENT>_NUM_CTX is a deliberate cap and wins; else the model's own window; else NUM_CTX
+        from core.model_limits import context_window
+        num_ctx = pick("NUM_CTX", None, int) or context_window(model) or self.NUM_CTX
 
         return {
             "agent": agent,
-            "model": self.get_model_for(agent),
+            "model": model,
             "provider": cfg_provider,
             "api_key": pick("API_KEY", self.LLM_API_KEY, str),
             "base_url": cfg_base_url,
             "temperature": pick("TEMPERATURE", self.TEMPERATURE, float),
             # For a hosted provider num_ctx is NOT sent (the server owns its context window) —
             # it stays the budget core.history_trim trims against, so the same knob keeps working.
-            "num_ctx": pick("NUM_CTX", self.NUM_CTX, int),
+            "num_ctx": num_ctx,
             "num_predict": pick("NUM_PREDICT", self.NUM_PREDICT, int),
             "timeout": pick("TIMEOUT", self.LLM_TIMEOUT, int),
         }
