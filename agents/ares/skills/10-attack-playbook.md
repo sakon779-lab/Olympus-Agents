@@ -29,6 +29,9 @@
    before anything is stored; if they do not reproduce, the finding is refused — fix the steps or
    drop the hunch. Each request step needs an `expect` that shows the hole (the status and/or a
    body fragment an attacker should NOT get); a `sql` step with `expect.value` proves a side effect.
+   A step that only SETS THE SCENE — the victim's own purchase, a count that is the same on a fixed
+   system — carries `"setup": true`: it must hold for the replay to count, but it does not decide
+   OPEN or CLOSED. Without the marker a fixed system can never replay CLOSED (SEC-ONODE-23-1).
 7. **Ask WHO can do each step.** A request is something anyone can send; an `arm` step is you
    controlling a dependency (the payment gateway) — a real attacker cannot. The steps are replayed
    once more WITHOUT the `arm` steps: if the effect needs them, the finding is about trusting a

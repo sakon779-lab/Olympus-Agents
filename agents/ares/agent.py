@@ -121,6 +121,9 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
                 "\"Z{{run}}\" and the same in the query). A constant drifts — every replay adds "
                 "another row and the count stops meaning anything.")
     try:
+        if steps and all(isinstance(x, dict) and (x.get("setup") or not x.get("expect")) for x in steps):
+            return ("❌ NOT RECORDED — every expectation is marked setup; at least one step must show the hole "
+                    "(the status / body / row an attacker should not get).")
         verdict, transcript = sp.replay(steps, s)
     except sp.Refused as e:
         return f"[ERROR] replay refused: {e}"

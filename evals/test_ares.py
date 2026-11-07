@@ -163,6 +163,20 @@ try:
     gone = [{"request": {"method": "GET", "path": "/nope"}, "expect": {"status": 200}}]
     check("none of it holding is CLOSED", sp.replay(gone, aa._SESSION)[0] == sp.CLOSED)
     check("all of it holding is OPEN", v1 == sp.OPEN and v2 == sp.OPEN, (v1, t1))
+    # SEC-ONODE-23-1 (7 Nov 2026): the victim's purchase and a row count hold on the fixed system as
+    # on the broken one; marked setup, they set the scene and the evidence step alone decides
+    ANSWERS["/passes2"] = {"status": 409, "body": '{"detail": "txn_id already used"}', "headers": {}}
+    scene = [dict(steps[0], setup=True),
+             {"request": {"method": "POST", "path": "/passes2"}, "expect": {"status": 200, "body_contains": "Z"}},
+             {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}, "setup": True}]
+    check("setup steps holding + the evidence step failing → CLOSED", sp.replay(scene, aa._SESSION)[0] == sp.CLOSED)
+    check("…unmarked, the same steps can only be INCONCLUSIVE (why the marker exists)",
+          sp.replay([dict(s, setup=False) for s in scene], aa._SESSION)[0] == sp.INCONCLUSIVE)
+    broken_scene = [dict(scene[0], expect={"status": 500}, setup=True), scene[1]]
+    check("a setup step that does not hold → INCONCLUSIVE (the scene was not set), never CLOSED",
+          sp.replay(broken_scene, aa._SESSION)[0] == sp.INCONCLUSIVE)
+    out = aa.record_finding("all setup", "high", "x", "POST /passes", "x", [dict(steps[0], setup=True)])
+    check("a finding whose every expectation is setup is not recorded", "NOT RECORDED" in out and "setup" in out, out)
     out = aa.record_finding("Pass bought with a declined charge", "critical", "payment-bypass",
                             "POST /passes", "a pass without paying", steps)
     check("reproducing steps are recorded with an id", "SEC-ONODE-8-1 recorded" in out, out)

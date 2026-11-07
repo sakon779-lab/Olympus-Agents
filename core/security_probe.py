@@ -235,7 +235,12 @@ def replay(steps: List[Dict], session: Session) -> tuple:
     bought another, the count drifted to 2 and the replay said CLOSED over a hole still open."""
     run = uuid.uuid4().hex[:6].upper()
     steps = json.loads(json.dumps(steps or [], ensure_ascii=False).replace("{{run}}", run))
-    lines, results = [], []
+    # A step marked `"setup": true` sets the scene (the victim's purchase, a row count that is the
+    # same before and after the fix): it must still hold — else the replay proves nothing and is
+    # INCONCLUSIVE — but it never decides OPEN vs CLOSED. SEC-ONODE-23-1 (7 Nov 2026): its first
+    # purchase (201) and its row count held on the fixed system as they did on the broken one, so
+    # the replay could only ever say INCONCLUSIVE over a hole that was closed.
+    lines, results, setup_failed = [], [], []
     for i, st in enumerate(steps, 1):
         if "arm" in st:
             a = st["arm"]
@@ -247,7 +252,7 @@ def replay(steps: List[Dict], session: Session) -> tuple:
             want = (st.get("expect") or {}).get("value", "__none__")
             ok = want == "__none__" or got == want or str(got) == str(want)
             if want != "__none__":
-                results.append(ok)
+                (setup_failed.append(i) if not ok else None) if st.get("setup") else results.append(ok)
             lines.append(f"{i}. SQL → {json.dumps(got, default=str)[:200]}"
                          + ("" if want == "__none__" else f"  (want {want}) {'✓' if ok else '✗'}"))
             continue
@@ -261,11 +266,18 @@ def replay(steps: List[Dict], session: Session) -> tuple:
         if "body_contains" in exp:
             ok = ok and str(exp["body_contains"]) in str(res["body"])
         if exp:
-            results.append(ok)
+            if st.get("setup"):
+                if not ok:
+                    setup_failed.append(i)
+            else:
+                results.append(ok)
         lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')} → {res['status']} "
                      f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}" if exp else ""))
     session.clear_stubs()
-    if not results:
+    if setup_failed:
+        verdict = INCONCLUSIVE           # the scene was not set: the evidence steps prove nothing
+        lines.append(f"   setup step(s) {setup_failed} did not hold — the replay could not set the scene")
+    elif not results:
         verdict = INCONCLUSIVE           # nothing was claimed, nothing can be judged
     elif all(results):
         verdict = OPEN
