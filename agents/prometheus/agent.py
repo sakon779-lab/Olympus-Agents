@@ -1087,6 +1087,55 @@ def _check_layers_vs_delivered(contract: dict) -> list:
             f"without that her save refuses the edit and her Covers gate refuses the file."]
 
 
+def _check_changed_vs_delivered(contract: dict) -> list:
+    """An obligation whose TEXT a revision changes changes what the delivered rows citing it must
+    assert — those rows go into `modifies.cases`, so the test designer re-checks them (she may
+    leave one unchanged). ONODE-29 r21 (7 Nov 2026): the revision corrected the masking rule (B7)
+    from "last 4 characters" to "'****' + the last 2"; the two delivered rows citing it still
+    expected the old form, Artemis automated them verbatim, and the suite went red against correct
+    code. Ids are matched by text (assign_ids), so a changed text under the SAME id is exactly this
+    case. Fails open without a delivered CSV or a published contract."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.artifact_diff import delivered_rows
+        from core.test_obligations import covers_ids, obligations
+        published = get_design_contract(key)
+        if not isinstance(published, dict) or not published:
+            return []
+        before = {o.id: o.text for o in obligations(published)}
+        after = {o.id: o.text for o in obligations(contract)}
+        changed = {i for i, t in after.items() if i in before and " ".join(before[i].split()) != " ".join(t.split())}
+        if not changed:
+            return []
+        rows, found = delivered_rows(_athena_workspace(), f"test_designs/{key}.csv")
+        if not found or not rows:
+            return []
+    except Exception:  # noqa: BLE001
+        return []
+    mods = contract.get("modifies") if isinstance(contract.get("modifies"), dict) else {}
+    declared = {str(c) for c in (mods.get("cases") or [])}
+    hit = {}
+    for r in rows:
+        case = str(r.get("CaseID") or "").strip()
+        ids = set(covers_ids(r.get("Covers"))) & changed
+        if case and ids and case not in declared:
+            hit[case] = sorted(ids)
+    if not hit:
+        return []
+    cases = sorted(hit)
+    named = ", ".join(f"{c} ({'/'.join(v)})" for c, v in sorted(hit.items()))
+    return [f"this revision changes the text of {sorted(set(i for v in hit.values() for i in v))}, which delivered rows "
+            f"{named} of test_designs/{key}.csv cite — what "
+            f"they must assert may have changed. Add them to \"modifies\": {{\"cases\": {json.dumps(cases)}}} "
+            f"(with the cases already declared) so the test designer re-checks them."]
+
+
 def _check_ids_stable(contract: dict) -> list:
     """Obligation ids are POSITIONAL (E<n> = error_contract[n-1], B<n> = business_rules[n-1],
     X<n>, W<n>), and every delivered test row cites them. A revision that inserts, removes or
@@ -1433,6 +1482,12 @@ def save_design_contract(filename: str, content) -> str:
             "Revision removes the acceptance layer", kept_errors,
             "The test layers are a contract with QA: a revision keeps them. Fix the stranded rows by "
             "declaring them in `modifies.cases`, never by moving everything to `unit`."))
+
+    changed_errors = _guarded(_check_changed_vs_delivered, contract)
+    if changed_errors:
+        sections.append((
+            "Revision changes obligations delivered tests cite", changed_errors,
+            "A changed rule is a changed test: declare the rows that cite it in `modifies.cases`."))
 
     stranded_errors = _guarded(_check_layers_vs_delivered, contract)
     if stranded_errors:

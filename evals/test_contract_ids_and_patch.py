@@ -156,6 +156,27 @@ try:
 finally:
     apc.get_design_contract = _g
 
+print("\n== 6b. a revision that changes an obligation's text must declare the delivered rows citing it ==")
+import core.artifact_diff as _ad6  # noqa: E402
+_dr6, _g6 = _ad6.delivered_rows, apc.get_design_contract
+PUB6 = {"ticket": "ONODE-29", "business_rules": ["reconciliation masks the txn id, keeping the last 4 characters", "the price is rate times months"],
+        "error_contract": [], "worked_examples": [], "edge_cases": []}
+PUB6, _ = assign_ids(PUB6, None)
+_ad6.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-024", "Covers": "B1"}, {"CaseID": "TC-026", "Covers": "B1, W1"},
+                                        {"CaseID": "TC-030", "Covers": "B2"}], True)
+apc.get_design_contract = lambda k: PUB6 if k == "ONODE-29" else None
+try:
+    rev = dict(PUB6, business_rules=["reconciliation masks the txn id as '****' plus the last 2 characters", "the price is rate times months"])
+    rev, _ = assign_ids(rev, PUB6)
+    errs = pr._check_changed_vs_delivered(rev)
+    check("B1 reworded (same id) → the rows citing it are named, the one citing B2 is not",
+          len(errs) == 1 and "TC-024 (B1)" in errs[0] and "TC-026 (B1)" in errs[0] and "TC-030" not in errs[0], errs)
+    check("…declared in modifies.cases, the revision passes",
+          pr._check_changed_vs_delivered(dict(rev, modifies={"cases": ["TC-024", "TC-026"]})) == [])
+    check("whitespace-only changes are not a change", pr._check_changed_vs_delivered(dict(rev, business_rules=[PUB6["business_rules"][0] + "  ", PUB6["business_rules"][1]], obligation_ids=PUB6["obligation_ids"])) == [])
+finally:
+    _ad6.delivered_rows, apc.get_design_contract = _dr6, _g6
+
 print("\n== 7. the registries ==")
 from core.roles import load_role  # noqa: E402
 from core.guardrails import REGISTRY  # noqa: E402
