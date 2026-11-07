@@ -234,7 +234,8 @@ def on_design_approved_athena(event):
         task += (f"\n\nTHIS IS A REVISION. Themis REJECTED the test design: "
                  f"{payload.get('summary', '')}\n{gaps}\n"
                  f"Your previous CSV is on your branch — read it, close every gap above, and "
-                 f"save + commit + push again (the open PR updates).")
+                 f"save + commit + push again (the open PR updates). Send ONLY the rows you change or "
+                 f"add: the save keeps every other delivered row verbatim.")
     res = _run_resuming(run_athena_task, task, "Athena", key)
     blocked = _blocked_on_contract(res)
     if blocked:

@@ -1581,6 +1581,9 @@ You MUST use these exact argument names:
 4. `save_test_design(filename, content)` — ⚡ on success it AUTO-delivers: commit + push +
    create_pr happen inside the tool. When the result shows a PR URL, your NEXT action is
    `task_complete` — do NOT call any git tool yourself.
+   📝 AMENDING A DELIVERED CSV (a revision, or another card's file): send ONLY the rows you change
+   or add — the tool keeps every other delivered row verbatim from origin/main. Re-typing a whole
+   delivered file is how replies get CUT at the output limit and how untouched rows drift.
 5. `git_commit(message)` — fallback only (auto-delivery failed)
 6. `git_push()` — fallback only; call with NO arguments (auto-detects the current branch). NEVER pass a branch name.
 7. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head.
