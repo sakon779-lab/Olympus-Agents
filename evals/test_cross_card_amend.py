@@ -583,7 +583,11 @@ try:
     check("rewording in place is fine", pr._check_ids_stable(rev) == [])
     rev = dict(PUB2, ticket="ONODE-29", business_rules=PUB2["business_rules"][:2])
     errs = pr._check_ids_stable(rev)
-    check("removing a rule is named as a missing id", any("missing from this revision: ['B3']" in e for e in errs), errs)
+    check("removing a rule is named as a missing id, with its published text to restore",
+          any("missing from this revision" in e and 'B3 = "reconciliation masks txn_id"' in e for e in errs), errs)
+    rev = dict(PUB2, ticket="ONODE-29", business_rules=PUB2["business_rules"][:2] + ["AMENDMENT (this revision): only test_layers change"])
+    check("an in-place rewrite that resembles no other item is the author's call (r12: the per-revision note)",
+          pr._check_ids_stable(rev) == [])
     rev = dict(PUB2, ticket="ONODE-29", error_contract=[PUB2["error_contract"][1], PUB2["error_contract"][0]])
     errs = pr._check_ids_stable(rev)
     check("swapped error rows re-label E1/E2", len(errs) == 1 and "E1 (" in errs[0] and "E2 (" in errs[0], errs)

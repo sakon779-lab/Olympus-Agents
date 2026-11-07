@@ -1112,26 +1112,38 @@ def _check_ids_stable(contract: dict) -> list:
     except Exception:  # noqa: BLE001
         return []
     import difflib
+
+    def sim(a, b):
+        return difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+    # a SHIFT, not a rewording: the published text now sits under another id, or the text now
+    # under this id is another published item's. An in-place rewrite that resembles nothing
+    # else is the author's call (r12: B13, a note about "this revision", is reworded every time
+    # and was refused five times by a plain similarity threshold).
     moved, gone = [], []
     for oid, text in before.items():
         if oid not in after:
             gone.append(oid)
             continue
-        if difflib.SequenceMatcher(None, text.lower(), after[oid].lower()).ratio() < 0.5:
-            # the text under this id is something else now — was it just shifted?
-            where = next((o for o, t in after.items() if o[0] == oid[0] and t == text), None)
-            moved.append(f"{oid} ('{text[:50]}…' is now {where or 'gone'}; {oid} now reads '{after[oid][:50]}…')")
+        if sim(text, after[oid]) >= 0.5:
+            continue
+        elsewhere = next((o for o, t in after.items() if o != oid and o[0] == oid[0] and sim(t, text) >= 0.8), None)
+        came_from = next((o for o, t in before.items() if o != oid and o[0] == oid[0] and sim(t, after[oid]) >= 0.8), None)
+        if elsewhere or came_from:
+            moved.append(f"{oid}: its published text is now at {elsewhere or '?'} and {oid} now carries "
+                         f"{came_from or 'other text'}. Published {oid} = \"{text[:400]}\"")
     if not moved and not gone:
         return []
     out = []
     if moved:
-        out.append("obligation ids are positional and the delivered tests cite them — this revision re-labels "
-                   + "; ".join(moved[:6]) + (f"; +{len(moved) - 6} more" if len(moved) > 6 else "")
-                   + ". Keep every published item at its position (reword in place if you must), APPEND new "
+        out.append("obligation ids are positional and the delivered tests cite them — this revision re-labels:\n    "
+                   + "\n    ".join(moved[:6]) + (f"\n    +{len(moved) - 6} more" if len(moved) > 6 else "")
+                   + "\n  Keep every published item at its position (reword in place if you must), APPEND new "
                    "items at the end, and retire an item by leaving its text with '(retired)' rather than deleting it.")
     if gone:
-        out.append(f"published obligation ids missing from this revision: {gone} — an item is retired in place, never removed "
-                   f"(the delivered rows that cite it would point at nothing)")
+        out.append("published obligation ids missing from this revision — an item is retired in place, never removed "
+                   "(the delivered rows that cite it would point at nothing):\n    "
+                   + "\n    ".join(f"{oid} = \"{before[oid][:400]}\"" for oid in gone[:8]))
     return out
 
 
