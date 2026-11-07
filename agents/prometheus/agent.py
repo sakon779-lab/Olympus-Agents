@@ -1623,10 +1623,13 @@ def _apply_revision(published: dict, changes: dict):
         if str(oid) not in where:
             errors.append(f"replace: {oid} is not an obligation of the published contract")
     for field, items in (changes.get("append") or {}).items():
-        if field not in fields.values():
-            errors.append(f"append: {field!r} is not a list the ids are drawn from ({sorted(fields.values())})")
-        elif not isinstance(items, list):
+        # any LIST key may be appended to (notes, out_of_scope, files_to_touch, …) — ONODE-32 r3: append
+        # to `notes` was refused, the model used `set` instead, replaced the list whole and lost the
+        # literals it had added the turn before, ten times
+        if not isinstance(items, list):
             errors.append(f"append: {field} needs a list")
+        elif field not in fields.values() and published.get(field) is not None and not isinstance(published.get(field), list):
+            errors.append(f"append: {field!r} is not a list in the published contract — use set")
     sets = changes.get("set") or {}
     if not isinstance(sets, dict):
         errors.append("set must be an object of top-level keys")
@@ -1868,7 +1871,7 @@ Use these EXACT argument names:
    FIRST VERSIONS ONLY. Obligation ids (W/E/X/B) are assigned by the system and travel with each item's text
    across revisions — never renumber, never re-order to "fix" an id.
 4b. `revise_design_contract(changes)` — A REVISION IS A PATCH on the published contract, never a rewrite:
-   {{"ticket": "<KEY>", "set": {{"test_layers": {{"B8": "unit"}}, "modifies": {{...}}}}, "append": {{"business_rules": ["…"]}},
+   {{"ticket": "<KEY>", "set": {{"test_layers": {{"B8": "unit"}}, "modifies": {{...}}}}, "append": {{"business_rules": ["…"], "notes": ["…"]}},
    "replace": {{"B7": "reworded rule"}}, "retire": ["X3"]}} — only the keys that change. `set.test_layers` merges entry by
    entry; the lists (rules, errors, edge cases, examples) change only through append / replace / retire. The result
    passes every gate save_design_contract runs, then publish_design_contract as usual.

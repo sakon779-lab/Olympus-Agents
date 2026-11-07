@@ -106,9 +106,12 @@ check("append at the end, replace by id in place, retire removes the item",
 m2, rep = assign_ids(m, PUB)
 check("…and assign_ids over the result: B4 kept (reworded), B2 retired, the appended rule is B5",
       m2["obligation_ids"]["business_rules"] == ["B3", "B4", "B1", "B5"] and rep["retired"] == ["B2"], (m2["obligation_ids"], rep))
-_, errs = pr._apply_revision(PUB, {"set": {"business_rules": ["whole"]}, "retire": ["B9"], "append": {"nope": []}})
-check("refusals: a list set whole, an unknown id, an unknown list — all at once",
-      len(errs) == 3 and any("never whole" in e for e in errs) and any("B9" in e for e in errs) and any("'nope'" in e for e in errs), errs)
+_, errs = pr._apply_revision(PUB, {"set": {"business_rules": ["whole"]}, "retire": ["B9"], "append": {"summary": ["x"]}})
+check("refusals: a list set whole, an unknown id, append to a non-list — all at once",
+      len(errs) == 3 and any("never whole" in e for e in errs) and any("B9" in e for e in errs) and any("'summary'" in e for e in errs), errs)
+m, errs = pr._apply_revision(dict(PUB, notes=["first"]), {"append": {"notes": ["second"], "out_of_scope": ["new key"]}})
+check("append to any list key keeps what is there (ONODE-32 r3: set replaced notes whole ten times)",
+      errs == [] and m["notes"] == ["first", "second"] and m["out_of_scope"] == ["new key"], (m.get("notes"), errs))
 _, errs = pr._apply_revision(PUB, {"bogus": 1})
 check("an unknown change key is refused by name", len(errs) == 1 and "bogus" in errs[0], errs)
 _, errs = pr._apply_revision(None, {"set": {}})
