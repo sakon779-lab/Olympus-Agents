@@ -1678,6 +1678,25 @@ def _apply_revision(published: dict, changes: dict):
     for k, v in sets.items():
         if k == "test_layers" and isinstance(v, dict) and isinstance(merged.get("test_layers"), dict):
             merged["test_layers"] = {**merged["test_layers"], **{str(a): b for a, b in v.items()}}
+        elif k == "modifies" and isinstance(v, dict) and isinstance(merged.get("modifies"), dict):
+            # `modifies.cards` merges CARD BY CARD — a card already declared stays declared unless
+            # the patch names it with an empty list. ONODE-32 r6 (7 Nov 2026): the published contract
+            # declared ONODE-8 TC-014; a run found ONODE-10/12 red too, the revision `set` modifies to
+            # those two, ONODE-8 fell out, and the next run was red on ONODE-8 — one revision wasted.
+            # `cases` (the card's own delivered rows) is replaced whole, as before.
+            mod = dict(merged["modifies"])
+            for mk, mv in v.items():
+                if mk == "cards" and isinstance(mv, dict) and isinstance(mod.get("cards"), dict):
+                    cards = dict(mod["cards"])
+                    for ck, cv in mv.items():
+                        if cv:
+                            cards[str(ck)] = cv
+                        else:
+                            cards.pop(str(ck), None)
+                    mod["cards"] = cards
+                else:
+                    mod[mk] = mv
+            merged["modifies"] = mod
         else:
             merged[k] = v
     merged["ticket"] = str(changes.get("ticket") or published.get("ticket") or "").strip().upper() or merged.get("ticket")
@@ -1898,7 +1917,7 @@ Use these EXACT argument names:
 4b. `revise_design_contract(changes)` — A REVISION IS A PATCH on the published contract, never a rewrite:
    {{"ticket": "<KEY>", "set": {{"test_layers": {{"B8": "unit"}}, "modifies": {{...}}}}, "append": {{"business_rules": ["…"], "notes": ["…"]}},
    "replace": {{"B7": "reworded rule"}}, "retire": ["X3"]}} — only the keys that change. `set.test_layers` merges entry by
-   entry; the lists (rules, errors, edge cases, examples) change only through append / replace / retire. The result
+   entry and `set.modifies.cards` card by card (a card already declared stays; `"<KEY>": []` removes it); the lists (rules, errors, edge cases, examples) change only through append / replace / retire. The result
    passes every gate save_design_contract runs, then publish_design_contract as usual.
 5. `publish_design_contract(issue_key)` — after the contract is saved, publish it to Apollo's knowledge base so Hephaestus and Athena can consume it. issue_key = the parent ticket (e.g. "SCRUM-29").
 6. `task_complete(summary)`
@@ -2410,7 +2429,7 @@ def _turn(st: dict) -> dict:
         # back a rejection it has already read. PLRS-104 came back with the identical four
         # problems five times and then hit max_steps with nothing saved. The full text was in
         # its history each time — repeating it a sixth time is not what is missing.
-        if action == "save_design_contract" and not res.get("success"):
+        if action in ("save_design_contract", "revise_design_contract") and not res.get("success"):
             sig = re.sub(r"\s+", " ", str(result_for_ai))[:400]
             if sig == last_save_rejection:
                 repeated_rejections += 1
@@ -2476,6 +2495,12 @@ def _turn(st: dict) -> dict:
                 history.append({"role": "assistant", "content": content})
                 history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
                 raise Next()
+            contract_saved = True
+        # A PATCH THAT SAVED IS A SAVE. ONODE-32 r6: revise_design_contract saved and published, then
+        # task_complete was refused "no contract saved yet" (only save_design_contract set the flag);
+        # the model re-did the revision and tried a whole-contract save that the gates rejected.
+        # The literal gates already passed on the published version; the revision gates ran inside.
+        if action == "revise_design_contract" and res.get("success"):
             contract_saved = True
         if action == "publish_design_contract" and res.get("success"):
             # THEMIS REVIEWS BEFORE THE ROUND CAN END. The reviewer was wired only into the

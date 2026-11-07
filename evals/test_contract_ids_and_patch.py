@@ -23,6 +23,8 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 os.environ["RECORD_HISTORY"] = "0"
+import tempfile  # noqa: E402
+os.environ.setdefault("CHECKPOINT_DIR", tempfile.mkdtemp(prefix="ids_patch_"))
 
 import core.network_fix  # noqa: F401,E402
 from core.config import settings  # noqa: E402
@@ -112,6 +114,12 @@ check("refusals: a list set whole, an unknown id, append to a non-list — all a
 m, errs = pr._apply_revision(dict(PUB, notes=["first"]), {"append": {"notes": ["second"], "out_of_scope": ["new key"]}})
 check("append to any list key keeps what is there (ONODE-32 r3: set replaced notes whole ten times)",
       errs == [] and m["notes"] == ["first", "second"] and m["out_of_scope"] == ["new key"], (m.get("notes"), errs))
+PUBM = dict(PUB, modifies={"cases": ["TC-002"], "cards": {"ONODE-8": ["TC-014"], "ONODE-16": ["TC-016"]}})
+m, errs = pr._apply_revision(PUBM, {"set": {"modifies": {"cards": {"ONODE-10": ["TC-006"], "ONODE-12": ["TC-021"], "ONODE-16": []}, "cases": ["TC-004"]}}})
+check("set.modifies.cards merges card by card: declared cards stay, [] removes one, cases replaced (ONODE-32 r6)",
+      errs == [] and m["modifies"] == {"cases": ["TC-004"], "cards": {"ONODE-8": ["TC-014"], "ONODE-10": ["TC-006"], "ONODE-12": ["TC-021"]}}, (m.get("modifies"), errs))
+m, errs = pr._apply_revision(dict(PUB, modifies={"cases": []}), {"set": {"modifies": {"cards": {"ONODE-8": ["TC-014"]}}}})
+check("…a first cross-card declaration on a contract with none", errs == [] and m["modifies"] == {"cases": [], "cards": {"ONODE-8": ["TC-014"]}}, m.get("modifies"))
 _, errs = pr._apply_revision(PUB, {"bogus": 1})
 check("an unknown change key is refused by name", len(errs) == 1 and "bogus" in errs[0], errs)
 _, errs = pr._apply_revision(None, {"set": {}})
@@ -134,6 +142,33 @@ try:
 finally:
     apc.get_design_contract, pr.save_design_contract = _o[0], _o[1]
     ac.set_issue_key(_o[2])
+
+print("\n== 5b. a revision that saved is a save: revise → publish → task_complete is accepted (ONODE-32 r6) ==")
+from core.config import settings as _st  # noqa: E402
+_st.CURRENT_AGENT_NAME = "Prometheus"
+_ol = (pr.query_qwen_with_retry, pr.execute_tool_dynamic, pr._themis_verdict)
+script = ['{"action": "revise_design_contract", "args": {"changes": {"ticket": "LG-9", "set": {"modifies": {"cards": {"LG-1": ["TC-1"]}}}}}}',
+          '{"action": "publish_design_contract", "args": {"issue_key": "LG-9"}}',
+          '{"action": "task_complete", "args": {"summary": "revised and published"}}']
+seen_tools = []
+pr.query_qwen_with_retry = lambda history, **kw: script[min(len(seen_tools), len(script) - 1)]
+
+
+def _fake_exec(action, args):
+    seen_tools.append(action)
+    if action == "revise_design_contract":
+        return {"success": True, "output": "🩹 patch applied to the published LG-9 ({'set': 1}) → ✅ Design Contract saved: x"}
+    return {"success": True, "output": "✅ Design Contract published to Apollo KB as 'LG-9-DESIGN'"}
+
+
+pr.execute_tool_dynamic = _fake_exec
+pr._themis_verdict = lambda key: {"approved": True}
+try:
+    r = pr.run_prometheus_task("Revise LG-9", job_id="lg_rev_saved", max_steps=6)
+    check("the round ends on the first task_complete, nothing re-done",
+          r == "revised and published" and seen_tools == ["revise_design_contract", "publish_design_contract"], (r, seen_tools))
+finally:
+    pr.query_qwen_with_retry, pr.execute_tool_dynamic, pr._themis_verdict = _ol
 
 print("\n== 6. consumers ==")
 import agents.athena.agent as at  # noqa: E402
