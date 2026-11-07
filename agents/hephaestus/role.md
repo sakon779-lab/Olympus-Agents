@@ -58,6 +58,7 @@ guardrails:
 - loop.write_reject_cap
 - loop.intervention_cap
 - loop.repeated_read
+- loop.repeat_call
 - loop.same_failure_identity
 - loop.nothing_written
 - completion.pr_required

@@ -551,6 +551,26 @@ finally:
     ch._ATHENA_CONTRACT_REVISIONS.clear()
     ch._ATHENA_CONTRACT_REVISIONS.update(_orig5[2])
 
+print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
+import agents.hephaestus.agent as _hp  # noqa: E402
+import core.tools.git_ops as _go10  # noqa: E402
+_rg10 = _go10.run_git_cmd
+try:
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ".olympus/contracts/ONODE-29.json\n.olympus/contracts/ONODE-29.md\n"
+    note = _hp._contract_only_note("ws", "ONODE-29")
+    check("only the contract on the branch → the note: run once, cite if needed, open the PR",
+          "CONTRACT-ONLY REVISION ROUND" in note and "create_pr" in note and "ONODE-29.json" in note, note)
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ".olympus/contracts/ONODE-29.json\nsrc/routes/passes.ts\n"
+    check("a source change on the branch → no note", _hp._contract_only_note("ws", "ONODE-29") == "")
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ""
+    check("a fresh branch (nothing yet) → no note", _hp._contract_only_note("ws", "ONODE-29") == "")
+    from core.guardrails import REGISTRY as _R10
+    from core.roles import load_role as _lr10
+    check("Hephaestus is on loop.repeat_call now (40 identical failing run_command calls)",
+          "Hephaestus" in _R10["loop.repeat_call"].sites and "loop.repeat_call" in _lr10("Hephaestus").guardrails)
+finally:
+    _go10.run_git_cmd = _rg10
+
 print("\n== 7. the registries ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402

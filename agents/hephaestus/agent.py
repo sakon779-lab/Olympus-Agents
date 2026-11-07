@@ -298,6 +298,29 @@ def _ui_missing_tokens(workspace: str, stack: str, key: str = None) -> list:
         return []
 
 
+def _contract_only_note(workspace: str, key: str = None) -> str:
+    """When the resumed branch carries ONLY the card's contract revision — no source, no test —
+    the round is a contract-only one: the code is already delivered on main, and the job is to
+    verify the delivered tests still cite the revised obligations, add one citing test if not,
+    and OPEN THE PR for the branch. ONODE-29 r9 (7 Nov 2026): told nothing of this, Hephaestus
+    spent 40 run_command calls grepping origin/main's test file for one citation and the round
+    ended at step 52 "no code written" with no PR. "" when the branch changes anything else."""
+    try:
+        from core.tools.git_ops import run_git_cmd
+        out = str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=workspace, check=False) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+    names = [n.strip().replace("\\", "/") for n in out.splitlines() if n.strip() and not n.startswith("fatal")]
+    if not names or not all(n.startswith(".olympus/contracts/") for n in names):
+        return ""
+    return (f"\n\n♻️ CONTRACT-ONLY REVISION ROUND: this branch changes nothing but {names} — the card's code "
+            f"is already delivered on main. Do NOT re-implement it and do NOT re-read it file by file. "
+            f"Your whole job, in this order: (1) run the test suite ONCE; (2) if the revision added or "
+            f"re-layered an obligation that no delivered test cites, write ONE citing unit test; "
+            f"(3) git_commit (only if you wrote one), git_push, create_pr, task_complete. A branch that "
+            f"carries only the contract commit still needs its PR — open it. Anything beyond this is waste.")
+
+
 def _issue_key_from_workspace(workspace: str) -> str:
     """The card key from the branch name (feature/<KEY>-hephaestus-…)."""
     from core.tools.git_ops import run_git_cmd
@@ -1691,6 +1714,12 @@ def _turn(st: dict) -> dict:
 
             res_data = run_tool("Hephaestus", action, args, execute_tool_dynamic, step=step, max_steps=max_steps)
             result_for_ai = res_data["output"]
+
+            if action == "git_setup_workspace" and res_data["success"]:
+                _note = _contract_only_note(settings.AGENT_WORKSPACE, args.get("issue_key"))
+                if _note:
+                    result_for_ai += _note
+                    print("♻️ contract-only revision round — verify, cite if needed, open the PR")
 
             # THE STACK IS A FACT OF THE REPO. On a repo's first round there is no clone when the
             # round starts, so the stack resolved then is the role default — ONODE-1 (a Node repo)
