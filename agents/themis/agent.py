@@ -714,8 +714,12 @@ def _validate_amend_scope(issue_key: str, contract: dict) -> list:
         errors += [f"{key}: {p}" for p in check_amend_scope(d, allowed)]
         for tc in (declared_ids or []):
             if tc not in d["modified"] and tc not in d["added"] and tc not in d["removed"]:
-                errors.append(f"{key}: {tc} is declared in modifies.cards but the row is unchanged "
-                              f"— amend it, or drop it from the declaration")
+                # advisory, not a gap: the amendment may already be on origin/main (ONODE-29 r15 —
+                # ONODE-16's rows were amended and merged in an earlier round, the declaration
+                # stayed, and the unchanged rows refused the round). An unchanged row breaks
+                # nothing; a missing amendment shows up red in the suite, where it belongs.
+                logger.info(f"ℹ️ {key}: {tc} is declared in modifies.cards and unchanged vs origin/main "
+                            f"(already delivered, or a stale declaration) — not a gap")
     return errors
 
 

@@ -180,9 +180,8 @@ try:
     write_csv("ONODE-12", a12)
     write_csv("ONODE-16", [{"CaseID": "TC-016", "ExpectedResult": "200 ordered, distinct txn_ids"}])
     errs = tm._validate_amend_scope("ONODE-23", C23)
-    check("declared rows amended, nothing else touched → one gap left: TC-017 declared but unchanged",
-          errs == ["ONODE-12: TC-017 is declared in modifies.cards but the row is unchanged — amend it, "
-                   "or drop it from the declaration"], errs)
+    check("declared rows amended, nothing else touched → clean (TC-017 declared but unchanged is advisory: "
+          "its amendment may already be on origin/main — ONODE-29 r15)", errs == [], errs)
     c23b = {"modifies": {"cards": {"ONODE-12": ["TC-003"], "ONODE-16": ["TC-016"]}}}
     check("…with the declaration matching the change, gate 2 is clean", tm._validate_amend_scope("ONODE-23", c23b) == [])
     a12[2]["ExpectedResult"] = "402 reworded"
