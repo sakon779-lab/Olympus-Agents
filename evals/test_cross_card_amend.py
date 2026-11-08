@@ -874,6 +874,15 @@ finally:
     (_th5g.get_design_contract, _th5g._fetch_test_cases, _th5g._validate_saved_csv,
      _th5g._validate_amend_scope, _th5g._judge) = _o5h
 
+print("\n== 5h2. what a test-maintenance card IS: modifies.cards and no HTTP surface (ONODE-40) ==")
+_m = {"ticket": "ONODE-40", "endpoints": [{"method": "SCRIPT", "path": "api/test_designs/ONODE-15.csv"}],
+      "business_rules": ["ONODE-15 TC-011 is retired"], "modifies": {"cards": {"ONODE-15": ["TC-011"]}}}
+check("SCRIPT-only endpoints + modifies.cards → maintenance, whatever layer its rules default to",
+      am.is_maintenance_card(_m))
+check("…a card with an HTTP endpoint that also amends others is NOT (it has its own suite)",
+      not am.is_maintenance_card(dict(_m, endpoints=[{"method": "POST", "path": "/passes"}])))
+check("…nor a card that amends nothing", not am.is_maintenance_card(dict(_m, modifies={})))
+
 print("\n== 5i. Artemis: a maintenance card's own missing CSV is expected, not a stop (ONODE-38) ==")
 import core.guard_hooks as _gh5i  # noqa: E402
 import core.tools.apollo_client as _ac5i  # noqa: E402

@@ -197,8 +197,8 @@ def no_csv_after(ctx):
         from core.tools.apollo_client import get_design_contract
         key = (get_issue_key() or "").upper()
         contract = get_design_contract(key) if key else None
-        if key and fp.endswith(f"{key}.csv") and isinstance(contract, dict) and cross_cards(contract) \
-                and not any(o.acceptance for o in obligations(contract)):
+        from core.amend_scope import is_maintenance_card
+        if key and fp.endswith(f"{key}.csv") and is_maintenance_card(contract):
             listed = "; ".join(f"{ck}: {', '.join(ids)}" for ck, ids in sorted(cross_cards(contract).items()))
             return Rewrite(f"ℹ️ {key} has no test design CSV of its own, and none is expected: it is a "
                            f"test-maintenance card. Its work is the OTHER cards' tests its contract amends "

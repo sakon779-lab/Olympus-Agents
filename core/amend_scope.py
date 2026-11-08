@@ -132,6 +132,20 @@ def allowed_cases(file_key, current_key, contract_of) -> list:
     return out
 
 
+def is_maintenance_card(contract) -> bool:
+    """A test-maintenance card: its deliverable is other cards' delivered tests (`modifies.cards`)
+    and it has no HTTP surface of its own — every endpoint it declares is a SCRIPT (the CSVs it
+    edits) or it declares none. ONE definition for the chain, gate 2 and Artemis's guards.
+
+    8 Nov 2026: the first definition was "no acceptance obligation of its own"; ONODE-38's designer
+    happened to put every rule at unit, ONODE-40's left its business rules at their default
+    (acceptance) — and gate 2 refused it for having no CSV of its own."""
+    if not isinstance(contract, dict) or not cross_cards(contract):
+        return False
+    eps = [e for e in contract.get("endpoints") or [] if isinstance(e, dict)]
+    return all(str(e.get("method") or "").strip().upper() == "SCRIPT" for e in eps)
+
+
 def brief(contract, key, kind="design", service=None) -> str:
     """The first-message paragraph for Athena (`design`) or Artemis (`spec`) when the card
     amends other cards' delivered tests; "" when it does not (prompts stay byte-identical)."""

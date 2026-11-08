@@ -740,7 +740,8 @@ def review_tests(issue_key: str) -> dict:
     # applies to a card that has its own acceptance layer.
     from core.amend_scope import cross_cards as _cross_cards
     from core.test_obligations import obligations as _obligations
-    maintenance_only = bool(_cross_cards(contract)) and not any(o.acceptance for o in _obligations(contract))
+    from core.amend_scope import is_maintenance_card
+    maintenance_only = is_maintenance_card(contract)
     if len(cases) < MIN_TEST_CASES and not maintenance_only:
         return _result("tests", {"verdict": "REJECT",
                                  "gaps": [f"only {len(cases)} test case(s) synced for {issue_key} "

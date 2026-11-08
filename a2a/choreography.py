@@ -406,7 +406,8 @@ def _maintenance_only(key: str) -> bool:
         c = get_design_contract(key)
     except Exception:  # noqa: BLE001
         return False
-    return isinstance(c, dict) and bool(cross_cards(c)) and not any(o.acceptance for o in obligations(c))
+    from core.amend_scope import is_maintenance_card
+    return is_maintenance_card(c)
 
 
 def _deliver_contract_branch(key: str):
