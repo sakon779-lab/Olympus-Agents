@@ -1025,9 +1025,43 @@ def review_code(issue_key: str, changes: str) -> dict:
                  "and is on main, so it is not in this diff by design. Judge the contract change and the "
                  "tests against the REVISED contract; do not ask for source changes that already "
                  "shipped.\n\n")
+    # A revision that changes only how the contract is TESTED (layers, the rows it declares, the
+    # id map) — no rule, example, error or endpoint — asks nothing of the delivered code, and an
+    # LLM shown a contract-only diff keeps answering "the code is not in the diff" (ONODE-23,
+    # 8 Nov 2026: E11 → unit + TC-014/TC-015 declared, rejected twice). Decided by the machine.
+    keys = _contract_change_keys(issue_key) if contract_files and len(contract_files) + len(test_files) == len(changed) else None
+    if keys is not None and keys and keys <= BOOKKEEPING_KEYS:
+        return _result("code", {"verdict": "APPROVE", "gaps": [],
+                                "summary": f"bookkeeping revision of delivered code — only {sorted(keys)} changed "
+                                           f"(machine-verified against origin/main); no behaviour to review"})
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
            f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
+
+
+# contract keys that say how the contract is TESTED, never what the code does
+BOOKKEEPING_KEYS = frozenset({"test_layers", "modifies", "obligation_ids", "notes"})
+
+
+def _contract_change_keys(issue_key: str):
+    """The top-level contract keys the card's branch changes against origin/main, read in the
+    developer's clone (where gate 3's diff comes from). None when either side cannot be read."""
+    import subprocess
+    try:
+        from core.contract_store import contract_dir_rel
+        ws = settings.workspace_for("Hephaestus", issue_key)
+        rel = f"{contract_dir_rel()}/{issue_key}.json"
+        subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=ws, capture_output=True, timeout=60)
+        old = subprocess.run(["git", "show", f"origin/main:{rel}"], cwd=ws, capture_output=True,
+                             text=True, encoding="utf-8", timeout=30)
+        new = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=ws, capture_output=True,
+                             text=True, encoding="utf-8", timeout=30)
+        if old.returncode != 0 or new.returncode != 0:
+            return None
+        a, b = json.loads(old.stdout), json.loads(new.stdout)
+    except Exception:  # noqa: BLE001 — unreadable = the reviewer decides, as before
+        return None
+    return {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
 
 
 def _is_test_path(path: str) -> bool:

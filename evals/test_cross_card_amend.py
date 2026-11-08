@@ -823,6 +823,19 @@ try:
     _th5g._card_merged_before = lambda key: True
     _th5g.review_code("ONODE-31", diff + "diff --git a/src/server.ts b/src/server.ts\n+z\n")
     check("…nor a diff that touches source", "DELIVERED by an earlier" not in seen5g[-1])
+    # ONODE-23 (8 Nov 2026): a revision that only moves layers / declares rows was rejected twice
+    _ck = _th5g._contract_change_keys
+    try:
+        _th5g._contract_change_keys = lambda key: {"test_layers", "modifies", "obligation_ids"}
+        n = len(seen5g)
+        r = _th5g.review_code("ONODE-23", diff)
+        check("a bookkeeping-only revision is approved by the machine, no LLM asked",
+              r["verdict"] == "APPROVE" and "bookkeeping" in r["summary"] and len(seen5g) == n, r)
+        _th5g._contract_change_keys = lambda key: {"test_layers", "business_rules"}
+        _th5g.review_code("ONODE-23", diff)
+        check("…a revision that changes a rule still goes to the reviewer", len(seen5g) == n + 1)
+    finally:
+        _th5g._contract_change_keys = _ck
 finally:
     (_th5g.get_design_contract, _th5g._code_rules_gate, _th5g._judge, _th5g._card_merged_before) = _o5g
 
