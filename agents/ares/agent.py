@@ -124,6 +124,20 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
         if steps and all(isinstance(x, dict) and (x.get("setup") or not x.get("expect")) for x in steps):
             return ("❌ NOT RECORDED — every expectation is marked setup; at least one step must show the hole "
                     "(the status / body / row an attacker should not get).")
+        # Two or more deciding steps: say which ones ARE the hole. The replay after the fix closes
+        # only when every deciding step stops holding, so a step that holds before AND after (the
+        # limiter firing for the same key, the victim's row existing) left unmarked keeps a fixed
+        # hole INCONCLUSIVE forever. SEC-ONODE-23-1, SEC-ONODE-29-1, SEC-ONODE-32-2 (7–8 Nov 2026):
+        # each needed a person to re-label a step after its fix card passed QA.
+        deciding = [i for i, x in enumerate(steps, 1)
+                    if isinstance(x, dict) and x.get("expect") and not x.get("setup")]
+        unlabeled = [i for i in deciding if not steps[i - 1].get("evidence")]
+        if len(deciding) > 1 and unlabeled:
+            return (f"❌ NOT RECORDED — steps {deciding} all decide the verdict. Mark each step that IS the "
+                    f"hole `\"evidence\": true` (it must STOP holding once the hole is fixed: the bypass "
+                    f"answering 200, the leaked value appearing) and every step that should still hold "
+                    f"after the fix `\"setup\": true` (the scene, and controls that already work — e.g. "
+                    f"the limiter refusing the SAME key). Unlabeled: {unlabeled}.")
         verdict, transcript = sp.replay(steps, s)
     except sp.Refused as e:
         return f"[ERROR] replay refused: {e}"

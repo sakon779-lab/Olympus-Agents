@@ -32,6 +32,11 @@
    A step that only SETS THE SCENE — the victim's own purchase, a count that is the same on a fixed
    system — carries `"setup": true`: it must hold for the replay to count, but it does not decide
    OPEN or CLOSED. Without the marker a fixed system can never replay CLOSED (SEC-ONODE-23-1).
+   Ask of every step: **will this still hold after the hole is fixed?** Yes → `"setup": true` —
+   that includes a control that already works (the limiter refusing the SAME key before you rotate
+   it). No → `"evidence": true` — the step IS the hole. With two or more deciding steps each one
+   must carry one of the two labels; `record_finding` refuses an unlabeled one (SEC-ONODE-32-2: the
+   61st same-key 429 was left as evidence and the fixed hole replayed INCONCLUSIVE).
 7. **Ask WHO can do each step.** A request is something anyone can send; an `arm` step is you
    controlling a dependency (the payment gateway) — a real attacker cannot. The steps are replayed
    once more WITHOUT the `arm` steps: if the effect needs them, the finding is about trusting a

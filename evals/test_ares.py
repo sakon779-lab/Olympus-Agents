@@ -146,8 +146,8 @@ QUERIES = []
 aa._SESSION.sql = lambda q: QUERIES.append(q) or [{"count": 1}]
 aa._SESSION.clear_stubs = lambda: None
 steps = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{{run}}", "price": 1}},
-          "expect": {"status": 201, "body_contains": "ACTIVE"}},
-         {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}}]
+          "expect": {"status": 201, "body_contains": "ACTIVE"}, "evidence": True},
+         {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}, "evidence": True}]
 try:
     const = [steps[0], {"sql": "SELECT count(*) FROM passes WHERE plate = 'ZEMPTY9'", "expect": {"value": 1}}]
     out = aa.record_finding("constant key", "high", "x", "POST /passes", "x", const)
@@ -177,6 +177,11 @@ try:
           sp.replay(broken_scene, aa._SESSION)[0] == sp.INCONCLUSIVE)
     out = aa.record_finding("all setup", "high", "x", "POST /passes", "x", [dict(steps[0], setup=True)])
     check("a finding whose every expectation is setup is not recorded", "NOT RECORDED" in out and "setup" in out, out)
+    # SEC-ONODE-32-2 (8 Nov 2026): the 61st same-key 429 was left deciding; the fixed hole replayed INCONCLUSIVE
+    out = aa.record_finding("unlabeled", "high", "x", "POST /passes", "x",
+                            [{k: v for k, v in st.items() if k != "evidence"} for st in steps])
+    check("two or more deciding steps must each say evidence or setup — unlabeled is refused",
+          "NOT RECORDED" in out and '"evidence": true' in out and "[1, 2]" in out, out)
     out = aa.record_finding("Pass bought with a declined charge", "critical", "payment-bypass",
                             "POST /passes", "a pass without paying", steps)
     check("reproducing steps are recorded with an id", "SEC-ONODE-8-1 recorded" in out, out)
