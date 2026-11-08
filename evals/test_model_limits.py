@@ -34,6 +34,7 @@ check("an unknown model is not guessed", context_window("qwen2.5:14b") is None a
 
 print("\n== 2. get_llm_config ==")
 _orig = settings._agent_env
+_orig_gmf = type(settings).get_model_for
 try:
     settings._agent_env = lambda agent, param: {("Zeta", "MODEL"): "deepseek-v4-pro"}.get((agent, param))
     type(settings).get_model_for = lambda self, a: "deepseek-v4-pro" if a == "Zeta" else "qwen2.5:14b"
@@ -46,7 +47,7 @@ try:
     check("the trim budget scales with the window", ctx_budget_chars("Zeta") > ctx_budget_chars("Other") * 5)
 finally:
     settings._agent_env = _orig
-    del type(settings).get_model_for
+    type(settings).get_model_for = _orig_gmf   # restore — `del` removed the real method too
 
 print("\n== any agent's <AGENT>_MODEL is honoured (8 Nov 2026: IRIS_MODEL was ignored) ==")
 os.environ["IRIS_MODEL"] = "deepseek-v4-pro"
