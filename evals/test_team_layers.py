@@ -147,6 +147,43 @@ check("every platform invariant is a registered guardrail", all(g in REGISTRY fo
       [g for g in pol.INVARIANTS if g not in REGISTRY])
 
 roles.declared_project = _orig_dp
+
+print("\n== inline write guards and DoD checks honour the project's policy too (8 Nov 2026) ==")
+import core.tools.file_ops as _fo  # noqa: E402
+_o = (_fo._ts_write_guard, _fo._guard_applies, _fo._infra_write_guard, _fo._python_write_guard)
+try:
+    _fo._guard_applies = lambda gid: True
+    _fo._infra_write_guard = lambda p: None
+    _fo._python_write_guard = lambda *a, **k: None
+    _fo._ts_write_guard = lambda p, c: "❌ REJECTED — the new x.ts does not parse"
+    os.environ.pop("OLYMPUS_POLICY_TOOL_TS_SYNTAX", None)
+    check("enforce (default): the write guard refuses", "REJECTED" in str(_fo._write_guard("x.ts", "y", None)))
+    os.environ["OLYMPUS_POLICY_TOOL_TS_SYNTAX"] = "advisory"
+    out = _fo._write_guard("x.ts", "y", None)
+    check("advisory: the write goes ahead and the refusal rides the next output as a note",
+          out is None and "advisory" in _fo._advisory_note() and _fo._advisory_note() == "")
+    os.environ["OLYMPUS_POLICY_TOOL_TS_SYNTAX"] = "off"
+    check("off: the guard does not run", _fo._write_guard("x.ts", "y", None) is None and _fo._advisory_note() == "")
+finally:
+    os.environ.pop("OLYMPUS_POLICY_TOOL_TS_SYNTAX", None)
+    _fo._ts_write_guard, _fo._guard_applies, _fo._infra_write_guard, _fo._python_write_guard = _o
+from core.config import settings as _st  # noqa: E402
+_st.CURRENT_AGENT_NAME = "Hephaestus"
+import agents.hephaestus.agent as _hp  # noqa: E402
+os.environ["OLYMPUS_POLICY_COMPLETION_UI_TOKENS"] = "advisory"
+try:
+    check("a DoD check made advisory does not refuse completion",
+          _hp._dod_policed("completion.ui_tokens", "ONODE-1", ["--ink"]) == [])
+    os.environ.pop("OLYMPUS_POLICY_COMPLETION_UI_TOKENS")
+    check("…enforced it does", _hp._dod_policed("completion.ui_tokens", "ONODE-1", ["--ink"]) == ["--ink"])
+finally:
+    os.environ.pop("OLYMPUS_POLICY_COMPLETION_UI_TOKENS", None)
+os.environ["OLYMPUS_POLICY_TOOL_NO_PUSH_PROTECTED"] = "off"
+try:
+    from core.policy import mode_for as _mf
+    check("a platform invariant stays enforce whatever the policy says", _mf("tool.no_push_protected") == "enforce")
+finally:
+    os.environ.pop("OLYMPUS_POLICY_TOOL_NO_PUSH_PROTECTED", None)
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

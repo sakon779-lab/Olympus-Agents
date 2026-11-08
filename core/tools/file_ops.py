@@ -1140,17 +1140,59 @@ def _ts_write_guard(full_path: str, new_content: str) -> str:
             f"The file was NOT changed. Fix the syntax and resend the FULL corrected file.")
 
 
+_ADVISORY: list = []      # notes from write guards a project made advisory, for the next tool output
+
+
+def _policed(gid: str, run):
+    """Run one write guard under the project's policy (core/policy.mode_for), the way
+    guard_runtime runs the hook-based ones: enforce → its refusal stands; advisory → it still
+    runs, its refusal becomes a NOTE on the tool's output and the write goes ahead; off → it
+    does not run. A platform invariant is always enforce (mode_for decides that). Until 8 Nov
+    2026 these guards, written inline in the tool, ignored the project's policy entirely."""
+    try:
+        from core.agent_context import get_issue_key
+        from core.policy import mode_for
+        mode = mode_for(gid, get_issue_key())
+    except Exception:  # noqa: BLE001 — policy unreadable = the guard enforces, as before
+        mode = "enforce"
+    if mode == "off":
+        return None
+    out = run()
+    if out and mode == "advisory":
+        logger.warning(f"⚠️ {gid} advisory (project policy) — write allowed: {str(out)[:160]}")
+        _ADVISORY.append(f"⚠️ [{gid}] advisory under this project's policy — the write went ahead:\n{str(out)[:600]}")
+        return None
+    return out
+
+
+def _advisory_note() -> str:
+    """The advisory notes collected by the last guard pass, once."""
+    if not _ADVISORY:
+        return ""
+    notes = "\n".join(_ADVISORY)
+    _ADVISORY.clear()
+    return "\n" + notes
+
+
 def _write_guard(full_path: str, new_content: str, old_content, relocating=False) -> str:
     """All pre-write gates: infra files (J), .py (guards A-I), .ts/.js (parse), pytest collect
     (test files), .robot (dryrun), Jinja templates (compile + layout/stack discipline)."""
-    # each stack-scoped guard runs only where the registry says it applies (_guard_applies)
-    return (_infra_write_guard(full_path)
-            or _python_write_guard(full_path, new_content, old_content, relocating)
-            or (_guard_applies("tool.ts_syntax") and _ts_write_guard(full_path, new_content))
-            or (_guard_applies("tool.pytest_collect") and _pytest_collect_guard(full_path, new_content))
-            or (_guard_applies("tool.robot_dryrun") and _robot_write_guard(full_path, new_content))
-            or (_guard_applies("tool.playwright_list") and _playwright_write_guard(full_path, new_content))
-            or (_guard_applies("tool.template_write") and _template_write_guard(full_path, new_content))
+    # each stack-scoped guard runs only where the registry says it applies (_guard_applies), and
+    # every guard under the project's policy for its id (_policed)
+    _ADVISORY.clear()
+    return (_policed("tool.infra_files", lambda: _infra_write_guard(full_path))
+            or _policed("tool.write_preserves_code",
+                        lambda: _python_write_guard(full_path, new_content, old_content, relocating))
+            or (_guard_applies("tool.ts_syntax")
+                and _policed("tool.ts_syntax", lambda: _ts_write_guard(full_path, new_content)))
+            or (_guard_applies("tool.pytest_collect")
+                and _policed("tool.pytest_collect", lambda: _pytest_collect_guard(full_path, new_content)))
+            or (_guard_applies("tool.robot_dryrun")
+                and _policed("tool.robot_dryrun", lambda: _robot_write_guard(full_path, new_content)))
+            or (_guard_applies("tool.playwright_list")
+                and _policed("tool.playwright_list", lambda: _playwright_write_guard(full_path, new_content)))
+            or (_guard_applies("tool.template_write")
+                and _policed("tool.template_write", lambda: _template_write_guard(full_path, new_content)))
             or None)
 
 
@@ -1228,7 +1270,7 @@ def write_file(file_path: str, content: str) -> str:
             f.write(content)
 
         logger.info(f"💾 File Written to: {full_path}")
-        return f"✅ File Written: {full_path}" + _pending_cases_note(full_path, content)
+        return f"✅ File Written: {full_path}" + _pending_cases_note(full_path, content) + _advisory_note()
     except Exception as e:
         return f"❌ Error writing file: {e}"
 
@@ -1253,7 +1295,7 @@ def append_file(file_path: str, content: str) -> str:
         with open(full_path, "a", encoding="utf-8") as f:
             f.write(prefix + content)
 
-        return f"✅ Appended to {file_path}" + _pending_cases_note(full_path, combined)
+        return f"✅ Appended to {file_path}" + _pending_cases_note(full_path, combined) + _advisory_note()
     except Exception as e:
         return f"❌ Error appending: {e}"
 
@@ -1319,7 +1361,7 @@ def edit_file(file_path: str, target_text: str, replacement_text: str,
             f.write(new_content)
 
         logger.info(f"✏️ File Edited: {full_path}")
-        return f"✅ File edited successfully: {file_path}"
+        return f"✅ File edited successfully: {file_path}" + _advisory_note()
 
     except Exception as e:
         return f"❌ Error editing file: {e}"
@@ -1380,7 +1422,7 @@ def replace_function(file_path: str, function_name: str, replacement_text: str) 
         with open(full_path, "w", encoding="utf-8") as f:
             f.write(new_content)
         return (f"✅ Replaced '{function_name}' in {file_path} "
-                f"(was lines {start + 1}-{end}, now {len(body.splitlines())} lines)")
+                f"(was lines {start + 1}-{end}, now {len(body.splitlines())} lines)" + _advisory_note())
     except Exception as e:
         return f"❌ Error replacing function: {e}"
 

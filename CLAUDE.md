@@ -479,9 +479,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   agent's prompt by `roles.prompt_head` (`project_steering`, capped by `STEERING_MAX_CHARS`): the team's
   business vocabulary and conventions; advice, not enforcement. (4) **The card** (its contract). Also:
   `MODEL_LIMITS` in .env names a team's own model's window. Prior art: AWS AI-DLC rule files, Kiro
-  steering, Spec Kit's constitution, policy-as-code grading. Not yet policy-aware: guards written inline
-  in tools (file_ops write guards, DoD checks) — they honour their `testing.*` keys only; move one to
-  `mode_for` when a team needs it. `evals/test_team_layers.py`.
+  steering, Spec Kit's constitution, policy-as-code grading. Inline guards are policy-aware too (8 Nov 2026): every
+  file_ops write guard runs through `_policed(<id>)` (advisory = the write goes ahead, the refusal rides the
+  tool's output as a note) and the ui DoD checks through `_dod_policed`; TDD/obligations keep their
+  `testing.*` keys. `evals/test_team_layers.py`.
 
 - **Obligation ids travel with their text; a revision is a patch (since 7 Nov 2026, evening).** The user,
   after sixteen ONODE-29 rounds: fix it so it cannot recur, per the AIDLC-that-gets-smarter concept. Root

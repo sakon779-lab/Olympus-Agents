@@ -259,6 +259,24 @@ def _card_contract(workspace: str, key: str):
         return None
 
 
+def _dod_policed(gid: str, key, missing: list) -> list:
+    """A Definition-of-Done check under the project's policy (core/policy.mode_for): enforce →
+    what is missing refuses completion; advisory → a printed note, completion goes ahead;
+    off → nothing. These checks were written inline in the loop and ignored the policy."""
+    if not missing:
+        return []
+    try:
+        from core.policy import mode_for
+        mode = mode_for(gid, key)
+    except Exception:  # noqa: BLE001
+        mode = "enforce"
+    if mode == "enforce":
+        return missing
+    if mode == "advisory":
+        print(f"⚠️ {gid} advisory under this project's policy — not refusing: {missing[:10]}")
+    return []
+
+
 def _ui_missing_testids(workspace: str, stack: str, key: str = None) -> list:
     """completion.ui_testids (react-native only, 5 Nov 2026): the ui testIDs Iris declared that no
     source file on the branch carries. QA drives the device by testID, so an element without its
@@ -274,7 +292,7 @@ def _ui_missing_testids(workspace: str, stack: str, key: str = None) -> list:
         if not isinstance(ui, dict):
             return []
         from core.ui_contract import missing_testids_in_source
-        return missing_testids_in_source(ui, workspace)
+        return _dod_policed("completion.ui_testids", key, missing_testids_in_source(ui, workspace))
     except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
         return []
 
@@ -293,7 +311,8 @@ def _ui_missing_tokens(workspace: str, stack: str, key: str = None) -> list:
         if not isinstance((contract or {}).get("ui"), dict) or not contract["ui"]:
             return []
         from core.design_system import missing_tokens_in_source, tokens_in_workspace
-        return missing_tokens_in_source(tokens_in_workspace(workspace).keys(), workspace)
+        return _dod_policed("completion.ui_tokens", key,
+                            missing_tokens_in_source(tokens_in_workspace(workspace).keys(), workspace))
     except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
         return []
 
