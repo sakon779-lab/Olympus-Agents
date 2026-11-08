@@ -579,6 +579,8 @@ _PROSE_STATUS = re.compile(
 # "a form whose action contains a literal {lot_id} ... the server answers 422" is a warning.
 _PROSE_COUNTERFACTUAL = re.compile(
     r"\b(cannot|can't|must not|never|would|instead|not a|no longer|used to)\b", re.I)
+# "ONODE-29 TC-021" — a named row of a card (its card key captured)
+_OTHER_ROW = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\s+TC-\d+")
 
 
 def _check_prose_statuses(contract: dict) -> list:
@@ -614,6 +616,12 @@ def _check_prose_statuses(contract: dict) -> list:
         for item in contract.get(field) or []:
             text = str(item)
             if _PROSE_COUNTERFACTUAL.search(text):
+                continue
+            # a rule about ANOTHER card's delivered row ("ONODE-29 TC-021 (breaker OPEN → 503) is
+            # retired") quotes that row's status, not an outcome of this card (ONODE-40, 8 Nov 2026:
+            # a test-maintenance card was refused five times for narrating the rows it retires)
+            own = str(contract.get("ticket") or "").upper()
+            if any(k.upper() != own for k in _OTHER_ROW.findall(text)):
                 continue
             for found in _PROSE_STATUS.findall(text):
                 if int(found) not in declared:

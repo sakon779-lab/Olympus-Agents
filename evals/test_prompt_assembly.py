@@ -325,6 +325,9 @@ _leaked = dict(_base, business_rules=[
 check("prose status the contract never declares is caught",
       any("200" in p for p in _check_prose_statuses(_leaked)),
       str(_check_prose_statuses(_leaked)))
+check("a rule narrating ANOTHER card's row quotes that row's status, not this card's (ONODE-40)",
+      not _check_prose_statuses(dict(_base, ticket="ONODE-40", business_rules=[
+          "ONODE-29 TC-021 (breaker OPEN → 503) is retired: the QA stack lifts the breaker"])))
 check("edge_cases are read too",
       bool(_check_prose_statuses(dict(_base, edge_cases=[
           "Subscribe twice with the same endpoint → idempotent 200, no duplicate row"]))))
