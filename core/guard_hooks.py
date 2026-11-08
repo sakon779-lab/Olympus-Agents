@@ -446,13 +446,63 @@ def tdd_red_first_after(ctx):
 
 
 # ───────────────────────────────────────────────────────────── tool.spec_fidelity (Artemis, playwright)
+def _norm_test(s: str) -> str:
+    """A test's text without comments, whitespace runs or trailing closers — what it DOES."""
+    s = re.sub(r"/\*[\s\S]*?\*/", " ", s)
+    s = re.sub(r"(?m)^\s*//[^\n]*$", " ", s)
+    return re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()
+
+
 def _spec_problems(path: str) -> list:
+    """Fidelity problems of a spec, judged by what THIS round touched: a test that is new or
+    changed against origin/main, or whose CSV row is new or changed. An untouched test under an
+    untouched row is that card's own business. ONODE-40 (8 Nov 2026): amending ONODE-16's TC-017
+    put ONODE-16.spec.ts on the branch, and the publish was refused for TC-013 — a delivered test
+    nobody touched, whose row a different revision owned — the same mistake the CSV gate made
+    before it judged by delta (ONODE-32)."""
     import os
     from core.config import settings
-    from agents.artemis.agent import _check_spec_fidelity
+    from agents.artemis.agent import _check_spec_fidelity, _spec_cases
     ws = settings.AGENT_WORKSPACE
     full = path if os.path.isabs(path) else os.path.join(ws, path)
-    return _check_spec_fidelity(full, ws) if os.path.isfile(full) else []
+    if not os.path.isfile(full):
+        return []
+    problems = _check_spec_fidelity(full, ws)
+    if not problems:
+        return []
+    try:
+        from core.tools.git_ops import run_git_cmd
+        import csv as _csv
+        import io as _io
+        rel = os.path.relpath(full, ws).replace("\\", "/")
+        key = re.sub(r"\.(spec|test)\.[cm]?[jt]sx?$", "", os.path.basename(rel), flags=re.I)
+        old_spec = str(run_git_cmd(f"git show origin/main:{rel}", cwd=ws, check=False) or "")
+        if not old_spec or "fatal:" in old_spec[:200] or "test(" not in old_spec:
+            return problems                                  # a new spec: everything is this round's
+        with open(full, encoding="utf-8") as f:
+            now_cases = _spec_cases(f.read())
+        old_cases = _spec_cases(old_spec)
+
+        def rows(text):
+            try:
+                return {(r.get("CaseID") or "").strip().upper(): r for r in _csv.DictReader(_io.StringIO(text))}
+            except Exception:  # noqa: BLE001
+                return {}
+        old_csv = str(run_git_cmd(f"git show origin/main:test_designs/{key}.csv", cwd=ws, check=False) or "")
+        csv_path = os.path.join(ws, "test_designs", f"{key}.csv")
+        now_csv = open(csv_path, encoding="utf-8").read() if os.path.isfile(csv_path) else ""
+        old_rows, now_rows = rows(old_csv), rows(now_csv)
+    except Exception:  # noqa: BLE001 — no baseline readable = judge everything, as before
+        return problems
+    keep = []
+    for p in problems:
+        m = re.match(r"(TC-\d+):", p)
+        tc = m.group(1).upper() if m else None
+        if tc is None or tc not in old_cases or tc not in now_cases \
+                or _norm_test(now_cases[tc]) != _norm_test(old_cases[tc]) \
+                or old_rows.get(tc) != now_rows.get(tc):
+            keep.append(p)
+    return keep
 
 
 def _fidelity_report(problems: list) -> str:

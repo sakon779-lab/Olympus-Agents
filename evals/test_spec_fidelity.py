@@ -212,6 +212,29 @@ with tempfile.TemporaryDirectory() as ws:
     finally:
         gh._spec_problems = orig_sp
 
+    print("\n== 4b. at publish, an untouched test under an untouched row is not this round's (ONODE-40) ==")
+    import core.tools.git_ops as _go4b  # noqa: E402
+    from core.config import settings as _st4b  # noqa: E402
+    _o4b = (_go4b.run_git_cmd, type(_st4b).AGENT_WORKSPACE)
+    csv_now = open(os.path.join(ws, "test_designs", "X-1.csv"), encoding="utf-8").read()
+    try:
+        type(_st4b).AGENT_WORKSPACE = property(lambda self: ws)
+        # main: TC-001 shallow (a legacy problem), TC-002 faithful; the branch changes TC-002 only
+        legacy = SHALLOW.split('test("TC-002')[0] + 'test("TC-002' + GOOD.split('test("TC-002')[1]
+        _go4b.run_git_cmd = lambda cmd, cwd=None, **kw: (legacy if cmd.endswith(".spec.ts") else csv_now) \
+            if cmd.startswith("git show origin/main:") else ""
+        problems(legacy.replace("buys a pass", "buys a pass (reworded)"))
+        got = gh._spec_problems("tests/x/X-1.spec.ts")
+        check("TC-001's old problem is not this round's when neither its test nor its row changed",
+              not any(p.startswith("TC-001:") for p in got), got)
+        _go4b.run_git_cmd = lambda cmd, cwd=None, **kw: (legacy if cmd.endswith(".spec.ts")
+                                                        else csv_now.replace("TC-001,", "TC-001,X", 1)) \
+            if cmd.startswith("git show origin/main:") else ""
+        check("…but it is when the row changed this round (the test must follow its row)",
+              any(p.startswith("TC-001:") for p in gh._spec_problems("tests/x/X-1.spec.ts")))
+    finally:
+        _go4b.run_git_cmd, type(_st4b).AGENT_WORKSPACE = _o4b
+
 print("\n== 5. the delivered ONODE-4 suite passes as it is ==")
 QA = r"D:\Project\qa-automation-repo"
 
