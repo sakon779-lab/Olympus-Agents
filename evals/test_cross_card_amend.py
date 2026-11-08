@@ -912,6 +912,26 @@ finally:
     ch._maintenance_only, _hp5f.run_hephaestus_task = _o5k
     ch._MAINT_GATE3_ROUNDS.clear()
 
+print("\n== 5l. a green round with nothing to publish is a pass (ONODE-32 r10) ==")
+_o5l = (ar.run_artemis_task, ch._acceptance_ids, _go5j.run_git_cmd)
+try:
+    ch._acceptance_ids = lambda key: ["E1"]
+    ar.run_artemis_task = lambda task, **kw: ("✅ NOTHING TO PUBLISH — the latest suite run passed and the branch is "
+                                              "identical to origin/main\nsuite green, but NO PR could be opened (create_pr BLOCKED: no commits)")
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-32"}})
+    check("the verified marker → tests.passed, whatever the summary says about the PR",
+          [e["type"] for e in ev] == ["tests.passed"], ev)
+    ar.run_artemis_task = lambda task, **kw: "suite green, but NO PR could be opened (create_pr BLOCKED)"
+    check("…without the marker the old reading stands (not a pass)",
+          [e["type"] for e in ch.on_deploy_done({"payload": {"issue_key": "ONODE-32"}})] == ["tests.failed"])
+    answers = {"git rev-list --count origin/main..HEAD": "0", "git status --porcelain": ""}
+    _go5j.run_git_cmd = lambda cmd, cwd=None, **kw: answers.get(cmd, "")
+    check("nothing to publish = 0 commits ahead and a clean tree", ar._nothing_to_publish("ws"))
+    answers["git rev-list --count origin/main..HEAD"] = "1"
+    check("…a commit ahead is something to publish", not ar._nothing_to_publish("ws"))
+finally:
+    ar.run_artemis_task, ch._acceptance_ids, _go5j.run_git_cmd = _o5l
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402

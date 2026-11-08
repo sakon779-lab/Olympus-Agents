@@ -1003,6 +1003,10 @@ def on_deploy_done(event):
     blocked = re.search(r"\bBLOCKED\b|\bSTOPPED\b|no test design CSV|never ran", str(res or ""),
                         re.IGNORECASE)
     passed = _ok(res) and not blocked
+    # Artemis's verified "nothing to publish" (latest run green, branch == origin/main) is a pass
+    # whatever words the summary uses about the PR it could not open
+    if str(res or "").lstrip().startswith("✅ NOTHING TO PUBLISH"):
+        passed, blocked = True, None
     if blocked:
         logger.warning(f"⛔ {key}: Artemis did not run the suite — recording tests.failed, not a "
                        f"pass: {str(res)[:200]}")

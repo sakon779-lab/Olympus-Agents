@@ -623,6 +623,22 @@ def _orphan_tests(workspace: str, key: str) -> list:
     return sorted(out)
 
 
+NOTHING_TO_PUBLISH = "✅ NOTHING TO PUBLISH"
+
+
+def _nothing_to_publish(workspace: str) -> bool:
+    """The branch is identical to origin/main — nothing committed, nothing changed. Verified by
+    git, never taken from the summary's words."""
+    try:
+        from core.tools.git_ops import run_git_cmd
+        run_git_cmd("git fetch --quiet origin", cwd=workspace, check=False)
+        ahead = str(run_git_cmd("git rev-list --count origin/main..HEAD", cwd=workspace, check=False)).strip()
+        dirty = str(run_git_cmd("git status --porcelain", cwd=workspace, check=False)).strip()
+        return ahead == "0" and not dirty
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _round_verdict(summary, status, ran_green: bool) -> str:
     """The round's result as the chain must read it: a pass only when the latest suite run passed
     and the agent did not itself report blocked/failed. Anything else is prefixed ⛔ — the chain's
@@ -1338,6 +1354,16 @@ def _turn(st: dict) -> dict:
                 result_summary = _round_verdict(
                     result_summary, args.get("status"),
                     bool(_guard_state("completion.tests_must_pass").get("passed")))
+                # A green round with NOTHING to publish is a pass: the delivered suite already does
+                # what the CSV says (ONODE-32 r10, 8 Nov 2026: a contract revision of a unit-layer
+                # rule changed no test; the suite was green, create_pr had nothing to open, and the
+                # chain recorded tests.failed). Verified by git and by the run, never by wording.
+                if (not str(result_summary).lstrip().startswith("⛔")
+                        and _guard_state("completion.tests_must_pass").get("passed")
+                        and _nothing_to_publish(settings.AGENT_WORKSPACE)):
+                    result_summary = (f"{NOTHING_TO_PUBLISH} — the latest suite run passed and the branch "
+                                      f"is identical to origin/main: the delivered suite already matches "
+                                      f"the design.\n{result_summary}")
                 # a red that sits entirely in another card's untouched spec ends the round with
                 # ONE machine line the chain reads back into a design revision of THIS card
                 # (core/amend_scope.red_in_other_cards, 6 Nov 2026) — wording is not evidence
