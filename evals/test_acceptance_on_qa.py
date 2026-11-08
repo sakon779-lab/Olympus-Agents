@@ -76,6 +76,19 @@ try:
 finally:
     ac.get_design_contract = _orig
 
+print("\n== 3b. a Mock reply's id is this row's own (8 Nov 2026: txn_1 shared by ONODE-8 and ONODE-12) ==")
+from core.config import settings as _st  # noqa: E402
+_st.CURRENT_AGENT_NAME = "Athena"
+from agents.athena.agent import _validate_parallel_safe  # noqa: E402
+row = {"CaseID": "TC-005", "PreRequisites": "Mock POST /charge to return HTTP 200 with JSON {'status': 'SUCCESS', 'txn_id': 'txn_1'}",
+       "Post-Assertions": "None"}
+errs = _validate_parallel_safe([row])
+check("a constant id in a Mock reply is refused", len(errs) == 1 and "txn_id='txn_1'" in errs[0], errs)
+ok = dict(row, PreRequisites=row["PreRequisites"].replace("'txn_1'", "'txn_<dynamic_id>'"))
+check("…'txn_<dynamic_id>' passes", _validate_parallel_safe([ok]) == [])
+empty = dict(row, PreRequisites=row["PreRequisites"].replace("'txn_1'", "'  '"))
+check("…an empty/whitespace id (the validation case) passes", _validate_parallel_safe([empty]) == [])
+
 print("\n== 4. registered and declared ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402

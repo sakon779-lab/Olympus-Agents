@@ -22,6 +22,15 @@ compose project and ports — `env` is handed to `docker compose` as variables),
 schema_changes to each environment's database, and health-checks it. Ares attacks `security`, k6
 measures `perf`. An `exclusive` environment holds a machine-wide lock while its run is in progress;
 the functional gates and the red team wait for it (its numbers are only worth something alone).
+
+`"fresh": true` = the environment starts from an EMPTY database on every deploy (`docker compose
+down -v` first; the schema history is replayed onto it). The functional suite cleans up after
+itself test by test; the red team cannot — it attacks through the API, has no delete endpoint and
+reads the database read-only by design, and its attacks on the code BEFORE a fix leave exactly the
+rows the hole produces. ONODE's security stack (8 Nov 2026) held 129 passes, 55 of them in 9
+duplicate-txn_id groups (RACE1 ×28, BURST1 ×11, a replay's constant id ×9), so ONODE-23's UNIQUE
+index could never be created there and every deploy reported the same failure. A fresh stack per
+deploy is the atomic rule applied to an environment whose tests cannot clean up row by row.
 """
 import os
 import subprocess
@@ -30,7 +39,7 @@ from contextlib import contextmanager
 from typing import Dict, List, Optional
 
 KINDS = ("security", "perf")
-_KEYS = ("project", "url", "mock_url", "db_url", "env", "exclusive", "health_path")
+_KEYS = ("project", "url", "mock_url", "db_url", "env", "exclusive", "health_path", "fresh")
 EXCLUSIVE_LOCK = "env_exclusive"
 
 
@@ -75,6 +84,19 @@ def _up(workspace: str, compose: str, e: Dict) -> tuple:
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-600:]
 
 
+def _down_volumes(workspace: str, compose: str, e: Dict) -> tuple:
+    """`docker compose down -v` for ONE environment's compose project — its containers and its
+    volumes (the database), nothing of any other project."""
+    env = dict(os.environ, **{k: str(v) for k, v in (e.get("env") or {}).items()})
+    cmd = ["docker", "compose", "-p", e["project"], "-f", compose, "down", "-v"]
+    try:
+        r = subprocess.run(cmd, cwd=workspace, env=env, capture_output=True, text=True,
+                           timeout=300, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return False, "docker compose down -v timed out after 300s"
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-600:]
+
+
 def _healthy(url: str, timeout_s: int = 150) -> bool:
     import requests
     deadline = time.time() + timeout_s
@@ -100,6 +122,16 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
     schema_stmts = history + [s for s in (schema_stmts or []) if s not in history]
     lines = []
     for kind, e in environments(issue_key).items():
+        fresh = ""
+        if e.get("fresh") is True:
+            if e["project"] in _protected_projects(issue_key):
+                lines.append(f"❌ {kind} ({e['project']}): fresh refused — it is the functional QA project")
+                continue
+            d_ok, d_log = _down_volumes(workspace, compose, e)
+            if not d_ok:
+                lines.append(f"❌ {kind} ({e['project']}): fresh reset failed — {d_log[-300:]}")
+                continue
+            fresh = " · fresh (empty database)"
         ok, log = _up(workspace, compose, e)
         if not ok:
             lines.append(f"❌ {kind} ({e['project']}): docker compose up failed — {log[-300:]}")
@@ -111,8 +143,18 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
         if schema_stmts and e.get("db_url"):
             s_ok, s_rep = apply_schema_changes(issue_key, schema_stmts, breaking, uri=e["db_url"])
             schema = f" · schema: {s_rep[:120]}" if s_ok else f" · ❌ schema: {s_rep[:200]}"
-        lines.append(f"✅ {kind} ({e['project']}) @ {e['url']}{schema}")
+        lines.append(f"✅ {kind} ({e['project']}) @ {e['url']}{fresh}{schema}")
     return lines
+
+
+def _protected_projects(issue_key: str) -> set:
+    """The functional QA stack's compose project: `fresh` never wipes it, whatever a file says."""
+    try:
+        from core.roles import declared_project
+        d = (declared_project(issue_key) or {}).get("deploy") or {}
+        return {str(d.get("project"))} if isinstance(d, dict) and d.get("project") else set()
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def _schema_history(issue_key: str) -> List[str]:

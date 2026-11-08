@@ -1030,6 +1030,10 @@ def _validate_constraint_rows(rows: list, contract) -> list:
     return errors
 
 
+# an id a stubbed dependency HANDS the system in a Mock reply ('txn_id': 'txn_6')
+_MOCK_ID_RE = re.compile(r"""['"](\w*_id)['"]\s*:\s*['"]([^'"]*)['"]""")
+
+
 def _validate_parallel_safe(rows: list) -> list:
     """Deterministic gate: a Post-Assertions query must be scoped to what THIS row created.
 
@@ -1042,6 +1046,22 @@ def _validate_parallel_safe(rows: list) -> list:
     for i, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             continue
+        # the id a Mock reply hands the system is STORED by it (the gateway's txn_id): a constant one
+        # collides with every other row and every earlier run using it — under ONODE-23's UNIQUE
+        # index the second parallel test gets 409 (8 Nov 2026: 11 delivered ONODE rows mock a
+        # constant txn_id; the security stack held 55 rows in 9 duplicate groups)
+        pre = _normalize_cell(row.get("PreRequisites")) or ""
+        if "mock" in pre.lower():
+            fixed = sorted({f"{k}={v!r}" for k, v in _MOCK_ID_RE.findall(pre)
+                            if v.strip() and "<dynamic_id>" not in v})
+            if fixed:
+                case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+                errors.append(
+                    f"[{case_id}] the Mock reply hands the system a constant id ({', '.join(fixed)}). The "
+                    f"system stores it, so parallel tests (and every earlier run) share it and collide. "
+                    f"Make it this row's own: 'txn_<dynamic_id>' — and expect the same value in the "
+                    f"response and in the Post-Assertions. An empty or whitespace id (the validation "
+                    f"case) stays as it is.")
         post = _normalize_cell(row.get("Post-Assertions")) or ""
         if "execute sql" not in post.lower():
             continue

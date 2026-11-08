@@ -97,6 +97,30 @@ try:
           and ("schema", "postgresql://onode:onode@127.0.0.1:5452/onode") in calls, calls)
     check("one report line per environment", len(lines) == 2 and all(line.startswith("✅") for line in lines), lines)
 
+    print("\n== 3b. a `fresh` environment starts from an empty database on every deploy (8 Nov 2026) ==")
+    calls = []
+    orig = (envs._up, envs._healthy, envs._down_volumes, sg.apply_schema_changes, envs._schema_history)
+    envs._schema_history = lambda key: []
+    envs._up = lambda ws, compose, e: calls.append(("up", e["project"])) or (True, "")
+    envs._down_volumes = lambda ws, compose, e: calls.append(("down -v", e["project"])) or (True, "")
+    envs._healthy = lambda url, timeout_s=150: True
+    PROJECT["environments"]["security"]["fresh"] = True
+    try:
+        lines = envs.deploy_all("ONODE-1", "ws", "docker-compose.qa.yml", "/health", [])
+        check("security (fresh) is wiped BEFORE it comes up; perf (not fresh) is not",
+              calls.index(("down -v", "onode_sec")) < calls.index(("up", "onode_sec"))
+              and ("down -v", "onode_perf") not in calls, calls)
+        check("…and the report says so", any("onode_sec" in ln and "fresh" in ln for ln in lines), lines)
+        calls.clear()
+        PROJECT["environments"]["security"]["project"] = PROJECT["deploy"]["project"]
+        lines = envs.deploy_all("ONODE-1", "ws", "docker-compose.qa.yml", "/health", [])
+        check("`fresh` never wipes the functional QA project, whatever the file says",
+              not any(c[0] == "down -v" for c in calls) and any("fresh refused" in ln for ln in lines), (calls, lines))
+    finally:
+        PROJECT["environments"]["security"]["project"] = "onode_sec"
+        PROJECT["environments"]["security"].pop("fresh", None)
+        envs._up, envs._healthy, envs._down_volumes, sg.apply_schema_changes, envs._schema_history = orig
+
     print("\n== 4. the exclusive (perf) run holds the machine ==")
     with envs.exclusive("perf", wait_s=1) as held:
         check("the first exclusive run gets the machine", held)
