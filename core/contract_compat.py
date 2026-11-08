@@ -31,11 +31,17 @@ from typing import Any, Dict, List, Optional, Tuple
 _PARAM_RE = re.compile(r"\{[^}]*\}")
 # An "enum-ish literal": a bare SCREAMING_CASE token like SOFT_LOCKED / CONFIRMED / PAID. Three
 # chars minimum so HH:MM's "HH" and a stray "ID" never register.
-_LITERAL_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
+# A card key's prefix ("ONODE" in "unchanged from ONODE-32") is a reference, not a value: a token
+# followed by -<digit> is never a literal.
+_LITERAL_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b(?!-\d)")
 # Words that look like literals but are vocabulary, not values.
 _NOT_LITERALS = {"HTML", "JSON", "ISO", "UTC", "SQL", "API", "URL", "HTTP", "HTTPS",
                  "DB", "UUID", "CSV", "NULL", "TRUE", "FALSE", "GET", "POST", "PUT",
-                 "PATCH", "DELETE", "INT", "STR"}
+                 "PATCH", "DELETE", "INT", "STR",
+                 # prose emphasis: contracts shout these in field descriptions ("NOT trimmed",
+                 # "NEVER the clear value", "UNCHANGED from …") — they say nothing about the value
+                 "NOT", "NEVER", "ONLY", "MUST", "NEW", "AND", "ALL", "ANY", "EXACTLY",
+                 "UNCHANGED", "ALWAYS", "NONE", "SAME"}
 
 
 def normalize_path(path: str) -> str:
@@ -57,20 +63,45 @@ def endpoint_keys(contract: dict) -> List[Tuple[str, str]]:
     return out
 
 
+def _status_of(success) -> Optional[int]:
+    try:
+        return int(success.get("status")) if isinstance(success, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _success_body(contract: dict, key: Optional[Tuple[str, str]] = None) -> Optional[dict]:
     """The response body dict for `key`, preferring the endpoint's own `success` over the
-    contract-level one (multi-endpoint contracts carry a `success` inside each endpoint object)."""
+    contract-level one (multi-endpoint contracts carry a `success` inside each endpoint object).
+
+    The contract-level body stands in for an endpoint only when it is ABOUT that endpoint: the
+    contract declares one endpoint, or the top-level status is that endpoint's own status and no
+    other endpoint answers with it. ONODE-35 (8 Nov 2026): its top-level body described
+    GET /passes/{id} (200), its POST /passes body was prose, and the gate compared that GET body
+    with ONODE-29's POST body — "price is ['THB'] … but ['ONODE'] in yours" — three rejections of
+    a card that changes no response, and the round ended BLOCKED."""
+    endpoints = [ep for ep in contract.get("endpoints") or [] if isinstance(ep, dict)]
+    mine = None
     if key:
-        for ep in contract.get("endpoints") or []:
-            if not isinstance(ep, dict):
-                continue
+        for ep in endpoints:
             if (str(ep.get("method", "")).upper(), normalize_path(str(ep.get("path", "")))) != key:
                 continue
+            mine = ep
             body = (ep.get("success") or {}).get("body") if isinstance(ep.get("success"), dict) else None
             if isinstance(body, dict):
                 return body
-    body = (contract.get("success") or {}).get("body") if isinstance(contract.get("success"), dict) else None
-    return body if isinstance(body, dict) else None
+    top = contract.get("success") if isinstance(contract.get("success"), dict) else None
+    body = top.get("body") if top else None
+    if not isinstance(body, dict):
+        return None
+    if key is None or mine is None or len(endpoints) <= 1:
+        return body
+    my_status, top_status = _status_of(mine.get("success")), _status_of(top)
+    if my_status is None or top_status != my_status:
+        return None
+    if sum(1 for ep in endpoints if _status_of(ep.get("success")) == my_status) > 1:
+        return None
+    return body
 
 
 def _literals(value: Any) -> set:

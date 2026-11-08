@@ -144,6 +144,55 @@ try:
             check(f"no crash on {junk!r}", False, repr(e))
     check("no crash on malformed contracts", True)
     check("missing directory is not an error", check_endpoint_compat(DELIVERED, "/nope/nope") == [], "")
+
+    print("\n== 11. the top-level body speaks only for ITS endpoint (ONODE-35, 8 Nov 2026) ==")
+    # ONODE-29 shape: POST /passes 201 (prose per endpoint) + GET reconciliation 200; the
+    # top-level body describes the POST.
+    post_body = {"price": "quotePass price as an integer (THB)", "currency": "always \"THB\"",
+                 "txn_id": "the gateway txn_id on a SUCCESS charge, echoed exactly (NOT trimmed)",
+                 "status": "always the literal string \"ACTIVE\""}
+    onode29 = {"ticket": "ONODE-29",
+               "endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "prose"}},
+                             {"method": "GET", "path": "/passes/reconciliation",
+                              "success": {"status": 200, "body": "prose"}}],
+               "success": {"status": 201, "body": post_body}}
+    get_body = {"price": "stored price — unchanged from ONODE-32", "currency": "always \"THB\"",
+                "txn_id": "the stored txn_id MASKED; NEVER the clear value — unchanged from ONODE-32",
+                "status": "stored status, e.g. \"ACTIVE\""}
+    onode32 = {"ticket": "ONODE-32",
+               "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {"status": 200, "body": "prose"}}],
+               "success": {"status": 200, "body": dict(get_body)}}
+    priors = {"ONODE-29": onode29, "ONODE-32": onode32}
+
+    def onode35(top_body, get_status=200, post_status=201):
+        return {"ticket": "ONODE-35",
+                "endpoints": [{"method": "GET", "path": "/passes/{id}",
+                               "success": {"status": get_status, "body": "UNCHANGED from ONODE-32"}},
+                              {"method": "POST", "path": "/passes",
+                               "success": {"status": post_status, "body": "UNCHANGED from ONODE-29"}}],
+                "success": {"status": 200, "body": top_body}}
+
+    errs = check_endpoint_compat(onode35(dict(get_body)), priors)
+    check("a GET body is never judged as the POST's", errs == [], str(errs))
+    changed = dict(get_body, status="always \"EXPIRED\"")
+    errs = check_endpoint_compat(onode35(changed), priors)
+    check("the GET it describes is still judged (ACTIVE -> EXPIRED caught)",
+          len(errs) == 1 and "GET /passes/{}" in errs[0] and "status" in errs[0], str(errs))
+    errs = check_endpoint_compat(onode35(changed, post_status=200), priors)
+    check("two endpoints on the same status: the top-level body speaks for neither", errs == [], str(errs))
+    one = {"ticket": "ONODE-36", "endpoints": [{"method": "GET", "path": "/passes/{id}"}],
+           "success": {"status": 200, "body": changed}}
+    check("a single-endpoint contract still uses its top-level body",
+          len(check_endpoint_compat(one, priors)) == 1, "")
+    # prose emphasis and card keys are not values
+    single29 = {"ticket": "ONODE-29", "endpoints": [{"method": "POST", "path": "/passes"}],
+                "success": {"status": 201, "body": post_body}}
+    reworded = {"ticket": "ONODE-35", "endpoints": [{"method": "POST", "path": "/passes"}],
+                "success": {"status": 201, "body": dict(
+                    post_body, txn_id="the gateway txn_id — UNCHANGED from ONODE-29, MUST stay clear here",
+                    price="quotePass price — unchanged from ONODE-29")}}
+    errs = check_endpoint_compat(reworded, {"ONODE-29": single29})
+    check("NOT / UNCHANGED / MUST and 'ONODE-29' are not enum values", errs == [], str(errs))
 finally:
     shutil.rmtree(workdir, ignore_errors=True)
 
