@@ -361,6 +361,16 @@ open(comp, "a", encoding="utf-8").write("      - PASSES_RATE_LIMIT_MAX=${PASSES_
 check("…set, the claim holds", hm._qa_isolation_gaps(C29, comp) == [])
 check("no claims / no compose = nothing to say", hm._qa_isolation_gaps({"shared_state": [{"what": "x", "qa_isolation": "the suite uses unique plates"}]}, comp) == []
       and hm._qa_isolation_gaps(C29, comp + ".nope") == [])
+# ONODE-35 (8 Nov 2026): "the MAX=0 kill switch" in prose halted the deploy, while the two settings
+# the claim really named (no value: "high enough") were never checked
+C35 = {"shared_state": [{"what": "the per-client and global rate limiters", "qa_isolation":
+       "QA compose sets PASSES_RATE_LIMIT_MAX and PASSES_RATE_LIMIT_GLOBAL_MAX high enough "
+       "(e.g. 1000000); the limiter (per-IP bucket, X-API-Key ignored, MAX=0 kill switch) is proven by unit tests"}]}
+g = hm._qa_isolation_gaps(C35, comp)
+check("a word in prose ('MAX=0', 'X-API-Key') is not a setting; a variable named without a value is",
+      len(g) == 1 and g[0].startswith("PASSES_RATE_LIMIT_GLOBAL_MAX (the per-client") and "MAX=0" not in g[0], g)
+open(comp, "a", encoding="utf-8").write("      - PASSES_RATE_LIMIT_GLOBAL_MAX=${PASSES_RATE_LIMIT_GLOBAL_MAX:-1000000}\n")
+check("…set, the claim holds", hm._qa_isolation_gaps(C35, comp) == [])
 
 print("\n== 5. the choreography: one automatic design revision, then a person ==")
 import a2a.choreography as ch  # noqa: E402

@@ -270,7 +270,13 @@ def _query_params(declared: list, payload) -> tuple:
 _DATE_FIELDS = ("date", "day", "on_date", "report_date", "summary_date")
 
 
-_ENV_CLAIM = re.compile(r"\b([A-Z][A-Z0-9_]{2,})\s*=\s*([\w.\-]+)")
+# An environment variable the QA stack is said to set: SCREAMING_SNAKE with at least one
+# underscore. ONODE-35 (8 Nov 2026): the claim's prose said "the MAX=0 kill switch" and a bare
+# `MAX` was read as a setting the compose lacked — a halted deploy on a word, while the two
+# settings the claim really named ("…_GLOBAL_MAX … high enough") were never checked at all.
+_ENV_NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
+_ENV_CLAIM = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")\s*=\s*([\w.\-]+)")
+_ENV_MENTION = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")(?![\w-])")
 
 
 def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
@@ -280,11 +286,20 @@ def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
     the functional suite — ONE client, fully parallel — tripped the real 30/min limiter, 146 tests
     went red across 9 cards and the chain revised a card for it. [] when there is no claim or no
     compose to judge."""
-    claims = []
+    claims, named = [], set()
     for s in (contract or {}).get("shared_state") or []:
         if isinstance(s, dict):
-            for m in _ENV_CLAIM.finditer(str(s.get("qa_isolation") or "")):
-                claims.append((m.group(1), m.group(2), str(s.get("what") or "")[:60]))
+            text = str(s.get("qa_isolation") or "")
+            what = str(s.get("what") or "")[:60]
+            for m in _ENV_CLAIM.finditer(text):
+                claims.append((m.group(1), m.group(2), what))
+                named.add(m.group(1))
+            # a variable the claim NAMES without a value ("sets X and Y high enough") is a claim
+            # about the compose too: it must set it, whatever value it picks
+            for m in _ENV_MENTION.finditer(text):
+                if m.group(1) not in named:
+                    claims.append((m.group(1), None, what))
+                    named.add(m.group(1))
     if not claims:
         return []
     try:
@@ -295,7 +310,7 @@ def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
     gaps = []
     for name, value, what in claims:
         if not re.search(r"\b" + re.escape(name) + r"\s*[:=]", text):
-            gaps.append(f"{name}={value} ({what}) — the contract says the QA stack sets it; "
+            gaps.append(f"{name}{'=' + value if value else ''} ({what}) — the contract says the QA stack sets it; "
                         f"{os.path.basename(compose_path)} never does, so the functional suite meets the "
                         f"real behaviour")
     return gaps
