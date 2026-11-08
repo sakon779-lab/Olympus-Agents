@@ -237,6 +237,35 @@ check("the incident file parses and names real guardrails and a real replay",
       inc and all(g in REGISTRY for i in inc for g in i["guardrails"]) and all(os.path.isfile(os.path.join(ROOT, i["replay"])) for i in inc if i["replay"]),
       [(i["file"], [g for g in i["guardrails"] if g not in REGISTRY]) for i in inc])
 
+print("\n== 9. a new Prometheus run chooses its branch again; a resumed one keeps it (ONODE-31) ==")
+
+
+class _Stop(Exception):
+    pass
+
+
+_o9 = pr.agent_log_path
+try:
+    def _stop(*a, **k):
+        raise _Stop()
+    pr.agent_log_path = _stop
+    pr._DESIGN_WORKSPACE_KEY = "ONODE-31"
+    try:
+        pr.run_prometheus_task("Design ONODE-31", job_id="x")
+    except _Stop:
+        pass
+    check("a fresh run forgets the last run's checkout (its branch may have merged since)",
+          pr._DESIGN_WORKSPACE_KEY is None, pr._DESIGN_WORKSPACE_KEY)
+    pr._DESIGN_WORKSPACE_KEY = "ONODE-31"
+    try:
+        pr.run_prometheus_task("Design ONODE-31", job_id="x", resume=True)
+    except _Stop:
+        pass
+    check("…a resumed run keeps it (its saved file may not be published yet)", pr._DESIGN_WORKSPACE_KEY == "ONODE-31")
+finally:
+    pr.agent_log_path = _o9
+    pr._DESIGN_WORKSPACE_KEY = None
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

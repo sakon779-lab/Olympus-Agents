@@ -384,6 +384,7 @@ open(comp, "a", encoding="utf-8").write("      - PASSES_RATE_LIMIT_GLOBAL_MAX=${
 check("…set, the claim holds", hm._qa_isolation_gaps(C35, comp) == [])
 
 print("\n== 5. the choreography: one automatic design revision, then a person ==")
+os.environ["CHAIN_STATE_DIR"] = tempfile.mkdtemp(prefix="chain_state_")  # disputes file off the real logs/
 import a2a.choreography as ch  # noqa: E402
 import agents.artemis.agent as ar  # noqa: E402
 _orig = (ar.run_artemis_task, ch._acceptance_ids, dict(ch._CROSS_CARD_REVISIONS))
@@ -778,6 +779,13 @@ finally:
     ch._CROSS_CARD_REVISIONS.clear()
     ch._CROSS_CARD_REVISIONS.update(_orig5e[3])
     ch._CSV_DISPUTE_ROUNDS.clear(), ch._CSV_DISPUTES.clear()
+
+# disputes outlive the chain process that heard them (ONODE-31: the chain stopped for a person and
+# the next one started without them)
+ch._persist_disputes("ONODE-77", [DISPUTE])
+ch._CSV_DISPUTES.pop("ONODE-77", None)
+check("a dispute persisted by one chain process is read by the next (and consumed once)",
+      ch._pop_persisted_disputes("ONODE-77") == [DISPUTE] and ch._pop_persisted_disputes("ONODE-77") == [])
 
 print("\n== 5f. a test-design-only round for a card whose code already shipped goes on to deploy/QA ==")
 import agents.hephaestus.agent as _hp5f  # noqa: E402

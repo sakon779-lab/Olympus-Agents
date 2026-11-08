@@ -1276,7 +1276,7 @@ def _check_acceptance_kept(contract: dict) -> list:
         # an id the contract itself says QA cannot show is MOVED BY RULE (contract.acceptance_on_qa),
         # not a judgement this gate weighs — ONODE-35's revision had to move four
         from core.test_obligations import not_on_qa
-        forced = set(not_on_qa(contract))
+        forced = set(not_on_qa(contract, _delivered(key)))
         before = [o.id for o in obligations(published) if o.acceptance and o.id not in forced]
         after = {o.id for o in obligations(contract) if o.acceptance}
     except Exception:  # noqa: BLE001
@@ -1536,7 +1536,9 @@ def save_design_contract(filename: str, content) -> str:
 
     kept_errors = _policy_gate("revision.acceptance_kept", _check_acceptance_kept, contract, advisory)
     from core.test_obligations import acceptance_not_on_qa
-    on_qa_errors = _policy_gate("contract.acceptance_on_qa", acceptance_not_on_qa, contract, advisory)
+    on_qa_errors = _policy_gate("contract.acceptance_on_qa",
+                                lambda c: acceptance_not_on_qa(c, _delivered(str(c.get("ticket") or ""))),
+                                contract, advisory)
     if kept_errors:
         sections.append((
             "Revision removes the acceptance layer", kept_errors,
@@ -2564,6 +2566,16 @@ def run_prometheus_task(task: str, job_id: str = None, max_steps: int = 25,
     # single gate rejection costs a full draft. The read guard keeps the extra room from
     # being spent on more reading.
     job_id = job_id or str(uuid.uuid4())[:8]
+    # The branch checkout is cached per card for ONE run (a save round-trip must not re-checkout
+    # under the file it just wrote) — never across runs. ONODE-31 (8 Nov 2026): the chain's first
+    # round checked out feature/ONODE-31-hephaestus-design, PR #49 merged it, and the revision in
+    # the SAME process reused that checkout: the revised contract (E13 → unit, modifies.cases)
+    # was pushed onto the merged PR's branch, Hephaestus started a fresh branch from main, and the
+    # revision never reached main. A new run chooses its branch again (`_unused_branch_name` then
+    # moves it to -r2). A resumed run keeps it: its saved file may not be published yet.
+    global _DESIGN_WORKSPACE_KEY
+    if not resume or follow_up:
+        _DESIGN_WORKSPACE_KEY = None
     log_filename = agent_log_path("prometheus", job_id=job_id, task=task)
 
     dual_logger = DualLogger(log_filename)

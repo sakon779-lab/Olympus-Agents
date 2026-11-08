@@ -306,6 +306,7 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
 # ─────────────────────────────────────────────── what the QA stack is configured not to show
 _ENV_NAME = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-])")
 _STATUS_AFTER_ARROW = re.compile(r"→\s*(\d{3})\b")
+_OUTCOME = re.compile(r'→\s*(\d{3})\s*"([^"]*)"')
 
 
 def lifted_on_qa(contract: Optional[dict]) -> set:
@@ -319,30 +320,60 @@ def lifted_on_qa(contract: Optional[dict]) -> set:
     return out
 
 
-def not_on_qa(contract: Optional[dict]) -> Dict[str, str]:
+def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dict[str, str]:
     """{id: reason} for every obligation the deployed QA stack cannot show because the contract's
     own qa_isolation lifts what it needs: its text names a lifted variable, or it expects a status
     that only errors naming a lifted variable produce (X1 "the 61st is 429" when every 429 in the
     error_contract is the limiter QA lifts). ONODE-35 r3 (8 Nov 2026): X1/X11/B1 sat at the
     acceptance layer, Covers made Athena write rows for them, the run disputed them all.
     Computable cases only — a fault QA cannot induce (the database raising) still needs a person
-    or the dispute route to name it."""
-    lifted = lifted_on_qa(contract)
-    if not lifted:
+    or the dispute route to name it.
+
+    `delivered` = {KEY: contract} already on the project's main. What the QA stack lifts is a
+    PROJECT fact, declared by whichever card first needed it: ONODE-31 (8 Nov 2026) re-stated
+    ONODE-29's rate limit as E13 ("more than 30 requests … → 429 too many requests"), naming no
+    variable and with no qa_isolation of its own, and Artemis's run disputed its row. An error
+    whose status AND detail are those of a delivered error that needs a lifted variable is the
+    same mechanism."""
+    me = str((contract or {}).get("ticket") or "").upper()
+    others = [c for k, c in (delivered or {}).items()
+              if isinstance(c, dict) and str(k).upper() != me]
+    lifted = lifted_on_qa(contract)                 # this card's own claim: its variables are lifted
+    project_lifted = set(lifted)
+    for c in others:
+        project_lifted |= lifted_on_qa(c)
+    if not project_lifted:
         return {}
+    # From OTHER cards only a signature counts — a (status, detail) that EVERY delivered error
+    # carrying it ties to a lifted variable. A variable another card names is not proof it is
+    # lifted (a timeout is LOWERED so QA can test it), and a signature some other error also
+    # answers (502 "payment gateway unavailable" for a gateway 500) is one QA can induce.
+    tied, untied = set(), set()
+    for c in others:
+        for o in obligations(c):
+            if o.kind == "E":
+                sig = set(_OUTCOME.findall(o.text))
+                (tied if set(_ENV_NAME.findall(o.text)) & project_lifted else untied).update(sig)
+    signatures = tied - untied
     obs = obligations(contract)
     lifted_status, other_status = set(), set()
     for o in obs:
         if o.kind != "E":
             continue
         codes = set(_STATUS_AFTER_ARROW.findall(o.text))
-        (lifted_status if set(_ENV_NAME.findall(o.text)) & lifted else other_status).update(codes)
+        same = bool(set(_ENV_NAME.findall(o.text)) & lifted) or bool(set(_OUTCOME.findall(o.text)) & signatures)
+        (lifted_status if same else other_status).update(codes)
     only_lifted = lifted_status - other_status
     out = {}
     for o in obs:
         names = sorted(set(_ENV_NAME.findall(o.text)) & lifted)
         if names:
-            out[o.id] = f"it needs {', '.join(names)}, which the contract's qa_isolation lifts on QA"
+            out[o.id] = f"it needs {', '.join(names)}, which the project's qa_isolation lifts on QA"
+            continue
+        sig = sorted(set(_OUTCOME.findall(o.text)) & signatures) if o.kind == "E" else []
+        if sig:
+            out[o.id] = (f"it answers {sig[0][0]} \"{sig[0][1]}\" — the mechanism a delivered contract "
+                         f"says the QA stack lifts")
             continue
         if o.kind == "E":
             continue
@@ -353,10 +384,10 @@ def not_on_qa(contract: Optional[dict]) -> Dict[str, str]:
     return out
 
 
-def acceptance_not_on_qa(contract: Optional[dict]) -> List[str]:
+def acceptance_not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> List[str]:
     """The contract gate (`contract.acceptance_on_qa`): an obligation at the acceptance layer that
-    the contract itself says QA cannot show is a layer error, refused at Prometheus's save."""
-    bad = not_on_qa(contract)
+    the project says QA cannot show is a layer error, refused at Prometheus's save."""
+    bad = not_on_qa(contract, delivered)
     out = []
     for o in obligations(contract):
         if o.acceptance and o.id in bad:

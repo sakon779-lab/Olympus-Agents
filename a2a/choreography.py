@@ -255,7 +255,9 @@ def on_design_approved_athena(event):
     from agents.athena.agent import run_athena_task
     task = (f"Design test cases for {key}. Read the design contract via ask_apollo, "
             f"derive expected values with rules-as-code, then save/commit/push/PR.")
-    disputes = _CSV_DISPUTES.pop(key, [])
+    disputes = _CSV_DISPUTES.pop(key, []) or _pop_persisted_disputes(key)
+    if disputes:
+        _persist_disputes(key, [])
     # A revision carries the reviewer's words, the same way a design revision does — Athena
     # starts from the gaps, on the branch her last round pushed (git_setup_workspace resumes it).
     if payload.get("gaps"):
@@ -950,6 +952,7 @@ def on_deploy_done(event):
     disputes = parse_disputes(res)
     if disputes:
         _CSV_DISPUTES[key] = disputes
+        _persist_disputes(key, disputes)
         failed["csv_disputes"] = disputes
     # a dispute rides the cross-card revision only when one will actually run; when that revision
     # is spent (or there is none) the disputes go to Athena on their own — ONODE-35 r3 (8 Nov
@@ -960,6 +963,7 @@ def on_deploy_done(event):
         if n < MAX_CSV_DISPUTE_ROUNDS:
             _CSV_DISPUTE_ROUNDS[key] = n + 1
             _CSV_DISPUTES.pop(key, None)
+            _persist_disputes(key, [])
             logger.warning(f"🔁 {key}: Artemis's run disputes {len(disputes)} CSV row(s) — back to Athena "
                            f"({n + 1}/{MAX_CSV_DISPUTE_ROUNDS})")
             return [make_event("tests.failed", failed),
@@ -995,6 +999,45 @@ _CROSS_CARD_REVISIONS: dict = {}
 MAX_CSV_DISPUTE_ROUNDS = int(os.getenv("MAX_CSV_DISPUTE_ROUNDS", "1"))
 _CSV_DISPUTE_ROUNDS: dict = {}
 _CSV_DISPUTES: dict = {}
+
+
+def _disputes_file() -> str:
+    return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "csv_disputes.json")
+
+
+def _persist_disputes(key: str, disputes) -> None:
+    """Disputes outlive the chain process that heard them. ONODE-31 (8 Nov 2026): the run's
+    disputes sat in memory, the chain stopped for a person, and the next chain started without
+    them — Athena would have redone the round blind to the row the run had already shown wrong."""
+    import json
+    path = _disputes_file()
+    try:
+        data = json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+    except (OSError, ValueError):
+        data = {}
+    if disputes:
+        data[key] = list(disputes)
+    else:
+        data.pop(key, None)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError as e:
+        logger.warning(f"csv disputes not persisted: {e}")
+
+
+def _pop_persisted_disputes(key: str) -> list:
+    import json
+    path = _disputes_file()
+    try:
+        data = json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+    except (OSError, ValueError):
+        return []
+    got = data.get(key) or []
+    if got:
+        _persist_disputes(key, [])
+    return list(got)
 
 
 def on_tests_failed(event):
