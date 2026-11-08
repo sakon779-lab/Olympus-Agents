@@ -30,6 +30,13 @@
    - **BOUNDARY VALUE JIRA-FIRST RULE**: For boundary values (large/max amounts), if the Jira ticket explicitly states the expected result, follow Jira EXACTLY. TestType, Description, AND ExpectedResult MUST all agree — never mix a Positive result with a Negative TestType or a "returns 400" description.
    - ✅ GOOD (Jira says large amount → 201): TestType=`Positive` | Description=`Verify API accepts extremely large amount with 201 Created` | ExpectedResult=`HTTP 201 Created. JSON contains {'order_status': 'COMPLETED'}`
    - ❌ BAD: TestType=`Negative` | Description=`Verify API returns 400 when amount is extremely large` | ExpectedResult=`HTTP 201 Created` ← all three fields contradict each other
+   - **OWN-IDS RULE (parallel-ready)**: every value the system STORES is this row's own — not only
+     the rows you seed, also the ids a Mock reply hands the system. `'txn_id': 'txn_<dynamic_id>'`,
+     never `'txn_1'`: the stored txn_id is UNIQUE, so two rows mocking the same constant collide
+     when the suite runs in parallel (ONODE-8 TC-001 and ONODE-12 TC-005 both mocked `txn_1`).
+     Expect the same value in the response and the Post-Assertions. When the expectation depends on
+     the value's last characters (a mask that keeps the last 2), put fixed characters after the id:
+     `'txn_<dynamic_id>XY'` → `'****XY'`. An empty or whitespace id (the validation row) stays.
    - **SURGICAL TEARDOWN RULE (parallel-ready)**: `Teardown` deletes ONLY the rows THIS test
      seeded — `DELETE FROM <table> WHERE id = <dynamic_id>` per seeded row, CHILDREN FIRST then
      parents (sessions → reservations → spots → lots → drivers → owners). NEVER

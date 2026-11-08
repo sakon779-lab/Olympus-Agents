@@ -218,6 +218,12 @@ try:
     ac.get_design_contract = lambda key: None
     check("an unreadable contract → None (the normal path runs, QA is never skipped on a guess)",
           ch._acceptance_ids("ONODE-17") is None)
+    # a test-maintenance card (8 Nov 2026): no acceptance id of its own, its deliverable IS other
+    # cards' rows — Athena and Artemis must still run
+    ac.get_design_contract = lambda key: {"business_rules": ["mocked ids are each test's own"],
+                                          "test_layers": {"B1": "unit"},
+                                          "modifies": {"cards": {"ONODE-8": ["TC-001"]}}}
+    check("no own acceptance ids but modifies.cards → QA work remains", ch._no_qa_work("ONODE-39") is False)
 finally:
     ac.get_design_contract, ci.regression_now = orig_gdc, orig_reg
 

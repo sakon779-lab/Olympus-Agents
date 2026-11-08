@@ -226,6 +226,21 @@ def _acceptance_ids(key: str):
     return [o.id for o in obligations(contract) if o.acceptance]
 
 
+def _no_qa_work(key: str) -> bool:
+    """Nothing for the test designer or the QA automator: no acceptance obligation of its own AND no
+    other card's delivered tests to amend. A test-maintenance card (8 Nov 2026: make the txn_id the
+    mocks of ONODE-8/ONODE-12 hand out each test's own) has no acceptance id of its own — its whole
+    deliverable is `modifies.cards` — and the old shortcut skipped Athena and Artemis for it."""
+    if _acceptance_ids(key) != []:
+        return False
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.amend_scope import cross_cards
+        return not cross_cards(get_design_contract(key) or {})
+    except Exception:  # noqa: BLE001 — unknown = the normal path runs
+        return False
+
+
 # A disputed row the QA stack cannot make true AT ALL is the contract's layer, not Athena's row.
 # ONODE-35 r3 (8 Nov 2026): the contract put X1/X11/B1 (the rate limiter) and E9 (a database
 # fault) at the acceptance layer while its own qa_isolation lifts the limiter on QA; Covers then
@@ -248,7 +263,7 @@ def on_design_approved_athena(event):
     # (ONODE-17: an operational script a person runs from a runbook). Athena was asked anyway,
     # every row shape was refused — correctly — and the round died after 8 rejections with no way
     # to finish. The contract decides: no acceptance obligation → no test design round.
-    if not payload.get("gaps") and _acceptance_ids(key) == []:
+    if not payload.get("gaps") and _no_qa_work(key):
         logger.info(f"🧪 {key}: the contract has no acceptance obligations — no test design round")
         return [make_event("testcsv.approved", {"issue_key": key, "no_acceptance": True})]
     settings.CURRENT_AGENT_NAME = "Athena"
@@ -915,7 +930,7 @@ def on_deploy_done(event):
     key = _key(event)
     # no acceptance obligations → no card suite to write; the deploy still has to prove nothing
     # else broke: the QA repo's API regression, no LLM (core.ci.regression_now)
-    if _acceptance_ids(key) == []:
+    if _no_qa_work(key):
         from core.ci import regression_now
         report = regression_now(key)
         passed = report.lstrip().startswith("Repo gates: PASSED")
