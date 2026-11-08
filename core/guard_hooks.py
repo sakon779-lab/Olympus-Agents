@@ -647,10 +647,20 @@ def _spec_scope_problems(path: str) -> list:
             return re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()
         problems = []
         _SPEC_DELIVERED.clear()
+        # a delivered test whose ROW is no longer in the card's CSV on main may always go: the CSV
+        # is the spec, and that row's retirement already passed gate 2 under a declaration. ONODE-23
+        # (8 Nov 2026): TC-014's row was retired, a later revision re-set modifies.cases without it,
+        # and the test could then neither stay (fidelity) nor go (this check).
+        rows_on_main = None
+        csv_main = str(run_git_cmd(f"git show origin/main:test_designs/{file_key}.csv", cwd=ws, check=False) or "")
+        if csv_main and "fatal:" not in csv_main[:200]:
+            rows_on_main = {m.upper() for m in re.findall(r"(?m)^(TC-\d+),", csv_main)}
         for tc, body in old.items():
             if tc in allowed:
                 continue
             if tc not in new:
+                if rows_on_main is not None and tc not in rows_on_main:
+                    continue
                 problems.append(f"{file_key} {tc}: a DELIVERED test was REMOVED and no contract declares it")
                 _SPEC_DELIVERED[f"{file_key} {tc}"] = body
             elif norm(new[tc]) != norm(body):

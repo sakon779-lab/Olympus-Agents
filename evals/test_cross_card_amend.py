@@ -470,7 +470,7 @@ spec_ws = tempfile.mkdtemp(prefix="olympus_spec_")
 os.makedirs(os.path.join(spec_ws, "tests", "node_demo"))
 spec_rel = "tests/node_demo/ONODE-16.spec.ts"
 _orig = (go.run_git_cmd, type(settings).AGENT_WORKSPACE, ac._issue_key)
-go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") else ""
+go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") and ".csv" not in cmd else ""
 type(settings).AGENT_WORKSPACE = property(lambda self: spec_ws)   # pydantic property: swap on the class
 import core.tools.apollo_client as apc  # noqa: E402
 _gdc = apc.get_design_contract
@@ -494,6 +494,13 @@ try:
     write_spec(DELIVERED_SPEC.split('  test("TC-017')[0] + "});\n")
     probs = gh._spec_scope_problems(spec_rel)
     check("an undeclared delivered test REMOVED is named", probs == ["ONODE-16 TC-017: a DELIVERED test was REMOVED and no contract declares it"], probs)
+    # ONODE-23 (8 Nov 2026): the row was retired on main, a later revision dropped its declaration
+    _csv_main = "CaseID,TestType\nTC-001,Positive\nTC-016,Positive\n"
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: (_csv_main if ".csv" in cmd else DELIVERED_SPEC) \
+        if cmd.startswith("git show origin/main:") else ""
+    check("…but a test whose ROW is no longer in the CSV on main may always be removed",
+          gh._spec_scope_problems(spec_rel) == [], gh._spec_scope_problems(spec_rel))
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") and ".csv" not in cmd else ""
     write_spec(DELIVERED_SPEC.replace("});\n});", "});\n  test(\"TC-018 new\", async () => {});\n});")
                .replace("    expect((await api.get(\"/health\")).status()).toBe(200);", "    expect((await api.get(\"/health\")).status()).toBe(200);  "))
     check("an added test and whitespace-only differences are free", gh._spec_scope_problems(spec_rel) == [],
@@ -501,11 +508,11 @@ try:
     # ONODE-23 (8 Nov 2026): retiring a declared test took its banner comment, which `_spec_cases`
     # had counted as the end of the PREVIOUS test — that test then read as CHANGED
     with_banner = DELIVERED_SPEC.replace('  test("TC-016', '  // TC-016 — banner for the next test\n  test("TC-016')
-    go.run_git_cmd = lambda cmd, cwd=None, **kw: with_banner if cmd.startswith("git show origin/main:") else ""
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: with_banner if cmd.startswith("git show origin/main:") and ".csv" not in cmd else ""
     write_spec(with_banner.split("  // TC-016 — banner")[0] + '  test("TC-017' + with_banner.split('  test("TC-017')[1])
     check("removing a declared test with its banner comment does not 'change' the test before it",
           gh._spec_scope_problems(spec_rel) == [], gh._spec_scope_problems(spec_rel))
-    go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") else ""
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") and ".csv" not in cmd else ""
     # the hooks
     write_spec(DELIVERED_SPEC.replace("TC-001 keeps me", "TC-001 reworded"))
     out = gh.spec_amend_scope_after(GuardCtx("Artemis", "write_file", {"file_path": spec_rel}, "playwright", {}, {}, {"output": "ok"}))
