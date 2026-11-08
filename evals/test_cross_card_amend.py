@@ -498,6 +498,14 @@ try:
                .replace("    expect((await api.get(\"/health\")).status()).toBe(200);", "    expect((await api.get(\"/health\")).status()).toBe(200);  "))
     check("an added test and whitespace-only differences are free", gh._spec_scope_problems(spec_rel) == [],
           gh._spec_scope_problems(spec_rel))
+    # ONODE-23 (8 Nov 2026): retiring a declared test took its banner comment, which `_spec_cases`
+    # had counted as the end of the PREVIOUS test — that test then read as CHANGED
+    with_banner = DELIVERED_SPEC.replace('  test("TC-016', '  // TC-016 — banner for the next test\n  test("TC-016')
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: with_banner if cmd.startswith("git show origin/main:") else ""
+    write_spec(with_banner.split("  // TC-016 — banner")[0] + '  test("TC-017' + with_banner.split('  test("TC-017')[1])
+    check("removing a declared test with its banner comment does not 'change' the test before it",
+          gh._spec_scope_problems(spec_rel) == [], gh._spec_scope_problems(spec_rel))
+    go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED_SPEC if cmd.startswith("git show origin/main:") else ""
     # the hooks
     write_spec(DELIVERED_SPEC.replace("TC-001 keeps me", "TC-001 reworded"))
     out = gh.spec_amend_scope_after(GuardCtx("Artemis", "write_file", {"file_path": spec_rel}, "playwright", {}, {}, {"output": "ok"}))

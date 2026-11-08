@@ -638,7 +638,13 @@ def _spec_scope_problems(path: str) -> list:
         # whitespace is free, and so is the tail: `_spec_cases` slices a test up to the NEXT test, so
         # the last test carries the describe's closing `});` — a test added after it would read
         # as a change to it. Trailing closers are not the test.
-        norm = lambda s: re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()  # noqa: E731
+        # …and comments are not the test either: `_spec_cases` also carries the NEXT test's banner
+        # comment, so retiring that next test read as a change to this one (ONODE-23, 8 Nov 2026:
+        # deleting the retired TC-014 "changed" TC-013, and no file satisfied both guards)
+        def norm(s):
+            s = re.sub(r"/\*[\s\S]*?\*/", " ", s)
+            s = re.sub(r"(?m)^\s*//[^\n]*$", " ", s)
+            return re.sub(r"[\s});]+$", "", re.sub(r"\s+", " ", s)).strip()
         problems = []
         _SPEC_DELIVERED.clear()
         for tc, body in old.items():
