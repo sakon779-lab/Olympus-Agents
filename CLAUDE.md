@@ -652,6 +652,19 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   names only (a prose `MAX=0` is not a setting) and checks a variable the claim names without a value; the
   compat gate attributes a contract-level `success.body` only to its own endpoint (one endpoint, or a
   unique matching status). `evals/incidents/2026-11-08-onode35.md`, `evals/test_acceptance_on_qa.py`.
+  **Later on 8 Nov (ONODE-31/32/38, the security stack):** Prometheus's branch checkout is cached per RUN, not
+  per process (a merged branch was reused and a revision never reached main); CSV disputes persist in
+  `logs/chain/csv_disputes.json` (`CHAIN_STATE_DIR`) until an Athena round consumes them; gate 3 is told a
+  contract+tests diff on a card whose PR already merged is a revision (`_card_merged_before`); spec fidelity
+  checks spec → CSV too and a green round with a test whose row is gone does not finish (`_orphan_tests`);
+  Ares must label every deciding replay step `evidence`/`setup` and use `{{run}}` in any `*_id` an `arm`
+  hands out; Athena's own-ids rule (skill + `_validate_parallel_safe`): a Mock reply's `*_id` carries
+  `<dynamic_id>`; `environments.<kind>.fresh: true` wipes that stack's volumes before each deploy (never the
+  functional project — ONODE's security stack had kept 55 duplicate-txn_id rows from attacks). A
+  **test-maintenance card** (its whole deliverable is `modifies.cards`, no acceptance id of its own) gets
+  Athena and Artemis, no gate-2 minimum, no NO-CSV stop and NO Hephaestus round: the chain opens its contract
+  PR itself (`_deliver_contract_branch`). `evals/incidents/2026-11-08-security-stack-data.md`,
+  `2026-11-08-onode32-b19.md`.
 
 ## Roadmap (from PLAN.md)
 
