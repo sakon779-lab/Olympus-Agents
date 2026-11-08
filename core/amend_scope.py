@@ -172,8 +172,17 @@ def red_in_other_cards(gate_output, own_key, branch_files=()) -> dict:
     red file is never dropped for lack of a label."""
     own = _norm_key(own_key)
     touched = {str(p).replace("\\", "/").rsplit("/", 1)[-1].lower() for p in (branch_files or [])}
+    text = str(gate_output or "")
+    # The JSON report's failure list (`Failing tests (N, from the JSON report …)`, appended by
+    # Artemis's run_project_checks) is the verdict when it is there. The runner's own text also
+    # prints the FIRST attempt's error of a test that passed on retry — ONODE-35 (8 Nov 2026): a
+    # worker crash on ONODE-29 TC-018, green on retry, was read as another card's red, spent the
+    # card's one automatic cross-card revision and stranded three CSV disputes.
+    i = text.find("Failing tests (")
+    if i >= 0:
+        text = text[i:]
     out = {}
-    for m in _SPEC_LINE.finditer(str(gate_output or "")):
+    for m in _SPEC_LINE.finditer(text):
         key = _norm_key(m.group("key"))
         fname = m.group("path").replace("\\", "/").rsplit("/", 1)[-1].lower()
         if not key or key == own or fname in touched:

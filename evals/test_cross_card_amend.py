@@ -143,6 +143,17 @@ try:
     check("a new CaseID alone → ADDED at the end, the delivered rows kept (r11: adding one row meant re-typing 25)",
           len(merged) == len(DELIVERED) + 1 and merged[-1]["CaseID"] == "TC-099" and "['TC-099'] added" in note, (merged, note))
     check("no delivered version → untouched", at._merge_partial_amendment("ONODE-99.csv", [amended]) == ([amended], ""))
+    # ONODE-35 r3 (8 Nov 2026): rows whose obligations moved to unit could be neither kept nor removed
+    gone = DELIVERED[1]["CaseID"]
+    merged, note = at._merge_partial_amendment("ONODE-12.csv", [{"CaseID": gone, "retire": True}, amended])
+    check("{'CaseID': …, 'retire': true} drops that delivered row; the others stay, the amended one replaced",
+          [r["CaseID"] for r in merged] == [r["CaseID"] for r in DELIVERED if r["CaseID"] != gone]
+          and any(r["ExpectedResult"] == "402 masked" for r in merged) and f"['{gone}'] retired" in note, (merged, note))
+    from core.artifact_diff import check_amend_scope as _cas, diff_by_key as _dbk, rows_by_case_id as _rbc
+    d = _dbk(_rbc(DELIVERED), _rbc(merged))
+    check("…and the amend-scope check still decides: an undeclared retire is refused, a declared one passes",
+          any(gone in p and "REMOVED" in p for p in _cas(d, [DELIVERED[2]["CaseID"]]))
+          and _cas(d, [gone, DELIVERED[2]["CaseID"]]) == [], _cas(d, []))
 finally:
     ad.delivered_rows = _orig2b[0]
 
@@ -729,6 +740,9 @@ try:
     ch.on_design_approved_athena(ev[1])
     check("…Athena's task says who disputed and carries the line once", tasks5e and "Artemis's run REJECTED" in tasks5e[-1]
           and tasks5e[-1].count("TC-014") == 1, tasks5e[-1][-600:] if tasks5e else None)
+    check("…and says a row QA can never make true is the contract's layer: end BLOCKED on a contract gap",
+          tasks5e and ch.DISPUTE_LAYER_NOTE in tasks5e[-1]
+          and ch._blocked_on_contract("BLOCKED — contract gap: X1, B1 cannot be shown on QA — test_layers must say unit"))
     ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-32"}})
     check("a second dispute-only round for the card = tests.failed only (cap 1, a person decides)",
           [e["type"] for e in ev] == ["tests.failed"] and ev[0]["payload"]["csv_disputes"] == [DISPUTE])
@@ -740,7 +754,25 @@ try:
     tasks5e.clear()
     ch.on_design_approved_athena({"payload": {"issue_key": "ONODE-33"}})
     check("…which reads it after the design revision (a first round, no gaps) and consumes it",
-          tasks5e and "ARTEMIS'S RUN DISPUTES" in tasks5e[-1] and "TC-014" in tasks5e[-1] and "ONODE-33" not in ch._CSV_DISPUTES)
+          tasks5e and "ARTEMIS'S RUN DISPUTES" in tasks5e[-1] and "TC-014" in tasks5e[-1] and "ONODE-33" not in ch._CSV_DISPUTES
+          and ch.DISPUTE_LAYER_NOTE in tasks5e[-1])
+    # ONODE-35 r3 (8 Nov 2026): the card's one cross-card revision was spent, the next run disputed
+    # three rows and carried a red elsewhere → nobody was asked to correct the rows
+    ev = ch.on_deploy_done({"payload": {"issue_key": "ONODE-33"}})
+    check("dispute + red elsewhere with the revision SPENT → the disputes go to Athena on their own",
+          [e["type"] for e in ev] == ["tests.failed", "design.approved"] and ev[1]["payload"]["gaps"] == [DISPUTE], ev)
+    # a test that failed once and passed on retry is not red: the JSON report's list is the verdict
+    gate = ("Repo gates: FAILED\n  1) [chromium] › tests/node_demo/ONODE-29.spec.ts:120:7 › TC-018 gateway 500\n"
+            "    Error: worker process exited unexpectedly (code=3221226505)\n"
+            "  2 flaky\n    [chromium] › tests/node_demo/ONODE-29.spec.ts:120:7 › TC-018 gateway 500\n"
+            "\nFailing tests (1, from the JSON report; the gate's text above is truncated):\n"
+            "  ONODE-35.spec.ts:40:7 › ONODE-35.spec.ts › TC-006 unexpected error\n")
+    check("a flaky test (red once, green on retry) is not another card's red",
+          am.red_in_other_cards(gate, "ONODE-35") == {}, am.red_in_other_cards(gate, "ONODE-35"))
+    check("…while a red the JSON list names still is",
+          am.red_in_other_cards(gate.replace("ONODE-35.spec.ts:40:7", "ONODE-29.spec.ts:40:7"), "ONODE-35") == {"ONODE-29": ["TC-006"]})
+    check("…and with no JSON section the text is read as before",
+          am.red_in_other_cards("  1) tests/node_demo/ONODE-29.spec.ts:120:7 › TC-018 x", "ONODE-35") == {"ONODE-29": ["TC-018"]})
 finally:
     ar.run_artemis_task, _ath5.run_athena_task, ch._acceptance_ids = _orig5e[0], _orig5e[1], _orig5e[2]
     ch._CROSS_CARD_REVISIONS.clear()

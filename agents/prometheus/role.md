@@ -54,6 +54,7 @@ guardrails:
 - revision.ids_stable
 - revision.unit_layers_kept
 - revision.acceptance_kept
+- contract.acceptance_on_qa
 - revision.declares_stranded_rows
 - revision.declares_changed_rows
 - contract.rules_are_behaviours

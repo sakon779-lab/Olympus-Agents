@@ -300,6 +300,71 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
     return head + "\n" + "\n".join(lines)
 
 
+# ─────────────────────────────────────────────── what the QA stack is configured not to show
+_ENV_NAME = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-])")
+_STATUS_AFTER_ARROW = re.compile(r"→\s*(\d{3})\b")
+
+
+def lifted_on_qa(contract: Optional[dict]) -> set:
+    """Environment variables the contract's own `shared_state[].qa_isolation` names — what the
+    functional QA stack sets so a mechanism (a rate limiter, a breaker) stays out of the suite's
+    reach. A behaviour that needs one of them is, by the contract's own words, not on QA."""
+    out = set()
+    for s in (contract or {}).get("shared_state") or []:
+        if isinstance(s, dict):
+            out |= set(_ENV_NAME.findall(str(s.get("qa_isolation") or "")))
+    return out
+
+
+def not_on_qa(contract: Optional[dict]) -> Dict[str, str]:
+    """{id: reason} for every obligation the deployed QA stack cannot show because the contract's
+    own qa_isolation lifts what it needs: its text names a lifted variable, or it expects a status
+    that only errors naming a lifted variable produce (X1 "the 61st is 429" when every 429 in the
+    error_contract is the limiter QA lifts). ONODE-35 r3 (8 Nov 2026): X1/X11/B1 sat at the
+    acceptance layer, Covers made Athena write rows for them, the run disputed them all.
+    Computable cases only — a fault QA cannot induce (the database raising) still needs a person
+    or the dispute route to name it."""
+    lifted = lifted_on_qa(contract)
+    if not lifted:
+        return {}
+    obs = obligations(contract)
+    lifted_status, other_status = set(), set()
+    for o in obs:
+        if o.kind != "E":
+            continue
+        codes = set(_STATUS_AFTER_ARROW.findall(o.text))
+        (lifted_status if set(_ENV_NAME.findall(o.text)) & lifted else other_status).update(codes)
+    only_lifted = lifted_status - other_status
+    out = {}
+    for o in obs:
+        names = sorted(set(_ENV_NAME.findall(o.text)) & lifted)
+        if names:
+            out[o.id] = f"it needs {', '.join(names)}, which the contract's qa_isolation lifts on QA"
+            continue
+        if o.kind == "E":
+            continue
+        hit = sorted(c for c in only_lifted if re.search(rf"\b{c}\b", o.text))
+        if hit:
+            out[o.id] = (f"it expects {', '.join(hit)}, which only the mechanism the contract's "
+                         f"qa_isolation lifts on QA produces")
+    return out
+
+
+def acceptance_not_on_qa(contract: Optional[dict]) -> List[str]:
+    """The contract gate (`contract.acceptance_on_qa`): an obligation at the acceptance layer that
+    the contract itself says QA cannot show is a layer error, refused at Prometheus's save."""
+    bad = not_on_qa(contract)
+    out = []
+    for o in obligations(contract):
+        if o.acceptance and o.id in bad:
+            out.append(f"{o.id} is at the {o.layer} layer, but QA cannot show it: {bad[o.id]}. Set "
+                       f"\"test_layers\": {{\"{o.id}\": \"unit\"}} — unit tests with an injected fake prove "
+                       f"it, and a security finding's replay runs on the security stack, where the "
+                       f"mechanism is real. Otherwise the Covers gate makes the test designer write a "
+                       f"row the deployed suite can never pass. ({o.text[:140]})")
+    return out
+
+
 # ─────────────────────────────────────────────────────────────── the project's testing policy
 _MODES = ("enforce", "advisory", "off")
 

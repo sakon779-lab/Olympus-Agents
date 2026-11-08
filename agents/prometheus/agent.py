@@ -1273,7 +1273,11 @@ def _check_acceptance_kept(contract: dict) -> list:
         published = get_design_contract(key)
         if not isinstance(published, dict) or not published:
             return []
-        before = [o.id for o in obligations(published) if o.acceptance]
+        # an id the contract itself says QA cannot show is MOVED BY RULE (contract.acceptance_on_qa),
+        # not a judgement this gate weighs — ONODE-35's revision had to move four
+        from core.test_obligations import not_on_qa
+        forced = set(not_on_qa(contract))
+        before = [o.id for o in obligations(published) if o.acceptance and o.id not in forced]
         after = {o.id for o in obligations(contract) if o.acceptance}
     except Exception:  # noqa: BLE001
         return []
@@ -1531,11 +1535,19 @@ def save_design_contract(filename: str, content) -> str:
             "test_layers is carried forward entry by entry; a change of layer is written, never implied."))
 
     kept_errors = _policy_gate("revision.acceptance_kept", _check_acceptance_kept, contract, advisory)
+    from core.test_obligations import acceptance_not_on_qa
+    on_qa_errors = _policy_gate("contract.acceptance_on_qa", acceptance_not_on_qa, contract, advisory)
     if kept_errors:
         sections.append((
             "Revision removes the acceptance layer", kept_errors,
             "The test layers are a contract with QA: a revision keeps them. Fix the stranded rows by "
             "declaring them in `modifies.cases`, never by moving everything to `unit`."))
+    if on_qa_errors:
+        sections.append((
+            "Acceptance obligations the QA stack cannot show", on_qa_errors,
+            "Your own shared_state.qa_isolation keeps this behaviour off the functional QA stack, so "
+            "an acceptance row for it can never pass there. Put each id in test_layers as `unit` "
+            "(and, on a revision, declare the delivered rows that only covered it in modifies.cases)."))
 
     changed_errors = _policy_gate("revision.declares_changed_rows", _check_changed_vs_delivered, contract, advisory)
     if changed_errors:

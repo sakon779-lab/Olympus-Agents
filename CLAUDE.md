@@ -641,6 +641,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `on_deploy_done` routes it to her next round, alone (`design.approved` with the dispute as the gap,
   `MAX_CSV_DISPUTE_ROUNDS` 1) or riding a cross-card revision (`_CSV_DISPUTES`).
   `evals/incidents/2026-11-07-onode32.md`, `evals/test_cross_card_amend.py` §5e.
+  **ONODE-35 (8 Nov 2026) added:** an obligation the contract's OWN `shared_state.qa_isolation` keeps off
+  the functional QA stack (it names a variable QA lifts, or expects a status only that mechanism produces)
+  is refused at the acceptance layer at Prometheus's save (`contract.acceptance_on_qa`,
+  `core/test_obligations.not_on_qa`; a move it forces does not count against `revision.acceptance_kept`);
+  a disputed row QA can never make true is a contract gap — Athena ends BLOCKED and Prometheus moves the
+  layer; disputes reach Athena even when the cross-card revision is spent; a flaky test (red once, green on
+  retry) is not another card's red (the JSON report's failure list is the verdict); a declared delivered
+  row leaves the file with `{"CaseID": …, "retire": true}`; Hermes's `deploy.qa_isolation` reads env-var
+  names only (a prose `MAX=0` is not a setting) and checks a variable the claim names without a value; the
+  compat gate attributes a contract-level `success.body` only to its own endpoint (one endpoint, or a
+  unique matching status). `evals/incidents/2026-11-08-onode35.md`, `evals/test_acceptance_on_qa.py`.
 
 ## Roadmap (from PLAN.md)
 

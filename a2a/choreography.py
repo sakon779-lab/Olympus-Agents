@@ -226,6 +226,21 @@ def _acceptance_ids(key: str):
     return [o.id for o in obligations(contract) if o.acceptance]
 
 
+# A disputed row the QA stack cannot make true AT ALL is the contract's layer, not Athena's row.
+# ONODE-35 r3 (8 Nov 2026): the contract put X1/X11/B1 (the rate limiter) and E9 (a database
+# fault) at the acceptance layer while its own qa_isolation lifts the limiter on QA; Covers then
+# REQUIRED Athena to write those rows, Artemis disputed them, and the disputes came back to the one
+# agent who cannot move an obligation's layer.
+DISPUTE_LAYER_NOTE = (
+    "If a disputed row can never be true on the deployed QA stack — the contract itself says QA does "
+    "not show that behaviour (its shared_state.qa_isolation lifts it there) or it needs a fault QA "
+    "cannot induce (the database raising) — the row is not yours to fix: the CONTRACT puts its "
+    "obligation id at the acceptance layer. Do not rewrite it into something else and do not keep "
+    "it: end the round BLOCKED, naming the contract gap and the ids (\"contract gap: X1, B1 cannot "
+    "be shown on QA — test_layers must say unit\"). Prometheus moves them; the next round drops the "
+    "rows that only covered them ({\"CaseID\": \"TC-001\", \"retire\": true}).")
+
+
 def on_design_approved_athena(event):
     key = _key(event)
     payload = event.get("payload", {})
@@ -250,6 +265,8 @@ def on_design_approved_athena(event):
                  f"Your previous CSV is on your branch — read it, close every gap above, and "
                  f"save + commit + push again (the open PR updates). Send ONLY the rows you change or "
                  f"add: the save keeps every other delivered row verbatim.")
+        if "CSV DISPUTE:" in gaps:
+            task += "\n" + DISPUTE_LAYER_NOTE
     disputes = [d for d in disputes if d not in (payload.get("gaps") or [])]
     if disputes:
         # rows Artemis's RUN showed to be wrong in themselves, carried across a design revision
@@ -257,7 +274,7 @@ def on_design_approved_athena(event):
         task += ("\n\nARTEMIS'S RUN DISPUTES THESE ROWS — each expectation contradicts the rule it "
                  "cites. Re-derive each from the contract (run its rules_code on the stored value) and "
                  "fix the row, or keep it and say in the PR why the run is wrong:\n"
-                 + "\n".join(f"  - {d}" for d in disputes))
+                 + "\n".join(f"  - {d}" for d in disputes) + "\n" + DISPUTE_LAYER_NOTE)
     res = _run_resuming(run_athena_task, task, "Athena", key)
     blocked = _blocked_on_contract(res)
     if blocked:
@@ -911,7 +928,11 @@ def on_deploy_done(event):
     if disputes:
         _CSV_DISPUTES[key] = disputes
         failed["csv_disputes"] = disputes
-    if disputes and not reds:
+    # a dispute rides the cross-card revision only when one will actually run; when that revision
+    # is spent (or there is none) the disputes go to Athena on their own — ONODE-35 r3 (8 Nov
+    # 2026): a spent revision left three disputed rows with nobody to correct them
+    revision_left = bool(reds) and _CROSS_CARD_REVISIONS.get(key, 0) < MAX_CROSS_CARD_REVISIONS
+    if disputes and not revision_left:
         n = _CSV_DISPUTE_ROUNDS.get(key, 0)
         if n < MAX_CSV_DISPUTE_ROUNDS:
             _CSV_DISPUTE_ROUNDS[key] = n + 1

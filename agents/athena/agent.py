@@ -1186,6 +1186,14 @@ def _merge_partial_amendment(filename: str, rows):
     CaseID (or new ones) is a whole-file save as before; a file with no delivered version too."""
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
         return rows, ""
+    # {"CaseID": "TC-001", "retire": true} drops a delivered row — the one way a row leaves the
+    # file. ONODE-35 r3 (8 Nov 2026): the contract moved the rows' obligations to the unit layer,
+    # the rows could be neither kept (Covers: only unit ids) nor removed (a partial save restores
+    # every row it does not carry). The amend-scope check still decides WHETHER it may go: a
+    # removed row the card does not declare in `modifies.cases` is refused like a changed one.
+    retire = {_normalize_cell(r.get("CaseID")) for r in rows
+              if str(r.get("retire") or r.get("Retire") or "").strip().lower() in ("true", "1", "yes")}
+    rows = [r for r in rows if _normalize_cell(r.get("CaseID")) not in retire]
     ticket = filename[:-4] if filename.endswith(".csv") else filename
     try:
         from core.artifact_diff import delivered_rows
@@ -1196,6 +1204,14 @@ def _merge_partial_amendment(filename: str, rows):
         return rows, ""
     prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
     given = {_normalize_cell(r.get("CaseID")): r for r in rows}
+    if retire:
+        kept = [(cid, r) for cid, r in zip(prev_ids, prev) if cid not in retire]
+        merged = [given.get(cid, dict(r)) for cid, r in kept]
+        merged += [given[cid] for cid in given if cid not in set(prev_ids)]
+        merged = [{k: v for k, v in r.items() if k in CSV_COLUMNS} for r in merged]
+        gone = sorted(c for c in retire if c in set(prev_ids))
+        return merged, (f"ℹ️ amendment: {gone} retired, {sorted(c for c in given if c in set(prev_ids))} "
+                        f"replaced, the other delivered row(s) kept verbatim from origin/main")
     if not given or len(given) >= len(prev_ids):
         return rows, ""
     # fewer rows than delivered = an amendment: known CaseIDs replace their row, unknown ones are
@@ -1598,6 +1614,8 @@ You MUST use these exact argument names:
    📝 AMENDING A DELIVERED CSV (a revision, or another card's file): send ONLY the rows you change
    or add — the tool keeps every other delivered row verbatim from origin/main. Re-typing a whole
    delivered file is how replies get CUT at the output limit and how untouched rows drift.
+   A delivered row the card declares in `modifies.cases` that must LEAVE the file (its
+   obligations moved to the unit layer) is sent as `{{"CaseID": "TC-001", "retire": true}}`.
 5. `git_commit(message)` — fallback only (auto-delivery failed)
 6. `git_push()` — fallback only; call with NO arguments (auto-detects the current branch). NEVER pass a branch name.
 7. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head.
