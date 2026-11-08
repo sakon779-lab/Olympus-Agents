@@ -871,6 +871,26 @@ finally:
     _ac5i.get_design_contract = _o5i[0]
     ac.set_issue_key(_o5i[1])
 
+print("\n== 5j. a test-maintenance card never calls Hephaestus: the chain puts the contract up itself ==")
+import core.tools.git_ops as _go5j  # noqa: E402
+_o5j = (ch._maintenance_only, _go5j.git_setup_workspace, _go5j.create_pr, ch._hephaestus_diff,
+        _hp5f.run_hephaestus_task, type(ch.settings).gate3_mode_for)
+called = []
+try:
+    ch._maintenance_only = lambda key: True
+    _go5j.git_setup_workspace = lambda key, **kw: called.append(("setup", kw.get("agent_name"))) or "✅ resumed"
+    _go5j.create_pr = lambda title, body="", **kw: called.append(("pr", title)) or "✅ PR Created: x"
+    ch._hephaestus_diff = lambda key: "diff --git a/.olympus/contracts/ONODE-38.json b/.olympus/contracts/ONODE-38.json\n+x"
+    _hp5f.run_hephaestus_task = lambda *a, **k: called.append(("HEPHAESTUS",)) or "x"
+    type(ch.settings).gate3_mode_for = lambda self, key: "auto"
+    ev = ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-38"}})
+    check("maintenance card → no Hephaestus round; the contract branch becomes a PR and goes to gate 3",
+          ("HEPHAESTUS",) not in called and ("setup", "hephaestus") in called
+          and any(c[0] == "pr" for c in called) and [e["type"] for e in ev] == ["code.ready"], (called, ev))
+finally:
+    (ch._maintenance_only, _go5j.git_setup_workspace, _go5j.create_pr, ch._hephaestus_diff,
+     _hp5f.run_hephaestus_task, type(ch.settings).gate3_mode_for) = _o5j
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402

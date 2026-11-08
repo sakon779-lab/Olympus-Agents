@@ -396,8 +396,47 @@ def _hephaestus_diff(key: str) -> str:
         return ""
 
 
+def _maintenance_only(key: str) -> bool:
+    """A card whose whole deliverable is other cards' delivered tests (`modifies.cards`) and has no
+    acceptance obligation of its own: there is no application code to write."""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.amend_scope import cross_cards
+        from core.test_obligations import obligations
+        c = get_design_contract(key)
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(c, dict) and bool(cross_cards(c)) and not any(o.acceptance for o in obligations(c))
+
+
+def _deliver_contract_branch(key: str):
+    """No LLM: put the card's branch (the contract Prometheus pushed) up as a PR and hand it to gate 3.
+    ONODE-38 (8 Nov 2026): a test-maintenance card was given to Hephaestus as "Implement ONODE-38";
+    with every obligation at the unit layer his DoD made him write a 234-line app-repo test that
+    re-implements the contract's oracle and tests it against itself. Nothing in the app changes;
+    the only deliverable on the app side is the contract file reaching main."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    from core.tools.git_ops import create_pr, git_setup_workspace
+    out = str(git_setup_workspace(key, agent_name="hephaestus", job_id="design"))
+    if out.startswith("❌"):
+        logger.error(f"📄 {key}: maintenance card — the contract branch could not be checked out: {out[:200]}")
+        return []
+    pr = str(create_pr(f"{key}: design contract (test-maintenance card — no application change)",
+                       f"{key} amends other cards' delivered tests (`modifies.cards`); the application "
+                       f"does not change. This PR carries the card's design contract so it reaches main "
+                       f"with the cards it amends. Opened by the chain, no agent round."))
+    logger.info(f"📄 {key}: maintenance card — contract PR, no Hephaestus round: {pr[:160]}")
+    mode = settings.gate3_mode_for(key)
+    diff = _hephaestus_diff(key)
+    if mode not in ("advisory", "blocking", "auto") or not diff:
+        return []
+    return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
+
+
 def on_design_approved_hephaestus(event):
     key = _key(event)
+    if _maintenance_only(key):
+        return _deliver_contract_branch(key)
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
