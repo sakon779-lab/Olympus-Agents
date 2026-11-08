@@ -5,7 +5,6 @@ cards: [ONODE-23, ONODE-29, SEC-ONODE-14-1]
 replay: evals/test_environments.py
 guardrails:
   - artifact.test_rows
-  - deploy.schema_ritual
 ---
 
 # What happened
