@@ -1003,13 +1003,40 @@ def review_code(issue_key: str, changes: str) -> dict:
     from core.contract_store import contract_dir_rel
     changed = _re.findall(r"^diff --git a/(\S+) b/", changes, _re.M)
     scope = ""
+    contract_files = [f for f in changed if f.startswith(contract_dir_rel() + "/")]
+    test_files = [f for f in changed if f not in contract_files and _is_test_path(f)]
     if changed and all(f.startswith(contract_dir_rel() + "/") for f in changed):
         scope = ("SCOPE: this change revises ONLY the design contract "
                  f"({', '.join(changed[:4])}); the code it describes is already on the branch from an "
                  "earlier PR. Judge that code against the REVISED contract.\n\n")
+    elif contract_files and len(contract_files) + len(test_files) == len(changed) and _card_merged_before(issue_key):
+        # ONODE-31 r2 (8 Nov 2026): a revision that moved E13 to unit came with one new unit test;
+        # the note above did not fire (not ONLY the contract), and gate 3 rejected the round for
+        # "source changes not shown" — source PR #49/#50 had merged an hour earlier.
+        scope = ("SCOPE: this change revises the design contract and tests only "
+                 f"({', '.join(changed[:6])}); this card's source was DELIVERED by an earlier merged PR "
+                 "and is on main, so it is not in this diff by design. Judge the contract change and the "
+                 "tests against the REVISED contract; do not ask for source changes that already "
+                 "shipped.\n\n")
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
            f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", _judge(_skill("40-code-review.md"), ctx))
+
+
+def _is_test_path(path: str) -> bool:
+    p = str(path or "").replace("\\", "/").lower()
+    name = p.rsplit("/", 1)[-1]
+    return (p.startswith(("tests/", "test/")) or "/tests/" in p or "/__tests__/" in p
+            or ".test." in name or ".spec." in name or name.startswith("test_"))
+
+
+def _card_merged_before(issue_key: str) -> bool:
+    """Has an earlier Hephaestus PR for this card already merged? (fail-closed: unknown = no)"""
+    try:
+        from a2a.choreography import _card_code_merged
+        return _card_code_merged(str(issue_key or "").strip().upper())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def needs_ui(issue_key: str) -> bool:

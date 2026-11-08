@@ -803,6 +803,29 @@ try:
 finally:
     _hp5f.run_hephaestus_task, ch._hephaestus_diff, ch._card_code_merged = _o5f
 
+print("\n== 5g. gate 3 is told a contract+tests revision of shipped code is a revision (ONODE-31 r2) ==")
+import agents.themis.agent as _th5g  # noqa: E402
+_o5g = (_th5g.get_design_contract, _th5g._code_rules_gate, _th5g._judge, _th5g._card_merged_before)
+seen5g = []
+try:
+    _th5g.get_design_contract = lambda key: {"ticket": key, "business_rules": ["x"]}
+    _th5g._code_rules_gate = lambda c: (False, [], [])
+    _th5g._judge = lambda skill, ctx: seen5g.append(ctx) or {"verdict": "APPROVE", "gaps": [], "summary": "ok"}
+    diff = ("diff --git a/.olympus/contracts/ONODE-31.json b/.olympus/contracts/ONODE-31.json\n+x\n"
+            "diff --git a/tests/passes.mismatch.test.ts b/tests/passes.mismatch.test.ts\n+y\n")
+    _th5g._card_merged_before = lambda key: True
+    _th5g.review_code("ONODE-31", diff)
+    check("contract + tests on a card whose source already merged → the reviewer is told the source shipped",
+          seen5g and "source was DELIVERED by an earlier merged PR" in seen5g[-1], seen5g[-1][:300] if seen5g else None)
+    _th5g._card_merged_before = lambda key: False
+    _th5g.review_code("ONODE-31", diff)
+    check("…a first round (nothing merged) gets no such note", "DELIVERED by an earlier" not in seen5g[-1])
+    _th5g._card_merged_before = lambda key: True
+    _th5g.review_code("ONODE-31", diff + "diff --git a/src/server.ts b/src/server.ts\n+z\n")
+    check("…nor a diff that touches source", "DELIVERED by an earlier" not in seen5g[-1])
+finally:
+    (_th5g.get_design_contract, _th5g._code_rules_gate, _th5g._judge, _th5g._card_merged_before) = _o5g
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402
