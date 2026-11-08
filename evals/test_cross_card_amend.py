@@ -779,6 +779,22 @@ finally:
     ch._CROSS_CARD_REVISIONS.update(_orig5e[3])
     ch._CSV_DISPUTE_ROUNDS.clear(), ch._CSV_DISPUTES.clear()
 
+print("\n== 5f. a test-design-only round for a card whose code already shipped goes on to deploy/QA ==")
+import agents.hephaestus.agent as _hp5f  # noqa: E402
+_o5f = (_hp5f.run_hephaestus_task, ch._hephaestus_diff, ch._card_code_merged)
+try:
+    _hp5f.run_hephaestus_task = lambda task, **kw: "✅ nothing to change — the contract is implemented on main"
+    ch._hephaestus_diff = lambda key: ""
+    ch._card_code_merged = lambda key: True
+    ev = ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-35"}})
+    check("no diff + the card's PR already merged → code.merged (ONODE-35 r5: the chain ended at an empty diff)",
+          [e["type"] for e in ev] == ["code.merged"] and ev[0]["payload"].get("already_merged"), ev)
+    ch._card_code_merged = lambda key: False
+    check("…no diff and nothing merged → the chain stops as before",
+          ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-35"}}) == [])
+finally:
+    _hp5f.run_hephaestus_task, ch._hephaestus_diff, ch._card_code_merged = _o5f
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402

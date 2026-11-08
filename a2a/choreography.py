@@ -393,6 +393,14 @@ def on_design_approved_hephaestus(event):
         logger.warning(f"gate3 skipped for {key}: Hephaestus round did not finish cleanly")
         return []
 
+    # A round with NOTHING new for a card whose code already shipped (a test-design-only revision:
+    # ONODE-35 r5, 8 Nov 2026 — the CSV retired two rows, the code was merged in r4) has no PR to
+    # review and nothing to merge; without this the chain ended here and QA never ran on the
+    # corrected design. The shipped code goes on to deploy and QA.
+    if not _hephaestus_diff(key) and _card_code_merged(key):
+        logger.info(f"🔁 {key}: nothing new to review and the card's code is already merged — on to deploy/QA")
+        return [make_event("code.merged", {"issue_key": key, "already_merged": True})]
+
     # Gate #3 is opt-in. When enabled, hand the pushed diff to Themis for an automatic code
     # review; when off, the PR sits at the human circuit breaker exactly as before.
     mode = settings.gate3_mode_for(key)   # THEMIS_<PREFIX>_GATE3_MODE ทับค่ารวมได้
@@ -402,6 +410,21 @@ def on_design_approved_hephaestus(event):
     if not diff:
         return []  # nothing pushed to review → don't fire the gate on an empty change
     return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
+
+
+def _card_code_merged(key: str) -> bool:
+    """Has a Hephaestus PR for this card already been MERGED (any round's branch)?"""
+    import subprocess
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--state", "merged", "--search",
+                            f"head:feature/{key}-hephaestus", "--json", "headRefName", "-q",
+                            ".[].headRefName"], cwd=settings.AGENT_WORKSPACE, capture_output=True,
+                           text=True, timeout=30)
+        return r.returncode == 0 and any(
+            b.strip().startswith(f"feature/{key}-hephaestus") for b in (r.stdout or "").splitlines())
+    except Exception:  # noqa: BLE001 — unknown = not merged: the chain stops as before
+        return False
 
 
 def _pr_merged(branch: str, cwd: str) -> bool:

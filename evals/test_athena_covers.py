@@ -80,6 +80,15 @@ check("two W-only rows are the happy path", not r["unit_only"], r)
 r = to.acceptance_review(no_b, {"TC-001": "W1", "TC-002": "W2", "TC-003": "W1", "TC-004": "E1", "TC-005": "E2"})
 check("...the third is unit_only", r["unit_only"] == [("TC-003", ["W1"])], r["unit_only"])
 check("an X row is never a happy path", to.acceptance_review(no_b, {"T": "X1", "E": "E1", "F": "E2"})["unit_only"])
+# ONODE-35 r4 (8 Nov 2026): "B1, X11, W1, W2" — every id at unit — passed as a happy path for its W
+r = to.acceptance_review(no_b, {"TC-001": "X1, W1", "TC-003": "E1", "TC-004": "E2"})
+check("...nor is a row that cites W alongside a unit X (W ALONE is the allowance)",
+      r["unit_only"] == [("TC-001", ["X1", "W1"])], r["unit_only"])
+from core.artifact_diff import delta_errors as _de  # noqa: E402
+_v = lambda rows: [f"[{c}] Covers only unit ids" for c in rows]  # noqa: E731
+check("an error a DECLARED row (modifies.cases) still has is never excused as the delivered file's",
+      _de(_v, ["TC-001", "TC-003"], ["TC-001", "TC-003"]) == []
+      and _de(_v, ["TC-001", "TC-003"], ["TC-001", "TC-003"], always=["TC-001"]) == ["[TC-001] Covers only unit ids"])
 
 print("\n== 3. _validate_covers ==")
 import agents.athena.agent as aa  # noqa: E402

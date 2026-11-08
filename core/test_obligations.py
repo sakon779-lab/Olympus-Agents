@@ -251,7 +251,10 @@ def acceptance_review(contract: Optional[dict], covers: Dict[str, str],
         for i in known:
             cited_by.setdefault(i, []).append(case)
         if known and not any(obs[i].acceptance for i in known):
-            if no_rules and any(obs[i].kind == "W" for i in known) and happy < MAX_HAPPY_PATH_ROWS:
+            # the happy-path allowance is for a row that cites worked examples ALONE. ONODE-35 r4
+            # (8 Nov 2026): TC-001 cited B1, X11, W1, W2 — every id moved to unit by the revision —
+            # and passed as a "happy path" because one of them was a W; so did TC-002.
+            if no_rules and all(obs[i].kind == "W" for i in known) and happy < MAX_HAPPY_PATH_ROWS:
                 happy += 1
                 continue
             out["unit_only"].append((case, known))

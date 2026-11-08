@@ -1348,8 +1348,16 @@ def save_test_design(filename: str, content) -> str:
                 prev_rows, prev_found = delivered_rows(settings.AGENT_WORKSPACE, ticket_rel)
             except Exception:  # noqa: BLE001
                 prev_rows, prev_found = [], False
+            try:
+                from core.agent_context import get_issue_key as _gik
+                from core.amend_scope import allowed_cases as _allowed
+                _ticket = filename[:-4] if filename.endswith(".csv") else filename
+                _declared = _allowed(_ticket, _gik() or _ticket, _load_contract)
+            except Exception:  # noqa: BLE001 — nothing declared readable = judge by delta alone
+                _declared = []
             validation_errors = delta_errors(lambda rs: _row_errors(filename, rs, contract),
-                                             prev_rows if prev_found and prev_rows else None, rows)
+                                             prev_rows if prev_found and prev_rows else None, rows,
+                                             always=_declared)
             case_count = len(rows)
             final_content = None if validation_errors else _rows_to_csv(rows)
         else:
