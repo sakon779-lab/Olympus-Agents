@@ -267,6 +267,11 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
     shared = "\n".join(re.findall(r"test\.(?:before|after)Each\([\s\S]*?\n\s*\}\);", spec_text))
 
     problems = []
+    # the other direction: a test whose row is no longer in the CSV (a retired row — ONODE-32 r8,
+    # 8 Nov 2026: Athena retired TC-011, its test stayed on QA main, and the round said "green")
+    for case_id in sorted(set(cases) - set(expectations)):
+        problems.append(f"{case_id}: a test in the spec with no row in test_designs/{ticket}.csv — "
+                        f"the row was retired or never existed; delete the test (the CSV is the spec)")
     for case_id, want in expectations.items():
         body = cases.get(case_id)
         if body is None:
@@ -596,6 +601,26 @@ def run_k6(script_path: str) -> str:
     head = "⚡ k6 PASSED — every budget held" if res["ok"] else "⚡ k6 FAILED"
     return f"{head} (exit {res.get('rc')}, target {base})\n" + "\n".join(lines) + \
         ("" if res["ok"] else f"\n--- k6 output (tail) ---\n{res['output'][-1500:]}")
+
+
+def _orphan_tests(workspace: str, key: str) -> list:
+    """CaseIDs tested in the card's own spec(s) that its CSV no longer has. [] when unknown."""
+    import glob
+    csv_path = os.path.join(workspace, "test_designs", f"{key}.csv")
+    if not key or not os.path.exists(csv_path):
+        return []
+    try:
+        rows = set(_csv_expectations(csv_path))
+    except Exception:  # noqa: BLE001
+        return []
+    out = set()
+    for spec in glob.glob(os.path.join(workspace, "tests", "*", f"{key}.spec.*")):
+        try:
+            with open(spec, encoding="utf-8") as f:
+                out |= set(_spec_cases(f.read())) - rows
+        except OSError:
+            continue
+    return sorted(out)
 
 
 def _round_verdict(summary, status, ran_green: bool) -> str:
@@ -1276,6 +1301,21 @@ def _turn(st: dict) -> dict:
 
             # ✅ ดักจับ task_complete ไม่ให้ Result เป็น None
             if action == "task_complete":
+                # a "green" round whose own spec still tests a row the CSV no longer has is not
+                # finished: the delivered suite would keep a test the design retired
+                from core.agent_context import get_issue_key as _gik_tc
+                from core.guard_runtime import guard_state as _gs_tc, run_state as _rs_tc
+                _orph = _orphan_tests(settings.AGENT_WORKSPACE, (_gik_tc() or "").upper()) \
+                    if _gs_tc("completion.tests_must_pass").get("passed") else []
+                _seen = _rs_tc("artemis.orphan_refusals")
+                if _orph and _seen.get("n", 0) < 2:
+                    _seen["n"] = _seen.get("n", 0) + 1
+                    step_outputs.append(
+                        f"❌ task_complete refused: the card's spec still tests {_orph}, which "
+                        f"test_designs/{(_gik_tc() or '').upper()}.csv no longer has (the rows were "
+                        f"retired). Delete those tests from the spec — every other test stays "
+                        f"byte-identical — run_project_checks, then commit, push and create_pr.")
+                    continue
                 task_finished = True
                 result_summary = args.get("summary") or args.get("result")
                 if not result_summary:

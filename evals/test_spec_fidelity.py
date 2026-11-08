@@ -97,6 +97,19 @@ with tempfile.TemporaryDirectory() as ws:
     check("two cases, each its own body", sorted(cases) == ["TC-001", "TC-002"]
           and "mock.arm" in cases["TC-002"] and "mock.arm" not in cases["TC-001"], sorted(cases))
 
+    print("== 1b. a test whose row was retired is named (ONODE-32 r8: TC-011 stayed on QA main) ==")
+    extra = GOOD.rstrip().rstrip("});").rstrip() + '''
+  test("TC-011 masking is unconditional", async ({ api }) => {
+    expect((await api.get("/passes/1")).status()).toBe(200);
+  });
+});
+'''
+    got = problems(extra)
+    check("the extra test is a fidelity problem", any(p.startswith("TC-011:") and "no row" in p for p in got), got)
+    check("…and the round's own orphan list names it", aa._orphan_tests(ws, "X-1") == ["TC-011"], aa._orphan_tests(ws, "X-1"))
+    problems(GOOD)
+    check("…gone once the test is deleted", aa._orphan_tests(ws, "X-1") == [])
+
     print("\n== 2+3. the faithful spec passes; the shallow one is named ==")
     check("a faithful spec has no problems", problems(GOOD) == [], problems(GOOD))
     # ONODE-24 (6 Nov 2026): `hidden` attribute asserted after toBeHidden() went red — green on a
