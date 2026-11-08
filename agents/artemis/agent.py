@@ -1351,15 +1351,30 @@ def _turn(st: dict) -> dict:
                 # finished: the delivered suite would keep a test the design retired
                 from core.agent_context import get_issue_key as _gik_tc
                 from core.guard_runtime import guard_state as _gs_tc, run_state as _rs_tc
-                _orph = _orphan_tests(settings.AGENT_WORKSPACE, (_gik_tc() or "").upper()) \
-                    if _gs_tc("completion.tests_must_pass").get("passed") else []
+                # the card's own spec AND every spec its contract amends (modifies.cards) — ONODE-40
+                # (8 Nov 2026) retired three ONODE-29 rows, published ONODE-15/16 only, and the three
+                # tests stayed on QA main with no rows
+                _orph_by = {}
+                if _gs_tc("completion.tests_must_pass").get("passed"):
+                    _own = (_gik_tc() or "").upper()
+                    _keys = [_own]
+                    try:
+                        from core.amend_scope import cross_cards as _cc
+                        from core.tools.apollo_client import get_design_contract as _gdc
+                        _keys += sorted(_cc(_gdc(_own) or {}))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    for _k in _keys:
+                        _o = _orphan_tests(settings.AGENT_WORKSPACE, _k)
+                        if _o:
+                            _orph_by[_k] = _o
                 _seen = _rs_tc("artemis.orphan_refusals")
-                if _orph and _seen.get("n", 0) < 2:
+                if _orph_by and _seen.get("n", 0) < 2:
                     _seen["n"] = _seen.get("n", 0) + 1
+                    _listed = "; ".join(f"tests/<service>/{k}.spec.ts: {v}" for k, v in _orph_by.items())
                     step_outputs.append(
-                        f"❌ task_complete refused: the card's spec still tests {_orph}, which "
-                        f"test_designs/{(_gik_tc() or '').upper()}.csv no longer has (the rows were "
-                        f"retired). Delete those tests from the spec — every other test stays "
+                        f"❌ task_complete refused: these specs still test rows their CSVs no longer have "
+                        f"(retired): {_listed}. Delete those tests — every other test stays "
                         f"byte-identical — run_project_checks, then commit, push and create_pr.")
                     continue
                 task_finished = True
