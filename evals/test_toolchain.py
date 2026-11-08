@@ -345,9 +345,12 @@ try:
 finally:
     R.declared_project = orig_dp
 pw = load("Artemis", "playwright")
+# the setup starts with npm install; later steps may follow (6 Nov 2026: `npx playwright install
+# chromium` for browser specs and screenshots) — this check had pinned the list and went red then
 check("Artemis playwright stack: npm install at setup, node_modules hidden, venv kept",
-      pw.setup == ["npm install --no-audit --no-fund"] and "node_modules/" in pw.local_dirs
-      and ".venv/" in pw.local_dirs)
+      bool(pw.setup) and pw.setup[0] == "npm install --no-audit --no-fund" and "node_modules/" in pw.local_dirs
+      and ".venv/" in pw.local_dirs, pw.setup)
+check("…and the browser the specs and screenshots need is installed", "npx playwright install chromium" in pw.setup, pw.setup)
 check("Artemis robot-framework stack declares no toolchain (unchanged setup)",
       load("Artemis", "robot-framework").origin == {})
 settings.CURRENT_AGENT_NAME = "Hephaestus"
