@@ -61,6 +61,29 @@ check("a contract without qa_isolation is never judged", to.acceptance_not_on_qa
 check("a fault QA cannot induce (E3, 'the database raises') is NOT claimed computable — the dispute route names it",
       "E3" not in bad)
 
+print("\n== 2b. what QA lifts is a PROJECT fact (ONODE-31 E13: a 429 that names no variable) ==")
+D29 = {"ticket": "ONODE-29",
+       "error_contract": [{"condition": "the per-client rate limit on POST /passes is exceeded (more than 30 requests)",
+                           "status": 429, "body": {"detail": "too many requests"}},
+                          {"condition": "gateway non-2xx", "status": 502, "body": {"detail": "payment gateway unavailable"}}],
+       "shared_state": [{"what": "the per-client rate limiter on POST /passes (in-memory rolling 60s window)",
+                         "qa_isolation": "QA compose sets PASSES_RATE_LIMIT_MAX far above the suite's volume"}]}
+D16 = {"ticket": "ONODE-16",
+       "error_contract": [{"condition": "the breaker is open after PAYMENT_GATEWAY_BREAKER_THRESHOLD failures",
+                           "status": 502, "body": {"detail": "payment gateway unavailable"}}],
+       "shared_state": [{"what": "the gateway circuit breaker", "qa_isolation": "QA sets PAYMENT_GATEWAY_BREAKER_THRESHOLD=1000000"}]}
+C31 = {"ticket": "ONODE-31",
+       "error_contract": [{"condition": "more than 30 requests in a rolling 60-second window from the same client",
+                           "status": 429, "body": {"detail": "too many requests"}},
+                          {"condition": "the gateway answers non-2xx", "status": 502, "body": {"detail": "payment gateway unavailable"}}],
+       "shared_state": [{"what": "the breaker", "qa_isolation": "QA sets PAYMENT_GATEWAY_BREAKER_THRESHOLD=1000000"}]}
+bad = to.not_on_qa(C31, {"ONODE-29": D29, "ONODE-16": D16})
+check("a 429 no variable names is tied by the delivered card's own words for the mechanism (its shared_state.what)",
+      "E1" in bad, bad)
+check("…while a 502 most delivered errors answer for an inducible cause stays testable", "E2" not in bad, bad)
+B = dict(C31, business_rules=["no attempt row when the gateway is not called: a 400, or a 429 while limited"])
+check("a business rule listing several outcomes is not judged by one of its statuses", "B1" not in to.not_on_qa(B, {"ONODE-29": D29}))
+
 print("\n== 3. a move this rule forces does not count against revision.acceptance_kept ==")
 import core.tools.apollo_client as ac  # noqa: E402
 from agents.prometheus import agent as pm  # noqa: E402

@@ -320,6 +320,26 @@ def lifted_on_qa(contract: Optional[dict]) -> set:
     return out
 
 
+_STOP = {"the", "that", "this", "with", "from", "every", "when", "into", "than", "more", "only", "each"}
+
+
+def _stems(text) -> set:
+    return {w[:5] for w in re.findall(r"[a-z][a-z0-9-]{3,}", str(text or "").lower()) if w not in _STOP}
+
+
+def _describes(error_text: str, whats) -> bool:
+    """An error is the mechanism a card's qa_isolation lifts when it names it in that card's own
+    words: most of the `shared_state.what` stems ("the per-client rate limiter on POST /passes")
+    appear in the error's condition ("the per-client rate limit on POST /passes is exceeded").
+    ONODE-29's own 429 names no variable — this is how the project knows it is the lifted one."""
+    have = _stems(error_text)
+    for what in whats or []:
+        want = _stems(re.sub(r"\(.*?\)", " ", str(what or "")))     # the name, not its parenthetical detail
+        if len(want) >= 3 and len(want & have) / len(want) >= 0.75:
+            return True
+    return False
+
+
 def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dict[str, str]:
     """{id: reason} for every obligation the deployed QA stack cannot show because the contract's
     own qa_isolation lifts what it needs: its text names a lifted variable, or it expects a status
@@ -348,13 +368,20 @@ def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dic
     # carrying it ties to a lifted variable. A variable another card names is not proof it is
     # lifted (a timeout is LOWERED so QA can test it), and a signature some other error also
     # answers (502 "payment gateway unavailable" for a gateway 500) is one QA can induce.
-    tied, untied = set(), set()
+    from collections import Counter
+    tied, untied = Counter(), Counter()
     for c in others:
+        lifted_whats = [s.get("what") for s in (c.get("shared_state") or [])
+                        if isinstance(s, dict) and _ENV_NAME.search(str(s.get("qa_isolation") or ""))]
         for o in obligations(c):
             if o.kind == "E":
                 sig = set(_OUTCOME.findall(o.text))
-                (tied if set(_ENV_NAME.findall(o.text)) & project_lifted else untied).update(sig)
-    signatures = tied - untied
+                names_var = bool(set(_ENV_NAME.findall(o.text)) & project_lifted)
+                (tied if names_var or _describes(o.text, lifted_whats) else untied).update(sig)
+    # by majority: a card that re-states the mechanism without its own qa_isolation (ONODE-31's
+    # E13) must not cancel the cards that declared it; a signature other errors mostly answer
+    # (502 "payment gateway unavailable" for a gateway 500) stays testable
+    signatures = {sig for sig, n in tied.items() if n > untied.get(sig, 0)}
     obs = obligations(contract)
     lifted_status, other_status = set(), set()
     for o in obs:
@@ -375,7 +402,9 @@ def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dic
             out[o.id] = (f"it answers {sig[0][0]} \"{sig[0][1]}\" — the mechanism a delivered contract "
                          f"says the QA stack lifts")
             continue
-        if o.kind == "E":
+        if o.kind != "X":
+            # a business rule lists several outcomes ("400, or 503 while the breaker is open") —
+            # only a single-scenario edge case is judged by the status it expects
             continue
         hit = sorted(c for c in only_lifted if re.search(rf"\b{c}\b", o.text))
         if hit:
