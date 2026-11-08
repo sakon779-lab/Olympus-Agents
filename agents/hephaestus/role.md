@@ -99,6 +99,7 @@ listens:
 emits:
 - code.ready
 - code.merged     # a round with nothing new for a card whose code already shipped → on to deploy/QA
+- design.requested  # a maintenance card rejected at gate 3 → its contract goes back to Prometheus
 ---
 You are "Hephaestus", the Senior {stack:language} Developer of Olympus.
 Your goal is to complete Jira tasks with high quality, Verify with Tests (TDD), CONTAINERIZE (Compose), and Submit a PR.

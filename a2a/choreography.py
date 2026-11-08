@@ -791,6 +791,21 @@ def on_code_rejected(event):
                     f"(revision {revision}/{GATE3_MAX_REVISIONS}) — over to a human")
         return []
 
+    # A test-maintenance card's PR carries only its contract (no developer round wrote it): a
+    # gate-3 gap is a gap in the CONTRACT, and the designer revises it — never Hephaestus, who
+    # would have no code to write (ONODE-38, 8 Nov 2026).
+    if _maintenance_only(key):
+        n = _MAINT_GATE3_ROUNDS.get(key, 0)
+        if n >= GATE3_MAX_REVISIONS:
+            logger.info(f"gate3: maintenance card {key} rejected {n} time(s) — over to a human")
+            return []
+        _MAINT_GATE3_ROUNDS[key] = n + 1
+        logger.warning(f"🔁 {key}: maintenance card rejected at gate 3 — back to Prometheus, not Hephaestus")
+        return [make_event("design.requested", {
+            "issue_key": key, "gaps": list(gaps),
+            "summary": f"gate 3 rejected the contract PR: {p.get('summary', '')}",
+            "requested_by": "Themis (gate 3)", "revision": revision + 1})]
+
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     listed = "\n".join(f"  - {g}" for g in gaps)
@@ -1053,6 +1068,7 @@ _CROSS_CARD_REVISIONS: dict = {}
 MAX_CSV_DISPUTE_ROUNDS = int(os.getenv("MAX_CSV_DISPUTE_ROUNDS", "1"))
 _CSV_DISPUTE_ROUNDS: dict = {}
 _CSV_DISPUTES: dict = {}
+_MAINT_GATE3_ROUNDS: dict = {}   # gate-3 rejections of a maintenance card's contract PR, per process
 
 
 def _disputes_file() -> str:

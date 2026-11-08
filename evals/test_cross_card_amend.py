@@ -891,6 +891,27 @@ finally:
     (ch._maintenance_only, _go5j.git_setup_workspace, _go5j.create_pr, ch._hephaestus_diff,
      _hp5f.run_hephaestus_task, type(ch.settings).gate3_mode_for) = _o5j
 
+print("\n== 5k. gate 3 rejecting a maintenance card's contract PR goes to Prometheus, bounded ==")
+_o5k = (ch._maintenance_only, _hp5f.run_hephaestus_task)
+called5k = []
+try:
+    ch._maintenance_only = lambda key: True
+    _hp5f.run_hephaestus_task = lambda *a, **k: called5k.append("HEPHAESTUS") or "x"
+    ch._MAINT_GATE3_ROUNDS.clear()
+    ev = ch.on_code_rejected({"payload": {"issue_key": "ONODE-38", "gaps": ["the contract names TC-099"], "summary": "x"}})
+    check("→ design.requested for Prometheus with the gaps; Hephaestus is not called",
+          [e["type"] for e in ev] == ["design.requested"] and ev[0]["payload"]["gaps"] == ["the contract names TC-099"]
+          and not called5k, (ev, called5k))
+    rounds = 0
+    while ch.on_code_rejected({"payload": {"issue_key": "ONODE-38", "gaps": ["again"], "summary": "x"}}):
+        rounds += 1
+        if rounds > 5:
+            break
+    check("…bounded: after GATE3_MAX_REVISIONS rejections a person decides", rounds < 5, rounds)
+finally:
+    ch._maintenance_only, _hp5f.run_hephaestus_task = _o5k
+    ch._MAINT_GATE3_ROUNDS.clear()
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402
