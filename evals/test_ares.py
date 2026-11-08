@@ -149,6 +149,12 @@ steps = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{
           "expect": {"status": 201, "body_contains": "ACTIVE"}, "evidence": True},
          {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}, "evidence": True}]
 try:
+    # SEC-ONODE-14-1 (8 Nov 2026): a stub handing a constant txn_id made the post-fix replay collide with
+    # the previous replay's row — CLOSED for the wrong reason
+    out = aa.record_finding("const arm", "high", "x", "POST /passes", "x",
+                            [{"arm": {"method": "POST", "path": "/charge", "status": 200,
+                                      "body": {"status": "SUCCESS", "txn_id": "txn-replay-9"}}}] + steps)
+    check("an arm that hands the system a constant id is refused", "NOT RECORDED" in out and "txn_id=txn-replay-9" in out, out)
     const = [steps[0], {"sql": "SELECT count(*) FROM passes WHERE plate = 'ZEMPTY9'", "expect": {"value": 1}}]
     out = aa.record_finding("constant key", "high", "x", "POST /passes", "x", const)
     check("a sql step keyed on a constant is refused (SEC-ONODE-8-1's replay drifted to 2)",

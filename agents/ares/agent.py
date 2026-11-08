@@ -102,6 +102,19 @@ def query_db(sql: str) -> str:
     return "[SUCCESS] " + json.dumps(rows, ensure_ascii=False, default=str)[:3000]
 
 
+def _flat(body, prefix=""):
+    """(key, value) pairs of a JSON body, nested keys by their own name."""
+    if isinstance(body, dict):
+        for k, v in body.items():
+            if isinstance(v, (dict, list)):
+                yield from _flat(v, k)
+            else:
+                yield str(k), v
+    elif isinstance(body, list):
+        for v in body:
+            yield from _flat(v, prefix)
+
+
 def record_finding(title: str, severity: str, category: str, endpoint: str, impact: str,
                    steps: list) -> str:
     """Replay `steps` from scratch; store the finding only if they reproduce it."""
@@ -115,6 +128,17 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
         if f.get("issue_key") == s.issue_key and f.get("status") == "open" and \
                 f.get("endpoint") == endpoint and f.get("category") == category:
             return f"[SUCCESS] already recorded as {f['id']} — not stored twice"
+    # An id a stub HANDS the system (the gateway's txn_id) is stored by it: a constant collides with
+    # the row the previous replay left, and every later replay answers from that collision.
+    # SEC-ONODE-14-1 (8 Nov 2026): the arm's txn_id was "txn-replay-9"; after the fix the replay
+    # read CLOSED because even the FIRST purchase got 409 — evidence of nothing.
+    const_ids = sorted({f"{k}={v}" for st in steps if isinstance(st, dict) and isinstance(st.get("arm"), dict)
+                        for k, v in _flat(st["arm"].get("body")) if re.search(r"(^|_)id$", k, re.I)
+                        and isinstance(v, str) and v and "{{run}}" not in v})
+    if const_ids:
+        return (f"[ERROR] ❌ NOT RECORDED — an `arm` step hands the system a constant id ({', '.join(const_ids)}). "
+                f"The system stores it, so the next replay collides with the row this one leaves and "
+                f"answers from that collision. Put {{{{run}}}} in it (e.g. \"txn-{{{{run}}}}\").")
     if any("sql" in st and "{{run}}" not in str(st.get("sql")) for st in steps if isinstance(st, dict)):
         return ("[ERROR] ❌ NOT RECORDED — a `sql` step judges rows by a value the steps create, so "
                 "that value must be fresh on every replay: put {{run}} in it (e.g. plate "
