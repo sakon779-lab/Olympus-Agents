@@ -110,6 +110,24 @@ with tempfile.TemporaryDirectory() as ws:
     problems(GOOD)
     check("…gone once the test is deleted", aa._orphan_tests(ws, "X-1") == [])
 
+    print("== 1c. the row's VALUES, asserted unconditionally (ONODE-23 TC-014/TC-015, 8 Nov 2026) ==")
+    good_cases = aa._spec_cases(GOOD)
+    tc2 = good_cases.get("TC-002", "")
+    want = aa._csv_expectations(os.path.join(ws, "test_designs", "X-1.csv")).get("TC-002", {})
+    vals = sorted((want.get("body_values") or {}).items())
+    check("the row's literal body values are read", any(k == "status" and "ACTIVE" in v for k, v in vals), vals)
+    other = GOOD.replace('status: "ACTIVE"', 'status: "PENDING"')
+    got = problems(other)
+    check("a test asserting a different value than its row is named (dispute, never rewrite)",
+          any(p.startswith("TC-002:") and "never asserts that value" in p for p in got), got)
+    commented = other.replace('expect(await res.json())', '// the row says ACTIVE\n      expect(await res.json())')
+    check("…a value only quoted in a comment does not count as asserted",
+          any(p.startswith("TC-002:") and "never asserts that value" in p for p in problems(commented)))
+    cond = GOOD.replace('expect(res.status()).toBe(201);', 'if (res.status() === 201) { expect(res.status()).toBe(201); }')
+    check("an expectation under `if (...status()...)` is named",
+          any("conditional" in p for p in problems(cond)), problems(cond))
+    problems(GOOD)
+
     print("\n== 2+3. the faithful spec passes; the shallow one is named ==")
     check("a faithful spec has no problems", problems(GOOD) == [], problems(GOOD))
     # ONODE-24 (6 Nov 2026): `hidden` attribute asserted after toBeHidden() went red — green on a

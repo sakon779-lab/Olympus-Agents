@@ -50,9 +50,14 @@ def _csv_expectations(csv_path: str) -> dict:
             if not case_id:
                 continue
             expected = row.get("ExpectedResult") or ""
-            body_keys = set()
+            body_keys, body_values = set(), {}
             for blob in re.findall(r"JSON contains\s*\{(.*?)\}", expected, re.S):
                 body_keys |= {k for k in re.findall(r"'(\w+)'\s*:", blob)}
+                # literal values the row states: a number, or a quoted string with no <placeholder>
+                for k, num in re.findall(r"'(\w+)'\s*:\s*(-?\d+(?:\.\d+)?)\b", blob):
+                    body_values.setdefault(k, set()).add(num)
+                for k, txt in re.findall(r"'(\w+)'\s*:\s*'([^'<>]{1,80})'", blob):
+                    body_values.setdefault(k, set()).add(txt)
             pre, post, down = (row.get(k) or "" for k in ("PreRequisites", "Post-Assertions", "Teardown"))
             out[case_id] = {
                 # the row's world: SQL it seeds / checks / removes, external replies it arms
@@ -65,6 +70,7 @@ def _csv_expectations(csv_path: str) -> dict:
                 "details": [d for d in re.findall(r"'detail'\s*:\s*'([^']+)'", expected)
                             if "<" not in d],
                 "body_keys": body_keys,
+                "body_values": body_values,
                 # a database rule the row proves by a refused direct write
                 "constraints": re.findall(r"SQL rejected by constraint '(\w+)'", expected, re.I),
                 # a mobile row: the texts the person must see on the device
@@ -291,6 +297,30 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
             if key not in spec_text:
                 problems.append(f"{case_id}: the CSV requires '{key}' in the response body — the "
                                 f"spec never looks at that field")
+        # the VALUE the row states, in this case's own test (ONODE-23 TC-015, 8 Nov 2026: the row
+        # said price 500, the test asserted the app's 1500 and called the row the defect — a test
+        # that disagrees with its row is a dispute, never a quiet rewrite)
+        for key, values in sorted((want.get("body_values") or {}).items()):
+            if key == "detail":
+                continue
+            # only where a value is ASSERTED: a matcher line (.toBe / .toEqual / .toMatchObject /
+            # .toContain …) or an object literal's `key: value`, comments stripped — the 500 that
+            # TC-015's comment and assertion message quoted is not an assertion of 500
+            code = re.sub(r"//[^\n]*", "", body)
+            # a line that IS a string (an expect() message argument) asserts nothing
+            asserting = "\n".join(ln for ln in code.splitlines()
+                                  if not ln.lstrip().startswith(('"', "'", "`"))
+                                  and re.search(r"\.to[A-Z]\w*\(|\b\w+\s*:\s*\S", ln))
+            if not any(re.search(r"(?<![\w.])" + re.escape(v) + r"(?![\w.])", asserting) for v in values):
+                problems.append(f"{case_id}: the CSV expects {key} = {sorted(values)[0]!r} but this test never "
+                                f"asserts that value — if the row is wrong, dispute it (dispute_test_row); "
+                                f"never assert a different value than the row")
+        # an expectation guarded by a condition proves nothing: it passes whether or not the
+        # behaviour happens (ONODE-23 TC-014: "IF the app answers 503 it carries the detail")
+        if re.search(r"\bif\s*\([^)]*status\(\)", body):
+            problems.append(f"{case_id}: the test asserts under an `if (...status()...)` — a conditional "
+                            f"expectation passes whatever the app does. Assert the row's status "
+                            f"unconditionally, or dispute the row if the stack cannot produce it")
         if (want["sql_pre"] or want["sql_teardown"]) and "db." not in scope:
             problems.append(f"{case_id}: the row seeds/cleans the database (Execute SQL) but the "
                             f"test never uses the `db` fixture — its world is not set up")
