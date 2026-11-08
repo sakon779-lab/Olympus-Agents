@@ -69,6 +69,11 @@ print("== รอบที่รันแล้วแดง -> tests.failed (เ�
 out = run_with("❌ Tests Failed:\n3 of 12 cases failed")
 check("real red run -> tests.failed", out[0]["type"] == "tests.failed")
 
+print("== ONODE-40: the headline decides, not a phrase deep in the report ==")
+out = run_with("## ONODE-40 — delivered ✅\n\nPR: …/pull/284\n\n### What this card was\n"
+               "ONODE-40 has no test design CSV of its own — it is a test-maintenance card.")
+check("a delivered round that mentions 'no test design CSV' in its body is a pass", [e["type"] for e in out] == ["tests.passed"])
+
 print("== ต้นทาง: Artemis ติดเครื่องหมายให้ summary ที่ถูกบล็อกเอง ==")
 src = open(os.path.join(ROOT, "agents", "artemis", "agent.py"), encoding="utf-8").read()
 check("artemis marks a blocked completion", 'BLOCKED\\b", str(result_summary)' in src

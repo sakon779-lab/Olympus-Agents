@@ -1001,7 +1001,11 @@ def on_deploy_done(event):
     # A round that stopped without running (no CSV to work from) returns a calm sentence, and the
     # chain recorded tests.passed for a suite that never executed (SCRUM-37, 25 Aug). Green needs
     # evidence of a run, so anything that says it was blocked/skipped is a failure here.
-    blocked = re.search(r"\bBLOCKED\b|\bSTOPPED\b|no test design CSV|never ran", str(res or ""),
+    # the round's HEADLINE says whether it stopped — not a word anywhere in a long report.
+    # ONODE-40 (8 Nov 2026): "## ONODE-40 — delivered ✅ … ONODE-40 has no test design CSV of its
+    # own" (a test-maintenance card, PR opened) was read as the NO-CSV stop and recorded failed.
+    _headline = next((ln for ln in str(res or "").splitlines() if ln.strip()), "")
+    blocked = re.search(r"\bBLOCKED\b|\bSTOPPED\b|no test design CSV|never ran", _headline,
                         re.IGNORECASE)
     passed = _ok(res) and not blocked
     # Artemis's verified "nothing to publish" (latest run green, branch == origin/main) is a pass
