@@ -27,3 +27,4 @@ collision by construction.
 |---|---|---|
 | the security stack accumulates every attack's rows | its users cannot clean up row by row | `environments.<kind>.fresh: true` = `docker compose down -v` before every deploy, schema history replayed; never the functional project (`core/environments.py`) |
 | a stub hands the system a constant id | test data chose `txn_1`, `race-txn`, `txn-replay-9` | Athena: a Mock reply's `*_id` must carry `<dynamic_id>` (`_validate_parallel_safe`); Ares: an `arm` `*_id` must carry `{{run}}` |
+| ONODE-38 (the card that fixes the 9 rows) stopped at gate 2: "only 0 test cases (need >= 3)" | a card whose whole deliverable is other cards' rows has no CSV of its own | gate 2's minimum applies only to a card with its own acceptance layer; the chain's no-QA shortcut needs nothing to amend too; Artemis's NO-CSV guard says a maintenance card's own missing CSV is expected (`evals/test_cross_card_amend.py` §5h/§5i, `test_mobile_stacks` §6b) |

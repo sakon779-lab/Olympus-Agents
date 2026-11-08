@@ -826,6 +826,51 @@ try:
 finally:
     (_th5g.get_design_contract, _th5g._code_rules_gate, _th5g._judge, _th5g._card_merged_before) = _o5g
 
+print("\n== 5h. gate 2: a test-maintenance card has no CSV of its own to count (ONODE-38) ==")
+_o5h = (_th5g.get_design_contract, _th5g._fetch_test_cases, _th5g._validate_saved_csv,
+        _th5g._validate_amend_scope, _th5g._judge)
+try:
+    _th5g._fetch_test_cases = lambda key: []
+    _th5g._validate_saved_csv = lambda key, c=None: ([], [])
+    _th5g._validate_amend_scope = lambda key, c: []
+    _th5g._judge = lambda skill, ctx: {"verdict": "APPROVE", "gaps": [], "summary": "ok"}
+    _th5g.get_design_contract = lambda key: {"ticket": key, "business_rules": ["ids are each test's own"],
+                                             "test_layers": {"B1": "unit"},
+                                             "modifies": {"cards": {"ONODE-8": ["TC-001"]}}}
+    check("no own acceptance id + modifies.cards → not rejected for 'too few test cases'",
+          _th5g.review_tests("ONODE-38")["verdict"] == "APPROVE")
+    _th5g.get_design_contract = lambda key: {"ticket": key, "business_rules": ["a real rule"]}
+    check("…a card with its own acceptance layer still needs its rows",
+          _th5g.review_tests("ONODE-40")["verdict"] == "REJECT")
+finally:
+    (_th5g.get_design_contract, _th5g._fetch_test_cases, _th5g._validate_saved_csv,
+     _th5g._validate_amend_scope, _th5g._judge) = _o5h
+
+print("\n== 5i. Artemis: a maintenance card's own missing CSV is expected, not a stop (ONODE-38) ==")
+import core.guard_hooks as _gh5i  # noqa: E402
+import core.tools.apollo_client as _ac5i  # noqa: E402
+_o5i = (_ac5i.get_design_contract, ac.get_issue_key())
+
+
+class _Ctx:
+    def __init__(self, fp):
+        self.action, self.args = "read_file", {"file_path": fp}
+        self.result = {"output": f"Error: File not found at {fp}"}
+
+
+try:
+    ac.set_issue_key("ONODE-38")
+    _ac5i.get_design_contract = lambda key: {"ticket": key, "business_rules": ["ids are each test's own"],
+                                             "test_layers": {"B1": "unit"},
+                                             "modifies": {"cards": {"ONODE-8": ["TC-001"], "ONODE-12": ["TC-005"]}}}
+    out = _gh5i.no_csv_after(_Ctx("test_designs/ONODE-38.csv"))
+    check("its own CSV missing → told to amend the other cards' tests, not to stop",
+          out is not None and "test-maintenance card" in out.output and "ONODE-8: TC-001" in out.output
+          and "BLOCKED" not in out.output, getattr(out, "output", out))
+finally:
+    _ac5i.get_design_contract = _o5i[0]
+    ac.set_issue_key(_o5i[1])
+
 print("\n== 10. Hephaestus: a branch that carries only the contract is a contract-only round ==")
 import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402

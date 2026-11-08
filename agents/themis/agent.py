@@ -734,7 +734,14 @@ def review_tests(issue_key: str) -> dict:
     if not contract:
         return _result("tests", {"verdict": "REJECT", "gaps": ["no Design Contract to check tests against"],
                                  "summary": "no contract"})
-    if len(cases) < MIN_TEST_CASES:
+    # A test-maintenance card (ONODE-38, 8 Nov 2026: make the txn_id ONODE-8/ONODE-12's mocks hand
+    # out each test's own) has no acceptance obligation and no CSV of its own — its deliverable is
+    # other cards' amended rows, which the amend-scope pass below judges file by file. The minimum
+    # applies to a card that has its own acceptance layer.
+    from core.amend_scope import cross_cards as _cross_cards
+    from core.test_obligations import obligations as _obligations
+    maintenance_only = bool(_cross_cards(contract)) and not any(o.acceptance for o in _obligations(contract))
+    if len(cases) < MIN_TEST_CASES and not maintenance_only:
         return _result("tests", {"verdict": "REJECT",
                                  "gaps": [f"only {len(cases)} test case(s) synced for {issue_key} "
                                           f"(need >= {MIN_TEST_CASES}) — Athena must design + sync tests first"],

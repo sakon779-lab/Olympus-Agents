@@ -186,8 +186,28 @@ def no_csv_after(ctx):
                            "after your workspace synced).\n" + str(retry))
     except Exception:  # noqa: BLE001
         pass
-    logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
     path = ctx.args.get("file_path")
+    # A test-maintenance card (ONODE-38, 8 Nov 2026) has no CSV of its own: its deliverable is other
+    # cards' tests, amended per `modifies.cards` (the brief in the first message names them). Its
+    # OWN missing CSV is expected — say so instead of ordering a stop.
+    try:
+        from core.agent_context import get_issue_key
+        from core.amend_scope import cross_cards
+        from core.test_obligations import obligations
+        from core.tools.apollo_client import get_design_contract
+        key = (get_issue_key() or "").upper()
+        contract = get_design_contract(key) if key else None
+        if key and fp.endswith(f"{key}.csv") and isinstance(contract, dict) and cross_cards(contract) \
+                and not any(o.acceptance for o in obligations(contract)):
+            listed = "; ".join(f"{ck}: {', '.join(ids)}" for ck, ids in sorted(cross_cards(contract).items()))
+            return Rewrite(f"ℹ️ {key} has no test design CSV of its own, and none is expected: it is a "
+                           f"test-maintenance card. Its work is the OTHER cards' tests its contract amends "
+                           f"(modifies.cards — {listed}). Read those cards' CSVs (their rows were amended), "
+                           f"rewrite exactly those tests in their spec files by CaseID, run the suite, "
+                           f"publish. Nothing else.")
+    except Exception:  # noqa: BLE001 — the normal guard below decides
+        pass
+    logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")
     return Rewrite(
         f"❌ TEST DESIGN CSV NOT FOUND at {path}. This is a BLOCKER, "
         f"NOT a cue to improvise.\n"
