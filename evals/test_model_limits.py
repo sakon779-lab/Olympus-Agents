@@ -48,6 +48,18 @@ finally:
     settings._agent_env = _orig
     del type(settings).get_model_for
 
+print("\n== any agent's <AGENT>_MODEL is honoured (8 Nov 2026: IRIS_MODEL was ignored) ==")
+os.environ["IRIS_MODEL"] = "deepseek-v4-pro"
+os.environ["ZETA_MODEL"] = "some-model"
+try:
+    check("Iris (not in the fixed list) gets IRIS_MODEL", settings.get_model_for("Iris") == "deepseek-v4-pro",
+          settings.get_model_for("Iris"))
+    check("…and so does an agent added tomorrow", settings.get_llm_config("Zeta")["model"] == "some-model")
+    check("an agent with nothing set falls back to MODEL_NAME", settings.get_model_for("Nobody") == settings.MODEL_NAME)
+finally:
+    os.environ.pop("IRIS_MODEL", None)
+    os.environ.pop("ZETA_MODEL", None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

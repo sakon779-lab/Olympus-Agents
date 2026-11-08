@@ -345,7 +345,11 @@ class Settings(BaseSettings):
             "Hermes": self.HERMES_MODEL,
             "Themis": self.THEMIS_MODEL,
         }.get(agent_name, "")
-        return override or self.MODEL_NAME
+        # every other agent (Iris, Ares, Aegis, Hermes's peers…) the same way every OTHER parameter
+        # is read: <AGENT>_MODEL from the process env, then .env. 8 Nov 2026: this list knew seven
+        # agents, so IRIS_MODEL — the lever CLAUDE.md named for a stronger designer — was ignored in
+        # silence, and every agent added after the list ran on MODEL_NAME whatever .env said.
+        return override or self._agent_env(agent_name, "MODEL") or self.MODEL_NAME
 
     @staticmethod
     def _agent_env(agent_name: str, param: str):
