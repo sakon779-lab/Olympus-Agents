@@ -226,6 +226,22 @@ class Session:
 OPEN, CLOSED, INCONCLUSIVE = "open", "closed", "inconclusive"
 
 
+def normalize_steps(steps: List[Dict]) -> List[Dict]:
+    """A request step's `stub` (the probe tool's own shape) becomes the `arm` step before it.
+
+    SEC-ONODE-16-2 (8 Nov 2026): Ares recorded `{"request": …, "stub": {… "txn_id": "txn-zq1"}}`.
+    The replay read only `arm` steps, so the stub was never armed — the record-time replay passed on
+    the stub and the row his own probes had left, and Aegis's replay on the fresh stack read CLOSED.
+    One shape for every reader: the constant-id check, the reachability replay and the replay."""
+    out = []
+    for st in steps or []:
+        if isinstance(st, dict) and isinstance(st.get("stub"), dict) and "request" in st:
+            st = dict(st)
+            out.append({"arm": st.pop("stub")})
+        out.append(st)
+    return out
+
+
 def replay(steps: List[Dict], session: Session) -> tuple:
     """(verdict, transcript): OPEN = every expectation still holds (the hole is there) · CLOSED =
     none does (the fix holds) · INCONCLUSIVE = some do — never read as closed.
@@ -234,7 +250,10 @@ def replay(steps: List[Dict], session: Session) -> tuple:
     keyed on a constant is not repeatable: SEC-ONODE-8-1 counted plate 'ZEMPTY9', every replay
     bought another, the count drifted to 2 and the replay said CLOSED over a hole still open."""
     run = uuid.uuid4().hex[:6].upper()
-    steps = json.loads(json.dumps(steps or [], ensure_ascii=False).replace("{{run}}", run))
+    steps = json.loads(json.dumps(normalize_steps(steps), ensure_ascii=False).replace("{{run}}", run))
+    # from scratch = no stub answers but the ones these steps arm (the probes before a
+    # record_finding leave theirs armed under the same X-Request-Id)
+    session.clear_stubs()
     # A step marked `"setup": true` sets the scene (the victim's purchase, a row count that is the
     # same before and after the fix): it must still hold — else the replay proves nothing and is
     # INCONCLUSIVE — but it never decides OPEN vs CLOSED. SEC-ONODE-23-1 (7 Nov 2026): its first
@@ -298,6 +317,7 @@ def reachability(steps: List[Dict], session: "Session") -> tuple:
     attacker controls. So the steps are replayed once more WITHOUT them: still OPEN → requests
     anyone can send cause it (ATTACKER); not → it needs the dependency to misbehave (DEPENDENCY).
     Steps with no `arm` are attacker-only by construction."""
+    steps = normalize_steps(steps)
     if not any(isinstance(st, dict) and "arm" in st for st in steps or []):
         return ATTACKER, "no step arms a dependency"
     bare = [st for st in steps if not (isinstance(st, dict) and "arm" in st)]
@@ -306,6 +326,101 @@ def reachability(steps: List[Dict], session: "Session") -> tuple:
         return ATTACKER, "it still reproduces with every `arm` step removed"
     return DEPENDENCY, (f"without the `arm` steps the replay is {verdict.upper()} — the effect "
                         f"needs the dependency to answer as the stub did")
+
+
+_UNDOCUMENTED_CLAIM = re.compile(
+    r"undocumented|not documented|no (design )?contract|not in the (design )?contract|never specified|"
+    r"unspecified|contract (lists|declares|says|mentions) no|(lists|declares) no \d{3}|"
+    r"no contract,? client", re.I)
+
+
+def claims_undocumented(*texts) -> bool:
+    """Does the finding say what it shows is something no contract describes?"""
+    return bool(_UNDOCUMENTED_CLAIM.search(" ".join(str(t or "") for t in texts)))
+
+
+def _path_matches(pattern: str, path: str) -> bool:
+    rx = re.sub(r"(:\w+|\{[^}]+\})", "[^/]+", re.escape(str(pattern or "")).replace(r"\:", ":")
+                .replace(r"\{", "{").replace(r"\}", "}"))
+    return bool(re.fullmatch(rx, str(path or "").split("?")[0]))
+
+
+def documented_behaviour(steps: List[Dict], issue_key: str, contracts: Dict = None,
+                         values: bool = False) -> List[str]:
+    """Where the project's contracts DESIGN what the finding's evidence steps show.
+
+    Every delivered contract counts, not only the attacked card's: behaviour accretes card by card.
+    SEC-ONODE-16-2 (8 Nov 2026) called POST /passes's 409 "txn_id already used for a different
+    purchase" and the 'MISMATCH' audit outcome undocumented because ONODE-16's contract has
+    neither — ONODE-29 (E/B: the 409) and ONODE-31 (B9-B: MISMATCH) designed both, and the attack
+    surface Ares read was cut at 12000 characters before them.
+      - an evidence request expecting an error status an endpoint's error_contract declares (with
+        its body fragment, when the step names one)
+      - with `values`, an evidence SQL's quoted literal a contract's rules / schema / edge cases
+        name — asked only of a finding that CLAIMS undocumented: 'SUCCESS' is named by every
+        payment contract, and a finding that counts SUCCESS rows claims nothing about the value."""
+    if contracts is None:
+        from core.contract_store import contract_from_git, delivered_contracts
+        key = (issue_key or "").strip().upper()
+        contracts = {k: c for k, c, _t in delivered_contracts(key)}
+        own = contract_from_git(key) if key else None
+        if own:
+            contracts[key] = own
+    from core.test_obligations import id_of
+    cites: List[str] = []
+
+    def add(c):
+        if c not in cites:
+            cites.append(c)
+    for st in normalize_steps(steps):
+        if not isinstance(st, dict) or st.get("setup") or not st.get("expect"):
+            continue
+        exp = st["expect"]
+        if isinstance(st.get("request"), dict) and "status" in exp:
+            try:
+                status = int(exp["status"])
+            except (TypeError, ValueError):
+                continue
+            if status < 400:
+                continue
+            rq = st["request"]
+            method, path = str(rq.get("method", "GET")).upper(), str(rq.get("path", ""))
+            want = str(exp.get("body_contains") or "")
+            for k in sorted(contracts):
+                c = contracts[k] or {}
+                eps = [e for e in c.get("endpoints") or [] if isinstance(e, dict)]
+                if not any(str(e.get("method", "")).upper() == method and _path_matches(e.get("path"), path)
+                           for e in eps):
+                    continue
+                for i, e in enumerate(c.get("error_contract") or []):
+                    if not isinstance(e, dict):
+                        continue
+                    try:
+                        if int(e.get("status")) != status:
+                            continue
+                    except (TypeError, ValueError):
+                        continue
+                    body = json.dumps(e.get("body"), ensure_ascii=False)
+                    if want and want not in body and want not in str(e.get("condition")):
+                        continue
+                    if len(eps) > 1 and path.split("?")[0] not in str(e.get("condition")):
+                        continue
+                    add(f"{k} {id_of(c, 'error_contract', i)}: {status} {body[:120]}")
+        if values and isinstance(st.get("sql"), str):
+            lits = [x for x in re.findall(r"'([^']+)'", st["sql"])
+                    if "{{run}}" not in x and not re.fullmatch(r"[\d.\-]+", x) and len(x) >= 3]
+            for lit in lits:
+                rx = re.compile(r"(?<![\w-])" + re.escape(lit) + r"(?![\w-])")
+                for k in sorted(contracts):
+                    c = contracts[k] or {}
+                    for field in ("business_rules", "edge_cases", "schema_changes"):
+                        for i, item in enumerate(c.get(field) or []):
+                            text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+                            if rx.search(text):
+                                ref = id_of(c, field, i) or f"{field}[{i}]"
+                                add(f"{k} {ref}: '{lit}' — {text[:110]}")
+                                break
+    return cites
 
 
 def proves_unavailability(steps: List[Dict]) -> bool:

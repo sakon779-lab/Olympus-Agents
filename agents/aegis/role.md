@@ -40,6 +40,7 @@ guardrails:
 - security.attacker_reachable
 - security.close_requires_replay
 - security.dismiss_not_reachable
+- security.documented_behaviour
 consumes:
 - artifact: security_findings
   via: logs/security/findings.jsonl + SecurityFinding nodes (Ares)

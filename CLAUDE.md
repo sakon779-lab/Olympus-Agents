@@ -365,6 +365,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   a CLOSED replay (`security.close_requires_replay`). Findings live in the log, the KB and
   Postgres `security_findings` — the Grafana token dashboard's Security row and the /monitor
   red/blue box (`/security/stats`) read it. `evals/test_aegis.py`.
+- **Designed behaviour is not a finding (8 Nov 2026, `security.documented_behaviour`).** SEC-ONODE-16-2 called
+  POST /passes's 409 and 'MISMATCH' outcome "undocumented" — ONODE-29/31 had designed both (the attack surface
+  is cut at 12000 chars). `security_probe.documented_behaviour` cites every delivered contract that designs what
+  the evidence shows; `record_finding` refuses an "undocumented" claim over it and asks `documented_by` when
+  the design itself is the hole (an oracle); Aegis may dismiss such a claim naming the design. Also: a step's
+  `stub` is an `arm` (`normalize_steps`) and a replay clears stubs first — the finding had passed on its
+  probes' leftovers. `evals/incidents/2026-11-08-sec-onode-16-2.md`.
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
   `design.requested` for it only when the project sets `security.auto_fix: true`. When the FIX card

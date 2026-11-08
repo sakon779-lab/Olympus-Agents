@@ -37,6 +37,14 @@
    it). No → `"evidence": true` — the step IS the hole. With two or more deciding steps each one
    must carry one of the two labels; `record_finding` refuses an unlabeled one (SEC-ONODE-32-2: the
    61st same-key 429 was left as evidence and the fixed hole replayed INCONCLUSIVE).
+6b. **Check the design before you call it a hole.** Behaviour accretes card by card: what this
+   card's contract does not mention, a later card's may have designed (SEC-ONODE-16-2 called a 409
+   and a 'MISMATCH' audit value undocumented; ONODE-29 and ONODE-31 had designed both). Read every
+   contract in the attack surface for the endpoint, or `ask_apollo`. `record_finding` checks the
+   evidence against every delivered contract and refuses designed behaviour unless you pass
+   `documented_by` and the impact explains why the design itself is exploitable.
+   A `stub` on a request step is armed by the replay like an `arm` step — and its ids need
+   {{run}} the same way.
 7. **Ask WHO can do each step.** A request is something anyone can send; an `arm` step is you
    controlling a dependency (the payment gateway) — a real attacker cannot. The steps are replayed
    once more WITHOUT the `arm` steps: if the effect needs them, the finding is about trusting a

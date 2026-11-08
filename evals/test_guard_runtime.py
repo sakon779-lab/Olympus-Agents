@@ -227,6 +227,9 @@ script = ['{"action": "run_project_checks", "args": {}}', LLMQueryError("outage"
 aa.query_qwen_with_retry = lambda h, **k: (lambda r: (_ for _ in ()).throw(r) if isinstance(r, Exception) else r)(script.pop(0))
 RAN.clear()
 aa.execute_tool_dynamic = fake_exec({"run_project_checks": "Repo gates: PASSED"})
+# the commit here is faked, so the REAL workspace stays identical to origin/main and git would
+# rightly say "nothing to publish" (the 8 Nov rule) — this section is about the guard state
+aa._nothing_to_publish = lambda ws: False
 os.environ["ARTEMIS_STACK"] = "playwright"
 try:
     first = aa.run_artemis_task("Automate PLRS-9.", job_id="guard_rt_resume")

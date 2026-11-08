@@ -41,6 +41,7 @@ guardrails:
 - security.read_only_db
 - security.finding_reproduces
 - security.attacker_reachable
+- security.documented_behaviour
 consumes:
 - artifact: design_contract
   via: 'git + KB: endpoints, request, business_rules, error_contract'

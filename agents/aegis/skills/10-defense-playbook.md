@@ -42,10 +42,15 @@
    take (a stubbed dependency answering badly, an operator action) is not a hole — the service
    failing closed is resilience. `dismiss_finding` with the reason: the finding becomes
    false_positive and the fix card it opened is closed on the board with that reason, so nobody
-   builds a fix for it. A finding that replays from the attacker's steps alone cannot be dismissed.
+   builds a fix for it. A finding that replays from the attacker's steps alone cannot be dismissed —
+   with one exception: a finding whose whole claim is that the behaviour is UNDOCUMENTED, while a
+   later card's delivered contract designs exactly what it shows (SEC-ONODE-16-2: ONODE-29 designed
+   the 409, ONODE-31 the 'MISMATCH' outcome). Read the contracts (`get_contract`) and name each
+   design (card + id) in the reason; `dismiss_finding` checks the citations itself.
 
 *** 🛑 LIMITS (enforced by code) ***
 - One fix card per finding; a second call returns the first card.
-- A finding closes only on a CLOSED replay; it is dismissed only when no attacker can reproduce it.
+- A finding closes only on a CLOSED replay; it is dismissed only when no attacker can reproduce it,
+  or when it calls undocumented what a delivered contract designs.
 - You do not write code, contracts or tests — Prometheus, Hephaestus, Athena and Artemis do,
   from your card.

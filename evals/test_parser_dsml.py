@@ -77,6 +77,18 @@ t = (f"{D}calls>\n{D}invoke name=\"get_jira_issue\">\n"
 a = actions(t)
 check("{action, args} inside the args is flattened", a and a[0] == {"action": "get_jira_issue", "args": {"issue_key": "ONODE-14"}}, a)
 
+print("\n== 4b. the envelope AS the tags (Aegis, SEC-ONODE-16-2) ==")
+t = (f"{D}calls>\n{D}invoke name=\"args\" string=\"false\">{{\"status\": \"open\"}}{E}parameter>\n"
+     f"{D}parameter name=\"action\" string=\"true\">list_findings{E}parameter>\n{E}invoke>\n{E}calls>")
+a = actions(t)
+check("invoke named args + parameter named action -> the call", a and a[0] == {"action": "list_findings", "args": {"status": "open"}}, a)
+t = (f"{D}calls>\n{D}invoke name=\"action\" string=\"true\">list_findings{E}parameter name=\"args\" "
+     f"string=\"false\">{{\"issue_key\": \"SEC-ONODE-16\"}}{E}parameter>\n{E}invoke>\n{E}calls>")
+a = actions(t)
+check("...and the run-on variant", a and a[0] == {"action": "list_findings", "args": {"issue_key": "SEC-ONODE-16"}}, a)
+t = f"{D}calls>\n{D}invoke name=\"args\" string=\"false\">{{broken{E}parameter>\n{D}parameter name=\"action\" string=\"true\">x{E}parameter>"
+check("an unreadable args blob is not guessed", not actions(t), actions(t))
+
 print()
 
 # ONODE-32 (7 Nov 2026): the Python-literal repair rewrote true/false/null INSIDE strings too

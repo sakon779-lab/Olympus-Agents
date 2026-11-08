@@ -116,9 +116,10 @@ def _flat(body, prefix=""):
 
 
 def record_finding(title: str, severity: str, category: str, endpoint: str, impact: str,
-                   steps: list) -> str:
+                   steps: list, documented_by: list = None) -> str:
     """Replay `steps` from scratch; store the finding only if they reproduce it."""
     s = _session()
+    steps = sp.normalize_steps(steps) if isinstance(steps, list) else steps
     severity = str(severity or "").lower().strip()
     if severity not in sp.SEVERITIES:
         return f"[ERROR] severity must be one of {sp.SEVERITIES}"
@@ -132,6 +133,8 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
     # the row the previous replay left, and every later replay answers from that collision.
     # SEC-ONODE-14-1 (8 Nov 2026): the arm's txn_id was "txn-replay-9"; after the fix the replay
     # read CLOSED because even the FIRST purchase got 409 — evidence of nothing.
+    # (a request step's `stub` was made an `arm` step above, so it is judged here too —
+    # SEC-ONODE-16-2's "txn-zq1" rode in a stub)
     const_ids = sorted({f"{k}={v}" for st in steps if isinstance(st, dict) and isinstance(st.get("arm"), dict)
                         for k, v in _flat(st["arm"].get("body")) if re.search(r"(^|_)id$", k, re.I)
                         and isinstance(v, str) and v and "{{run}}" not in v})
@@ -173,6 +176,23 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
     # Arming a stub is controlling a dependency — no real attacker can make the payment gateway
     # answer 500. SEC-ONODE-15-1 "proved" a DoS that way: the breaker opened after five stubbed
     # 500s, which is exactly what a breaker is for (false positive; ONODE-20 opened for nothing).
+    # Is what the evidence shows the DESIGN? Every delivered contract counts — behaviour accretes
+    # card by card, and the attack surface is cut at 12000 characters.
+    claims = sp.claims_undocumented(title, impact)
+    cites = sp.documented_behaviour(steps, s.issue_key, values=claims)
+    if cites and claims:
+        return ("[ERROR] ❌ NOT RECORDED — DESIGNED BEHAVIOUR: the finding calls this undocumented, but "
+                "the project's delivered contracts design it:\n  - " + "\n  - ".join(cites[:6]) +
+                "\nA later card's contract changed the behaviour on purpose. Drop the finding — or, if "
+                "the designed behaviour itself is exploitable (an oracle, a leak), say so without "
+                "calling it undocumented and pass documented_by=[those ids].")
+    if cites and not documented_by:
+        return ("[ERROR] ❌ NOT RECORDED — DESIGNED BEHAVIOUR: the evidence is a response the "
+                "contracts declare:\n  - " + "\n  - ".join(cites[:6]) +
+                "\nThe system doing what its design says is not a hole by itself. If the design IS "
+                "the hole (e.g. the declared 409 tells an outsider which txn_ids exist), record "
+                "again with documented_by=[the ids above] and an impact saying why the design is "
+                "exploitable; otherwise drop it.")
     precondition, why = sp.reachability(steps, s)
     if precondition == sp.DEPENDENCY and sp.proves_unavailability(steps):
         return ("[ERROR] ❌ NOT RECORDED — the effect needs the dependency to FAIL (it disappears "
@@ -187,6 +207,7 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
                # attacker = requests anyone can send cause it; dependency_misbehaves = it needs
                # a dependency to answer wrongly (a trust-boundary bug, e.g. SEC-ONODE-8-1)
                "precondition": precondition,
+               **({"documented_by": [str(x) for x in documented_by]} if documented_by else {}),
                "found_at": datetime.now().isoformat(timespec="seconds"),
                "target": s.t["base"], "replay": transcript}
     where = sp.store_finding(finding)
@@ -254,7 +275,10 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    which every probe sends for you — do not send your own (it is replaced), or the app would reach
    the gateway with an id no stub answers and you would read the 502 as a finding.
 5. `query_db(sql)` — one read-only SELECT on the QA database.
-6. `record_finding(title, severity, category, endpoint, impact, steps)` — store a CONFIRMED hole.
+6. `record_finding(title, severity, category, endpoint, impact, steps, documented_by=None)` — store
+   a CONFIRMED hole. Evidence that a delivered contract DESIGNS (a declared error, a declared
+   value) is refused unless documented_by names those ids and the impact says why the design
+   itself is exploitable; never call designed behaviour "undocumented" — later cards change it.
    `steps` is a list replayed from scratch before anything is stored:
      {"arm": {"method": "POST", "path": "/charge", "status": 200, "body": {"status": "DECLINED"}}}
      {"request": {"method": "POST", "path": "/passes", "body": {...}},

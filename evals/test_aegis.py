@@ -131,6 +131,32 @@ try:
         check("...and the KB's copy of the card's status is refreshed at once", refreshed == ["ONODE-20"], refreshed)
         check("a second dismissal is refused", "already false_positive" in ag.dismiss_finding(
             "SEC-ONODE-15-1", "again, with a long enough reason to pass"))
+
+        # SEC-ONODE-16-2 (8 Nov 2026): an attacker-reproducible "undocumented 409" that ONODE-29 designed
+        DOC = dict(FINDING, id="SEC-ONODE-16-2", issue_key="ONODE-16", status="open", precondition=sp.ATTACKER,
+                   title="POST /passes returns undocumented 409", impact="the error contract lists no 409")
+        with open(store, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(DOC) + "\n")
+        orig_db, asked = sp.documented_behaviour, []
+        sp.documented_behaviour = lambda st, key, contracts=None, values=False: asked.append((key, values)) or [
+            "ONODE-29 E12: 409 {\"detail\": \"txn_id already used for a different purchase\"}"]
+        try:
+            out = ag.dismiss_finding("SEC-ONODE-16-2", "it is fine, the behaviour exists for a reason somewhere")
+            check("a designed-behaviour dismissal must name the design (card + id)", "[ERROR]" in out
+                  and "ONODE-29 E12" in out and asked == [("ONODE-16", True)], (out, asked))
+            out = ag.dismiss_finding("SEC-ONODE-16-2", "ONODE-29 E12 designs this 409 and ONODE-31 B3 the "
+                                                       "MISMATCH outcome; ONODE-16's contract predates both")
+            f = [x for x in sp.load_findings() if x["id"] == "SEC-ONODE-16-2"][0]
+            check("...naming it, the attacker-reproducible 'undocumented' finding is dismissed",
+                  "[SUCCESS]" in out and f["status"] == "false_positive", (out, f))
+            ACK = dict(DOC, id="SEC-ONODE-16-3", documented_by=["ONODE-29 E12"], status="open")
+            with open(store, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(ACK) + "\n")
+            out = ag.dismiss_finding("SEC-ONODE-16-3", "ONODE-29 E12 designs this 409, so it is not a hole at all")
+            check("...but a finding that says the DESIGN is the hole (documented_by) is not dismissed",
+                  "NOT A FALSE POSITIVE" in out, out)
+        finally:
+            sp.documented_behaviour = orig_db
     finally:
         jo.transition_issue, jo.add_issue_comment, sts.refresh_one = orig_tr, orig_cm, orig_refresh
 finally:

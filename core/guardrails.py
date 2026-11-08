@@ -352,6 +352,15 @@ _REG = [
        "DoS; no attacker controls the gateway (false positive, ONODE-20 opened for nothing)",
        {"Ares": ("agents.ares.agent:record_finding", ("sp.reachability(", "proves_unavailability")),
         "Aegis": ("agents.aegis.agent:open_fix_card", ("proves_unavailability", "NO CARD"))}),
+    _g("security.documented_behaviour", "artifact",
+       "A finding whose evidence a delivered contract designs (a declared error, a declared value) is "
+       "not recorded as undocumented, and is recorded at all only when it names those ids and says "
+       "why the design itself is exploitable; such a finding called undocumented may be dismissed "
+       "by Aegis with the citations.",
+       "SEC-ONODE-16-2: POST /passes's 409 and the 'MISMATCH' outcome called undocumented — ONODE-29 "
+       "and ONODE-31 had designed both; the attack surface was cut before them",
+       {"Ares": ("agents.ares.agent:record_finding", ("documented_behaviour(", "DESIGNED BEHAVIOUR")),
+        "Aegis": ("agents.aegis.agent:dismiss_finding", ("documented_behaviour(", "claims_undocumented("))}),
     _g("security.one_fix_card", "artifact",
        "A finding gets one fix card; asking again returns the first one.",
        "a defense split over several cards is a defense nobody can verify as one",

@@ -204,6 +204,67 @@ try:
     recs = sp.load_findings()
     check("the stored finding carries its replayable steps", len(recs) == 1 and recs[0]["steps"] == steps
           and recs[0]["status"] == "open", recs)
+
+    print("\n== 4c. a step's `stub` is armed by the replay, and a replay starts with no stub (SEC-ONODE-16-2) ==")
+    stubbed = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Y{{run}}"}},
+                "stub": {"method": "POST", "path": "/charge", "status": 200,
+                         "body": {"status": "SUCCESS", "txn_id": "txn-zq1"}},
+                "expect": {"status": 201}, "evidence": True}]
+    norm = sp.normalize_steps(stubbed)
+    check("a request step's stub becomes the arm step before it",
+          len(norm) == 2 and norm[0] == {"arm": stubbed[0]["stub"]} and "stub" not in norm[1], norm)
+    out = aa.record_finding("stub const", "high", "stubcat", "POST /passes", "x", stubbed)
+    check("...so a constant id riding in a stub is refused like an arm's", "NOT RECORDED" in out
+          and "txn_id=txn-zq1" in out, out)
+    armed, cleared = [], []
+    aa._SESSION.arm = lambda m, p, st, b=None: armed.append((p, b)) or f"armed {m} {p}"
+    aa._SESSION.clear_stubs = lambda: cleared.append(len(armed))
+    sp.replay(stubbed, aa._SESSION)
+    check("the replay arms the stub", armed and armed[0][0] == "/charge", armed)
+    check("...after clearing every stub left before it (the probes' own), and again at the end",
+          cleared == [0, 1], cleared)
+    aa._SESSION.clear_stubs = lambda: None
+
+    print("\n== 4d. designed behaviour is not a finding called undocumented (SEC-ONODE-16-2) ==")
+    DESIGN = {"ONODE-29": {"endpoints": [{"method": "POST", "path": "/dup"}],
+                           "error_contract": [{"condition": "txn_id reused for a different purchase",
+                                               "status": 409, "body": {"detail": "txn_id already used for a different purchase"}}]},
+              "ONODE-31": {"endpoints": [{"method": "POST", "path": "/dup"}],
+                           "business_rules": ["the 409 path writes outcome = 'MISMATCH'"]}}
+    orig_db = sp.documented_behaviour
+    sp.documented_behaviour = lambda st, key, contracts=None, values=False: orig_db(st, key, DESIGN, values)
+    ANSWERS["/dup"] = {"status": 409, "body": '{"detail":"txn_id already used for a different purchase"}', "headers": {}}
+    dup = [{"request": {"method": "POST", "path": "/dup", "body": {"plate": "Y{{run}}"}},
+            "expect": {"status": 409, "body_contains": "txn_id already used for a different purchase"}, "evidence": True},
+           {"sql": "SELECT count(*) FROM payment_attempts WHERE reference = 'Y{{run}}' AND outcome = 'MISMATCH'",
+            "expect": {"value": 1}, "evidence": True}]
+    try:
+        cites = orig_db(dup, "ONODE-16", DESIGN, values=True)
+        check("a later card's declared error is cited, with its id", any(c.startswith("ONODE-29 E1: 409") for c in cites), cites)
+        check("...and a declared value named in a later card's rule", any("ONODE-31 B1" in c and "MISMATCH" in c for c in cites), cites)
+        check("values are asked only of a claim — counting a named value claims nothing about it",
+              not any("MISMATCH" in c for c in orig_db(dup, "ONODE-16", DESIGN)), orig_db(dup, "ONODE-16", DESIGN))
+        check("a success the steps expect is never 'designed' evidence",
+              orig_db([dict(dup[0], expect={"status": 201})], "ONODE-16", DESIGN) == [])
+        check("a path parameter matches its pattern", sp._path_matches("/passes/:id", "/passes/7")
+              and sp._path_matches("/passes/{id}", "/passes/7?x=1") and not sp._path_matches("/passes/:id", "/passes"))
+        out = aa.record_finding("POST /dup returns an undocumented 409", "medium", "biz", "POST /dup",
+                                "the error contract lists no 409 and the outcome MISMATCH is undocumented", dup)
+        check("a finding calling designed behaviour undocumented is NOT recorded, the designs named",
+              "DESIGNED BEHAVIOUR" in out and "ONODE-29 E1" in out and "ONODE-31 B1" in out, out)
+        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "oracle", "POST /dup",
+                                "the declared 409 answers only for a txn_id that backs a pass", dup[:1])
+        check("designed evidence with no acknowledgement is refused, asking for documented_by",
+              "DESIGNED BEHAVIOUR" in out and "documented_by" in out, out)
+        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "oracle", "POST /dup",
+                                "the declared 409 answers only for a txn_id that backs a pass", dup[:1],
+                                documented_by=["ONODE-29 E1"])
+        rec = sp.load_findings()[-1]
+        check("...acknowledged (the design IS the hole), it is recorded with its citations",
+              "recorded" in out and rec.get("documented_by") == ["ONODE-29 E1"], (out, rec))
+    finally:
+        sp.documented_behaviour = orig_db
+        ANSWERS.pop("/dup", None)
 finally:
     sp.findings_path, sp.store_finding = orig_path, orig_store_kb
     aa._SESSION = None
@@ -213,7 +274,8 @@ role = roles.load_role("Ares")
 check("the tools the model gets are the role's", sorted(role.tools) == sorted(aa.TOOLS), (role.tools, list(aa.TOOLS)))
 check("the prompt opens with the identity", aa.SYSTEM_PROMPT.lstrip().startswith('You are "Ares"'), aa.SYSTEM_PROMPT[:80])
 check("every security guardrail is declared", {"security.target_allowlist", "security.probe_budget",
-                                               "security.read_only_db", "security.finding_reproduces"} <= set(role.guardrails))
+                                               "security.read_only_db", "security.finding_reproduces",
+                                               "security.documented_behaviour"} <= set(role.guardrails))
 check("no card → refused before any session", "name the card" in aa.run_ares_task("attack everything"))
 
 roles.declared_project = orig_decl

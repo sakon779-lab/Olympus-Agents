@@ -95,7 +95,41 @@ def _dsml_to_action_json(text: str) -> str:
         tool, args = _unwrap_action_envelope(tool, args)
         return json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 
-    return _DSML_INVOKE.sub(one, text)
+    out = _DSML_INVOKE.sub(one, text)
+    if "DSML" in out:
+        out = _dsml_envelope_fallback(out)
+    return out
+
+
+# A seventh shape (Aegis on SEC-ONODE-16-2, 8 Nov 2026 — the round stalled on it, 3 turns, no
+# action): the model writes this pipeline's ENVELOPE fields as the tags themselves, and the tool's
+# name sits nowhere but in the `action` value. The `invoke` carries a parameter's name and a
+# `string=` flag, so the invoke regex above never matches; the tags run on:
+#   <｜｜DSML｜｜ invoke name="args" string="false">{"status": "open"}</｜｜DSML｜｜ parameter>
+#   <｜｜DSML｜｜ parameter name="action" string="true">list_findings</｜｜DSML｜｜ parameter>
+#   <｜｜DSML｜｜ invoke name="action" string="true">list_findings</｜｜DSML｜｜ parameter name="args" …>{…}
+# Faithful for the same reason as the others: "action" and "args" are the pipeline's own words.
+_DSML_ENVELOPE = re.compile(r'(?:invoke|parameter)\s+name="(action|args)"(?:\s+string="[^"]*")?\s*>([^<]*)')
+
+
+def _dsml_envelope_fallback(text: str) -> str:
+    found = {}
+    for name, value in _DSML_ENVELOPE.findall(text):
+        raw = value.strip()
+        if raw and name not in found:
+            found[name] = raw
+    tool = found.get("action", "")
+    if not re.fullmatch(r"[A-Za-z_][\w.]*", tool or ""):
+        return text
+    args = {}
+    if "args" in found:
+        try:
+            args = json.loads(found["args"])
+        except (ValueError, TypeError):
+            return text                        # an args blob we cannot read: leave it, guess nothing
+        if not isinstance(args, dict):
+            return text
+    return text + "\n" + json.dumps({"action": tool, "args": args}, ensure_ascii=False)
 
 
 # A third shape from the same family — plain XML-ish tags, no DSML markers, args as a JSON blob:

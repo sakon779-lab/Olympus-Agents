@@ -148,7 +148,16 @@ def dismiss_finding(finding_id: str, reason: str) -> str:
     if len(reason) < 20:
         return ("[ERROR] a dismissal needs a reason a reader can check: what the replay really "
                 "shows, and why no outside attacker can cause it")
-    if f.get("precondition") == sp.ATTACKER:
+    # An attacker-reproducible finding whose whole claim is "undocumented", while the delivered
+    # contracts design exactly what it shows, is not a hole: it is the red team not having read
+    # the later card (SEC-ONODE-16-2, 8 Nov 2026). The citations must be real and named.
+    designed = sp.documented_behaviour(f.get("steps") or [], f.get("issue_key"), values=True) \
+        if f.get("precondition") == sp.ATTACKER and not f.get("documented_by") \
+        and sp.claims_undocumented(f.get("title"), f.get("impact")) else []
+    if designed and not any(c.split(" ", 1)[0] in reason for c in designed):
+        return ("[ERROR] the delivered contracts design what this finding shows — name them in the "
+                "reason (card and id) so a reader can check: " + "; ".join(designed[:6]))
+    if f.get("precondition") == sp.ATTACKER and not designed:
         return (f"[ERROR] ❌ NOT A FALSE POSITIVE — {f['id']} replays with the attacker's own steps "
                 f"alone (precondition {sp.ATTACKER}). A hole an outsider can reproduce is fixed and "
                 f"closed on a CLOSED replay, never dismissed.")
