@@ -65,8 +65,9 @@ if __name__ == "__main__":
             sys.exit(2)
     key = argv[0] if len(argv) > 0 else "SCRUM-37"
     entry = argv[1] if len(argv) > 1 else "design.requested"
-    if why and entry != "design.requested":
-        print("❌ --why only applies to the design.requested entry", flush=True)
+    # ui.requested too (ONODE-53, 9 Nov 2026): a person's design decision goes to Iris as her gap
+    if why and entry not in ("design.requested", "ui.requested"):
+        print("❌ --why only applies to the design.requested and ui.requested entries", flush=True)
         sys.exit(2)
     if entry not in ENTRY_POINTS:
         print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)

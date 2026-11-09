@@ -1027,7 +1027,9 @@ def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, 
                 f"{same!r} of {card}'s contract shows and hides these same texts. A row that follows its design "
                 f"is not wrong because the app differs: if the deployed app shows what the design hides (or "
                 f"hides what it shows), that is report_app_defect(case_id, row_expects, app_does). Another "
-                f"card's delivered test asserting the old screen does not outrank this card's design.")
+                f"card's delivered test asserting the old screen does not outrank this card's design. If the design "
+                f"itself contradicts the contract's own rules, that is not yours to settle: end the round "
+                f"`BLOCKED: contract gap — <the state> vs <the rule>` for a person.")
     disputes = _rs("artemis.csv_disputes").setdefault("rows", [])
     entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
              "run_shows": str(run_shows).strip()[:300], "rule": str(rule or "").strip()[:300]}
