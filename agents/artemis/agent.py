@@ -914,11 +914,61 @@ def propose_baselines(issue_key: str = "") -> str:
                 except OSError:
                     pass
         res["added"] = [r for r in res["added"] if r not in contradicted]
+    # …AND AGAINST ITS DESIGN (tool.visual_design_fidelity, 9 Nov 2026): ONODE-50's pictures carried
+    # every word of their rows as plain text where the mockup has an error box and a result card;
+    # they became the reference. The mockup's same state is rendered beside the real picture.
+    design_lines, mismatch = [], ""
+    if res["added"] and key and os.getenv("ARTEMIS_DESIGN_REVIEW", "1") != "0":
+        try:
+            from core import visual_review
+            from core.contract_store import ui_mockup_from_git
+            from core.tools.apollo_client import get_design_contract
+            contract = get_design_contract(key) or {}
+            mockup = ui_mockup_from_git(key)
+            ui = contract.get("ui") if isinstance(contract, dict) else None
+            if ui and mockup:
+                import csv as _csv
+                csv_path = os.path.join(workspace, "test_designs", f"{key}.csv")
+                covers_of = {}
+                if os.path.isfile(csv_path):
+                    with open(csv_path, encoding="utf-8-sig") as f:
+                        for row in _csv.DictReader(f):
+                            covers_of[str(row.get("CaseID") or "").strip().upper()] = re.split(
+                                r"[,\s]+", str(row.get("Covers") or ""))
+                shows_of = {c: (e.get("screen") or []) for c, e in (_csv_expectations(csv_path) or {}).items()} \
+                    if os.path.isfile(csv_path) else {}
+                dv = visual_review.review_design(workspace, res["added"], ui, mockup, covers_of, shows_of)
+                for v in dv:
+                    name = v.get("case") or os.path.basename(v.get("rel") or "?")
+                    if v.get("ok") is True:
+                        design_lines.append(f"✅ {name}: follows the mockup's {v['state']!r} state")
+                    elif v.get("ok") is False:
+                        design_lines.append(f"⛔ {name}: does NOT follow the mockup's {v['state']!r} state — "
+                                            + " | ".join(v["differences"][:3]))
+                        try:
+                            os.remove(os.path.join(workspace, v["rel"]))
+                        except OSError:
+                            pass
+                    else:
+                        design_lines.append(f"⚠️ {name}: design not compared — {v.get('error')}")
+                mismatch = visual_review.design_mismatch_line(key, dv)
+                gone = {v["rel"] for v in dv if v.get("ok") is False}
+                res["added"] = [r for r in res["added"] if r not in gone]
+        except Exception as e:  # noqa: BLE001 — a review that cannot run approves nothing and blocks nothing
+            design_lines.append(f"⚠️ design comparison unavailable: {str(e)[:120]}")
     lines = [f"✅ proposed {len(res['added'])} new baseline(s) for the PR's reviewer: " + ", ".join(res["added"])
              if res["added"] else "ℹ️ no new picture to propose"]
     if review_lines:
         lines.append("Screenshot review (VLM, against each row's Screen shows / hides):")
         lines += [f"  {ln}" for ln in review_lines]
+    if design_lines:
+        lines.append("Design review (VLM, the picture beside the mockup's same state):")
+        lines += [f"  {ln}" for ln in design_lines]
+    if mismatch:
+        lines.append("⛔ The APP does not follow its design — those pictures were NOT proposed (a reference must "
+                     "show the designed screen). This is the developer's to fix, not the test's: do NOT change a "
+                     "test or a row. Finish with task_complete, status 'blocked', and put this line in the summary "
+                     "VERBATIM (the chain sends it to the developer):\n" + mismatch)
     if contradicted:
         lines.append(f"⛔ {len(contradicted)} picture(s) NOT proposed — they contradict their row: "
                      f"{', '.join(contradicted)}. The app or the test is wrong; find which (read the page, "

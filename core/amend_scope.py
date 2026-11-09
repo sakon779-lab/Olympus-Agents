@@ -298,6 +298,11 @@ def format_disputes(disputes: list) -> str:
     return "\n".join(out)
 
 
+def parse_design_mismatch(text) -> list:
+    """`DESIGN MISMATCH: …` lines from Artemis's summary (core/visual_review.design_mismatch_line)."""
+    return [m.group(0).strip() for m in re.finditer(r"DESIGN MISMATCH:[^\n]+", str(text or ""))]
+
+
 def parse_disputes(text) -> list:
     """The inverse of `format_disputes` — the lines themselves, [] when there are none."""
     return [m.group(0).strip() for m in re.finditer(r"CSV DISPUTE:[^\n]+", str(text or ""))]

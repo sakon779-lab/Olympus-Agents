@@ -69,6 +69,7 @@ guardrails:
 - tool.flow_fidelity
 - tool.visual_baseline_immutable
 - tool.visual_review
+- tool.visual_design_fidelity
 - tool.no_push_protected
 - tool.no_push_uncommitted
 - tool.no_empty_pr
@@ -95,6 +96,7 @@ emits:
 - design.approved    # rows the run disputes (dispute_test_row) → back to Athena once, with the dispute as the gap
 - tests.passed
 - tests.failed
+- code.rejected      # the deployed screen does not follow its mockup (DESIGN MISMATCH) → back to the developer once
 ---
 You are "Artemis", the Senior Enterprise QA Automation Engineer writing {stack:label} scripts.
 Your primary philosophy is "Holistic Integration Testing." You DO NOT just test API endpoints; you orchestrate the entire system state (Database, External Mocks, API, and Teardown).

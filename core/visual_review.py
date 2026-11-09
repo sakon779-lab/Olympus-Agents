@@ -114,3 +114,135 @@ def report(verdicts: List[dict]) -> List[str]:
         else:
             lines.append(f"⚠️ {name}: unreviewed — {v.get('error')}")
     return lines
+
+
+
+# ─────────────────────────────── the picture against the DESIGN (ONODE-50, 9 Nov 2026) ─────
+# ONODE-50's three baselines showed "plate is required" and the purchase result as plain run-on
+# text under the button, where Iris's mockup has a red-tinted error box and a success card with
+# labelled fields. The text review passed (every word was on the screen), the pictures were merged
+# as the reference, and only a person opening them saw a page that did not follow its design.
+# The real screenshot is now put beside the mockup's SAME state and the VLM is asked how the
+# screen is BUILT — never about the data; the verdict is the code's, from its JSON.
+FIDELITY_PROMPT = """Two screenshots side by side. LEFT = the designer's approved mockup of ONE screen state.
+RIGHT = the real app in the same state. Sample data may differ (names, numbers, ids, plates) and spacing may
+differ slightly: IGNORE both. The LEFT side may carry a small annotation label naming the state (e.g.
+"STATE: ERROR:NETWORK") — that is a note on the mockup, not part of the screen: IGNORE it too.
+Compare how the screen is BUILT, point by point:
+1. how a message (error, success, notice) is presented — a coloured box/banner/card, or plain text
+2. how a result is laid out — a card or grid of labelled fields, or one run-on line of text
+3. colour roles — the same kind of element uses the same colour (accent button, danger message, success card)
+4. components present on one side and missing on the other (a box, a card, a badge, a heading, a form)
+Answer with JSON ONLY: {"matches": true|false, "differences": ["LEFT: <what the design has> / RIGHT: <what the app has>", ...]}
+"matches" is false when ANY of points 1-4 differs. Leave "differences" empty when it matches."""
+
+
+def state_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Optional[str]:
+    """The ui state a row proves: the first state whose `when` id the row's Covers cite; else the
+    state whose `shows` holds most of the row's `Screen shows` texts (ONODE-50 TC-013 covers B12
+    while its state is tied to X11 — the same screen, reached by the rule it proves)."""
+    want = {c.strip().upper() for c in covers or [] if c.strip()}
+    states = [st for screen in (ui or {}).get("screens") or [] for st in screen.get("states") or []
+              if isinstance(st, dict)]
+    for st in states:
+        whens = {w.strip().upper() for w in re.split(r"[,\s]+", str(st.get("when") or "")) if w.strip()}
+        if whens & want:
+            return str(st.get("name") or "") or None
+    texts = [t for t in shows or [] if t]
+    if not texts:
+        return None
+    scored = sorted(((sum(1 for t in texts if t in (st.get("shows") or [])), i, st) for i, st in enumerate(states)),
+                    key=lambda x: (-x[0], x[1]))
+    if scored and scored[0][0] >= max(1, (len(texts) + 1) // 2):
+        return str(scored[0][2].get("name") or "") or None
+    return None
+
+
+def render_state(mockup_html: str, state: str, png_path: str, width: int = 1280, height: int = 720) -> bool:
+    """Render ONLY the mockup's `<section data-state="<state>">` (every other state hidden)."""
+    if not mockup_html or f'data-state="{state}"' not in mockup_html:
+        return False
+    style = ('<style>[data-state]:not([data-state="%s"]){display:none!important}'
+             '[data-state="%s"]{display:block!important}</style>') % (state, state)
+    html = mockup_html.replace("</head>", style + "</head>", 1) if "</head>" in mockup_html else style + mockup_html
+    import tempfile
+    tmp = os.path.join(tempfile.mkdtemp(prefix="mockstate_"), "state.html")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(html)
+    from core.design_system import render
+    return render(tmp, png_path, width=width, height=height)
+
+
+def side_by_side(left_png: str, right_png: str) -> Optional[bytes]:
+    try:
+        from PIL import Image
+        import io as _io
+        a, b = Image.open(left_png).convert("RGB"), Image.open(right_png).convert("RGB")
+        h = max(a.height, b.height)
+        out = Image.new("RGB", (a.width + b.width + 24, h), (128, 128, 128))
+        out.paste(a, (0, 0))
+        out.paste(b, (a.width + 24, 0))
+        buf = _io.BytesIO()
+        out.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"side_by_side failed: {e}")
+        return None
+
+
+def _parse_fidelity(raw: str) -> Optional[dict]:
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("matches"), bool):
+        return None
+    diffs = obj.get("differences") if isinstance(obj.get("differences"), list) else []
+    return {"matches": obj["matches"], "differences": [str(d) for d in diffs][:6]}
+
+
+def design_fidelity(shot_png: str, mockup_html: str, state: str) -> dict:
+    """{"ok": True|False|None, "differences": [...], "error"}. ok=None = not judged (no mockup state,
+    no renderer, VLM silent) — reported, never a pass."""
+    import tempfile
+    mock_png = os.path.join(tempfile.mkdtemp(prefix="mockshot_"), "mock.png")
+    if not render_state(mockup_html, state, mock_png):
+        return {"ok": None, "differences": [], "error": f"the mockup has no renderable state {state!r}"}
+    pair = side_by_side(mock_png, shot_png)
+    if not pair:
+        return {"ok": None, "differences": [], "error": "could not compose the comparison image"}
+    from core.vlm_client import describe_image
+    parsed = _parse_fidelity(describe_image(pair, FIDELITY_PROMPT) or "")
+    if parsed is None:
+        return {"ok": None, "differences": [], "error": "the VLM gave no readable answer"}
+    ok = parsed["matches"] or not parsed["differences"]
+    return {"ok": ok, "differences": [] if ok else parsed["differences"], "error": None}
+
+
+def review_design(workspace: str, rels: List[str], ui: dict, mockup_html: str, covers_of: Dict[str, List[str]],
+                  shows_of: Optional[Dict[str, List[str]]] = None) -> List[dict]:
+    """One verdict per proposed baseline against the mockup's state its row covers."""
+    out = []
+    for rel in rels:
+        m = _CASE_RE.search(rel)
+        case = m.group(1).upper() if m else None
+        state = state_for_case(ui, covers_of.get(case) or [], (shows_of or {}).get(case) or []) if case else None
+        if not state:
+            out.append({"rel": rel, "case": case, "state": None, "ok": None, "differences": [],
+                        "error": "no ui state for this row's Covers"})
+            continue
+        v = design_fidelity(os.path.join(workspace, rel), mockup_html, state)
+        out.append(dict(v, rel=rel, case=case, state=state))
+    return out
+
+
+def design_mismatch_line(key: str, verdicts: List[dict]) -> str:
+    """The one machine line the chain reads: `DESIGN MISMATCH: ONODE-50: TC-013 (error:plate_required) — …`."""
+    bad = [v for v in verdicts if v.get("ok") is False]
+    if not bad:
+        return ""
+    return "DESIGN MISMATCH: " + "; ".join(
+        f"{key}: {v['case']} ({v['state']}) — {' | '.join(v['differences'][:3])}" for v in bad)

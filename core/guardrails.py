@@ -412,6 +412,11 @@ _REG = [
        "new picture passed the screenshot review; a changed baseline or a failed/unreviewed picture waits for a person.",
        "AI merges, a human reviews after — three baseline PRs waited on a person in one day (6 Nov 2026)",
        {"Themis": ("a2a.choreography:_merge_artemis_qa_pr", ("_review_added_baselines(", "a person decides"))}),
+    _g("tool.visual_design_fidelity", "tool",
+       "A new baseline is proposed only when the picture follows the mockup's same state (message boxes, result "
+       "layout, colour roles, components); a mismatch is the developer's — DESIGN MISMATCH goes back to him.",
+       "ONODE-50 (9 Nov 2026): errors and the purchase result as plain run-on text where the mockup has a box and a card; merged as the reference",
+       {"Artemis": ("agents.artemis.agent:propose_baselines", ("review_design(", "The APP does not follow its design"))}),
     _g("artifact.ui_state_rows", "artifact",
        "Iris says how each state is reached (via: load | action); a row covering an action state is written in "
        "the browser form: Open …; tap …; Screen shows [...] — never as HTML of the first response.",

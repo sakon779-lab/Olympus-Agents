@@ -1023,6 +1023,28 @@ def on_deploy_done(event):
     # ONCE, automatically, to declare `modifies.cards` for them, and the card's own Athena and
     # Artemis amend those rows and tests in this card's round and PR (6 Nov 2026).
     failed = {"issue_key": key, "summary": str(res or "")[:300]}
+    # The deployed screen does not follow its mockup (Artemis's `DESIGN MISMATCH:` line,
+    # core/visual_review, 9 Nov 2026): the developer's to fix, with the differences and the mockup's
+    # path as the gaps — once per card per process, then a person.
+    from core.amend_scope import parse_design_mismatch
+    mism = parse_design_mismatch(res)
+    if mism:
+        n = _DESIGN_MISMATCH_ROUNDS.get(key, 0)
+        if n < MAX_DESIGN_MISMATCH_ROUNDS:
+            _DESIGN_MISMATCH_ROUNDS[key] = n + 1
+            from core.ui_contract import mockup_rel
+            logger.warning(f"🎨 {key}: the deployed screen does not follow its mockup — back to the developer "
+                           f"({n + 1}/{MAX_DESIGN_MISMATCH_ROUNDS})")
+            return [make_event("tests.failed", dict(failed, design_mismatch=mism)),
+                    make_event("code.rejected", {
+                        "issue_key": key, "revision": 0,
+                        "summary": "the deployed screen does not follow its design",
+                        "gaps": mism + [f"Build each state as the mockup {mockup_rel(key)} draws it (its "
+                                        f"<section data-state=…> blocks): the message boxes, the result card, the "
+                                        f"colour roles from .olympus/design/tokens.css. The texts and testIDs are "
+                                        f"already right — change the markup and styles, not the words."]})]
+        logger.error(f"⛔ {key}: the screen still does not follow its design after "
+                     f"{MAX_DESIGN_MISMATCH_ROUNDS} round(s) — a person decides")
     reds = parse_red(res)
     # A row Artemis's RUN disputes (dispute_test_row) goes back to Athena — through the cross-card
     # revision when there is one (the next Athena round reads _CSV_DISPUTES), else on its own.
@@ -1067,6 +1089,9 @@ def on_deploy_done(event):
                      f"{MAX_CROSS_CARD_REVISIONS} cross-card revision(s) — a person decides")
     return [make_event("tests.failed", failed)]
 
+
+MAX_DESIGN_MISMATCH_ROUNDS = int(os.getenv("MAX_DESIGN_MISMATCH_ROUNDS", "1"))
+_DESIGN_MISMATCH_ROUNDS: dict = {}
 
 # one automatic cross-card revision per card per process (the chain, the daemon): a second
 # red-elsewhere after the amendment is a person's call, not another round

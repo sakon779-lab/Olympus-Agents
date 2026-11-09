@@ -1,0 +1,109 @@
+# -*- coding: utf-8 -*-
+"""tool.visual_design_fidelity — a new baseline follows the mockup's same state, and a screen that does
+not is sent back to the developer (no LLM, no browser: the renderer and the VLM are stubbed).
+
+ONODE-50 (9 Nov 2026): the error and the purchase result were plain run-on text where Iris's mockup has a
+red-tinted box and a success card; the text review passed (every word was there) and the pictures were
+merged as the reference. Checked live the same day: the three ONODE-50 pictures are refused with the right
+differences, four ONODE-24 pictures that follow their mockup pass.
+
+    python evals/test_design_fidelity.py
+"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+FAILURES = []
+
+
+def check(name, cond, detail=""):
+    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"  {detail}"))
+    if not cond:
+        FAILURES.append(name)
+
+
+from core import visual_review as vr  # noqa: E402
+import core.vlm_client as vlm  # noqa: E402
+import core.design_system as ds  # noqa: E402
+
+UI = {"screens": [{"id": "buy", "states": [
+    {"name": "initial", "shows": ["ยืนยันซื้อ"]},
+    {"name": "error:plate_required", "when": "X11", "via": "action", "shows": ["plate is required", "ยืนยันซื้อ"]},
+    {"name": "success", "when": "B10", "via": "action", "shows": ["ซื้อสำเร็จ", "pass-101"]}]}]}
+MOCK = ('<html><head></head><body><section data-state="initial">a</section>'
+        '<section data-state="error:plate_required">b</section><section data-state="success">c</section></body></html>')
+
+print("== 1. which state a picture shows ==")
+check("by the row's Covers → the state's `when`", vr.state_for_case(UI, ["B10"]) == "success")
+check("…else by the row's Screen shows texts (TC-013 covers B12, its state is tied to X11)",
+      vr.state_for_case(UI, ["B12"], ["plate is required", "ยืนยันซื้อ"]) == "error:plate_required")
+check("…nothing that fits → None (not judged)", vr.state_for_case(UI, ["E9"], ["nothing"]) is None)
+
+print("\n== 2. the comparison, the VLM's JSON judged by code ==")
+tmp = tempfile.mkdtemp(prefix="fid_")
+shot = os.path.join(tmp, "ONODE-50-TC-018.png")
+from PIL import Image  # noqa: E402
+Image.new("RGB", (40, 30), (255, 255, 255)).save(shot)
+rendered = []
+
+
+def fake_render(html_path, png_path, width=1000, height=1400):
+    rendered.append(open(html_path, encoding="utf-8").read())
+    Image.new("RGB", (40, 30), (200, 255, 200)).save(png_path)
+    return True
+
+
+ds.render = fake_render
+ANSWER = {"v": '{"matches": false, "differences": ["LEFT: success card / RIGHT: one run-on line"]}'}
+vlm.describe_image = lambda data, prompt="": ANSWER["v"]
+v = vr.design_fidelity(shot, MOCK, "success")
+check("the mockup is rendered with only that state visible",
+      rendered and 'data-state="success"]{display:block' in rendered[-1].replace(" ", "")
+      and ':not([data-state="success"])' in rendered[-1])
+check("a mismatch is ok=False with the differences", v["ok"] is False and "run-on" in v["differences"][0], v)
+ANSWER["v"] = '{"matches": true, "differences": []}'
+check("a match is ok=True", vr.design_fidelity(shot, MOCK, "success")["ok"] is True)
+ANSWER["v"] = "I think they look similar."
+check("an unreadable answer is ok=None — never a pass", vr.design_fidelity(shot, MOCK, "success")["ok"] is None)
+check("a state the mockup does not have is not judged", vr.design_fidelity(shot, MOCK, "nope")["ok"] is None)
+
+print("\n== 3. the machine line and its route ==")
+ANSWER["v"] = '{"matches": false, "differences": ["LEFT: error box / RIGHT: plain text"]}'
+dv = vr.review_design(tmp, ["ONODE-50-TC-018.png"], UI, MOCK, {"TC-018": ["B10"]})
+line = vr.design_mismatch_line("ONODE-50", dv)
+check("DESIGN MISMATCH names the card, the case, the state and the difference",
+      line.startswith("DESIGN MISMATCH: ONODE-50: TC-018 (success)") and "plain text" in line, line)
+from core.amend_scope import parse_design_mismatch  # noqa: E402
+check("the chain parses it back from a summary", parse_design_mismatch("BLOCKED …\n" + line + "\nmore") == [line])
+
+import a2a.choreography as ch  # noqa: E402
+import agents.artemis.agent as ar  # noqa: E402
+_orig = ar.run_artemis_task
+ar.run_artemis_task = lambda task, **kw: "⛔ BLOCKED — the app does not follow its design.\n" + line
+try:
+    ch._DESIGN_MISMATCH_ROUNDS.clear()
+    out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-50"}})
+    kinds = [e["type"] for e in out]
+    rej = next((e for e in out if e["type"] == "code.rejected"), None)
+    check("on_deploy_done: tests.failed + code.rejected to the developer, the differences and the mockup as gaps",
+          kinds == ["tests.failed", "code.rejected"] and rej and line in rej["payload"]["gaps"]
+          and any(".ui.html" in g for g in rej["payload"]["gaps"]), (kinds, rej))
+    out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-50"}})
+    check("…once per card per process; the second time a person decides",
+          [e["type"] for e in out] == ["tests.failed"], [e["type"] for e in out])
+finally:
+    ar.run_artemis_task = _orig
+
+print("\n== 4. registered and declared ==")
+from core.guardrails import REGISTRY  # noqa: E402
+from core.roles import load_role  # noqa: E402
+check("tool.visual_design_fidelity is registered and Artemis declares it",
+      "tool.visual_design_fidelity" in REGISTRY and "tool.visual_design_fidelity" in load_role("Artemis").guardrails)
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} failure(s): {FAILURES}")
+    sys.exit(1)
+print("✅ design fidelity checks passed")
