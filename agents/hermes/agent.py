@@ -300,7 +300,13 @@ def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
                 if m.group(1) not in named:
                     claims.append((m.group(1), None, what))
                     named.add(m.group(1))
-    if not claims:
+    # `qa_env` (ONODE-42, 9 Nov 2026): the configuration the card's endpoint needs to answer at
+    # all — a token QA's tests send. The compose must set it TO THAT VALUE (a default is enough),
+    # or every acceptance test meets 401/503; the value is never printed (it may be a credential).
+    qa_env = (contract or {}).get("qa_env")
+    qa_env = {k: v for k, v in qa_env.items() if isinstance(k, str) and isinstance(v, str)} \
+        if isinstance(qa_env, dict) else {}
+    if not claims and not qa_env:
         return []
     try:
         with open(compose_path, encoding="utf-8") as f:
@@ -308,6 +314,16 @@ def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
     except OSError:
         return []
     gaps = []
+    for name, value in qa_env.items():
+        lines = [ln for ln in text.splitlines() if re.search(r"\b" + re.escape(name) + r"\s*[:=]", ln)]
+        if not lines:
+            gaps.append(f"{name} (qa_env) — the contract says the QA stack runs with it; "
+                        f"{os.path.basename(compose_path)} never sets it, so the endpoint answers "
+                        f"not-configured to every test")
+        elif not any(value in ln for ln in lines):
+            gaps.append(f"{name} (qa_env) — {os.path.basename(compose_path)} sets it, but not to the "
+                        f"value the contract declares, so QA's tests are refused")
+    claims = [c for c in claims if c[0] not in qa_env]
     for name, value, what in claims:
         if not re.search(r"\b" + re.escape(name) + r"\s*[:=]", text):
             gaps.append(f"{name}{'=' + value if value else ''} ({what}) — the contract says the QA stack sets it; "

@@ -112,11 +112,75 @@ check("…'txn_<dynamic_id>' passes", _validate_parallel_safe([ok]) == [])
 empty = dict(row, PreRequisites=row["PreRequisites"].replace("'txn_1'", "'  '"))
 check("…an empty/whitespace id (the validation case) passes", _validate_parallel_safe([empty]) == [])
 
+print("\n== 3c. a variable the service fails closed without: QA runs WITH it (ONODE-42, 9 Nov 2026) ==")
+C42 = {
+    "ticket": "ONODE-42",
+    "error_contract": [
+        {"condition": "X-Reconciliation-Token header absent, empty, or not equal to RECONCILIATION_TOKEN",
+         "status": 401, "body": {"detail": "unauthorized"}},
+        {"condition": "RECONCILIATION_TOKEN env var is unset, empty, or whitespace-only — fails closed",
+         "status": 503, "body": {"detail": "reconciliation is not configured"}},
+    ],
+    "edge_cases": ["X-Reconciliation-Token header absent entirely -> 401 unauthorized",
+                   "RECONCILIATION_TOKEN unset -> 503 reconciliation is not configured"],
+    "business_rules": ["the header must equal env RECONCILIATION_TOKEN (constant-time compare)",
+                       "when RECONCILIATION_TOKEN is unset, empty, or whitespace-only, the endpoint answers 503"],
+    "worked_examples": [{"input": {"token_header": "s3cret"}, "output": {"checked": 0}}],
+    "test_layers": {"E2": "both", "B2": "both", "B1": "unit"},
+}
+check("the variable an error says it fails without is required", to.required_env(C42) == ["RECONCILIATION_TOKEN"],
+      to.required_env(C42))
+bad = to.not_on_qa(C42)
+check("its not-set behaviour (the error, the rule, the edge case) is not on QA — the check it feeds is",
+      {"E2", "B2", "X2"} <= set(bad) and not {"E1", "B1", "X1"} & set(bad), bad)
+errs = to.acceptance_not_on_qa(C42)
+check("…so the save gate refuses E2/B2 at acceptance", len(errs) == 2 and all("E2" in e or "B2" in e for e in errs), errs)
+g = to.qa_env_gaps(C42)
+check("a required variable with no qa_env value is refused, naming it", len(g) == 1 and "RECONCILIATION_TOKEN" in g[0]
+      and '"qa_env"' in g[0], g)
+check("…declared, it passes", to.qa_env_gaps(dict(C42, qa_env={"RECONCILIATION_TOKEN": "qa-recon"})) == [])
+check("a malformed qa_env is refused", to.qa_env_gaps(dict(C42, qa_env="RECONCILIATION_TOKEN=x"))
+      and to.qa_env_gaps(dict(C42, qa_env={"RECONCILIATION_TOKEN": "", "lower": "x"})).__len__() == 2)
+check("a contract with no fail-closed variable needs no qa_env",
+      to.required_env(C) == [] and to.qa_env_gaps(C) == [])
+check("a header that is absent is not an environment variable", to.required_env(
+      {"error_contract": [{"condition": "X-API-Key header missing", "status": 401, "body": {"detail": "x"}}]}) == [])
+
+import agents.hermes.agent as hm  # noqa: E402
+import tempfile  # noqa: E402
+comp = os.path.join(tempfile.mkdtemp(prefix="qa_env_"), "docker-compose.qa.yml")
+open(comp, "w", encoding="utf-8").write("services:\n  api:\n    environment:\n      - PORT=3000\n")
+Q = dict(C42, qa_env={"RECONCILIATION_TOKEN": "qa-recon-token"})
+g = hm._qa_isolation_gaps(Q, comp)
+check("Hermes: a qa_env variable the compose never sets halts the deploy", len(g) == 1 and "never sets it" in g[0], g)
+check("…and the value is never printed (it may be a credential)", "qa-recon-token" not in " ".join(g), g)
+open(comp, "a", encoding="utf-8").write("      - RECONCILIATION_TOKEN=${RECONCILIATION_TOKEN:-other}\n")
+g = hm._qa_isolation_gaps(Q, comp)
+check("…set to another value, it still halts (QA's tests would be refused)", len(g) == 1 and "not to the value" in g[0], g)
+open(comp, "w", encoding="utf-8").write("services:\n  api:\n    environment:\n"
+                                         "      - RECONCILIATION_TOKEN=${RECONCILIATION_TOKEN:-qa-recon-token}\n")
+check("…set to it (a default is enough), the deploy goes on", hm._qa_isolation_gaps(Q, comp) == [])
+
+from agents.athena.agent import _validate_covers  # noqa: E402
+fixed42 = dict(Q, test_layers={"E2": "unit", "B2": "unit", "B1": "unit", "X2": "unit"})
+rows = [{"CaseID": "TC-001", "Covers": "E1"},
+        {"CaseID": "TC-002", "Covers": "B1, W1"}]
+errs = _validate_covers("ONODE-42.csv", rows, fixed42)
+joined = " ".join(errs)
+check("Athena: a unit-only row names THIS contract's acceptance ids, not a fixed example",
+      "this contract's are: E1" in joined and '("B1, W3")' not in joined, errs)
+check("…the happy-path allowance when there is no acceptance B, and the BLOCKED way out",
+      "worked example ALONE" in joined and "BLOCKED: contract gap" in joined, errs)
+check("…and the happy path citing its worked example alone is accepted",
+      _validate_covers("ONODE-42.csv", [rows[0], {"CaseID": "TC-002", "Covers": "W1"}], fixed42) == [])
+
 print("\n== 4. registered and declared ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402
 check("contract.acceptance_on_qa is registered and Prometheus declares it",
       "contract.acceptance_on_qa" in REGISTRY and "contract.acceptance_on_qa" in load_role("Prometheus").guardrails)
+check("contract.qa_env_declared is registered and Prometheus declares it",
+      "contract.qa_env_declared" in REGISTRY and "contract.qa_env_declared" in load_role("Prometheus").guardrails)
 
 print()
 if FAILURES:

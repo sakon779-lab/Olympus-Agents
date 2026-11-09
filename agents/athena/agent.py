@@ -614,11 +614,23 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
                       f"\"B1, W3\".")
     for case, ids in r["unknown"]:
         errors.append(f"[{case}] Covers cites {ids}, which this card's contract does not have.")
+    # ONODE-42 (9 Nov 2026): the hint said re-aim it at ("B1, W3") — a fixed example, and on that
+    # contract B1 was itself unit; Athena re-sent the same two rows 8 times. Name the ids this
+    # contract really has at acceptance, and the way out when the layer is the contract's mistake.
+    acc = [o for o in obligations(contract) if o.acceptance]
+    acc_ids = ", ".join(o.id for o in acc[:14]) or "none"
+    happy = ("" if any(o.kind != "E" for o in acc) else
+             " This contract has no acceptance-layer business rule, so up to 2 happy-path rows may "
+             "cite a worked example ALONE (e.g. \"W1\") — nothing else beside it.")
     for case, ids in r["unit_only"]:
         errors.append(f"[{case}] Covers only {ids} — the developer's unit layer, already proven "
                       f"id by id in the dev repo. An acceptance row must prove an error (E) or a "
-                      f"business rule (B) over the deployed interface; drop this row, or re-aim it "
-                      f"at the B rule its data illustrates (\"B1, W3\").")
+                      f"business rule (B) over the deployed interface. Drop this row, or re-aim it "
+                      f"at an acceptance id its data really proves — this contract's are: {acc_ids}."
+                      f"{happy} If the deployed service must show this behaviour and the contract "
+                      f"puts it only at the unit layer, that is a contract gap: end the round with "
+                      f"\"BLOCKED: contract gap — <id> …\" and Prometheus moves its layer. The same "
+                      f"row sent again is refused again.")
     for oid, cases in r["crowded"]:
         errors.append(f"{oid} is proven by {len(cases)} rows ({', '.join(cases)}); acceptance "
                       f"proves each error at most {MAX_ROWS_PER_ERROR} times — once, plus one input "

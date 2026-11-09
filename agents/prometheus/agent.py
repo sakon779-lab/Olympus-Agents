@@ -1015,7 +1015,7 @@ def _render_markdown(contract: dict) -> str:
     return "\n".join(lines)
 
 
-_REVISION_KEEPS = ("test_layers", "modifies", "ui", "performance", "shared_state", "schema_changes",
+_REVISION_KEEPS = ("test_layers", "modifies", "ui", "performance", "shared_state", "qa_env", "schema_changes",
                    "smoke_expectation", "retired_ui_text", "no_error_cases_reason", "app")
 
 
@@ -1552,6 +1552,13 @@ def save_design_contract(filename: str, content) -> str:
             "Revision removes the acceptance layer", kept_errors,
             "The test layers are a contract with QA: a revision keeps them. Fix the stranded rows by "
             "declaring them in `modifies.cases`, never by moving everything to `unit`."))
+    from core.test_obligations import qa_env_gaps
+    qa_env_errors = _policy_gate("contract.qa_env_declared", qa_env_gaps, contract, advisory)
+    if qa_env_errors:
+        sections.append((
+            "Configuration the QA stack must run with", qa_env_errors,
+            "A variable the service fails closed without is SET on the functional QA stack; its "
+            "not-set behaviour is a unit test's (test_layers `unit`)."))
     if on_qa_errors:
         sections.append((
             "Acceptance obligations the QA stack cannot show", on_qa_errors,

@@ -51,6 +51,14 @@ Output ONE JSON object with EXACTLY these keys:
   on one deployment: tests that make the gateway fail on purpose would trip a process-wide breaker
   for every other test (ONODE-15: the whole regression went 503). Say how they stay independent —
   the QA deployment's setting, or state keyed per caller — and keep the behaviour in unit tests.
+- `qa_env` (REQUIRED when an `error_contract` entry says the service fails without a variable —
+  "RECONCILIATION_TOKEN env var is unset → 503"): `{"RECONCILIATION_TOKEN": "qa-reconciliation-token"}`,
+  the value the functional QA stack runs with (QA-only, never a production value). QA's tests send
+  it and the deploy checks the compose sets it. The not-set behaviour itself (the 503, the rule that
+  says so, its edge cases) goes to `unit` in `test_layers`, because a test cannot unset a running
+  stack's environment. The check the variable feeds (a wrong or missing token → 401, the right one
+  → 200) stays at acceptance. ONODE-42 had it the other way round and the test design could not be
+  written.
 - `notes` (optional) — a list of plain sentences for people: what the card's quoted strings
   were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
   a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must

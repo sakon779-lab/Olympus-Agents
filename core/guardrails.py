@@ -478,6 +478,10 @@ _REG = [
        "An obligation the contract's own qa_isolation keeps off the QA stack is never at the acceptance layer.",
        "ONODE-35 r3: X1/X11 (the rate limiter QA lifts) at acceptance; Covers forced rows the suite could never pass",
        {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("acceptance_not_on_qa",))}),
+    _g("contract.qa_env_declared", "artifact",
+       "A variable the error_contract fails closed without has the value QA runs with in `qa_env`; its unset behaviour is unit.",
+       "ONODE-42: the not-configured 503 sat at acceptance, the token check at unit; Athena was refused 8 times in a row",
+       {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("qa_env_gaps",))}),
     _g("revision.declares_stranded_rows", "artifact",
        "Delivered test rows a layer move strands are declared in modifies.cases.",
        "ONODE-29 r5: five rows cited only unit ids; the test designer could neither keep nor edit them",
@@ -548,7 +552,7 @@ _REG = [
 
     # ── deploy: Hermes ────────────────────────────────────────────────────────────────────
     _g("deploy.qa_isolation", "deploy",
-       "A contract's shared_state[].qa_isolation claim `NAME=VALUE` must be set by the compose Hermes deploys; "
+       "A contract's shared_state[].qa_isolation claim `NAME=VALUE` (and every `qa_env` variable, with its value) must be set by the compose Hermes deploys; "
        "otherwise the deploy halts for a person (infra), before the suite meets the real behaviour.",
        "ONODE-29: the contract promised PASSES_RATE_LIMIT_MAX=1000000, nobody added it, 146 tests red across 9 cards (7 Nov 2026)",
        {"Hermes": ("agents.hermes.agent:run_hermes_deploy", ("_qa_isolation_gaps(", "Deploy halted"))}),

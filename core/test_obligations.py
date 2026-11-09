@@ -340,7 +340,73 @@ def _describes(error_text: str, whats) -> bool:
     return False
 
 
+# A variable whose ABSENCE the contract designs — fail closed: "RECONCILIATION_TOKEN env var is
+# unset → 503". ONODE-42 (9 Nov 2026) put E2/B2 (the not-configured 503) at the acceptance layer and
+# the token check itself (B1) at unit: upside down. The functional QA stack must RUN WITH the
+# variable — otherwise every acceptance test of the endpoint meets the not-configured answer — and
+# an environment is fixed when its container starts, so the not-set behaviour is a unit test's.
+_UNSET_ENV = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-])"
+                        r"(?:\s+(?i:env(?:ironment)?\s+var(?:iable)?))?"
+                        r"\s+(?i:(?:is|are)\s+)?(?i:unset|not\s+set|missing|empty)\b")
+_QA_ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+
+
+def required_env(contract: Optional[dict]) -> List[str]:
+    """Variables an error_contract entry says the service refuses to work without — the ones the
+    QA stack must set (`qa_env`) for the card's endpoint to answer at all."""
+    out = []
+    for o in obligations(contract):
+        if o.kind == "E":
+            for n in _UNSET_ENV.findall(o.text):
+                if n not in out:
+                    out.append(n)
+    return out
+
+
+def qa_env_gaps(contract: Optional[dict]) -> List[str]:
+    """The contract gate (`contract.qa_env_declared`): every variable the error_contract fails
+    closed without has the value the functional QA stack runs with in `qa_env` {NAME: value} — the
+    value QA's tests send (a token) and Hermes's deploy checks the compose sets."""
+    c = contract if isinstance(contract, dict) else {}
+    raw = c.get("qa_env")
+    out = []
+    if raw is not None and not isinstance(raw, dict):
+        return ["`qa_env` must be an object {\"NAME\": \"value\"} — the configuration the functional QA "
+                "stack runs this card with."]
+    env = raw or {}
+    for k, v in env.items():
+        if not _QA_ENV_NAME.fullmatch(str(k)):
+            out.append(f"qa_env key {k!r} is not an environment variable name (UPPER_SNAKE).")
+        elif not isinstance(v, str) or not v.strip():
+            out.append(f"qa_env.{k} needs a non-empty string value — the value QA's stack sets.")
+    for name in required_env(c):
+        if name not in env:
+            out.append(f"{name}: the error_contract says the service fails without it, so the functional "
+                       f"QA stack must run WITH it. Declare the value QA uses: \"qa_env\": {{\"{name}\": "
+                       f"\"<a QA-only value, never a production one>\"}}. Without it every acceptance test "
+                       f"of this endpoint meets the not-configured answer, and the deploy cannot check "
+                       f"that the compose sets it.")
+    return out
+
+
 def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dict[str, str]:
+    """{id: reason} for every obligation the deployed QA stack cannot show: what the contract's
+    qa_isolation lifts (`_lifted_not_on_qa`), and the behaviour of a variable it fails closed
+    without being unset (`required_env` — QA must run with it)."""
+    out = {}
+    required = set(required_env(contract))
+    if required:
+        for o in obligations(contract):
+            hit = sorted(set(_UNSET_ENV.findall(o.text)) & required)
+            if hit:
+                out[o.id] = (f"it needs {', '.join(hit)} unset, and the QA stack must run WITH it "
+                             f"(qa_env) for the endpoint to answer at all")
+    for k, v in _lifted_not_on_qa(contract, delivered).items():
+        out.setdefault(k, v)
+    return out
+
+
+def _lifted_not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dict[str, str]:
     """{id: reason} for every obligation the deployed QA stack cannot show because the contract's
     own qa_isolation lifts what it needs: its text names a lifted variable, or it expects a status
     that only errors naming a lifted variable produce (X1 "the 61st is 429" when every 429 in the

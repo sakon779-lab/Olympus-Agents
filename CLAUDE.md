@@ -372,6 +372,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   the design itself is the hole (an oracle); Aegis may dismiss such a claim naming the design. Also: a step's
   `stub` is an `arm` (`normalize_steps`) and a replay clears stubs first — the finding had passed on its
   probes' leftovers. `evals/incidents/2026-11-08-sec-onode-16-2.md`.
+- **A variable the service fails closed without runs SET on QA (9 Nov 2026, `contract.qa_env_declared`).** ONODE-42's
+  contract put the not-configured 503 (RECONCILIATION_TOKEN unset) at acceptance and the token check at unit; Athena was
+  refused 8 times by a Covers hint that named a fixed example. Now `test_obligations.required_env` finds the variable an
+  error says the service fails without, `not_on_qa` moves its not-set behaviour to unit, the contract must carry
+  `"qa_env": {NAME: value}` (what QA runs with and its tests send), Hermes's `deploy.qa_isolation` halts when the compose
+  does not set it to that value, and Athena's unit-only refusal names the contract's real acceptance ids plus the
+  `BLOCKED: contract gap` way out. `evals/incidents/2026-11-09-onode42.md`, `evals/test_acceptance_on_qa.py` §3c.
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
   `design.requested` for it only when the project sets `security.auto_fix: true`. When the FIX card
