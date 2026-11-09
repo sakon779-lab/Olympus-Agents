@@ -129,6 +129,19 @@ def _git(workspace: str, cmd: str, timeout: int = 120) -> str:
     return str(run_git_cmd(cmd, cwd=workspace, timeout=timeout, check=False) or "")
 
 
+def _branch_copy_is_newer(ws: str, branch: str, base_branch: str, rel: str) -> bool:
+    """Is the branch's last change to `rel` newer than main's? (ONODE-53, 9 Nov 2026: PR #72's
+    abandoned branch stayed 2 commits ahead of main carrying the OLD mockup; after the revised one
+    merged via PR #74, every reader still took the branch "as the card's in-flight copy" and the
+    design review compared the app against a picture the person had already overruled.) Unknown
+    dates = the branch wins, as before."""
+    def _ct(ref):
+        out = _git(ws, f'git log -1 --format=%ct "{ref}" -- "{rel}"').strip()
+        return int(out) if out.isdigit() else None
+    b, m = _ct(f"origin/{branch}"), _ct(f"origin/{base_branch}")
+    return b is None or m is None or b >= m
+
+
 def _has_clone(workspace: str, what: str) -> bool:
     if os.path.isdir(os.path.join(workspace, ".git")):
         return True
@@ -184,7 +197,7 @@ def contract_from_git(issue_key: str, base_branch: str = "main"):
     _fetch_base(ws, base_branch)
     branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
     data = None
-    if branch:
+    if branch and _branch_copy_is_newer(ws, branch, base_branch, contract_rel(key)):
         data = _load(_git(ws, f'git show "origin/{branch}:{contract_rel(key)}"'),
                      f"origin/{branch}:{contract_rel(key)}")
     if data is None:
@@ -211,6 +224,8 @@ def ui_mockup_from_git(issue_key: str, base_branch: str = "main"):
     rel = f"{contract_dir_rel()}/{key}.ui.html"
     _fetch_base(ws, base_branch)
     branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
+    if branch and not _branch_copy_is_newer(ws, branch, base_branch, rel):
+        branch = None
     for ref in ([f"origin/{branch}"] if branch else []) + [f"origin/{base_branch}"]:
         html = _git(ws, f'git show "{ref}:{rel}"')
         if html and not html.startswith("fatal:") and "<" in html:

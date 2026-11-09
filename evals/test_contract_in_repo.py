@@ -193,6 +193,20 @@ priors = load_prior_contracts({"CIR-3": {"endpoints": []}, "CIR-9": {"endpoints"
                                "OTH-1": {"endpoints": []}}, "CIR-7")
 check("mapping: เฉพาะโปรเจกต์เดียวกันและเลขต่ำกว่า", [p.get("ticket") for p in priors] == ["CIR-3"], priors)
 
+print("== 8. an abandoned branch older than main's copy is not the card's design (ONODE-53) ==")
+_g = cs._git
+_times = {}
+cs._git = lambda ws, cmd, timeout=120: next((v for k, v in _times.items() if k in cmd), "")
+try:
+    _times.update({"origin/feature/X-hephaestus-old": "100", "origin/main": "200"})
+    check("main changed the file after the branch did -> main's copy", not cs._branch_copy_is_newer("ws", "feature/X-hephaestus-old", "main", "f"))
+    _times.update({"origin/feature/X-hephaestus-old": "300"})
+    check("the branch changed it later -> the branch's copy", cs._branch_copy_is_newer("ws", "feature/X-hephaestus-old", "main", "f"))
+    _times.clear()
+    check("dates unknown -> the branch, as before", cs._branch_copy_is_newer("ws", "b", "main", "f"))
+finally:
+    cs._git = _g
+
 print()
 print("%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
