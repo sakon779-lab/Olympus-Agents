@@ -291,6 +291,12 @@ try:
               and "RFC 9110" in tr, tr)
         _, tr2 = sp.replay([{"request": {"method": "GET", "path": "/recon"}, "expect": {"status": 200}}], aa._SESSION)
         check("…and says when it sent none", "[no headers]" in tr2, tr2)
+        v3, tr3 = sp.replay([{"request": {"method": "GET", "path": "/recon"}, "expect": {"status": 500}, "evidence": True}],
+                            aa._SESSION)
+        check("a ✗ on an evidence step is spelled out as the fix holding, and the verdict in words (SEC-ONODE-23-2)",
+              v3 == sp.CLOSED and "[evidence: no longer shows the hole]" in tr3 and "VERDICT CLOSED" in tr3
+              and "fix holding" in tr3, tr3)
+        check("…a ✓ as the hole still there", "[evidence: still shows the hole]" in tr2 and "VERDICT OPEN" in tr2, tr2)
     finally:
         ANSWERS.pop("/recon", None)
 finally:

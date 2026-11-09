@@ -2015,7 +2015,7 @@ def build_system_prompt(stack: str = None) -> str:
 *** 🛠️ TOOL SIGNATURES (STRICT) ***
 Use these EXACT argument names:
 1. `get_jira_issue(issue_key)`
-2. `get_design_contract(issue_key_or_path)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
+2. `get_design_contract(issue_key)` — read an EARLIER card's delivered contract (its endpoints, request/success shapes, and exact error `detail` strings). Call this whenever your ticket touches an endpoint that already exists.
    ⚠️ **Look it up by ENDPOINT, not by guessing ticket numbers** — you usually do not know which card owns a behaviour: `get_design_contract("/sessions/checkin")` or `get_design_contract("POST /bookings")`. Guessing numbers is how PLRS-48 burned its whole step budget. Any miss prints the full endpoint -> ticket index, so ONE wrong call tells you every answer.
 3. `read_source_file(path)` — read a file from the dev repo's CURRENT main (path relative to repo root, e.g. "templates/booking_new.html" or "src/routers/sessions.py"). **MANDATORY for a [WEB] card or any card EXTENDING an existing handler/template**: element ids, hx-* attributes, and error strings in your contract must be QUOTED from the real file, never invented. A contract that names an id the page does not have sends Hephaestus to rename a div that a shipped feature already posts into.
 4. `save_design_contract(filename, content)` — filename = "<TICKET>.json"; put the contract in the JSON block below, NOT in args.

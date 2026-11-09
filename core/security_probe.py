@@ -350,7 +350,7 @@ def replay(steps: List[Dict], session: Session) -> tuple:
             if want != "__none__":
                 (setup_failed.append(i) if not ok else None) if st.get("setup") else results.append(ok)
             lines.append(f"{i}. SQL → {json.dumps(got, default=str)[:200]}"
-                         + ("" if want == "__none__" else f"  (want {want}) {'✓' if ok else '✗'}"))
+                         + ("" if want == "__none__" else f"  (want {want}) {'✓' if ok else '✗'}{_role(st, ok)}"))
             continue
         rq = st.get("request") or {}
         res = session.request(rq.get("method", "GET"), rq.get("path", "/"), rq.get("body"),
@@ -369,7 +369,7 @@ def replay(steps: List[Dict], session: Session) -> tuple:
                 results.append(ok)
         hdrs = _shown_headers(rq.get("headers"))
         lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')}{hdrs} → {res['status']} "
-                     f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}" if exp else ""))
+                     f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}{_role(st, ok)}" if exp else ""))
     session.clear_stubs()
     erased = protocol_normalised(steps)
     if erased:
@@ -386,7 +386,27 @@ def replay(steps: List[Dict], session: Session) -> tuple:
         verdict = CLOSED
     else:
         verdict = INCONCLUSIVE
+    lines.append("   " + _VERDICT_WORDS[verdict])
     return verdict, f"(this replay's {{{{run}}}} = {run})\n" + "\n".join(lines)
+
+
+# What a ✓/✗ MEANS. Every `expect` is what the HOLE looked like when it was recorded, so a ✗ on
+# an evidence step is the fix working. SEC-ONODE-23-2 (9 Nov 2026): "SQL → 1 (want 0) ✗" — the
+# unique index now exists, the hole needed 0 — and Aegis read it as an unstable replay and
+# "closure NOT certified". The transcript now says it in words.
+_VERDICT_WORDS = {
+    "open": "VERDICT OPEN — every evidence step still shows the hole (each `want` is what the hole looked like).",
+    "closed": "VERDICT CLOSED — no evidence step shows the hole any more: each `want` is what the HOLE "
+              "looked like, so ✗ there means the system no longer does it. That is the fix holding.",
+    "inconclusive": "VERDICT INCONCLUSIVE — some evidence still shows the hole and some does not, or the "
+                    "scene (setup steps) could not be set. Never read as closed.",
+}
+
+
+def _role(step: Dict, ok: bool) -> str:
+    if step.get("setup"):
+        return "  [setup: scene set]" if ok else "  [setup: scene NOT set]"
+    return "  [evidence: still shows the hole]" if ok else "  [evidence: no longer shows the hole]"
 
 
 # ── who can perform the steps? ─────────────────────────────────────────────────────────────
