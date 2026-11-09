@@ -1363,10 +1363,17 @@ def on_security_finding(event):
         logger.warning(f"🛡️ {fid}: Aegis opened no fix card (see logs/security/aegis_{fid}.log)")
         return []
     try:
-        auto = sp.red_team_policy(key)["auto_fix"]
-    except ValueError:
-        auto = False
-    logger.info(f"🛡️ {fid}: fix card {card} — {'design starts now' if auto else 'waits for a person'}")
+        auto, why = sp.auto_fix_decision(sp.red_team_policy(key), f)
+    except ValueError as e:
+        auto, why = False, str(e)
+    logger.info(f"🛡️ {fid}: fix card {card} — {'design starts now' if auto else 'waits for a person'} ({why})")
+    try:
+        from core.tools.jira_ops import add_issue_comment
+        add_issue_comment(card, (f"🛡️ Design starts on its own: {why}." if auto else
+                                 f"🛡️ This fix card waits for a person: {why}. Start it with "
+                                 f"`python run_fullchain.py {card}`."))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"🛡️ {card}: could not comment the auto_fix decision: {e}")
     if not auto:
         return []
     return [make_event("design.requested", {"issue_key": card, "finding_id": fid})]

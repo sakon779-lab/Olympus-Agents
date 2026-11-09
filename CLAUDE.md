@@ -379,9 +379,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `"qa_env": {NAME: value}` (what QA runs with and its tests send), Hermes's `deploy.qa_isolation` halts when the compose
   does not set it to that value, and Athena's unit-only refusal names the contract's real acceptance ids plus the
   `BLOCKED: contract gap` way out. `evals/incidents/2026-11-09-onode42.md`, `evals/test_acceptance_on_qa.py` §3c.
+  Same card: `contract.delivered_rows_affected` — a request header the contract newly requires (an error says it is
+  absent) names, at Prometheus's save, every delivered QA row on main that calls the endpoint without it and asks for
+  them in `modifies.cards`; ONODE-42's 8 rows across 3 cards would otherwise have read as ENVIRONMENT RED at the run
+  (`amend_scope.required_headers` / `rows_missing_header`, `evals/test_cross_card_amend.py` §4d).
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
-  `design.requested` for it only when the project sets `security.auto_fix: true`. When the FIX card
+  `design.requested` for it only when `security.auto_fix` admits it (9 Nov 2026: `true` | `false` | a severity =
+  that severity and above; `security_probe.auto_fix_decision` still keeps for a person a finding no attacker reaches
+  alone or one that says the design is the hole; the fix card gets a comment saying which and why). When the FIX card
   passes QA, `on_tests_passed_close_findings` (7 Nov 2026) replays its finding with no LLM and closes it
   only on CLOSED through Aegis's `close_finding`; OPEN/INCONCLUSIVE is a comment on the card (a scene
   step that holds before and after the fix wants `"setup": true`, a person's call). Ares/Aegis run as their

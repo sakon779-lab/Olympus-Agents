@@ -86,7 +86,10 @@ def red_team_policy(issue_key: str) -> Dict:
     sweep; nightly = only the sweep; off = never. Undeclared → per-card when the project has a
     target the red team may touch (security.targets or deploy.url), else off — never guessed.
     `auto_fix` (default false): Aegis's fix card starts its own design round instead of waiting
-    for a person. ARES_PER_CARD=0 on this machine turns every per-card run into nightly-only.
+    for a person. false | true (every severity) | a severity name = that severity and above
+    ("high" = critical + high). Returned normalised: False or the lowest severity it admits.
+    Even then `auto_fix_decision` keeps a finding for a person when no attacker can reach it
+    alone or the DESIGN is the hole (documented_by). ARES_PER_CARD=0 on this machine turns every per-card run into nightly-only.
     `nightly_sweep` (default true, 6 Nov 2026): false = this project is left out of the nightly
     Ares sweep (the one LLM spend of the night, ~$0.05 for ONODE) while its per-card attacks and
     the free nightly replay of its closed findings go on. The user chose it for ONODE."""
@@ -105,8 +108,44 @@ def red_team_policy(issue_key: str) -> Dict:
             mode = "off"
     if mode == "per-card" and os.getenv("ARES_PER_CARD", "1").strip() == "0":
         mode = "nightly"
-    return {"mode": mode, "auto_fix": sec.get("auto_fix") is True,
+    raw = sec.get("auto_fix", False)
+    if raw is True:
+        auto = SEVERITIES[-1]
+    elif raw in (False, None):
+        auto = False
+    elif isinstance(raw, str) and raw.strip().lower() in SEVERITIES:
+        auto = raw.strip().lower()
+    else:
+        raise ValueError(f"{issue_key}: security.auto_fix = {raw!r} — expected true, false or one of "
+                         f"{SEVERITIES} (that severity and above)")
+    return {"mode": mode, "auto_fix": auto,
             "nightly_sweep": sec.get("nightly_sweep") is not False}
+
+
+
+def auto_fix_decision(policy: Dict, finding: Dict):
+    """(starts_now, reason) for a fix card: does it start its own design round, or wait for a
+    person? The project's `security.auto_fix` names the lowest severity that starts on its own;
+    below it, a person reads the card first. Whatever the severity, a person decides when:
+      - no attacker reaches it alone (precondition `dependency_misbehaves`) — SEC-ONODE-15-1: the
+        breaker opened because Ares armed the gateway to fail, which is the breaker doing its job;
+      - the finding says the DESIGN is the hole (`documented_by`) — a fix changes delivered,
+        designed behaviour, a business decision (SEC-ONODE-16-2 was a designed 409 called a hole).
+    Of ONODE's first 10 findings 3 were false positives; these are the shapes they had."""
+    auto = (policy or {}).get("auto_fix")
+    sev = str((finding or {}).get("severity") or "").lower()
+    if not auto:
+        return False, "security.auto_fix is off for this project"
+    if sev not in SEVERITIES:
+        return False, f"severity {sev or '?'} is not one auto_fix can rank"
+    if SEVERITIES.index(sev) > SEVERITIES.index(auto):
+        return False, f"severity {sev} is below security.auto_fix ({auto} and above)"
+    if (finding or {}).get("precondition") and finding.get("precondition") != ATTACKER:
+        return False, "no attacker reaches it alone (it needs a dependency to misbehave)"
+    if (finding or {}).get("documented_by"):
+        return False, ("it says the DESIGN is the hole (documented_by "
+                       f"{', '.join(map(str, finding['documented_by']))}) — changing designed behaviour is a person's call")
+    return True, f"severity {sev} is within security.auto_fix ({auto} and above)"
 
 
 class Session:

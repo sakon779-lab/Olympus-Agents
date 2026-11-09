@@ -383,6 +383,56 @@ check("a word in prose ('MAX=0', 'X-API-Key') is not a setting; a variable named
 open(comp, "a", encoding="utf-8").write("      - PASSES_RATE_LIMIT_GLOBAL_MAX=${PASSES_RATE_LIMIT_GLOBAL_MAX:-1000000}\n")
 check("…set, the claim holds", hm._qa_isolation_gaps(C35, comp) == [])
 
+print("\n== 4d. a header this contract newly requires: the delivered rows that call without it (ONODE-42) ==")
+from core import amend_scope as asc  # noqa: E402
+C42 = {"ticket": "ONODE-42",
+       "endpoints": [{"method": "GET", "path": "/passes/reconciliation"}],
+       "error_contract": [{"condition": "X-Reconciliation-Token header absent, empty, or not equal to RECONCILIATION_TOKEN",
+                           "status": 401, "body": {"detail": "unauthorized"}}]}
+CSVS = {"ONODE-16": [{"CaseID": "TC-012", "Steps": "Call GET /passes/reconciliation"},
+                     {"CaseID": "TC-013", "Steps": "Call POST /passes with body {...}"},
+                     {"CaseID": "TC-017", "Steps": "Call GET /passes/reconciliation with no body and no query parameters"}],
+        "ONODE-32": [{"CaseID": "TC-009", "Steps": "Call GET /passes/reconciliation | Call GET /passes/<dynamic_id>"},
+                     {"CaseID": "TC-010", "Steps": "Call GET /passes/reconciliation/extra"}],
+        "ONODE-29": [{"CaseID": "TC-024", "Steps": "Call GET /passes/reconciliation with header X-Reconciliation-Token: qa"}]}
+check("the header an error says is absent is newly required on the contract's endpoint",
+      asc.required_headers(C42) == {("GET", "/passes/reconciliation"): {"X-Reconciliation-Token"}}, asc.required_headers(C42))
+m = asc.rows_missing_header(C42, {}, CSVS)
+check("rows calling it without the header are named; another endpoint, a longer path and a row that sends it are not",
+      m == {"ONODE-16": ["TC-012", "TC-017"], "ONODE-32": ["TC-009"]}, m)
+check("…declared rows are not named again",
+      asc.rows_missing_header(dict(C42, modifies={"cards": {"ONODE-16": ["TC-012", "TC-017"], "ONODE-32": ["TC-009"]}}),
+                              {}, CSVS) == {})
+check("…an own delivered row is declared in modifies.cases",
+      asc.rows_missing_header(C42, {}, {"ONODE-42": [{"CaseID": "TC-001", "Steps": "Call GET /passes/reconciliation"}]})
+      == {"ONODE-42": ["TC-001"]})
+D16 = {"ONODE-16": {"endpoints": C42["endpoints"], "error_contract": C42["error_contract"]}}
+check("a header a delivered contract already required is not new (its rows send it, or test its absence)",
+      asc.required_headers(C42, D16) == {} and asc.rows_missing_header(C42, D16, CSVS) == {})
+check("a contract adding no header requirement asks nothing",
+      asc.required_headers({"endpoints": C42["endpoints"], "error_contract": [
+          {"condition": "txn_id reused for a different purchase", "status": 409, "body": {"detail": "x"}}]}) == {})
+check("a path parameter matches its value",
+      asc._endpoint_re("GET", "/passes/:id").search("Call GET /passes/<dynamic_id>")
+      and asc._endpoint_re("GET", "/passes/{id}").search("Call GET /passes/7?x=1")
+      and not asc._endpoint_re("GET", "/passes/:id").search("Call GET /passes"))
+import agents.prometheus.agent as _pm  # noqa: E402
+_o = (_pm._delivered, _pm._delivered_csvs)
+_pm._delivered, _pm._delivered_csvs = (lambda key: {}), (lambda: CSVS)
+try:
+    errs = _pm._check_rows_a_header_breaks(C42)
+    check("Prometheus's save names them and the modifies.cards to declare",
+          len(errs) == 1 and "X-Reconciliation-Token" in errs[0] and '"ONODE-16": ["TC-012", "TC-017"]' in errs[0]
+          and "ONODE-32: TC-009" in errs[0], errs)
+    _pm._delivered_csvs = lambda: (_ for _ in ()).throw(RuntimeError("no clone"))
+    check("…and fails open without the QA clone", _pm._check_rows_a_header_breaks(C42) == [])
+finally:
+    _pm._delivered, _pm._delivered_csvs = _o
+from core.guardrails import REGISTRY as _REG  # noqa: E402
+from core.roles import load_role as _lr  # noqa: E402
+check("contract.delivered_rows_affected is registered and Prometheus declares it",
+      "contract.delivered_rows_affected" in _REG and "contract.delivered_rows_affected" in _lr("Prometheus").guardrails)
+
 print("\n== 5. the choreography: one automatic design revision, then a person ==")
 os.environ["CHAIN_STATE_DIR"] = tempfile.mkdtemp(prefix="chain_state_")  # disputes file off the real logs/
 import a2a.choreography as ch  # noqa: E402

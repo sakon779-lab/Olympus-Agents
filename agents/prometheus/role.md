@@ -56,6 +56,7 @@ guardrails:
 - revision.acceptance_kept
 - contract.acceptance_on_qa
 - contract.qa_env_declared
+- contract.delivered_rows_affected
 - revision.declares_stranded_rows
 - revision.declares_changed_rows
 - contract.rules_are_behaviours

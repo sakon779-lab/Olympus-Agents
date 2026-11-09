@@ -323,3 +323,87 @@ def revision_request(key, reds: dict) -> str:
             f"amended row must now expect under the new rule. No endpoint, error or schema change: "
             f"the code is already merged. Athena then rewrites those rows in the other cards' CSVs "
             f"and Artemis those tests in their specs, in this card's own round and PR.")
+
+
+# ─────────────────────────────── rows a new required request header breaks (ONODE-42) ─────
+# ONODE-42 (9 Nov 2026) made GET /passes/reconciliation answer 401 without X-Reconciliation-Token.
+# Eight delivered rows of ONODE-16/29/32 call it with no header — every one would turn red, three
+# cards at once, which the tests-must-pass hook reads as ENVIRONMENT RED and stops for a person.
+# The run is too late to discover it; the contract is where the requirement is born, and the
+# delivered CSVs on QA's main say exactly which rows call the endpoint without it.
+_HEADER_ABSENT = re.compile(
+    r"\b(X-[A-Za-z0-9][A-Za-z0-9-]*|Authorization)\b(?:\s+(?:request\s+)?header)?"
+    r"(?:\s+(?:is|was))?\s+(?:absent|missing|not\s+sent|not\s+present|omitted)", re.IGNORECASE)
+
+
+def _endpoint_re(method: str, path: str):
+    parts = []
+    for seg in str(path or "").strip().split("/"):
+        if seg.startswith(":") or (seg.startswith("{") and seg.endswith("}")):
+            parts.append(r"[^\s/?]+")
+        else:
+            parts.append(re.escape(seg))
+    return re.compile(r"\b" + re.escape(str(method or "").upper()) + r"\s+" + "/".join(parts) + r"(?![\w/])")
+
+
+def _endpoints(contract) -> list:
+    return [(str(e.get("method") or "").upper(), str(e.get("path") or ""))
+            for e in (contract or {}).get("endpoints") or []
+            if isinstance(e, dict) and e.get("path") and str(e.get("method") or "").upper() not in ("", "SCRIPT")]
+
+
+def required_headers(contract, delivered=None) -> dict:
+    """{(method, path): {header, …}} — request headers this contract NEWLY requires on an endpoint:
+    an `error_contract` condition says the header is absent/missing → an error, and no delivered
+    contract of that endpoint required it already (then its rows already send it, or are the
+    negative tests of it)."""
+    eps = _endpoints(contract)
+    if not eps:
+        return {}
+    out = {}
+    for e in (contract or {}).get("error_contract") or []:
+        if not isinstance(e, dict):
+            continue
+        cond = str(e.get("condition") or "")
+        names = {m.group(1) for m in _HEADER_ABSENT.finditer(cond)}
+        if not names:
+            continue
+        hit = [ep for ep in eps if ep[1] and ep[1] in cond] or (eps if len(eps) == 1 else [])
+        for ep in hit:
+            out.setdefault(ep, set()).update(names)
+    for key, c in (delivered or {}).items():
+        if not isinstance(c, dict) or str(key).upper() == str((contract or {}).get("ticket") or "").upper():
+            continue
+        for ep, names in list(out.items()):
+            if ep in _endpoints(c):
+                already = {n.lower() for n in required_headers({"endpoints": [{"method": ep[0], "path": ep[1]}],
+                                                                "error_contract": c.get("error_contract")}).get(ep, set())}
+                out[ep] = {n for n in names if n.lower() not in already}
+    return {ep: names for ep, names in out.items() if names}
+
+
+def rows_missing_header(contract, delivered, csv_rows: dict) -> dict:
+    """{card: [CaseID]} — delivered rows that call an endpoint this contract newly guards with a
+    header, do not send it, and are not declared (own card: modifies.cases; other cards:
+    modifies.cards). `csv_rows` = {KEY: [row dicts]} from QA's origin/main."""
+    req = required_headers(contract, delivered)
+    if not req:
+        return {}
+    own = str((contract or {}).get("ticket") or "").upper()
+    decl = declared(contract)
+    out = {}
+    for card, rows in (csv_rows or {}).items():
+        card = _norm_key(card)
+        done = set(decl["cases"] if card == own else decl["cards"].get(card, []))
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            case = str(row.get("CaseID") or "").strip()
+            text = " ".join(str(row.get(k) or "") for k in ("Steps", "PreRequisites"))
+            if not case or case in done:
+                continue
+            for (method, path), names in req.items():
+                if _endpoint_re(method, path).search(text) and not any(n.lower() in text.lower() for n in names):
+                    out.setdefault(card, []).append(case)
+                    break
+    return out

@@ -1053,6 +1053,55 @@ def _athena_workspace() -> str:
     return os.path.join(settings.BASE_WORKSPACE_DIR, f"{qa_repo}_Athena")
 
 
+def _delivered_csvs() -> dict:
+    """{KEY: rows} for every test design on QA's origin/main (the test designer's clone, read-only)."""
+    from core.artifact_diff import delivered_rows
+    from core.tools.git_ops import run_git_cmd
+    ws = _athena_workspace()
+    names = run_git_cmd("git ls-tree -r --name-only origin/main test_designs", cwd=ws, check=False)
+    out = {}
+    for n in (names or "").splitlines():
+        n = n.strip()
+        if n.startswith("test_designs/") and n.endswith(".csv") and "fatal" not in n:
+            rows, found = delivered_rows(ws, n)
+            if found:
+                out[os.path.basename(n)[:-4].upper()] = rows
+    return out
+
+
+def _check_rows_a_header_breaks(contract: dict) -> list:
+    """contract.delivered_rows_affected (ONODE-42, 9 Nov 2026): a request header this contract
+    newly requires breaks every delivered row that calls the endpoint without it. Those rows are
+    named here, at the save, so this card's round amends them (`modifies.cards`) instead of a run
+    finding three cards red at once and stopping as ENVIRONMENT RED. Fails open without the QA
+    clone."""
+    from core.amend_scope import required_headers, rows_missing_header
+    key = str(contract.get("ticket") or "").strip().upper()
+    delivered = _delivered(key)
+    if not required_headers(contract, delivered):
+        return []
+    try:
+        csvs = _delivered_csvs()
+    except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
+        return []
+    missing = rows_missing_header(contract, delivered, csvs)
+    if not missing:
+        return []
+    headers = sorted({h for hs in required_headers(contract, delivered).values() for h in hs})
+    own = missing.pop(key, None)
+    out = []
+    if missing:
+        out.append(f"delivered rows call the endpoint without {', '.join(headers)} and will answer the new "
+                   f"error once this card ships: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(missing.items()))
+                   + f". Declare them so this card's round amends them (they send the header, their "
+                   f"expectation unchanged): \"modifies\": {{\"cards\": {json.dumps(dict(sorted(missing.items())))}}}"
+                   f" — merged with any cards already declared.")
+    if own:
+        out.append(f"this card's own delivered rows {own} call it without {', '.join(headers)}: declare "
+                   f"them in \"modifies\": {{\"cases\": {json.dumps(own)}}}.")
+    return out
+
+
 def _check_layers_vs_delivered(contract: dict) -> list:
     """A revision that moves an obligation to the UNIT layer (`test_layers`), or removes it, must
     declare in `modifies.cases` every DELIVERED acceptance row of this card whose `Covers` would
@@ -1578,6 +1627,13 @@ def save_design_contract(filename: str, content) -> str:
             "Revision strands delivered test rows", stranded_errors,
             "A test layer you move to `unit` (or an id you remove) takes the acceptance rows that cite it "
             "with it: name those rows in `modifies.cases` in this same revision."))
+
+    header_errors = _policy_gate("contract.delivered_rows_affected", _check_rows_a_header_breaks, contract, advisory)
+    if header_errors:
+        sections.append((
+            "Delivered tests this card breaks", header_errors,
+            "A requirement this card adds to an endpoint that already ships reaches every delivered "
+            "test of it. The card that changes the behaviour amends those tests in its own round."))
 
     compat_errors = _guarded(_check_endpoint_compat, contract)
     if compat_errors:

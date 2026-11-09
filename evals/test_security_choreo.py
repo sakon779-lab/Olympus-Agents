@@ -55,7 +55,27 @@ try:
     sp.targets_for = no_target
     check("undeclared + no target → off (never guessed)", sp.red_team_policy("X-1")["mode"] == "off")
     PROJECT["security"] = {"red_team": "nightly", "auto_fix": True}
-    check("declared nightly + auto_fix", sp.red_team_policy("X-1") == {"mode": "nightly", "auto_fix": True, "nightly_sweep": True})
+    check("declared nightly + auto_fix: true = every severity",
+          sp.red_team_policy("X-1") == {"mode": "nightly", "auto_fix": "info", "nightly_sweep": True})
+    PROJECT["security"] = {"red_team": "per-card", "auto_fix": "High"}
+    check("auto_fix: a severity name = that severity and above", sp.red_team_policy("X-1")["auto_fix"] == "high")
+    PROJECT["security"] = {"red_team": "per-card", "auto_fix": "urgent"}
+    try:
+        sp.red_team_policy("X-1")
+        check("an unknown auto_fix is loud", False)
+    except ValueError:
+        check("an unknown auto_fix is loud", True)
+    pol = {"auto_fix": "high"}
+    A = {"severity": "high", "precondition": sp.ATTACKER}
+    check("decision: high under 'high' starts", sp.auto_fix_decision(pol, A)[0] is True)
+    check("…critical too", sp.auto_fix_decision(pol, dict(A, severity="critical"))[0] is True)
+    ok, why = sp.auto_fix_decision(pol, dict(A, severity="medium"))
+    check("…medium waits, saying why", ok is False and "below security.auto_fix" in why, why)
+    ok, why = sp.auto_fix_decision(pol, dict(A, precondition=sp.DEPENDENCY))
+    check("…a finding no attacker reaches alone waits (SEC-ONODE-15-1)", ok is False and "attacker" in why, why)
+    ok, why = sp.auto_fix_decision(pol, dict(A, documented_by=["ONODE-29 E12"]))
+    check("…a finding that says the DESIGN is the hole waits (SEC-ONODE-16-2)", ok is False and "ONODE-29 E12" in why, why)
+    check("…off is off", sp.auto_fix_decision({"auto_fix": False}, A)[0] is False)
     PROJECT["security"] = {"red_team": "always"}
     try:
         sp.red_team_policy("X-1")
@@ -92,6 +112,10 @@ try:
           ch.on_tests_passed_ares(ev("tests.passed", {"issue_key": "X-1"})) == [] and not CALLS)
 
     print("\n== 3. security.finding → Aegis → fix card; design only where auto_fix ==")
+    import core.tools.jira_ops as _jo3
+    _c3 = getattr(_jo3, "add_issue_comment", None)
+    NOTES3 = []
+    _jo3.add_issue_comment = lambda key, body: NOTES3.append((key, body))
     PROJECT["security"] = {"red_team": "per-card"}
     out = ch.on_security_finding(ev("security.finding", {"issue_key": "X-1", "finding_id": "SEC-X-1-2"}))
     check("Aegis ran on the finding id", ("run_aegis.py", "SEC-X-1-2", ch.AEGIS_RUN_TOKEN_CAP) in CALLS, CALLS)
@@ -100,6 +124,12 @@ try:
     out = ch.on_security_finding(ev("security.finding", {"issue_key": "X-1", "finding_id": "SEC-X-1-2"}))
     check("auto_fix on → design.requested for the FIX card",
           [(e["type"], e["payload"]["issue_key"]) for e in out] == [("design.requested", "X-9")], out)
+    PROJECT["security"] = {"red_team": "per-card", "auto_fix": "critical"}
+    NOTES3.clear()
+    out = ch.on_security_finding(ev("security.finding", {"issue_key": "X-1", "finding_id": "SEC-X-1-2"}))
+    check("auto_fix 'critical' + a HIGH finding → the card waits, and the card says why",
+          out == [] and NOTES3 and NOTES3[-1][0] == "X-9" and "below security.auto_fix" in NOTES3[-1][1], (out, NOTES3))
+    _jo3.add_issue_comment = _c3
     check("both handlers are in CHOREOGRAPHY",
           ch.on_tests_passed_ares in ch.CHOREOGRAPHY["tests.passed"]
           and ch.on_security_finding in ch.CHOREOGRAPHY["security.finding"])
