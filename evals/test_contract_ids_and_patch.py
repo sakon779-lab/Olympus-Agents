@@ -120,6 +120,16 @@ check("set.modifies.cards merges card by card: declared cards stay, [] removes o
       errs == [] and m["modifies"] == {"cases": ["TC-004"], "cards": {"ONODE-8": ["TC-014"], "ONODE-10": ["TC-006"], "ONODE-12": ["TC-021"]}}, (m.get("modifies"), errs))
 m, errs = pr._apply_revision(dict(PUB, modifies={"cases": []}), {"set": {"modifies": {"cards": {"ONODE-8": ["TC-014"]}}}})
 check("…a first cross-card declaration on a contract with none", errs == [] and m["modifies"] == {"cases": [], "cards": {"ONODE-8": ["TC-014"]}}, m.get("modifies"))
+PUBW = dict(PUB, worked_examples=[{"input": {"vehicle": "car"}, "expected": {"price": 500}}])
+m, errs = pr._apply_revision(PUBW, {"replace": {"W1": '{"input": {"vehicle": "car"}, "expected": {"price": 1500}}'},
+                                    "append": {"worked_examples": ['{"input": {"vehicle": "motorcycle"}, "expected": {"price": 600}}']}})
+check("a worked example sent as a JSON-encoded string is the object (ONODE-23, 9 Nov 2026)",
+      errs == [] and m["worked_examples"] == [{"input": {"vehicle": "car"}, "expected": {"price": 1500}},
+                                             {"input": {"vehicle": "motorcycle"}, "expected": {"price": 600}}], m.get("worked_examples"))
+m, errs = pr._apply_revision(PUBW, {"replace": {"W1": "not json {"}})
+check("…a string that does not decode stays as sent (the structure gate names it)", m["worked_examples"][0] == "not json {")
+m, errs = pr._apply_revision(PUB, {"replace": {"B4": '{"looks": "like json"}'}})
+check("…a rule that is a string stays a string", m["business_rules"][list(m["obligation_ids"]["business_rules"]).index("B4") if m.get("obligation_ids") else 1] in ('{"looks": "like json"}',) or '{"looks": "like json"}' in m["business_rules"], m.get("business_rules"))
 _, errs = pr._apply_revision(PUB, {"bogus": 1})
 check("an unknown change key is refused by name", len(errs) == 1 and "bogus" in errs[0], errs)
 _, errs = pr._apply_revision(None, {"set": {}})

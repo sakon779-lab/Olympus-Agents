@@ -40,3 +40,11 @@ six openers. The round ended with "3 turns with no action JSON". `core/parser._c
 at most two missing closers, and only when the text ends on a closer outside any string, so a reply cut off
 mid-value is never "repaired" (`evals/test_parser_dsml.py` §4c). The real reply now parses as
 `revise_design_contract`.
+
+Run two ended BLOCKED, and Prometheus's own diagnosis was right: two verbs were missing.
+
+- `replace: {"W1": "{\"input\": …}"}`: every worked example arrived as a JSON-encoded string, and the
+  structure gate refused it. `_apply_revision` now decodes an item into an object when the field holds objects.
+  A string that does not decode stays as it was sent.
+- `set: {"rules_code": "LAST_CODE_BLOCK"}`: the placeholder reached the rules-as-code gate unchanged
+  (NameError). The loop now injects the ```python block on the revise path too, the same way save does.

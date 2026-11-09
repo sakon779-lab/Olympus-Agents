@@ -1760,9 +1760,20 @@ def _apply_revision(published: dict, changes: dict):
             errors.append(f"set: {k} is an obligation list — change it with append / replace / retire, never whole")
     if errors:
         return None, errors
+    def _shaped(field, item):
+        # an item sent as a JSON-ENCODED string where the field holds objects (ONODE-23, 9 Nov 2026:
+        # every worked example came as "{\"input\": …}" and the structure gate refused them three
+        # times) is that object — decoded, never guessed: a string that does not decode stays as sent
+        if isinstance(item, str) and any(isinstance(x, dict) for x in published.get(field) or []):
+            try:
+                obj = json.loads(item)
+            except ValueError:
+                return item
+            return obj if isinstance(obj, dict) else item
+        return item
     for oid, item in (changes.get("replace") or {}).items():
         field, i = where[str(oid)]
-        merged[field][i] = item
+        merged[field][i] = _shaped(field, item)
     retire = {str(o) for o in (changes.get("retire") or [])}
     for kind, field, _ in _KINDS:
         drop = sorted((i for o, (f, i) in where.items() if f == field and o in retire), reverse=True)
@@ -1770,7 +1781,7 @@ def _apply_revision(published: dict, changes: dict):
             del merged[field][i]
     for field, items in (changes.get("append") or {}).items():
         merged.setdefault(field, [])
-        merged[field] = list(merged[field]) + list(items)
+        merged[field] = list(merged[field]) + [_shaped(field, x) for x in items]
     for k, v in sets.items():
         if k == "test_layers" and isinstance(v, dict) and isinstance(merged.get("test_layers"), dict):
             merged["test_layers"] = {**merged["test_layers"], **{str(a): b for a, b in v.items()}}
@@ -2497,6 +2508,17 @@ def _turn(st: dict) -> dict:
                 history.append({"role": "user", "content":
                     "Error: the design contract JSON block was missing below the action."})
                 raise Next()
+
+        if action == "revise_design_contract" and isinstance(args.get("changes"), dict):
+            # the same content detachment on the patch path: `set: {"rules_code": "LAST_CODE_BLOCK"}`
+            # with the Python in a ```python block. ONODE-23 (9 Nov 2026): the placeholder reached the
+            # rules-as-code gate verbatim (NameError) three times and the revision ended BLOCKED.
+            sets = args["changes"].get("set")
+            if isinstance(sets, dict) and "rules_code" in sets and "def expected" not in str(sets["rules_code"]):
+                code = extract_rules_code_block(content)
+                if code:
+                    sets["rules_code"] = code
+                    print("🔗 injected rules_code from detached ```python block (revision)")
 
         refusal = _read_guard(action, args, step + 1, max_steps, contract_saved, seen_reads)
         if refusal:
