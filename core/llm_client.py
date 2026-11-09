@@ -286,6 +286,60 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
     return full_content
 
 
+# ── a spent quota falls back to the agent's second model (9 Nov 2026, ONODE-53) ──────────────
+# Iris ran on Gemini's free tier (20 requests/day/model); ONODE-53's Iris round met the daily cap,
+# retried three times into the same 429 and the whole chain paused for a day on a card whose design
+# already existed. A quota is not a transport stumble — retrying it is waste. Now a 429/402 that
+# says the quota or the balance is spent switches THIS agent to <AGENT>_FALLBACK_MODEL (+ optional
+# _FALLBACK_BASE_URL / _FALLBACK_API_KEY / _FALLBACK_PROVIDER / _FALLBACK_NUM_PREDICT; unset = the
+# global LLM_* values) and keeps it there until the provider's own "retry in …" passes (else 1 h
+# for a daily/billing cap, 60 s for a short rate window). No fallback declared = behaviour as
+# before. A caller that names its own model or base_url is never re-routed.
+import re as _re
+
+_QUOTA_RE = _re.compile(r"Server returned (?:429|402)\b|insufficient_quota|Insufficient Balance|RESOURCE_EXHAUSTED",
+                        _re.I)
+_LONG_RE = _re.compile(r"per ?day|PerDay|daily|insufficient|balance|billing", _re.I)
+_RETRY_RE = _re.compile(r"retry in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:([\d.]+)s)?", _re.I)
+_SPENT = {}     # (agent, model) -> epoch until which the primary is skipped
+
+
+def quota_spent(resp) -> float:
+    """Seconds the provider says its quota stays spent (0 = this is not a spent quota)."""
+    text = str(resp or "")
+    if not text.startswith("Error:") or not _QUOTA_RE.search(text):
+        return 0.0
+    m = _RETRY_RE.search(text)
+    if m and any(m.groups()):
+        h, mi, se = m.groups()
+        secs = int(h or 0) * 3600 + int(mi or 0) * 60 + float(se or 0)
+        if secs > 0:
+            return secs
+    return 3600.0 if _LONG_RE.search(text) else 60.0
+
+
+def fallback_config(agent: str = None):
+    """The agent's second model as a full llm config, or None when none is declared."""
+    primary = settings.get_llm_config(agent)
+    name = primary["agent"]
+    model = settings._agent_env(name, "FALLBACK_MODEL")
+    if not model:
+        return None
+    from core.model_limits import context_window
+    raw_np = settings._agent_env(name, "FALLBACK_NUM_PREDICT")
+    try:
+        num_predict = int(raw_np) if raw_np else settings.NUM_PREDICT
+    except ValueError:
+        num_predict = settings.NUM_PREDICT
+    return dict(primary,
+                model=model,
+                provider=(settings._agent_env(name, "FALLBACK_PROVIDER") or settings.LLM_PROVIDER).strip().lower(),
+                base_url=settings._agent_env(name, "FALLBACK_BASE_URL") or settings.LLM_BASE_URL or settings.OLLAMA_BASE_URL,
+                api_key=settings._agent_env(name, "FALLBACK_API_KEY") or settings.LLM_API_KEY,
+                num_predict=num_predict,
+                num_ctx=context_window(model) or primary["num_ctx"])
+
+
 def query_qwen(messages: list, agent: str = None, temperature: float = None, model: str = None,
                timeout: int = None, think: bool = None, base_url: str = None,
                num_ctx: int = None, num_predict: int = None, tools: list = None) -> str:
@@ -297,15 +351,30 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
     เหตุผลที่ต้องบันทึก: log ของ DualLogger ตัดผลเครื่องมือทิ้ง 73% ทำให้รอบที่พัง
     เล่นซ้ำไม่ได้ และ SOB2-29 ยังจำลองไม่ได้จนถึงวันนี้ — ดู core/history_recorder.py
     """
-    resp = _query_qwen_impl(messages, agent=agent, temperature=temperature,
-                            model=model, timeout=timeout, think=think,
-                            base_url=base_url, num_ctx=num_ctx,
-                            num_predict=num_predict, tools=tools)
+    kw = dict(agent=agent, temperature=temperature, model=model, timeout=timeout, think=think,
+              base_url=base_url, num_ctx=num_ctx, num_predict=num_predict, tools=tools)
+    primary = settings.get_llm_config(agent)
+    used_model = model or primary.get("model")
+    fb = None if (model or base_url) else fallback_config(agent)
+    spent_key = (primary.get("agent"), primary.get("model"))
+    if fb and _SPENT.get(spent_key, 0) > time.time():
+        resp = _query_qwen_impl(messages, _cfg=fb, **kw)
+        used_model = fb["model"]
+    else:
+        resp = _query_qwen_impl(messages, **kw)
+        wait = quota_spent(resp) if fb else 0.0
+        if wait:
+            _SPENT[spent_key] = time.time() + wait
+            until = time.strftime("%H:%M", time.localtime(time.time() + wait))
+            logger.warning(f"↪️ {primary.get('agent')}: {primary.get('model')} quota spent — "
+                           f"falling back to {fb['model']} until ~{until}")
+            print(f"↪️ {primary.get('agent')}: {primary.get('model')} quota spent → {fb['model']} "
+                  f"until ~{until}", flush=True)
+            resp = _query_qwen_impl(messages, _cfg=fb, **kw)
+            used_model = fb["model"]
     try:
         from core.history_recorder import record_call
-        cfg = settings.get_llm_config(agent)
-        record_call(messages, resp, agent=cfg.get('agent') or agent,
-                    model=model or cfg.get('model'))
+        record_call(messages, resp, agent=primary.get('agent') or agent, model=used_model)
     except Exception:
         pass                     # การบันทึกพังต้องไม่ทำให้รอบงานพัง
     return resp
@@ -314,7 +383,7 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
 def _query_qwen_impl(messages: list, agent: str = None, temperature: float = None,
                      model: str = None, timeout: int = None, think: bool = None,
                      base_url: str = None, num_ctx: int = None,
-                     num_predict: int = None, tools: list = None) -> str:
+                     num_predict: int = None, tools: list = None, _cfg: dict = None) -> str:
     """
     ✅ Raw Function: ยิง Request ตรงๆ พร้อม Streaming output
     ใช้สำหรับ Conversation ทั่วไปของ Agent
@@ -346,7 +415,7 @@ def _query_qwen_impl(messages: list, agent: str = None, temperature: float = Non
                         f"(cap {cap:,}, set RUN_TOKEN_CAP in .env). The job is halted; a human "
                         f"should check the log for a loop before rerunning.")
 
-    cfg = settings.get_llm_config(agent)
+    cfg = _cfg or settings.get_llm_config(agent)
     model_name  = model or cfg["model"]
     base_url    = base_url or cfg["base_url"]
     temperature = cfg["temperature"] if temperature is None else temperature
