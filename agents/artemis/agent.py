@@ -35,6 +35,18 @@ logger = logging.getLogger("Artemis")
 # ==============================================================================
 # 🛠️ AGENT SPECIFIC TOOLS
 # ==============================================================================
+def _runs_sql(cell) -> bool:
+    """Does a Prerequisites / Post-Assertions / Teardown cell run SQL? `Execute SQL: None` does not
+    (ONODE-53, 9 Nov 2026: three browser rows carried it, the spec guard demanded a `db` fixture for
+    SQL that does not exist, and the round ended BLOCKED on a cell that says "nothing")."""
+    text = str(cell or "")
+    for m in re.finditer(r"execute sql\s*[:—–-]?\s*(.*)", text, re.IGNORECASE):
+        rest = m.group(1).strip().strip("\"'`").strip()
+        if rest and not re.match(r"(none|n/?a|-|—|nothing|null)\b\.?$", rest, re.IGNORECASE):
+            return True
+    return False
+
+
 def _csv_expectations(csv_path: str) -> dict:
     """What each CSV row demands: {CaseID: {statuses, details, body_keys}}.
 
@@ -61,9 +73,9 @@ def _csv_expectations(csv_path: str) -> dict:
             pre, post, down = (row.get(k) or "" for k in ("PreRequisites", "Post-Assertions", "Teardown"))
             out[case_id] = {
                 # the row's world: SQL it seeds / checks / removes, external replies it arms
-                "sql_pre": "execute sql" in pre.lower(),
-                "sql_post": "execute sql" in post.lower(),
-                "sql_teardown": "execute sql" in down.lower(),
+                "sql_pre": _runs_sql(pre),
+                "sql_post": _runs_sql(post),
+                "sql_teardown": _runs_sql(down),
                 "mock": bool(re.search(r"\bMock\s+(GET|POST|PUT|PATCH|DELETE)\b", pre, re.I)),
                 "statuses": set(re.findall(r"HTTP\s+(\d{3})", expected)),
                 # a detail carrying a <placeholder> is not a literal the suite can contain
@@ -1009,6 +1021,13 @@ def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, 
         return f"❌ dispute_test_row: no test design CSV for {card} at test_designs/{card}.csv"
     if case_id not in ids:
         return f"❌ dispute_test_row: {card}.csv has no row {case_id} (rows: {', '.join(sorted(ids)[:30])})"
+    same = _row_is_the_design(card, case_id, csv_path)
+    if same:
+        return (f"❌ dispute_test_row refused: {card} {case_id} says exactly what the design says — the ui state "
+                f"{same!r} of {card}'s contract shows and hides these same texts. A row that follows its design "
+                f"is not wrong because the app differs: if the deployed app shows what the design hides (or "
+                f"hides what it shows), that is report_app_defect(case_id, row_expects, app_does). Another "
+                f"card's delivered test asserting the old screen does not outrank this card's design.")
     disputes = _rs("artemis.csv_disputes").setdefault("rows", [])
     entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
              "run_shows": str(run_shows).strip()[:300], "rule": str(rule or "").strip()[:300]}
@@ -1016,6 +1035,27 @@ def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, 
     return (f"✅ Dispute recorded: {card} {case_id}. Keep the test exactly as the row says — the round "
             f"is NOT a pass while it is red. Finish with task_complete: the chain hands every dispute "
             f"to Athena's next round, and the test is rewritten from her corrected row.")
+
+
+def _row_is_the_design(card: str, case_id: str, csv_path: str) -> str:
+    """The ui state whose declared `shows` ⊇ the row's Screen shows and `hides` ⊇ its Screen hides
+    (with at least one hidden text) — "" when the row says something the design does not.
+    ONODE-53 (9 Nov 2026): the success state HIDES the buy button, the app kept it, and Artemis
+    disputed three rows that copied the design verbatim (citing ONODE-50's older test)."""
+    try:
+        want = (_csv_expectations(csv_path) or {}).get(case_id) or {}
+        shows, hides = set(want.get("screen") or []), set(want.get("screen_hides") or [])
+        if not hides:
+            return ""
+        ui = (_load_contract_for(card) or {}).get("ui") or {}
+        for screen in ui.get("screens") or []:
+            for st in screen.get("states") or []:
+                if isinstance(st, dict) and hides <= set(st.get("hides") or []) \
+                        and shows <= set(st.get("shows") or []):
+                    return str(st.get("name") or "?")
+    except Exception:  # noqa: BLE001 — unreadable design = the dispute is judged as before
+        return ""
+    return ""
 
 
 def report_app_defect(case_id: str, row_expects: str, app_does: str) -> str:

@@ -129,6 +129,31 @@ try:
 finally:
     ar.run_artemis_task = _orig
 
+print("\n== 3c. a row that follows its design is not disputed; 'Execute SQL: None' runs nothing (ONODE-53) ==")
+check("'Execute SQL: None' / 'None' / '—' are no SQL; a statement is",
+      not any(ar._runs_sql(c) for c in ("Execute SQL: None", "Execute SQL: None.", "None", "execute sql — none", ""))
+      and ar._runs_sql("Execute SQL: DELETE FROM passes WHERE plate = 'X'"))
+import csv as _csv  # noqa: E402
+_d = tempfile.mkdtemp(prefix="dispute_")
+_p = os.path.join(_d, "ONODE-53.csv")
+with open(_p, "w", encoding="utf-8", newline="") as _f:
+    _w = _csv.DictWriter(_f, ["CaseID", "Steps", "ExpectedResult"])
+    _w.writeheader()
+    _w.writerow({"CaseID": "TC-012", "Steps": "Open GET /web/buy",
+                 "ExpectedResult": "Screen shows ['ซื้อสำเร็จ', 'AB1234']; Screen hides ['ยืนยันซื้อ']"})
+    _w.writerow({"CaseID": "TC-020", "Steps": "Open GET /web/buy",
+                 "ExpectedResult": "Screen shows ['ซื้อสำเร็จ']; Screen hides ['ราคารวม']"})
+_lc = ar._load_contract_for
+ar._load_contract_for = lambda k: {"ui": {"screens": [{"states": [
+    {"name": "success", "shows": ["ซื้อสำเร็จ", "AB1234"], "hides": ["ยืนยันซื้อ", "plate is required"]}]}]}}
+try:
+    check("a row whose shows/hides are the design's own state is the design — found",
+          ar._row_is_the_design("ONODE-53", "TC-012", _p) == "success")
+    check("…a row hiding a text the design does not hide is not",
+          ar._row_is_the_design("ONODE-53", "TC-020", _p) == "")
+finally:
+    ar._load_contract_for = _lc
+
 print("\n== 4. registered and declared ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402
