@@ -880,6 +880,53 @@ def _validate_screen_hides(rows: list, contract) -> list:
     return errors
 
 
+def _validate_state_rows(rows: list, contract) -> list:
+    """artifact.ui_state_rows (9 Nov 2026): a screen state the person REACHES BY ACTING — they type,
+    they press the button, the page's script answers — exists only in a browser. ONODE-50's TC-013
+    was `Call GET /web/buy … HTML contains ['plate is required']`: the error the page shows after a
+    blank submit, asserted on the HTML the server sends before anyone touched it. It could never
+    pass; Artemis disputed it, the revision moved B12/B13 to `unit` ("browser-driven behaviour"), and
+    Athena — rightly — refused to drop rows that prove real page behaviour. The chain stopped for a
+    person. A row that covers the `when` of a state the ui marks `"via": "action"` (Iris declares how
+    each state is reached: `load` = opening the URL renders it, `action` = the person types/presses)
+    is written in the browser form — `Open GET <page>; tap '<testID>'; enter '…' in '<testID>'` →
+    `Screen shows [...]` — which Playwright runs on any page, so the rule can always be met. A ui
+    that does not say (contracts before 9 Nov 2026) is not judged: a guess would refuse a state the
+    server renders from the URL (ONODE-50's invalid link)."""
+    ui = (contract or {}).get("ui") if isinstance(contract, dict) else None
+    if not isinstance(ui, dict) or not ui.get("screens"):
+        return []
+    acted = {}
+    for screen in ui.get("screens") or []:
+        states = [s for s in (screen.get("states") or []) if isinstance(s, dict)]
+        for st in states:
+            name = str(st.get("name") or "")
+            if str(st.get("via") or "").strip().lower() != "action":
+                continue
+            for w in re.split(r"[,\s]+", str(st.get("when") or "")):
+                if w:
+                    acted.setdefault(w.upper(), name)
+    if not acted:
+        return []
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        if _SCREEN_SHOWS_RE.search(expected) or not re.search(r"HTML contains", expected, re.IGNORECASE):
+            continue
+        covers = {t.upper() for t in re.split(r"[,\s]+", _normalize_cell(row.get("Covers"))) if t}
+        hit = sorted((c, acted[c]) for c in covers if c in acted)
+        if hit:
+            case = row.get("CaseID", "?")
+            errors.append(f"{case}: covers {', '.join(f'{c} (the ui state {n!r})' for c, n in hit)} — a state the "
+                          f"person reaches on the page, not in the HTML the server first sends. Write it in the "
+                          f"browser form: Steps `Open GET <page>; tap '<testID>'; enter '<value>' in '<testID>'`, "
+                          f"ExpectedResult `Screen shows [...]` (+ `Screen hides [...]` where the state hides "
+                          f"something). The testIDs come from the contract's ui.")
+    return errors
+
+
 _ENV_GATED_RE = re.compile(r"SANDBOX_MODE|environment variable|env var", re.IGNORECASE)
 
 
@@ -1336,6 +1383,7 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     # a screen row drives only testIDs Iris's ui declares; what a covered state HIDES is asserted hidden
     errors += _validate_screen_testids(rows, contract)
     errors += _validate_screen_hides(rows, contract)
+    errors += _validate_state_rows(rows, contract)
     if error_contract:
         # error rows match the contract verbatim; every declared error (not unit-only) is covered
         errors += _validate_error_contract(rows, error_contract)

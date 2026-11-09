@@ -412,6 +412,12 @@ _REG = [
        "new picture passed the screenshot review; a changed baseline or a failed/unreviewed picture waits for a person.",
        "AI merges, a human reviews after — three baseline PRs waited on a person in one day (6 Nov 2026)",
        {"Themis": ("a2a.choreography:_merge_artemis_qa_pr", ("_review_added_baselines(", "a person decides"))}),
+    _g("artifact.ui_state_rows", "artifact",
+       "Iris says how each state is reached (via: load | action); a row covering an action state is written in "
+       "the browser form: Open …; tap …; Screen shows [...] — never as HTML of the first response.",
+       "ONODE-50 (9 Nov 2026): 'plate is required' asserted on the GET HTML; the revision moved B12/B13 to unit and the chain stopped",
+       {"Athena": ("agents.athena.agent:_validate_state_rows", ("acted", "browser form")),
+        "Iris": ("agents.iris.agent:save_ui_contract", ("missing_via(",))}),
     _g("artifact.screen_hides", "artifact",
        "A screen row covering an obligation whose ui state declares `hides` must say `Screen hides [...]` "
        "with those texts; a row may hide only texts the ui declares hidden.",

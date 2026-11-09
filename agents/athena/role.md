@@ -55,6 +55,7 @@ guardrails:
 - artifact.rules_as_code
 - tool.testids_from_ui
 - artifact.screen_hides
+- artifact.ui_state_rows
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB)

@@ -55,8 +55,8 @@ UI = {"source": "iris", "mockup": ".olympus/contracts/ONODE-14.ui.html",
                                 {"testID": "price-text", "role": "text"},
                                 {"testID": "error-text", "role": "text"}],
                    "states": [{"name": "initial", "shows": ["ONODE Parking"]},
-                              {"name": "result", "when": "W1", "shows": ["4500", "THB"]},
-                              {"name": "error:months", "when": "E1", "shows": ["months must be an integer from 1 to 12"]}]}],
+                              {"name": "result", "when": "W1", "via": "action", "shows": ["4500", "THB"]},
+                              {"name": "error:months", "when": "E1", "via": "action", "shows": ["months must be an integer from 1 to 12"]}]}],
       "hidden_errors": [{"detail": "vehicle must be car or motorcycle", "why": "the vehicle is a two-button choice; the error cannot occur on the device"}]}
 HTML = """<!doctype html><html><body>
 <article data-screen="quote">
@@ -285,4 +285,27 @@ print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")
     sys.exit(1)
+print("\n== 11. how a state is reached decides how it is tested (ONODE-50, 9 Nov 2026) ==")
+from core import ui_contract as _uc  # noqa: E402
+import agents.athena.agent as _ath  # noqa: E402
+UIV = {"screens": [{"id": "buy", "states": [
+    {"name": "initial", "shows": ["ยืนยันซื้อ"]},
+    {"name": "error:plate", "when": "B12", "via": "action", "shows": ["plate is required"]},
+    {"name": "error:link", "when": "E1", "via": "load", "shows": ["ลิงก์ไม่ถูกต้อง"]}]}]}
+check("a state with no `via` is a gap at Iris's save; a declared one is not",
+      _uc.missing_via({"screens": [{"id": "s", "states": [{"name": "initial"}, {"name": "x"}]}]})
+      and _uc.missing_via(UIV) == [])
+rows = [{"CaseID": "TC-013", "Steps": "Call GET /web/buy?vehicle=car&months=1",
+         "ExpectedResult": "HTTP 200 OK. HTML contains ['plate is required']", "Covers": "B12"},
+        {"CaseID": "TC-001", "Steps": "Call GET /web/buy?vehicle=truck&months=1",
+         "ExpectedResult": "HTTP 200 OK. HTML contains ['ลิงก์ไม่ถูกต้อง']", "Covers": "E1"},
+        {"CaseID": "TC-020", "Steps": "Open GET /web/buy?vehicle=car&months=1; tap 'confirm-button'",
+         "ExpectedResult": "Screen shows ['plate is required']", "Covers": "B12"}]
+errs = _ath._validate_state_rows(rows, {"ui": UIV})
+check("an action state asserted on the first HTML is refused, naming the browser form; a load state and a "
+      "browser row are not", len(errs) == 1 and errs[0].startswith("TC-013") and "browser form" in errs[0], errs)
+check("a ui that never says `via` (before 9 Nov 2026) is not judged",
+      _ath._validate_state_rows(rows, {"ui": {"screens": [{"id": "b", "states": [
+          {"name": "initial"}, {"name": "error:plate", "when": "B12"}]}]}}) == [])
+
 print("all passed")

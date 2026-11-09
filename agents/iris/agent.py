@@ -163,6 +163,7 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
     ui["design"] = {"tokens": ds.TOKENS_REL, "guide": ds.GUIDE_REL, "created_by": key if creating else "project"}
     merged = dict(contract, ui=ui)
     gaps += uc.validate_ui(merged) + uc.validate_mockup(mockup_html, ui)
+    gaps += uc.missing_via(ui)
     gaps += [f"design: {g}" for g in ds.validate_design(mockup_html, project_css)]
     if gaps:
         return ("[ERROR] ❌ UI contract not saved (" + str(len(gaps)) + " gap(s)). Fix ALL and save again:\n"

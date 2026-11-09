@@ -51,6 +51,7 @@ guardrails:
 - artifact.ui_design
 - artifact.design_tokens
 - artifact.design_rationale
+- artifact.ui_state_rows
 consumes:
 - artifact: jira_ticket
   via: get_jira_issue (+ attached mockup images through the VLM)

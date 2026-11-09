@@ -131,6 +131,26 @@ def _obligation_ids(contract: dict) -> set:
         return set()
 
 
+VIA = ("load", "action")
+
+
+def missing_via(ui: dict) -> list:
+    """Iris's save (artifact.ui_state_rows, 9 Nov 2026): every state but a screen's first says how the
+    person reaches it — `"via": "load"` (opening the URL renders it: an invalid link, a page with an
+    id) or `"via": "action"` (they type, they press; the page's script shows it). The test designer
+    writes an `action` state in the browser form; ONODE-50's blank-plate error was asserted on the
+    HTML the server first sends, and the chain stopped for a person."""
+    gaps = []
+    for screen in (ui or {}).get("screens") or []:
+        states = [s for s in (screen.get("states") or []) if isinstance(s, dict)]
+        for st in states[1:]:
+            if str(st.get("via") or "").strip().lower() not in VIA:
+                gaps.append(f"screen '{screen.get('id')}' state '{st.get('name')}': say how the person reaches it — "
+                            f"\"via\": \"load\" (opening the URL renders it) or \"via\": \"action\" (they type or "
+                            f"press; the page's script shows it). The test designer writes an action state as a "
+                            f"browser row.")
+    return gaps
+
 def validate_ui(contract: dict) -> list:
     """Gaps in contract["ui"] against the rest of the contract. [] = sound."""
     ui = (contract or {}).get("ui")
