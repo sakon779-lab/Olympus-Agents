@@ -1026,6 +1026,14 @@ def review_code(issue_key: str, changes: str) -> dict:
                  "and is on main, so it is not in this diff by design. Judge the contract change and the "
                  "tests against the REVISED contract; do not ask for source changes that already "
                  "shipped.\n\n")
+    elif changed and _card_merged_before(issue_key):
+        # ONODE-53 r5 (9 Nov 2026): a follow-up round that only hid the buy button on success was
+        # rejected for "does not implement the danger-soft alert / success-soft card" — the restyle
+        # had merged in PR #69 two rounds before, so it was on main and not in this diff.
+        scope = ("SCOPE: this is a FOLLOW-UP round on a card whose earlier PR(s) already MERGED — the rest of "
+                 "the card's code is on main and not in this diff by design. Judge what THIS diff changes "
+                 "against the contract (does it break or contradict anything, does it do what the round was "
+                 "sent back for); never reject it for behaviour that is simply absent from the diff.\n\n")
     # A revision that changes only how the contract is TESTED (layers, the rows it declares, the
     # id map) — no rule, example, error or endpoint — asks nothing of the delivered code, and an
     # LLM shown a contract-only diff keeps answering "the code is not in the diff" (ONODE-23,
