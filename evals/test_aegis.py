@@ -155,6 +155,9 @@ try:
             out = ag.dismiss_finding("SEC-ONODE-16-3", "ONODE-29 E12 designs this 409, so it is not a hole at all")
             check("...but a finding that says the DESIGN is the hole (documented_by) is not dismissed",
                   "NOT A FALSE POSITIVE" in out, out)
+            check("a finding id or its prefix names the attacked card",
+                  ag._card_key("SEC-ONODE-16-2") == "ONODE-16" and ag._card_key("SEC-ONODE-99") == "ONODE-99"
+                  and ag._card_key("onode-7") == "ONODE-7", (ag._card_key("SEC-ONODE-16-2"), ag._card_key("SEC-ONODE-99")))
             # SEC-ONODE-42-1 (9 Nov 2026): the evidence rests on whitespace HTTP strips before the app
             OWS = dict(FINDING, id="SEC-ONODE-42-1", issue_key="ONODE-42", status="open", precondition=sp.ATTACKER,
                        title="token comparison trims trailing whitespace", impact="a different-length token is accepted",

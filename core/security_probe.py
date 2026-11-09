@@ -124,6 +124,26 @@ def red_team_policy(issue_key: str) -> Dict:
 
 
 
+
+def _shown_headers(headers) -> str:
+    """The headers a replayed request SENT, for the transcript — values masked (they may be
+    credentials) but their length and surrounding whitespace kept. SEC-ONODE-42-1 (9 Nov 2026):
+    the line read "GET /passes/reconciliation → 200", Aegis took it for an UNAUTHENTICATED call
+    and triaged a working guard HIGH; the request carried the token."""
+    if not isinstance(headers, dict) or not headers:
+        return " [no headers]"
+    return " [" + "; ".join(f"{k}: {_masked(v)}" for k, v in headers.items()) + "]"
+
+
+def _masked(value) -> str:
+    """A header value as `<n chars ab…yz>` with any surrounding whitespace shown outside it."""
+    v = str(value)
+    core = v.strip(" 	")
+    lead, trail = v[:len(v) - len(v.lstrip(" 	"))], v[len(v.rstrip(" 	")):]
+    inner = (core[:3] + "…" + core[-2:]) if len(core) > 8 else "•" * len(core)
+    return ((repr(lead) + "+") if lead else "") + f"<{len(core)} chars {inner}>" + (("+" + repr(trail)) if trail else "")
+
+
 def protocol_normalised(steps) -> List[str]:
     """What the evidence sends that HTTP itself erases before any application sees it: a header
     value with leading or trailing whitespace. RFC 9110 §5.5 — optional whitespace around a field
@@ -137,7 +157,7 @@ def protocol_normalised(steps) -> List[str]:
             continue
         for name, value in (req.get("headers") or {}).items():
             if isinstance(value, str) and value != value.strip(" \t"):
-                out.append(f"{req.get('method', '?')} {req.get('path', '?')} header {name}: {value!r}")
+                out.append(f"{req.get('method', '?')} {req.get('path', '?')} header {name}: {_masked(value)}")
     return out
 
 
@@ -347,9 +367,14 @@ def replay(steps: List[Dict], session: Session) -> tuple:
                     setup_failed.append(i)
             else:
                 results.append(ok)
-        lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')} → {res['status']} "
+        hdrs = _shown_headers(rq.get("headers"))
+        lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')}{hdrs} → {res['status']} "
                      f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}" if exp else ""))
     session.clear_stubs()
+    erased = protocol_normalised(steps)
+    if erased:
+        lines.append("   ⚠️ HTTP strips the whitespace around a header value before the app runs (RFC 9110 "
+                     "§5.5): " + "; ".join(erased[:3]) + " — the app saw the value WITHOUT it.")
     if setup_failed:
         verdict = INCONCLUSIVE           # the scene was not set: the evidence steps prove nothing
         lines.append(f"   setup step(s) {setup_failed} did not hold — the replay could not set the scene")

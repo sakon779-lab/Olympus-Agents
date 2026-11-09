@@ -285,6 +285,12 @@ try:
         out = aa.record_finding("token comparison trims whitespace", "low", "authn", "GET /recon",
                                 "a token of a different length is accepted", ows)
         check("record_finding refuses it, citing RFC 9110", "NOT RECORDED" in out and "RFC 9110" in out, out)
+        verdict, tr = sp.replay(ows, aa._SESSION)
+        check("the replay transcript shows the headers it SENT, masked, whitespace kept, and warns",
+              "X-Reconciliation-Token: <8 chars" in tr and "+' '" in tr and "qa-token" not in tr
+              and "RFC 9110" in tr, tr)
+        _, tr2 = sp.replay([{"request": {"method": "GET", "path": "/recon"}, "expect": {"status": 200}}], aa._SESSION)
+        check("…and says when it sent none", "[no headers]" in tr2, tr2)
     finally:
         ANSWERS.pop("/recon", None)
 finally:

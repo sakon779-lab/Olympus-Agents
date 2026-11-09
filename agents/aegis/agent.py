@@ -64,9 +64,25 @@ def triage_finding(finding_id: str, severity: str, rationale: str) -> str:
     return f"[SUCCESS] {f['id']} triaged as {severity}"
 
 
+def _card_key(key: str) -> str:
+    """The card a key names — a finding id (SEC-ONODE-42-1) or its prefix (SEC-ONODE-42) means
+    the attacked card. Aegis passed both on SEC-ONODE-16-2 and SEC-ONODE-42-1 and got "no contract"
+    / "registers no repo" until it guessed the card."""
+    k = str(key or "").strip().upper()
+    if k.startswith("SEC-"):
+        f = next((x for x in sp.load_findings() if str(x.get("id", "")).upper() == k), None)
+        if f and f.get("issue_key"):
+            return str(f["issue_key"]).upper()
+        m = re.match(r"SEC-([A-Z][A-Z0-9]*-\d+)", k)
+        if m:
+            return m.group(1)
+    return k
+
+
 def get_contract(issue_key: str) -> str:
     from core.contract_store import contract_from_git
-    c = contract_from_git(issue_key.strip().upper())
+    issue_key = _card_key(issue_key)
+    c = contract_from_git(issue_key)
     return "[SUCCESS] " + json.dumps(c, ensure_ascii=False)[:9000] if c else f"[ERROR] no contract for {issue_key}"
 
 
@@ -74,7 +90,8 @@ def read_source(issue_key: str, path: str = "") -> str:
     """A file of the project's main (or, with no path, the list of its files) — read through
     Apollo's own clone, never an agent's workspace."""
     from a2a.choreography import _codesync_target, _refresh_clone
-    t = _codesync_target(issue_key.strip().upper())
+    issue_key = _card_key(issue_key)
+    t = _codesync_target(issue_key)
     if not t:
         return f"[ERROR] {issue_key}: the project registers no repo"
     repo = t[0]
