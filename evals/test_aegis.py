@@ -90,7 +90,27 @@ try:
     print("\n== 4. a CLOSED replay closes it, in every copy ==")
     VERDICT["v"] = sp.CLOSED
     copies.clear()
-    out = ag.close_finding("SEC-ONODE-8-1", "fixed by ONODE-12")
+    import core.tools.jira_ops as _jo4
+    _o4 = (getattr(_jo4, "get_jira_issue", None), getattr(_jo4, "add_issue_comment", None),
+           getattr(_jo4, "transition_issue", None))
+    BOARD, MOVES = {"ONODE-12": "To Do"}, []
+    _jo4.get_jira_issue = lambda k: {"status": BOARD.get(k, "Done")}
+    _jo4.add_issue_comment = lambda k, body: True
+    _jo4.transition_issue = lambda k, to: MOVES.append((k, to)) or {"success": True, "to": "Won't Do"}
+    try:
+        out = ag.close_finding("SEC-ONODE-8-1", "fixed by ONODE-12")
+        check("closed by hand while its fix card was never built → the card is closed too (SEC-ONODE-23-2)",
+              MOVES and MOVES[0][0] == "ONODE-12" and "closed without being built" in out, (MOVES, out[:200]))
+        sp.update_finding("SEC-ONODE-8-1", status="fixing")
+        MOVES.clear()
+        ag.close_finding("SEC-ONODE-8-1", "fix card ONODE-12 passed QA", card_delivered=True)
+        check("…the chain's close after the card passed QA never touches the card", MOVES == [], MOVES)
+        sp.update_finding("SEC-ONODE-8-1", status="fixing")
+        BOARD["ONODE-12"] = "Done"
+        ag.close_finding("SEC-ONODE-8-1", "fixed by ONODE-12")
+        check("…nor a card already finished", MOVES == [], MOVES)
+    finally:
+        _jo4.get_jira_issue, _jo4.add_issue_comment, _jo4.transition_issue = _o4
     f = sp.load_findings()[0]
     check("closed, dated", "closed" in out and f["status"] == "closed" and f.get("closed_at"), f)
     check("the KB node and the Grafana row are updated too", ("kb", "closed") in copies and ("pg", "closed") in copies, copies)

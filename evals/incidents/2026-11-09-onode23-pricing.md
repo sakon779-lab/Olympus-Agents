@@ -59,3 +59,7 @@ was refused on every deploy, so the fresh security stack never had the backstop,
 the same problem ("❌ schema: dropping a constraint needs a matching breaking_changes"). Fix:
 `environments._breaking_history`. The replayed history now carries every delivered card's
 breaking_changes (`evals/test_environments.py` §3c). On the real ONODE history, the 10 statements validate.
+- Aegis closed SEC-ONODE-23-2 when its replay came back CLOSED, but fix card ONODE-45 stayed in To Do and still asked the team
+  to build a backstop that already existed. `close_finding` now closes a fix card that was never built,
+  with the reason. The chain's close, which runs after the fix card passed QA (`card_delivered=True`), and a
+  card that is already finished are left untouched.

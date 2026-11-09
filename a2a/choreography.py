@@ -1327,7 +1327,7 @@ def on_tests_passed_close_findings(event):
     from agents.aegis.agent import close_finding
     for f in mine:
         try:
-            out = close_finding(f["id"], f"fix card {key} passed QA")
+            out = close_finding(f["id"], f"fix card {key} passed QA", card_delivered=True)
         except Exception as e:  # noqa: BLE001 — a replay that cannot run decides nothing
             out = f"[ERROR] the replay could not run: {e}"
         if out.startswith("[SUCCESS]"):

@@ -139,8 +139,38 @@ def open_fix_card(finding_id: str, summary: str, description: str) -> str:
     return f"[SUCCESS] fix card {res['key']} opened: {res['url']}"
 
 
-def close_finding(finding_id: str, note: str = "") -> str:
-    """Closes ONLY on a CLOSED replay — the attack, re-run against the deployed system."""
+_CARD_FINISHED = ("done", "won't do", "cancelled", "closed", "resolved")
+
+
+def _close_undelivered_card(card: str, fid: str, note: str) -> str:
+    """The fix card of a finding that closed WITHOUT it (the hole went away another way) is closed
+    on the board with the reason. SEC-ONODE-23-2 (9 Nov 2026): the backstop was missing only on the
+    security stack because Hermes refused its schema history; the Olympus fix closed the replay and
+    ONODE-45 sat in To Do asking the team to build what was already there."""
+    try:
+        from core.tools.jira_ops import add_issue_comment, get_jira_issue, transition_issue
+        status = str((get_jira_issue(card) or {}).get("status") or "").strip().lower()
+        if status in _CARD_FINISHED:
+            return ""
+        add_issue_comment(card, f"🛡️ Aegis: {fid} replays CLOSED without this card — closing it, nothing to build.\n\n"
+                                f"{note or 'the hole is gone on the deployed system'}")
+        res = transition_issue(card, ["Won't Do", "Cancelled", "Done"])
+        if res.get("success"):
+            try:
+                from tools.sync_ticket_status import refresh_one
+                refresh_one(card)
+            except Exception:  # noqa: BLE001 — the daemon's status sync catches up
+                pass
+            return f"; fix card {card} → {res.get('to')} (closed without being built)"
+        return f"; fix card {card} NOT moved: {res.get('error')}"
+    except Exception as e:  # noqa: BLE001 — the board is best-effort; the finding is closed
+        return f"; fix card {card} not checked: {str(e)[:80]}"
+
+
+def close_finding(finding_id: str, note: str = "", card_delivered: bool = False) -> str:
+    """Closes ONLY on a CLOSED replay — the attack, re-run against the deployed system. When the
+    fix card was not the one that closed it (`card_delivered` False: Aegis closing by hand), the
+    card is closed on the board too, unless it is already finished."""
     f = _finding(finding_id)
     verdict, transcript = sp.replay(f["steps"], sp.Session(f["issue_key"]))
     if verdict != sp.CLOSED:
@@ -151,8 +181,9 @@ def close_finding(finding_id: str, note: str = "") -> str:
                 + f"\n{transcript}")
     sp.update_finding(f["id"], status="closed", closed_at=datetime.now().isoformat(timespec="seconds"),
                       note=(note or "") + f" · closed on a CLOSED replay {datetime.now():%Y-%m-%d %H:%M}")
-    _ACTIONS.append(f"🟢 {f['id']} closed — replay CLOSED")
-    return f"[SUCCESS] 🟢 {f['id']} closed — the replay no longer shows the hole\n{transcript}"
+    tail = _close_undelivered_card(f["fix_card"], f["id"], note) if f.get("fix_card") and not card_delivered else ""
+    _ACTIONS.append(f"🟢 {f['id']} closed — replay CLOSED{tail}")
+    return f"[SUCCESS] 🟢 {f['id']} closed — the replay no longer shows the hole{tail}\n{transcript}"
 
 
 def dismiss_finding(finding_id: str, reason: str) -> str:
