@@ -383,6 +383,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   absent) names, at Prometheus's save, every delivered QA row on main that calls the endpoint without it and asks for
   them in `modifies.cards`; ONODE-42's 8 rows across 3 cards would otherwise have read as ENVIRONMENT RED at the run
   (`amend_scope.required_headers` / `rows_missing_header`, `evals/test_cross_card_amend.py` §4d).
+- **A rule another card owns is computed by ITS oracle (9 Nov 2026, `contract.delivered_oracles_agree`).** ONODE-23
+  re-stated pass pricing as car 500/month in both examples and rules_code; the self-check passed because both copies
+  were wrong. `core/oracle_agreement.disagreements` runs every delivered same-endpoint oracle on the contract's
+  worked-example inputs; a value two or more of them agree on that this contract contradicts is refused at save
+  (inputs the delivered oracle never reads, and cards declared in `modifies.cards`, are skipped).
+  `evals/incidents/2026-11-09-onode23-pricing.md`, `evals/test_cross_card_amend.py` §4e.
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
   `design.requested` for it only when `security.auto_fix` admits it (9 Nov 2026: `true` | `false` | a severity =

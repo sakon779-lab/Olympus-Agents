@@ -1628,6 +1628,17 @@ def save_design_contract(filename: str, content) -> str:
             "A test layer you move to `unit` (or an id you remove) takes the acceptance rows that cite it "
             "with it: name those rows in `modifies.cases` in this same revision."))
 
+    from core.oracle_agreement import disagreements as _oracle_disagreements
+    oracle_errors = _policy_gate("contract.delivered_oracles_agree",
+                                 lambda c: _oracle_disagreements(c, _delivered(str(c.get("ticket") or ""))),
+                                 contract, advisory)
+    if oracle_errors:
+        sections.append((
+            "Worked examples the delivered cards compute differently", oracle_errors,
+            "A rule another card already owns (a price, a discount) is that card's: copy what its oracle "
+            "computes — get_design_contract(<card>) — into your examples and rules_code. If this card "
+            "CHANGES that rule on purpose, declare the card's affected rows in `modifies.cards`."))
+
     header_errors = _policy_gate("contract.delivered_rows_affected", _check_rows_a_header_breaks, contract, advisory)
     if header_errors:
         sections.append((

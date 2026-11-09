@@ -433,6 +433,35 @@ from core.roles import load_role as _lr  # noqa: E402
 check("contract.delivered_rows_affected is registered and Prometheus declares it",
       "contract.delivered_rows_affected" in _REG and "contract.delivered_rows_affected" in _lr("Prometheus").guardrails)
 
+print("\n== 4e. examples agree with the delivered oracles of the same endpoint (ONODE-23 pricing) ==")
+from core.oracle_agreement import disagreements  # noqa: E402
+_RULE = ("def expected(payload):\n"
+         "    rates = {'car': %d, 'motorcycle': 600}\n"
+         "    return {'price': rates[payload.get('vehicle')] * payload.get('months'), 'status': 'ACTIVE'}\n")
+EP = [{"method": "POST", "path": "/passes"}]
+D = {"ONODE-8": {"endpoints": EP, "rules_code": _RULE % 1500},
+     "ONODE-12": {"endpoints": EP, "rules_code": _RULE % 1500},
+     "ONODE-29": {"endpoints": [{"method": "GET", "path": "/x"}], "rules_code": _RULE % 1}}
+C23 = {"ticket": "ONODE-23", "endpoints": EP, "worked_examples": [
+    {"input": {"vehicle": "car", "months": 1, "existing_pass": None}, "expected": {"price": 500, "status": "ACTIVE"}},
+    {"input": {"vehicle": "car", "months": 1, "existing_pass": {"price": 500}}, "expected": {"price": 500}},
+    {"input": {"vehicle": "motorcycle", "months": 2}, "expected": {"price": 1200}}]}
+d = disagreements(C23, D)
+check("a price two delivered oracles of the endpoint agree on, and this example contradicts, is named",
+      len(d) == 1 and d[0].startswith("worked_examples W1") and "ONODE-12, ONODE-8 compute 1500" in d[0], d)
+check("…an example with a new input the delivered oracle never reads (the stored pass) is not judged",
+      not any("W2" in x for x in d))
+check("…one delivered oracle alone is not a majority (the same key may mean another thing there)",
+      disagreements(C23, {"ONODE-8": D["ONODE-8"]}) == [])
+check("…another endpoint's oracle never votes", disagreements(C23, {"ONODE-29": D["ONODE-29"], "X-1": D["ONODE-29"]}) == [])
+check("…a card this contract declares it changes does not vote",
+      disagreements(dict(C23, modifies={"cards": {"ONODE-8": ["TC-001"]}}), D) == [])
+check("…an oracle that raises or answers None is skipped",
+      disagreements(C23, {"A-1": {"endpoints": EP, "rules_code": "def expected(p):\n    return None\n"},
+                          "A-2": {"endpoints": EP, "rules_code": "def expected(p):\n    raise ValueError()\n"}}) == [])
+check("contract.delivered_oracles_agree is registered and Prometheus declares it",
+      "contract.delivered_oracles_agree" in _REG and "contract.delivered_oracles_agree" in _lr("Prometheus").guardrails)
+
 print("\n== 5. the choreography: one automatic design revision, then a person ==")
 os.environ["CHAIN_STATE_DIR"] = tempfile.mkdtemp(prefix="chain_state_")  # disputes file off the real logs/
 import a2a.choreography as ch  # noqa: E402
