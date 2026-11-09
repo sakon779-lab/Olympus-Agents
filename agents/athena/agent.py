@@ -1044,6 +1044,50 @@ def _validate_constraint_rows(rows: list, contract) -> list:
 
 # an id a stubbed dependency HANDS the system in a Mock reply ('txn_id': 'txn_6')
 _MOCK_ID_RE = re.compile(r"""['"](\w*_id)['"]\s*:\s*['"]([^'"]*)['"]""")
+_SEED_INSERT_RE = re.compile(r"INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\((.*?)\)\s*(?:;|$|RETURNING|\|)",
+                             re.IGNORECASE | re.DOTALL)
+
+
+def _seed_unique_cols():
+    """The live QA database's unique columns for the current card, or None (then `id` / `txn_id`
+    alone are judged — the identities ONODE seeds store)."""
+    try:
+        from core.agent_context import get_issue_key
+        from core.schema_gate import unique_columns
+        return unique_columns(get_issue_key() or "")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _constant_seed_ids(pre: str, unique=None) -> list:
+    """`table.col='value'` for every id column (`id`, `*_id`) an SQL seed fills with a constant —
+    not empty/whitespace (a validation case), not one the same PreRequisites deletes first (a value
+    that must be EXACTLY that, e.g. a 2-character id for a masking boundary, made idempotent)."""
+    out = []
+    for m in _SEED_INSERT_RE.finditer(pre or ""):
+        table = m.group(1)
+        cols = [c.strip().lower() for c in m.group(2).split(",")]
+        vals = [v.strip() for v in re.split(r",(?=(?:[^']*'[^']*')*[^']*$)", m.group(3))]
+        if len(cols) != len(vals):
+            continue
+        for c, v in zip(cols, vals):
+            if not v.startswith("'") or "<dynamic_id>" in v:
+                continue
+            # only a column the database keeps UNIQUE can collide (orders.product_id = 'PROD-01' is a
+            # reference to a product, shared on purpose); without the live schema: id / txn_id
+            if unique is not None:
+                if (table.lower(), c) not in unique:
+                    continue
+            elif c not in ("id", "txn_id"):
+                continue
+            raw = v.strip("'")
+            if not raw.strip():
+                continue
+            if re.search(rf"DELETE\s+FROM\s+{re.escape(table)}\b[^;]*\b{re.escape(c)}\s*=\s*'{re.escape(raw)}'",
+                         pre[:m.start()], re.IGNORECASE):
+                continue
+            out.append(f"{table}.{c}={v}")
+    return out
 
 
 def _validate_parallel_safe(rows: list) -> list:
@@ -1055,6 +1099,7 @@ def _validate_parallel_safe(rows: list) -> list:
     whole shared database, not about this test. Key it on <dynamic_id> (`plate = 'P<dynamic_id>'`,
     `txn_id = 'txn_<dynamic_id>'`), the way seeds and teardowns already are."""
     errors = []
+    unique, asked = None, False
     for i, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             continue
@@ -1074,6 +1119,21 @@ def _validate_parallel_safe(rows: list) -> list:
                     f"Make it this row's own: 'txn_<dynamic_id>' — and expect the same value in the "
                     f"response and in the Post-Assertions. An empty or whitespace id (the validation "
                     f"case) stays as it is.")
+        # the same rule for an id an SQL SEED stores (ONODE-46, 9 Nov 2026): ONODE-10 TC-006 seeded
+        # txn_id 'txn_1'; a run that timed out never reached its teardown, the row stayed, and under
+        # ONODE-23's UNIQUE index every later run of TC-006 failed on it — 7 delivered rows did this
+        if not asked and "insert" in pre.lower():
+            unique, asked = _seed_unique_cols(), True
+        seeded = _constant_seed_ids(pre, unique)
+        if seeded:
+            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            errors.append(
+                f"[{case_id}] the SQL seed stores a constant id ({', '.join(seeded[:4])}). A run that dies "
+                f"before its teardown leaves that row behind, and a unique column then fails every later "
+                f"run. Make it this row's own: 'txn_<dynamic_id>' — or, when the value must be EXACTLY "
+                f"that (a length boundary such as 'ab'), delete it first in the same PreRequisites: "
+                f"`Execute SQL: DELETE FROM passes WHERE txn_id = 'ab'; INSERT …`. Expect the same "
+                f"value in the response and the Post-Assertions.")
         post = _normalize_cell(row.get("Post-Assertions")) or ""
         if "execute sql" not in post.lower():
             continue

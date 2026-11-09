@@ -72,6 +72,34 @@ def _split_subqueries(stmt: str):
     return "".join(out), subs
 
 
+def unique_columns(issue_key: str):
+    """{(table, column)} the project's live QA database keeps UNIQUE (a single-column unique index or
+    primary key), or None when it cannot be asked. A constant a seed stores in one of these collides
+    with any row a dead run left behind (core: Athena's parallel-safety gate)."""
+    prefix = (issue_key or "").split("-")[0].upper()
+    if not prefix:
+        return None
+    from core.config import env_value
+    uri = env_value(f"SCHEMA_DB_{prefix}")
+    if not uri:
+        return None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT t.relname, a.attname FROM pg_index i
+                               JOIN pg_class t ON t.oid = i.indrelid
+                               JOIN pg_namespace n ON n.oid = t.relnamespace AND n.nspname = 'public'
+                               JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
+                               WHERE i.indisunique AND i.indnatts = 1""")
+                return {(str(t).lower(), str(c).lower()) for t, c in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 — a database that cannot be asked decides nothing
+        return None
+
+
 def load_live_schema(issue_key: str):
     """{table: {columns}} for the project owning `issue_key`, or None when not checkable."""
     prefix = (issue_key or "").split("-")[0].upper()

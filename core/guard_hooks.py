@@ -124,6 +124,15 @@ def tests_must_pass_after(ctx):
                 # (ONODE-29 r4: a rate limiter the QA compose never lifted — 146 tests, 9 cards)
                 env = environment_red({k: v for k, v in every.items() if k != own}, failing_count(out))
                 ctx.state["env_red"] = env
+                from core.amend_scope import stack_unresponsive
+                if env and stack_unresponsive(out) and ctx.state.get("outage_reruns", 0) < 1:
+                    ctx.state["outage_reruns"] = ctx.state.get("outage_reruns", 0) + 1
+                    ctx.state["env_red"] = ""
+                    return Note("⏳ The stack did not ANSWER during this run: the health check itself timed "
+                                "out and the failures are timeouts. That is an outage, not a red — nobody's "
+                                "test is wrong. Do NOT edit anything. Call run_project_checks ONCE more now; "
+                                "if it comes back red the same way, report BLOCKED quoting the ENVIRONMENT RED "
+                                "line. (ONODE-46: the same suite passed 228/228 minutes later.)")
                 if env:
                     return Note(f"⛔ {env}. Not yours to fix and not any card's to amend: do NOT edit "
                                 f"a spec, do NOT loosen anything. Call task_complete now with status "

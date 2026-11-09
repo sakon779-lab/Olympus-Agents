@@ -112,6 +112,39 @@ check("…'txn_<dynamic_id>' passes", _validate_parallel_safe([ok]) == [])
 empty = dict(row, PreRequisites=row["PreRequisites"].replace("'txn_1'", "'  '"))
 check("…an empty/whitespace id (the validation case) passes", _validate_parallel_safe([empty]) == [])
 
+print("\n== 3d. an id an SQL seed stores is this row's own too (ONODE-46, 9 Nov 2026: ONODE-10 TC-006 'txn_1') ==")
+import agents.athena.agent as _aa  # noqa: E402
+_orig_u = _aa._seed_unique_cols
+_aa._seed_unique_cols = lambda: {("passes", "id"), ("passes", "txn_id")}
+try:
+    seed = {"CaseID": "TC-006", "Post-Assertions": "None", "PreRequisites":
+            "Execute SQL: INSERT INTO passes (id, vehicle, months, plate, price, txn_id, status) "
+            "VALUES (<dynamic_id>, 'car', 3, 'ABC123', 4500, 'txn_1', 'ACTIVE')"}
+    errs = _validate_parallel_safe([seed])
+    check("a constant txn_id a seed stores in a UNIQUE column is refused, naming it",
+          len(errs) == 1 and "passes.txn_id='txn_1'" in errs[0], errs)
+    check("…'txn_<dynamic_id>_1' passes (the masking suffix kept)",
+          _validate_parallel_safe([dict(seed, PreRequisites=seed["PreRequisites"].replace("'txn_1'", "'txn_<dynamic_id>_1'"))]) == [])
+    exact = dict(seed, PreRequisites="Execute SQL: DELETE FROM passes WHERE txn_id = 'ab'; "
+                 + seed["PreRequisites"].replace("'txn_1'", "'ab'"))
+    check("…a value that must be EXACT (a length boundary) passes when the seed deletes it first",
+          _validate_parallel_safe([exact]) == [], _validate_parallel_safe([exact]))
+    ref = {"CaseID": "TC-002", "Post-Assertions": "None", "PreRequisites":
+           "Execute SQL: INSERT INTO orders (user_id, product_id, status) VALUES (<dynamic_id>, 'PROD-01', 'NEW')"}
+    check("…a reference to a shared row (a column the DB does not keep unique) is not judged",
+          _validate_parallel_safe([ref]) == [])
+    _aa._seed_unique_cols = lambda: None
+    check("…without the live schema, id / txn_id are judged and a reference is not",
+          len(_validate_parallel_safe([seed])) == 1 and _validate_parallel_safe([ref]) == [])
+finally:
+    _aa._seed_unique_cols = _orig_u
+
+print("\n== 3e. a stack that did not answer is an outage, re-run once (ONODE-46) ==")
+from core.amend_scope import stack_unresponsive  # noqa: E402
+check("the liveness spec among the failures = the stack is down",
+      stack_unresponsive("Repo gates: FAILED\n  health.spec.ts:3:5 › GET /health answers 200\n  ONODE-12.spec.ts:20:7 › x"))
+check("…other red is not an outage", not stack_unresponsive("Repo gates: FAILED\n  ONODE-12.spec.ts:20:7 › x"))
+
 print("\n== 3c. a variable the service fails closed without: QA runs WITH it (ONODE-42, 9 Nov 2026) ==")
 C42 = {
     "ticket": "ONODE-42",

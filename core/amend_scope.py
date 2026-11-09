@@ -267,6 +267,17 @@ def environment_red(every: dict, failing: int = 0) -> str:
     return ""
 
 
+def stack_unresponsive(out) -> bool:
+    """The run's red is the stack NOT ANSWERING: the health check itself timed out, and timeouts are
+    what the run reports. ONODE-46 (9 Nov 2026): for 13 minutes right after a deploy of three stacks
+    no request reached the app (its log is empty for the window), 103 tests across 7 cards timed
+    out — /health among them — and the same suite passed 228/228 in 12 s afterwards. An outage is
+    waited out and re-run once, never read as anyone's red."""
+    text = str(out or "")
+    # the liveness spec failing at all means the stack is not up — whatever else is red with it
+    return bool(re.search(r"health\.spec\.\w+:\d+", text))
+
+
 def format_red(reds: dict) -> str:
     """One machine-readable line the chain parses back: `RED ELSEWHERE: ONODE-16: TC-016; …`"""
     if not reds:
