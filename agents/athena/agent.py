@@ -1316,6 +1316,20 @@ def _without_covers(rows) -> list:
             for r in (rows or [])]
 
 
+# The rows of a REFUSED save, per file, for this round: the test designer's working draft.
+# ONODE-50 r3 (9 Nov 2026): a full save rewrote TC-013/TC-014 as browser rows and added TC-018; it
+# was refused for one error in TC-018; she re-sent TC-018 alone — a partial save, merged onto
+# origin/main — and the two rewrites vanished without a word. She reported them done; gate 2
+# approved; the suite stayed red on the old rows. A fix to one row of a refused save builds on
+# that save, the way a person fixing a reviewer's comment does.
+_DRAFTS: dict = {}
+
+
+def _draft_key(filename: str) -> tuple:
+    from core.agent_context import get_issue_key
+    return (str(get_issue_key() or ""), os.path.basename(str(filename)))
+
+
 def _merge_partial_amendment(filename: str, rows):
     """A save that carries only SOME of a delivered file's rows is a PARTIAL amendment: the rows
     it carries replace their CaseIDs, every other delivered row is kept VERBATIM from origin/main
@@ -1339,6 +1353,17 @@ def _merge_partial_amendment(filename: str, rows):
         prev, found = delivered_rows(settings.AGENT_WORKSPACE, f"test_designs/{ticket}.csv")
     except Exception:  # noqa: BLE001 — no baseline readable = a whole-file save
         return rows, ""
+    draft = _DRAFTS.get(_draft_key(filename))
+    if draft:
+        draft_ids = [_normalize_cell(r.get("CaseID")) for r in draft]
+        given = {_normalize_cell(r.get("CaseID")): r for r in rows}
+        if given and len(given) < len(draft_ids):
+            merged = [given.get(cid, dict(r)) for cid, r in zip(draft_ids, draft)]
+            merged += [given[cid] for cid in given if cid not in set(draft_ids)]
+            merged = [{k: v for k, v in r.items() if k in CSV_COLUMNS} for r in merged]
+            return merged, (f"ℹ️ partial save onto your REFUSED save's rows (your draft): "
+                            f"{sorted(c for c in given if c in set(draft_ids))} replaced there; every other "
+                            f"row as you last sent it — not reset to origin/main")
     if not found or not prev:
         return rows, ""
     prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
@@ -1509,11 +1534,16 @@ def save_test_design(filename: str, content) -> str:
             case_count = max(len(lines) - 1, 0)
 
         if validation_errors:
+            if rows is not None:
+                _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
             error_list = "\n".join(f"  - {e}" for e in validation_errors)
             return (
                 f"❌ CSV Validation Failed ({len(validation_errors)} error(s)). "
-                f"Fix ALL issues and call save_test_design again:\n{error_list}"
+                f"Fix ALL issues and call save_test_design again:\n{error_list}\n"
+                f"(Nothing was saved. Your rows are kept as a draft: a save that carries only the "
+                f"rows you fix builds on this draft, so your other changes stay.)"
             )
+        _DRAFTS.pop(_draft_key(filename), None)
         # ───────────────────────────────────────────────────────────────
 
         # BLAST RADIUS — what this regenerate actually did to the previous version. Computed
@@ -2243,6 +2273,9 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25,
 
     if not job_id:
         job_id = f"qa_{uuid.uuid4().hex[:8]}"
+
+    # a new round starts from what is delivered, never from another round's refused draft
+    _DRAFTS.clear()
 
     # --- Path Setup ---
     log_filename = agent_log_path("athena", job_id=job_id, task=task)

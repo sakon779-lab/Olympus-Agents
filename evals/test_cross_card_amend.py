@@ -154,6 +154,23 @@ try:
     check("…and the amend-scope check still decides: an undeclared retire is refused, a declared one passes",
           any(gone in p and "REMOVED" in p for p in _cas(d, [DELIVERED[2]["CaseID"]]))
           and _cas(d, [gone, DELIVERED[2]["CaseID"]]) == [], _cas(d, []))
+    # ONODE-50 r3 (9 Nov 2026): a refused full save, then a fix of ONE row — the other rewrites stay
+    import core.agent_context as _ac2
+    _ac2.set_issue_key("ONODE-12")
+    at._DRAFTS.clear()
+    rewritten = [dict(r) for r in DELIVERED] + [dict(DELIVERED[0], CaseID="TC-099", Description="new, broken")]
+    rewritten[1] = dict(rewritten[1], Steps="Open GET /web/x; tap 'b'")
+    at._DRAFTS[at._draft_key("ONODE-12.csv")] = rewritten          # what a refused save leaves
+    fixed = dict(rewritten[-1], Description="new, fixed")
+    merged, note = at._merge_partial_amendment("ONODE-12.csv", [fixed])
+    check("a fix of one row after a REFUSED save builds on that save: its other rewrite is kept, not reset",
+          merged[1]["Steps"] == "Open GET /web/x; tap 'b'" and merged[-1]["Description"] == "new, fixed"
+          and len(merged) == len(rewritten) and "draft" in note, (note, merged[1].get("Steps")))
+    at._DRAFTS.clear()
+    merged, note = at._merge_partial_amendment("ONODE-12.csv", [fixed])
+    check("…with no draft (a new round) the partial save builds on origin/main as before",
+          merged[1].get("Steps") == DELIVERED[1].get("Steps") and "partial amendment" in note)
+    _ac2.set_issue_key(None)
 finally:
     ad.delivered_rows = _orig2b[0]
 
