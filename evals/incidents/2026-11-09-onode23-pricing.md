@@ -31,3 +31,12 @@ defect that no longer existed. Fixing it waited three days, listed under "minor"
 
 Scan of the 69 contracts in three repos: it flags ONODE-23 alone (W1, W3, W4, W5), and every one of
 those flags is real.
+
+# The revision round
+
+The new gate worked. Prometheus's first revision was refused with the four example prices named, and it then
+corrected them to 1500 and 5760. All three corrected replies ended `…"ACTIVE"}}}}}`, which is five closers for
+six openers. The round ended with "3 turns with no action JSON". `core/parser._close_unbalanced` now restores
+at most two missing closers, and only when the text ends on a closer outside any string, so a reply cut off
+mid-value is never "repaired" (`evals/test_parser_dsml.py` §4c). The real reply now parses as
+`revise_design_contract`.

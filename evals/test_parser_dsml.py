@@ -89,6 +89,15 @@ check("...and the run-on variant", a and a[0] == {"action": "list_findings", "ar
 t = f"{D}calls>\n{D}invoke name=\"args\" string=\"false\">{{broken{E}parameter>\n{D}parameter name=\"action\" string=\"true\">x{E}parameter>"
 check("an unreadable args blob is not guessed", not actions(t), actions(t))
 
+print("\n== 4c. the last closing brace dropped (Prometheus, ONODE-23) ==")
+t = '{"action": "revise_design_contract", "args": {"changes": {"replace": {"W5": {"expected": {"price": 1500}}}}}'
+a = actions(t)
+check("one missing outer closer is restored", a and a[0]["args"]["changes"]["replace"]["W5"]["expected"]["price"] == 1500, a)
+check("...and inside a fence", actions("```json\n" + t + "\n```"))
+check("a reply cut mid-value is never repaired", not actions('{"action": "x", "args": {"content": "half a str'))
+check("three missing closers is not a dropped brace", not actions('{"action": "x", "args": {"a": {"b": {"c": 1}'))
+check("a well-formed action is unchanged", actions('{"action": "x", "args": {}}') == [{"action": "x", "args": {}}])
+
 print()
 
 # ONODE-32 (7 Nov 2026): the Python-literal repair rewrote true/false/null INSIDE strings too

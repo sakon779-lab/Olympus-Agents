@@ -331,6 +331,15 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
         except Exception:
             pass
 
+    # The model dropped the LAST closing brace(s) of the action (Prometheus on ONODE-23, 9 Nov 2026:
+    # three identical revise_design_contract replies ending "...ACTIVE"}}}}}" — five closers for six
+    # openers — and the round ended "no action JSON"). Close at most two, only when the text ends on
+    # a closer outside any string: a reply cut mid-value (the output cap) is never "repaired".
+    if not results:
+        fixed = _close_unbalanced(text)
+        if fixed is not None:
+            results.append(fixed)
+
     # LAST RESORT: the model described the call in markdown instead of emitting JSON. Only reached
     # when every parser above found nothing, so a well-formed action always wins over this.
     if not results:
@@ -339,6 +348,39 @@ def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
             results.append(md)
 
     return results
+
+
+
+def _close_unbalanced(text: str, max_missing: int = 2):
+    """The action object whose only defect is up to `max_missing` missing closers at its END."""
+    m = re.search(r'\{\s*"action"\s*:', text)
+    if not m:
+        return None
+    body = text[m.start():].rstrip().rstrip("`").rstrip()
+    stack, in_str, esc = [], False, False
+    for ch in body:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack or stack.pop() != ch:
+                return None
+    if in_str or not stack or len(stack) > max_missing or not body or body[-1] not in "}]":
+        return None
+    try:
+        obj = json.loads(body + "".join(reversed(stack)))
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) and "action" in obj else None
 
 
 def _norm_for_compare(text: str) -> str:
