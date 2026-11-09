@@ -157,7 +157,13 @@ def dismiss_finding(finding_id: str, reason: str) -> str:
     if designed and not any(c.split(" ", 1)[0] in reason for c in designed):
         return ("[ERROR] the delivered contracts design what this finding shows — name them in the "
                 "reason (card and id) so a reader can check: " + "; ".join(designed[:6]))
-    if f.get("precondition") == sp.ATTACKER and not designed:
+    # Evidence that rests on what HTTP erases (a header's surrounding whitespace, RFC 9110 §5.5)
+    # shows the parser, not the app (SEC-ONODE-42-1, 9 Nov 2026) — dismissable, the reason saying so.
+    erased = sp.protocol_normalised(f.get("steps") or [])
+    if erased and not re.search(r"whitespace|RFC\s*9110|OWS", reason, re.IGNORECASE):
+        return ("[ERROR] the evidence rests on what HTTP strips before the app runs ("
+                + "; ".join(erased[:3]) + ") — say so in the reason (whitespace / RFC 9110) so a reader can check")
+    if f.get("precondition") == sp.ATTACKER and not designed and not erased:
         return (f"[ERROR] ❌ NOT A FALSE POSITIVE — {f['id']} replays with the attacker's own steps "
                 f"alone (precondition {sp.ATTACKER}). A hole an outsider can reproduce is fixed and "
                 f"closed on a CLOSED replay, never dismissed.")

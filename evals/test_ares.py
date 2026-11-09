@@ -262,9 +262,31 @@ try:
         rec = sp.load_findings()[-1]
         check("...acknowledged (the design IS the hole), it is recorded with its citations",
               "recorded" in out and rec.get("documented_by") == ["ONODE-29 E1"], (out, rec))
+        out = aa.record_finding("409 oracle", "low", "oracle2", "POST /dup",
+                                "the declared 409 answers only for a txn_id that backs a pass", dup[:1],
+                                documented_by="ONODE-29 E1")
+        rec = sp.load_findings()[-1]
+        check("documented_by given as ONE string is stored as one id, not its letters",
+              rec.get("documented_by") == ["ONODE-29 E1"], rec.get("documented_by"))
     finally:
         sp.documented_behaviour = orig_db
         ANSWERS.pop("/dup", None)
+
+    print("\n== 4e. what HTTP erases is not evidence (SEC-ONODE-42-1: a token with a trailing space) ==")
+    ANSWERS["/recon"] = {"status": 200, "body": '{"checked": 3, "suspicious": []}', "headers": {}}
+    ows = [{"request": {"method": "GET", "path": "/recon", "headers": {"X-Reconciliation-Token": "qa-token "}},
+            "expect": {"status": 200, "body_contains": "checked"}, "evidence": True}]
+    try:
+        check("a header value with surrounding whitespace is named", sp.protocol_normalised(ows)
+              and "X-Reconciliation-Token" in sp.protocol_normalised(ows)[0], sp.protocol_normalised(ows))
+        check("…a value whose content differs is not", sp.protocol_normalised(
+            [{"request": {"method": "GET", "path": "/recon", "headers": {"X-Reconciliation-Token": "qa-tokeN"}}}]) == [])
+        check("…nor a setup step", sp.protocol_normalised([dict(ows[0], setup=True, evidence=False)]) == [])
+        out = aa.record_finding("token comparison trims whitespace", "low", "authn", "GET /recon",
+                                "a token of a different length is accepted", ows)
+        check("record_finding refuses it, citing RFC 9110", "NOT RECORDED" in out and "RFC 9110" in out, out)
+    finally:
+        ANSWERS.pop("/recon", None)
 finally:
     sp.findings_path, sp.store_finding = orig_path, orig_store_kb
     aa._SESSION = None

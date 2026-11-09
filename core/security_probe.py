@@ -123,6 +123,24 @@ def red_team_policy(issue_key: str) -> Dict:
 
 
 
+
+def protocol_normalised(steps) -> List[str]:
+    """What the evidence sends that HTTP itself erases before any application sees it: a header
+    value with leading or trailing whitespace. RFC 9110 §5.5 — optional whitespace around a field
+    value is not part of it, and every parser (Node's included) strips it. SEC-ONODE-42-1 (9 Nov
+    2026): "qa-reconciliation-token " (a trailing space) answered 200, read as "the comparison
+    trims"; the app compared raw bytes, it simply never saw the space."""
+    out = []
+    for st in normalize_steps(steps) if isinstance(steps, list) else []:
+        req = st.get("request") if isinstance(st, dict) else None
+        if not isinstance(req, dict) or st.get("setup"):
+            continue
+        for name, value in (req.get("headers") or {}).items():
+            if isinstance(value, str) and value != value.strip(" \t"):
+                out.append(f"{req.get('method', '?')} {req.get('path', '?')} header {name}: {value!r}")
+    return out
+
+
 def auto_fix_decision(policy: Dict, finding: Dict):
     """(starts_now, reason) for a fix card: does it start its own design round, or wait for a
     person? The project's `security.auto_fix` names the lowest severity that starts on its own;

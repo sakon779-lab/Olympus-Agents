@@ -155,6 +155,22 @@ try:
             out = ag.dismiss_finding("SEC-ONODE-16-3", "ONODE-29 E12 designs this 409, so it is not a hole at all")
             check("...but a finding that says the DESIGN is the hole (documented_by) is not dismissed",
                   "NOT A FALSE POSITIVE" in out, out)
+            # SEC-ONODE-42-1 (9 Nov 2026): the evidence rests on whitespace HTTP strips before the app
+            OWS = dict(FINDING, id="SEC-ONODE-42-1", issue_key="ONODE-42", status="open", precondition=sp.ATTACKER,
+                       title="token comparison trims trailing whitespace", impact="a different-length token is accepted",
+                       steps=[{"request": {"method": "GET", "path": "/passes/reconciliation",
+                                           "headers": {"X-Reconciliation-Token": "qa-reconciliation-token "}},
+                               "expect": {"status": 200}, "evidence": True}])
+            with open(store, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(OWS) + "\n")
+            out = ag.dismiss_finding("SEC-ONODE-42-1", "the app is fine, it is not a real problem at all")
+            check("a protocol-erased finding: the reason must say what HTTP strips", "[ERROR]" in out
+                  and "whitespace" in out, out)
+            out = ag.dismiss_finding("SEC-ONODE-42-1", "RFC 9110 §5.5: the parser strips the trailing whitespace; "
+                                                       "the app compares raw bytes")
+            f = [x for x in sp.load_findings() if x["id"] == "SEC-ONODE-42-1"][0]
+            check("...saying so, the attacker-reproducible finding is dismissed",
+                  "[SUCCESS]" in out and f["status"] == "false_positive", (out, f))
         finally:
             sp.documented_behaviour = orig_db
     finally:

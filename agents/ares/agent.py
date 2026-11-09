@@ -178,6 +178,12 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
     # 500s, which is exactly what a breaker is for (false positive; ONODE-20 opened for nothing).
     # Is what the evidence shows the DESIGN? Every delivered contract counts — behaviour accretes
     # card by card, and the attack surface is cut at 12000 characters.
+    erased = sp.protocol_normalised(steps)
+    if erased:
+        return ("[ERROR] ❌ NOT RECORDED — the evidence differs only in what HTTP erases: "
+                + "; ".join(erased[:4]) + ". Leading/trailing whitespace is not part of a header value "
+                "(RFC 9110 §5.5) and every HTTP parser strips it before the app runs, so the app saw "
+                "the ordinary value. Show the effect with a value whose CONTENT differs, or drop it.")
     claims = sp.claims_undocumented(title, impact)
     cites = sp.documented_behaviour(steps, s.issue_key, values=claims)
     if cites and claims:
@@ -207,7 +213,8 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
                # attacker = requests anyone can send cause it; dependency_misbehaves = it needs
                # a dependency to answer wrongly (a trust-boundary bug, e.g. SEC-ONODE-8-1)
                "precondition": precondition,
-               **({"documented_by": [str(x) for x in documented_by]} if documented_by else {}),
+               **({"documented_by": ([documented_by] if isinstance(documented_by, str)
+                                     else [str(x) for x in documented_by])} if documented_by else {}),
                "found_at": datetime.now().isoformat(timespec="seconds"),
                "target": s.t["base"], "replay": transcript}
     where = sp.store_finding(finding)

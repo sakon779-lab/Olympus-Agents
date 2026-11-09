@@ -37,6 +37,10 @@
    it). No → `"evidence": true` — the step IS the hole. With two or more deciding steps each one
    must carry one of the two labels; `record_finding` refuses an unlabeled one (SEC-ONODE-32-2: the
    61st same-key 429 was left as evidence and the fixed hole replayed INCONCLUSIVE).
+6a. **HTTP erases a header's surrounding whitespace before the app runs** (RFC 9110 §5.5) — a
+   token with a trailing space IS the token to the app. A variant that differs only in leading /
+   trailing whitespace proves nothing about the comparison; vary the CONTENT (one character, case,
+   a prefix). record_finding refuses such evidence (SEC-ONODE-42-1).
 6b. **Check the design before you call it a hole.** Behaviour accretes card by card: what this
    card's contract does not mention, a later card's may have designed (SEC-ONODE-16-2 called a 409
    and a 'MISMATCH' audit value undocumented; ONODE-29 and ONODE-31 had designed both). Read every
