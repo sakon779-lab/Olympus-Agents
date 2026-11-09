@@ -48,3 +48,14 @@ Run two ended BLOCKED, and Prometheus's own diagnosis was right: two verbs were 
   A string that does not decode stays as it was sent.
 - `set: {"rules_code": "LAST_CODE_BLOCK"}`: the placeholder reached the rules-as-code gate unchanged
   (NameError). The loop now injects the ```python block on the revise path too, the same way save does.
+
+# After QA passed
+
+Ares recorded SEC-ONODE-23-2 (medium): no UNIQUE index on passes.txn_id. The functional DB had the index
+and the security DB did not. Hermes deploys an extra environment by replaying every delivered card's
+schema_changes. It judged that batch against the CURRENT card's breaking_changes only, and ONODE-31's DROP
+CONSTRAINT (the widened outcome CHECK) carries its justification in ONODE-31's contract. The whole batch
+was refused on every deploy, so the fresh security stack never had the backstop, and the perf stack had
+the same problem ("❌ schema: dropping a constraint needs a matching breaking_changes"). Fix:
+`environments._breaking_history`. The replayed history now carries every delivered card's
+breaking_changes (`evals/test_environments.py` §3c). On the real ONODE history, the 10 statements validate.

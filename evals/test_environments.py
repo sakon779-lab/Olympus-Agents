@@ -121,6 +121,29 @@ try:
         PROJECT["environments"]["security"].pop("fresh", None)
         envs._up, envs._healthy, envs._down_volumes, sg.apply_schema_changes, envs._schema_history = orig
 
+    print("\n== 3c. a replayed statement keeps the justification its own card gave (ONODE-23, 9 Nov 2026) ==")
+    seen = []
+    orig = (envs._up, envs._healthy, envs._down_volumes, sg.apply_schema_changes, envs._schema_history,
+            envs._breaking_history)
+    envs._schema_history = lambda key: ["ALTER TABLE payment_attempts DROP CONSTRAINT IF EXISTS outcome_check"]
+    envs._breaking_history = lambda key: ["ONODE-31: the outcome CHECK is widened to add MISMATCH"]
+    envs._up = lambda ws, compose, e: (True, "")
+    envs._down_volumes = lambda ws, compose, e: (True, "")
+    envs._healthy = lambda url, timeout_s=150: True
+    sg.apply_schema_changes = lambda key, stmts, breaking=None, uri=None: seen.append(list(breaking or [])) or (True, "ok")
+    try:
+        envs.deploy_all("ONODE-23", "ws", "docker-compose.qa.yml", "/health",
+                        ["CREATE UNIQUE INDEX IF NOT EXISTS passes_txn_id_unique ON passes (txn_id)"], None)
+        check("the history's breaking_changes ride along with the history",
+              seen and all("ONODE-31: the outcome CHECK is widened to add MISMATCH" in b for b in seen), seen)
+        from core.schema_gate import validate_schema_changes
+        drop = ["ALTER TABLE payment_attempts DROP CONSTRAINT IF EXISTS outcome_check"]
+        check("…and with them the replayed DROP CONSTRAINT passes the gate it failed",
+              validate_schema_changes(drop, seen[0]) == [] and validate_schema_changes(drop, None) != [])
+    finally:
+        (envs._up, envs._healthy, envs._down_volumes, sg.apply_schema_changes, envs._schema_history,
+         envs._breaking_history) = orig
+
     print("\n== 4. the exclusive (perf) run holds the machine ==")
     with envs.exclusive("perf", wait_s=1) as held:
         check("the first exclusive run gets the machine", held)

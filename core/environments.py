@@ -120,6 +120,12 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
     # replayed oldest first on every deploy
     history = _schema_history(issue_key)
     schema_stmts = history + [s for s in (schema_stmts or []) if s not in history]
+    # …and each replayed statement keeps the justification ITS card gave. ONODE-23 (9 Nov 2026):
+    # ONODE-31's DROP CONSTRAINT (the widened CHECK) carries its breaking_changes in ONODE-31's
+    # contract; the batch was judged against ONODE-23's alone, refused whole, and the fresh security
+    # stack came up with no UNIQUE index — Ares then "found" the backstop missing.
+    if history:
+        breaking = list(breaking or []) + [b for b in _breaking_history(issue_key) if b not in (breaking or [])]
     lines = []
     for kind, e in environments(issue_key).items():
         fresh = ""
@@ -169,6 +175,21 @@ def _schema_history(issue_key: str) -> List[str]:
         for s in (contract or {}).get("schema_changes") or []:
             if isinstance(s, str) and s.strip() and s not in out:
                 out.append(s)
+    return out
+
+
+def _breaking_history(issue_key: str) -> list:
+    """Every delivered contract's breaking_changes — the reasons that go with the history replayed."""
+    try:
+        from core.contract_store import delivered_contracts
+        rows = delivered_contracts(issue_key.split("-")[0])
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for _key, contract, _when in reversed(rows):
+        for b in (contract or {}).get("breaking_changes") or []:
+            if b and b not in out:
+                out.append(b)
     return out
 
 
