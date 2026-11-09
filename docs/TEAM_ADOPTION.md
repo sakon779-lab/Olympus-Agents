@@ -72,6 +72,19 @@ PR on Olympus with the incident that needs it.
 Each file is cut at `STEERING_MAX_CHARS` (6000 characters by default), and the cut is marked.
 Keep steering short, because it costs tokens on every call.
 
+## Your brand
+
+Iris, the UX/UI designer, takes the project's look from `.olympus/design/brand.md` in your repo. Write
+it in plain markdown. Include your primary colour on a line such as `Primary: #c2410c`, and add your
+logo colours, who uses the product, your voice, and what to avoid.
+
+- The first UI card builds the whole colour system from that primary colour (`derive_palette`) and
+  writes it to `.olympus/design/tokens.css` + `design.md`. Every later card inherits that system.
+- The save refuses an accent whose hue differs from your primary colour (`artifact.design_rationale`).
+- With no brand.md, Iris proposes a brand in design.md's Brand section: who uses it, three
+  personality words, and the seed colour and why. You replace it with a PR to tokens.css and design.md
+  whenever you like.
+
 ## Your own models
 
 `.env`:

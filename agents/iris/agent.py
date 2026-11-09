@@ -84,13 +84,21 @@ def get_design_system(issue_key: str) -> str:
         found = ds.design_system_from_git(key)
     except Exception as e:  # noqa: BLE001
         return f"[ERROR] could not read the project's design system: {e}"
-    if not found:
+    brand = (found or {}).get("brand")
+    brand_note = (f"\n\n### {ds.BRAND_REL} — the TEAM's brand (it wins over your taste)\n{brand.strip()}\n"
+                  + (f"→ derive the palette from its primary colour: derive_palette(\"{ds.brand_primary(brand)}\")"
+                     if ds.brand_primary(brand) else "") if brand else
+                  f"\n\nNo {ds.BRAND_REL}: the team has not given a brand. Propose one in design.md's Brand "
+                  f"section (who uses it, three personality words, the seed colour from the subject's world and why).")
+    if not found or not found.get("tokens_css"):
         floor = "\n".join(f"  {n}: {what}" for n, what in ds.REQUIRED_TOKENS.items())
         return ("[SUCCESS] no design system in this project yet — THIS CARD CREATES IT. In the same "
                 "save_ui_contract call pass `tokens_css` (a ```css block → \"tokens_css\": \"LAST_CSS_BLOCK\") "
                 "and `design_md` (a ```markdown block → \"design_md\": \"LAST_MD_BLOCK\"); the mockup's :root "
                 "carries the same tokens. Required token roles:\n" + floor
-                + "\nContrast checked at save: ink / muted / danger on bg and surface, on-accent on accent — ≥ 4.5:1.")
+                + "\nContrast checked at save: ink / muted / danger on bg and surface, on-accent on accent — ≥ 4.5:1."
+                + "\nBuild the colours as a SYSTEM: derive_palette(seed) — never hexes picked one by one."
+                + brand_note)
     guide = found.get("guide") or "(no design.md — follow the tokens)"
     return (f"[SUCCESS] the project HAS a design system ({found['ref']}). Embed these tokens VERBATIM in the "
             f"mockup's :root (you may add tokens, never change one — a change is a person's PR), follow the "
@@ -124,7 +132,12 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
         existing = ds.design_system_from_git(key)
     except Exception:  # noqa: BLE001 — a read that cannot run is "none known"
         existing = None
-    if existing:
+    if existing and not existing.get("tokens_css"):
+        existing = {"brand": existing.get("brand")} if existing.get("brand") else None
+        brand_only = True
+    else:
+        brand_only = False
+    if existing and existing.get("tokens_css"):
         project_css = existing["tokens_css"]
         if _norm(tokens_css) and _norm(tokens_css) != _norm(project_css):
             gaps.append(f"the project already has {ds.TOKENS_REL} ({existing['ref']}); a change to the design "
@@ -132,6 +145,7 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
                         f"project's tokens verbatim (you may add tokens inside the mockup's :root)")
     else:
         creating = True
+        existing = existing if brand_only else None
         if not _norm(tokens_css):
             gaps.append(f"this project has no design system yet — this card creates it: pass tokens_css "
                         f"(```css block → \"tokens_css\": \"LAST_CSS_BLOCK\") and design_md "
@@ -143,6 +157,9 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
             gaps.append("design_md is empty — the design plan (palette with what each colour is for, the two "
                         "faces and their roles, type scale, spacing, layout concept, three principles) is "
                         "what the next card's designer reads")
+        elif _norm(tokens_css):
+            gaps += [f"design.md: {g}" for g in ds.design_rationale_gaps(design_md, tokens_css,
+                                                                         (existing or {}).get("brand"))]
     ui["design"] = {"tokens": ds.TOKENS_REL, "guide": ds.GUIDE_REL, "created_by": key if creating else "project"}
     merged = dict(contract, ui=ui)
     gaps += uc.validate_ui(merged) + uc.validate_mockup(mockup_html, ui)
@@ -194,7 +211,24 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
 
 from agents.aegis.agent import read_source  # noqa: E402 — the project's main through Apollo's clone
 
+def derive_palette(seed: str, neutral: str = "tinted") -> str:
+    """The project's colour SYSTEM from one seed colour (core/palette.py): every role, contrast
+    guaranteed, semantic colours separate from the accent. The seed is the team's brand primary
+    (brand.md) or the colour you chose from the subject's world — say why in design.md."""
+    from core.palette import derive_palette as _derive, tokens_css as _css
+    try:
+        tokens, report = _derive(str(seed or "").strip(), str(neutral or "tinted").strip())
+    except ValueError as e:
+        return f"[ERROR] {e} — seed is a #rrggbb colour; neutral is tinted | warm | cool | pure"
+    return ("[SUCCESS] colour tokens for your tokens.css :root (add the fonts, sizes, spacing, radius):\n"
+            "```css\n" + _css(tokens) + "```\n" + "\n".join(report)
+            + "\nUse: bg ≈ 60% of the screen, surface/line ≈ 30%, the accent ≈ 10% — the primary action "
+              "and the selected option only. Errors use --color-danger (+ -soft background + an icon), never "
+              "the accent.")
+
+
 TOOLS = {
+    "derive_palette": derive_palette,
     "get_jira_issue": get_jira_issue,
     "get_design_contract": get_design_contract,
     "read_card_mockups": read_card_mockups,
@@ -237,13 +271,17 @@ _TOOLS_TEXT = """
 4. `get_design_system(issue_key)` — the project's design system (`.olympus/design/tokens.css` +
    `design.md`). Call it FIRST: when it exists, embed the tokens verbatim and follow the guide; when
    the project has none, this card creates it (tokens_css + design_md in the same save).
-5. `read_source(issue_key, path="")` — a file of the project's main (no path = the file list). For a
+5. `derive_palette(seed, neutral="tinted")` — the colour SYSTEM from one seed colour (#rrggbb): every
+   role with contrast guaranteed. The seed is brand.md's primary colour, or the one you chose from the
+   subject's world — say why in design.md. neutral: tinted | warm | cool | pure.
+6. `read_source(issue_key, path="")` — a file of the project's main (no path = the file list). For a
    card that changes a screen the app ALREADY has, read that screen first and keep its existing
    `testID`s — renaming an id breaks every QA flow that drives it.
-6. `save_ui_contract(issue_key, ui, mockup_html, tokens_css="", design_md="")` — validates (ui,
+7. `save_ui_contract(issue_key, ui, mockup_html, tokens_css="", design_md="")` — validates (ui,
    mockup, the design floor and contrast, the project's tokens unchanged), writes, commits, publishes.
-   `tokens_css` + `design_md` only when the project has no design system yet.
-7. `task_complete(summary)` — after a ✅ save only.
+   `tokens_css` + `design_md` only when the project has no design system yet (design.md then needs
+   its Brand and Palette sections — the save checks them).
+8. `task_complete(summary)` — after a ✅ save only.
 
 *** ⚠️ PROTOCOL (content detachment) ***
 No HTML, CSS or Markdown goes inside the JSON. Write each in its own fenced block FIRST, then the action
@@ -266,7 +304,9 @@ def build_system_prompt(stack: str = None) -> str:
     skills = _skill_texts("Iris", stack)
     head = _prompt_head("Iris", stack)
     return (head + "\n\n" + skills["10-ui-contract.md"]
+            + "\n\n" + skills["15-ux-process.md"]
             + "\n\n" + skills["20-design-principles.md"]
+            + "\n\n" + skills["25-color-and-theme.md"]
             + ("\n\n" + skills["mockup-rules.md"] if skills["mockup-rules.md"] else "")
             + _TOOLS_TEXT)
 

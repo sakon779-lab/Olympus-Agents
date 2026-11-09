@@ -552,6 +552,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `evals/test_design_system.py` (9 sections). Limit stated to the user: the floor is enforced, taste is not —
   a stronger model for Iris (`IRIS_MODEL`) is the next lever and a spending decision.
 
+- **Iris designs like a designer: UX first, a theme with a reason, colour as a system (9 Nov 2026).** The user: no main
+  theme or palette was ever given; what a UX/UI person must have, the agent must have. `skills/15-ux-process.md`
+  (who/where/device, flow, content priority, Nielsen heuristics, forms, accessibility beyond contrast, Thai text,
+  self-critique) and `25-color-and-theme.md` (brand.md → design system → a proposed Brand with a seed and its
+  reason; 60/30/10; semantic ≠ accent; states from one scale). `derive_palette(seed)` (`core/palette.py`, OKLCH,
+  after Material 3 / Radix / Refactoring UI) builds every colour role with contrast guaranteed. A team's
+  `.olympus/design/brand.md` (`Primary: #…`) wins; `artifact.design_rationale` refuses a first design.md without
+  Brand + Palette sections, with colour roles unexplained, or an accent off the brand's hue. Iris runs on
+  `gemini-3.6-flash` (free tier: ONODE only; `IRIS_NUM_PREDICT=32000`, Gemini counts thinking in max_tokens).
 - **The board follows the chain — Themis moves the card (since 5 Nov 2026).** Found that day: every
   ONODE card delivered since 2 Nov (merged, deployed, QA green) still read "To Do"; no handler had
   ever moved a card, and `sync_ticket_status` copied the stale board into the KB every 30 min, so

@@ -275,6 +275,50 @@ def forget(issue_key: str) -> None:
         _CACHE.pop(k, None)
 
 
+BRAND_REL = ".olympus/design/brand.md"
+_BRAND_PRIMARY = re.compile(r"(?im)^[\s>*-]*(?:\*\*)?(?:primary|brand colou?r|main colou?r|สีหลัก)\b[^#\n]*?(#[0-9a-f]{6}|#[0-9a-f]{3})\b")
+
+
+def brand_primary(brand_md: Optional[str]) -> Optional[str]:
+    """The team's primary colour from brand.md (`Primary: #0f766e`, `สีหลัก #…`), or None."""
+    m = _BRAND_PRIMARY.search(brand_md or "")
+    return m.group(1) if m else None
+
+
+def design_rationale_gaps(design_md: str, tokens_css: str, brand_md: Optional[str] = None) -> List[str]:
+    """`artifact.design_rationale` — the FIRST UI card's design.md says where the identity comes
+    from, the way a designer's handoff does: the brand (the team's brand.md, or the direction this
+    card proposes — audience, personality, the seed colour and why), and what every colour token
+    is FOR. And the accent honours the team's primary colour when brand.md names one.
+    9 Nov 2026 (the user): the palette came from nowhere — no theme, no colour set to use."""
+    md = design_md or ""
+    gaps = []
+    if not re.search(r"(?im)^#+.*\bbrand|^\W*brand\b|แบรนด์", md):
+        gaps.append("design.md has no Brand section — say where the identity comes from: the team's "
+                    f"{BRAND_REL} when there is one, else the direction you propose (who uses it, three "
+                    "personality words, the SEED colour and why it belongs to this subject). A person may "
+                    "later replace it with the real brand colours by a PR")
+    if not re.search(r"(?im)^#+.*(?:palette|colou?r|สี)", md):
+        gaps.append("design.md has no Palette section — a heading naming the colours and what each is for")
+    roles = [n for n in parse_tokens(tokens_css or "") if n.startswith("--color-")]
+    unexplained = [n for n in roles if n not in md]
+    if roles and len(unexplained) > len(roles) // 3:
+        gaps.append(f"design.md explains too few colour tokens: {unexplained[:8]} are never named — each "
+                    f"colour role says what it is for (derive_palette's report lists the uses)")
+    primary = brand_primary(brand_md)
+    accent = parse_tokens(tokens_css or "").get("--color-accent")
+    if primary and accent:
+        try:
+            from core.palette import hue_distance, chroma_of
+            if chroma_of(primary) > 0.04 and hue_distance(primary, accent.strip()) > 20:
+                gaps.append(f"the team's {BRAND_REL} names the primary colour {primary}; --color-accent "
+                            f"{accent.strip()} is another hue — derive the palette from the brand: "
+                            f"derive_palette(\"{primary}\")")
+        except ValueError:
+            pass
+    return gaps
+
+
 def design_system_from_git(issue_key: str, base_branch: str = "main") -> Optional[dict]:
     """{"tokens_css", "guide", "ref"} from the card's branch (newest), else main; None when the
     project has no design system yet. fetch + show on the design writer's clone, no working tree."""
@@ -292,12 +336,22 @@ def design_system_from_git(issue_key: str, base_branch: str = "main") -> Optiona
     _fetch_base(ws, base_branch)
     branch = _resumable_branch(ws, key, DESIGN_BRANCH_AGENT, base_branch)
     found = None
+    brand = None
+    for ref in ([f"origin/{branch}"] if branch else []) + [f"origin/{base_branch}"]:
+        b = _git(ws, f'git show "{ref}:{BRAND_REL}"')
+        if b and not b.startswith("fatal:") and b.strip():
+            brand = b
+            break
     for ref in ([f"origin/{branch}"] if branch else []) + [f"origin/{base_branch}"]:
         css = _git(ws, f'git show "{ref}:{TOKENS_REL}"')
         if css and not css.startswith("fatal:") and "--" in css:
             guide = _git(ws, f'git show "{ref}:{GUIDE_REL}"')
             found = {"tokens_css": css, "guide": None if (not guide or guide.startswith("fatal:")) else guide, "ref": ref}
             break
+    if found is not None:
+        found["brand"] = brand
+    elif brand:
+        found = {"tokens_css": None, "guide": None, "ref": None, "brand": brand}
     _CACHE[(ws, key)] = (time.time(), found)
     return found
 

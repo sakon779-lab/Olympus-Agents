@@ -166,7 +166,10 @@ UI = {"source": "iris", "screens": [{"id": "quote", "title": "ราคา", "el
     {"testID": "title", "role": "text", "label": "ONODE Parking"},
     {"testID": "quote-button", "role": "button", "label": "ดูราคา"}],
     "states": [{"name": "initial", "shows": ["ONODE Parking", "ดูราคา"]}]}]}
-GUIDE = "# ONODE Parking design\n\nPalette: bg #f6f3ee warm paper … accent #0b6e4f (the one green).\n"
+GUIDE = ("# ONODE Parking design\n\n## Brand (proposed)\nDrivers at the gate, on a phone. Calm, exact, local. "
+         "Seed #0b6e4f: the green of a parking sign.\n\n## Palette\n- --color-bg warm paper\n- --color-surface cards\n"
+         "- --color-ink text\n- --color-muted hints\n- --color-line borders\n- --color-accent the one green\n"
+         "- --color-on-accent text on it\n- --color-danger errors\n")
 ws2 = tempfile.mkdtemp(prefix="iris_ds_")
 placed, published = [], []
 _orig = (ia._get_contract, pa._ensure_design_workspace, pa._persist_contract, ac.publish_design_contract,
@@ -321,6 +324,41 @@ check("the role: tools == TOOLS, the new guardrails declared and registered",
       and "artifact.ui_design" in REGISTRY and "completion.ui_tokens" in REGISTRY
       and set(REGISTRY["completion.ui_tokens"].stacks) == {"react-native", "node-ts", "python-fastapi"}
       and "completion.ui_tokens" in load_role("Hephaestus").guardrails and "ui.requested" in load_role("Prometheus").emits)
+
+print("\n== 10. a theme from a reason, a palette from a system (9 Nov 2026) ==")
+from core import palette as pal  # noqa: E402
+toks, rep = pal.derive_palette("#0f766e")
+floor = pal.tokens_css(toks) + ":root{" + TOKENS[TOKENS.index("--font-display"):]
+check("derive_palette: every required colour role, and the floor's contrast passes",
+      all(k in toks for k in ds.REQUIRED_TOKENS if k.startswith("--color-")) and ds.validate_tokens_css(floor) == [],
+      ds.validate_tokens_css(floor))
+check("…ink ≥ 7:1, muted/danger/accent-text ≥ 4.5:1 on bg and surface, on-accent ≥ 4.5:1 on accent",
+      pal.contrast(toks["--color-ink"], toks["--color-bg"]) >= 7
+      and all(pal.contrast(toks[f], toks[b]) >= 4.5 for f in ("--color-muted", "--color-danger", "--color-accent-text")
+              for b in ("--color-bg", "--color-surface"))
+      and pal.contrast(toks["--color-on-accent"], toks["--color-accent"]) >= 4.5)
+y, _ = pal.derive_palette("#facc15")
+check("…a light seed (yellow) carries DARK text, not white on yellow", pal.contrast(y["--color-on-accent"], y["--color-accent"]) >= 4.5
+      and pal._lum(y["--color-on-accent"]) < 0.1, y["--color-on-accent"])
+_, rr = pal.derive_palette("#e11d48")
+check("…a red seed is warned: the accent shares the danger hue", any("danger hue" in r for r in rr), rr)
+check("…the greys lean toward the seed (tinted), unless asked pure",
+      pal.chroma_of(toks["--color-bg"]) > 0.002 and pal.chroma_of(pal.derive_palette("#0f766e", "pure")[0]["--color-bg"]) < 0.002)
+check("…an unknown neutral is refused", "[ERROR]" in ia.derive_palette("#0f766e", "neon"))
+check("the Iris tool returns the :root block and the uses", ":root {" in ia.derive_palette("#0f766e") and "60%" in ia.derive_palette("#0f766e"))
+
+g = ds.design_rationale_gaps("# Design\nNice colours.", TOKENS)
+check("design.md without Brand and Palette sections is refused", len(g) >= 2 and any("Brand" in x for x in g)
+      and any("Palette" in x for x in g), g)
+check("…a guide with both, every colour named, passes", ds.design_rationale_gaps(GUIDE, TOKENS) == [],
+      ds.design_rationale_gaps(GUIDE, TOKENS))
+BRAND = "# Brand\n- Primary: #c2410c (our orange)\n- Voice: friendly\n"
+check("the team's brand.md primary is read", ds.brand_primary(BRAND) == "#c2410c")
+g = ds.design_rationale_gaps(GUIDE, TOKENS, BRAND)
+check("…an accent of another hue than the brand's primary is refused, naming derive_palette(primary)",
+      any("#c2410c" in x and "derive_palette" in x for x in g), g)
+check("…an accent derived from it passes",
+      ds.design_rationale_gaps(GUIDE, TOKENS.replace("#0b6e4f", "#c2410c"), BRAND) == [])
 
 print()
 if FAILURES:

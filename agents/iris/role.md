@@ -22,7 +22,9 @@ budget:
   max_steps: 20
 skills:
 - 10-ui-contract.md
+- 15-ux-process.md
 - 20-design-principles.md
+- 25-color-and-theme.md
 stack:
   axis: app
   default: python-fastapi
@@ -31,6 +33,7 @@ tools:
 - get_design_contract
 - read_card_mockups
 - get_design_system
+- derive_palette
 - read_source
 - save_ui_contract
 scripts:
@@ -47,6 +50,7 @@ guardrails:
 - artifact.ui_mockup
 - artifact.ui_design
 - artifact.design_tokens
+- artifact.design_rationale
 consumes:
 - artifact: jira_ticket
   via: get_jira_issue (+ attached mockup images through the VLM)

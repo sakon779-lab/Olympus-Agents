@@ -385,6 +385,12 @@ _REG = [
        "faces are loaded and it pulls nothing external but Google Fonts.",
        "every mockup was a white card on grey with one blue — the user: 'ห่างชั้นกับ web ต่างๆ มาก' (7 Nov 2026)",
        {"Iris": ("agents.iris.agent:save_ui_contract", ("ds.validate_design(", "not saved"))}),
+    _g("artifact.design_rationale", "artifact",
+       "The first UI card's design.md says where the identity comes from (the team's brand.md, or a proposed "
+       "brand: audience, personality, the seed colour and why) and what every colour token is for; the accent "
+       "honours brand.md's primary colour.",
+       "9 Nov 2026 (the user): no main theme, no colour set to use — the palette came from nowhere and read generic",
+       {"Iris": ("agents.iris.agent:save_ui_contract", ("design_rationale_gaps(",))}),
     _g("artifact.design_tokens", "artifact",
        "A project's design system (.olympus/design/tokens.css + design.md) is created once, by the first UI card, "
        "with the required token roles and readable contrast; a later card embeds and may extend it, never changes it.",
