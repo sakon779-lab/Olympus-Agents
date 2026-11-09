@@ -483,9 +483,33 @@ def documented_behaviour(steps: List[Dict], issue_key: str, contracts: Dict = No
                 status = int(exp["status"])
             except (TypeError, ValueError):
                 continue
-            if status < 400:
-                continue
             rq = st["request"]
+            if status < 400:
+                # a SUCCESS the contract designs, named by the text the step looks for: SEC-ONODE-50-1
+                # (9 Nov 2026) recorded "calibration" — GET /web/buy → 200 'ONODE Parking', the page's
+                # own heading — as a finding, and Aegis opened a fix card for it. A designed 200 can
+                # still be the hole (SEC-ONODE-16-1: a public read that leaks); then the finding says
+                # so with documented_by, the same door as a designed error.
+                want = str(exp.get("body_contains") or "").strip()
+                if not want:
+                    continue
+                method, path = str(rq.get("method", "GET")).upper(), str(rq.get("path", ""))
+                for k in sorted(contracts):
+                    c = contracts[k] or {}
+                    eps = [e for e in c.get("endpoints") or [] if isinstance(e, dict)
+                           and str(e.get("method", "")).upper() == method and _path_matches(e.get("path"), path)]
+                    if not eps:
+                        continue
+                    designed = [json.dumps(e.get("success"), ensure_ascii=False) for e in eps]
+                    designed += [json.dumps(w.get("expected"), ensure_ascii=False)
+                                 for w in c.get("worked_examples") or [] if isinstance(w, dict)]
+                    for scr in ((c.get("ui") or {}).get("screens") or []):
+                        for s_ in scr.get("states") or []:
+                            if isinstance(s_, dict):
+                                designed += [str(t) for t in s_.get("shows") or []]
+                    if any(want in d for d in designed):
+                        add(f"{k} success: {method} {path.split('?')[0]} → {status} with '{want[:60]}' (the designed response)")
+                continue
             method, path = str(rq.get("method", "GET")).upper(), str(rq.get("path", ""))
             want = str(exp.get("body_contains") or "")
             for k in sorted(contracts):
@@ -522,6 +546,11 @@ def documented_behaviour(steps: List[Dict], issue_key: str, contracts: Dict = No
                                 ref = id_of(c, field, i) or f"{field}[{i}]"
                                 add(f"{k} {ref}: '{lit}' — {text[:110]}")
                                 break
+    # a designed success is the whole story only when nothing else is evidence: SEC-ONODE-14-1's 201
+    # 'ACTIVE' is designed, the hole is its SQL step (two passes for one charge)
+    if any(isinstance(st, dict) and not st.get("setup") and st.get("expect") and "sql" in st
+           for st in normalize_steps(steps)):
+        cites = [c for c in cites if " success: " not in c]
     return cites
 
 

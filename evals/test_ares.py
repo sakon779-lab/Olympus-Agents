@@ -272,6 +272,31 @@ try:
         sp.documented_behaviour = orig_db
         ANSWERS.pop("/dup", None)
 
+    print("\n== 4d2. a designed SUCCESS is not a finding by itself (SEC-ONODE-50-1, 9 Nov 2026: 'calibration') ==")
+    PAGE = {"ONODE-50": {"endpoints": [{"method": "GET", "path": "/web/buy",
+                                        "success": {"status": 200, "body": "HTML page titled ONODE Parking"}}],
+                         "ui": {"screens": [{"id": "buy", "states": [{"name": "initial", "shows": ["ONODE Parking", "ยืนยันซื้อ"]}]}]}}}
+    cal = [{"request": {"method": "GET", "path": "/web/buy?vehicle=car&months=6"},
+            "expect": {"status": 200, "body_contains": "ONODE Parking"}, "evidence": True}]
+    cites = sp.documented_behaviour(cal, "ONODE-50", PAGE)
+    check("a 200 whose looked-for text is the page's own designed content is cited", len(cites) == 1
+          and "ONODE-50 success" in cites[0], cites)
+    withsql = cal + [{"sql": "SELECT count(*) FROM passes WHERE plate = 'X{{run}}'", "expect": {"value": 2}, "evidence": True}]
+    check("…but not when a SQL step is evidence too — the hole is there (SEC-ONODE-14-1's designed 201 + 2 rows)",
+          not any("success" in c for c in sp.documented_behaviour(withsql, "ONODE-50", PAGE)))
+    check("…nor a 200 whose text no contract designs", sp.documented_behaviour(
+        [dict(cal[0], expect={"status": 200, "body_contains": "4111 1111"})], "ONODE-50", PAGE) == [])
+    _odb = sp.documented_behaviour
+    sp.documented_behaviour = lambda st, key, contracts=None, values=False: _odb(st, key, PAGE, values)
+    ANSWERS["/web/buy?vehicle=car&months=6"] = {"status": 200, "body": "<h1>ONODE Parking</h1>", "headers": {}}
+    try:
+        out = aa.record_finding("calibration", "low", "info", "GET /web/buy", "calibration test", cal)
+        check("record_finding refuses it as designed behaviour, asking documented_by",
+              "DESIGNED BEHAVIOUR" in out and "documented_by" in out, out)
+    finally:
+        sp.documented_behaviour = _odb
+        ANSWERS.pop("/web/buy?vehicle=car&months=6", None)
+
     print("\n== 4e. what HTTP erases is not evidence (SEC-ONODE-42-1: a token with a trailing space) ==")
     ANSWERS["/recon"] = {"status": 200, "body": '{"checked": 3, "suspicious": []}', "headers": {}}
     ows = [{"request": {"method": "GET", "path": "/recon", "headers": {"X-Reconciliation-Token": "qa-token "}},

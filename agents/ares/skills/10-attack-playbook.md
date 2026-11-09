@@ -37,6 +37,10 @@
    it). No → `"evidence": true` — the step IS the hole. With two or more deciding steps each one
    must carry one of the two labels; `record_finding` refuses an unlabeled one (SEC-ONODE-32-2: the
    61st same-key 429 was left as evidence and the fixed hole replayed INCONCLUSIVE).
+6½. **`record_finding` is never a calibration or a probe.** It stores a finding that a person will
+   read. To check what a response contains, use `probe`. A finding whose only evidence is the page or
+   API answering as its contract designs (SEC-ONODE-50-1, "calibration": 200 with the page's own
+   heading) is refused as designed behaviour.
 6a. **HTTP erases a header's surrounding whitespace before the app runs** (RFC 9110 §5.5) — a
    token with a trailing space IS the token to the app. A variant that differs only in leading /
    trailing whitespace proves nothing about the comparison; vary the CONTENT (one character, case,

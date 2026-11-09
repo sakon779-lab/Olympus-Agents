@@ -199,9 +199,14 @@ def dismiss_finding(finding_id: str, reason: str) -> str:
     # An attacker-reproducible finding whose whole claim is "undocumented", while the delivered
     # contracts design exactly what it shows, is not a hole: it is the red team not having read
     # the later card (SEC-ONODE-16-2, 8 Nov 2026). The citations must be real and named.
+    # …and one whose every evidence step is a request the contracts design (no query, no state
+    # change shown) — SEC-ONODE-50-1, 9 Nov 2026: "calibration", the page's own heading on a 200
+    evidence = [s for s in sp.normalize_steps(f.get("steps") or []) if isinstance(s, dict)
+                and not s.get("setup") and s.get("expect")]
+    only_requests = bool(evidence) and all(isinstance(s.get("request"), dict) for s in evidence)
     designed = sp.documented_behaviour(f.get("steps") or [], f.get("issue_key"), values=True) \
         if f.get("precondition") == sp.ATTACKER and not f.get("documented_by") \
-        and sp.claims_undocumented(f.get("title"), f.get("impact")) else []
+        and (sp.claims_undocumented(f.get("title"), f.get("impact")) or only_requests) else []
     if designed and not any(c.split(" ", 1)[0] in reason for c in designed):
         return ("[ERROR] the delivered contracts design what this finding shows — name them in the "
                 "reason (card and id) so a reader can check: " + "; ".join(designed[:6]))
