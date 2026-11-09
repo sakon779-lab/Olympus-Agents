@@ -1018,6 +1018,39 @@ def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, 
             f"to Athena's next round, and the test is rewritten from her corrected row.")
 
 
+def report_app_defect(case_id: str, row_expects: str, app_does: str) -> str:
+    """The run shows THIS card's deployed app gets a correct row wrong — the developer's to fix.
+
+    ONODE-53 (9 Nov 2026): TC-012 drove the browser exactly as its row said; the page's showResult()
+    set textContent right after innerHTML and wiped the six labelled fields the mockup draws. The row
+    was right, the app was wrong, and Artemis's only verb was dispute_test_row — which sent a correct
+    row to Athena while the bug reached nobody. Only after a run, only a real row of the CURRENT card
+    (another card's red is RED ELSEWHERE), never a pass; the chain hands it to the developer."""
+    from core.guard_runtime import guard_state as _gs, run_state as _rs
+    from core.agent_context import get_issue_key
+    card = str(get_issue_key() or "").strip().upper()
+    case_id = str(case_id or "").strip().upper()
+    if not card or not case_id or not str(row_expects or "").strip() or not str(app_does or "").strip():
+        return "❌ report_app_defect: case_id, row_expects and app_does are all required (and a card in context)"
+    if "passed" not in _gs("completion.tests_must_pass"):
+        return ("❌ report_app_defect refused: no suite run in this round yet — a defect rests on what a RUN "
+                "showed. Write the test exactly as the row says, run it, then report if it is red.")
+    try:
+        import csv as _csv
+        with open(os.path.join(settings.AGENT_WORKSPACE, "test_designs", f"{card}.csv"), encoding="utf-8") as f:
+            ids = {str(r.get("CaseID") or "").strip().upper() for r in _csv.DictReader(f)}
+    except OSError:
+        return f"❌ report_app_defect: no test design CSV for {card}"
+    if case_id not in ids:
+        return f"❌ report_app_defect: {card}.csv has no row {case_id}"
+    defects = _rs("artemis.app_defects").setdefault("rows", [])
+    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
+             "app_does": str(app_does).strip()[:300]}
+    defects[:] = [d for d in defects if d["case_id"] != case_id] + [entry]
+    return (f"✅ App defect recorded: {card} {case_id}. Keep the test exactly as the row says — the round is "
+            f"NOT a pass while it is red. Finish with task_complete: the chain hands it to the developer.")
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue,
     "list_files": list_files,
@@ -1035,6 +1068,7 @@ TOOLS = {
     "run_k6": run_k6,
     "propose_baselines": propose_baselines,
     "dispute_test_row": dispute_test_row,
+    "report_app_defect": report_app_defect,
     "install_package": install_package_wrapper,
     "search_robot_syntax": search_robot_syntax_wrapper
 }
@@ -1129,6 +1163,7 @@ You MUST use these exact argument names — any other argument name FAILS:
 8. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
 9. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
 10. `dispute_test_row(card, case_id, row_expects, run_shows, rule="")` — when a run shows a CSV row's OWN expectation is wrong (it contradicts the contract's rule or worked example it cites), NEVER change the expectation to match the app: record the dispute (what the row expects, what the run shows, the rule) and finish. Athena's next round corrects the row. Only after a run, only for a row that exists.
+11. `report_app_defect(case_id, row_expects, app_does)` — the opposite case: the row is RIGHT (it says what the contract and the mockup say) and THIS card's deployed app does something else. Keep the test as the row says, record what the app does, and finish; the chain hands it to the developer. Never dispute a correct row because the app fails it.
 
 {_SKILLS["30-coding-standards.md"]}
 
@@ -1504,6 +1539,10 @@ def _turn(st: dict) -> dict:
                 if _disputes:
                     from core.amend_scope import format_disputes
                     result_summary = f"{result_summary}\n" + format_disputes(_disputes)
+                _defects = (_run_state("artemis.app_defects").get("rows") or []) if not _tm.get("passed") else []
+                if _defects:
+                    from core.amend_scope import format_app_defects
+                    result_summary = f"{result_summary}\n" + format_app_defects(_defects)
                 final_result = result_summary
                 step_outputs.append(f"Task Completed: {result_summary}")
                 break

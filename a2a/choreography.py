@@ -441,9 +441,13 @@ def on_design_approved_hephaestus(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
-    res = _run_resuming(run_hephaestus_task,
-                        f"Implement {key}. Read the design contract via ask_apollo, code it, "
-                        f"run pytest (in-memory DB), commit, push, open a PR.", "Hephaestus", key)
+    task = (f"Implement {key}. Read the design contract via ask_apollo, code it, "
+            f"run pytest (in-memory DB), commit, push, open a PR.")
+    defects = _APP_DEFECTS.pop(key, [])
+    if defects:
+        task += ("\n\nTHE QA RUN SHOWS THE DEPLOYED APP FAILS THESE ROWS (the rows are right):\n"
+                 + "\n".join(f"  - {d}" for d in defects) + "\n" + APP_DEFECT_NOTE)
+    res = _run_resuming(run_hephaestus_task, task, "Hephaestus", key)
     if not _ok(res):
         # a failed round leaves no honest PR to review — firing gate 3 anyway made Themis judge
         # whatever the workspace happened to diff to (SCRUM-37 round 2) and muddied the verdict log
@@ -1045,6 +1049,27 @@ def on_deploy_done(event):
                                         f"already right — change the markup and styles, not the words."]})]
         logger.error(f"⛔ {key}: the screen still does not follow its design after "
                      f"{MAX_DESIGN_MISMATCH_ROUNDS} round(s) — a person decides")
+    # THIS card's app fails a row that is right (Artemis's `APP DEFECT:` lines, ONODE-53): the
+    # developer's to fix. Alone → code.rejected now; with disputes → Athena goes first and the
+    # defects ride the developer round that her testcsv.approved starts (_APP_DEFECTS).
+    from core.amend_scope import parse_app_defects, parse_disputes as _pd
+    defects = parse_app_defects(res)
+    if defects:
+        failed["app_defects"] = defects
+        n = _APP_DEFECT_ROUNDS.get(key, 0)
+        if n >= MAX_APP_DEFECT_ROUNDS:
+            logger.error(f"⛔ {key}: the app still fails its rows after {MAX_APP_DEFECT_ROUNDS} round(s) — a person decides")
+            defects = []
+        else:
+            _APP_DEFECT_ROUNDS[key] = n + 1
+    if defects and not _pd(res):
+        logger.warning(f"🐞 {key}: the deployed app fails {len(defects)} correct row(s) — back to the developer")
+        return [make_event("tests.failed", failed),
+                make_event("code.rejected", {"issue_key": key, "revision": 0,
+                                             "summary": "the deployed app fails rows that are right",
+                                             "gaps": defects + [APP_DEFECT_NOTE]})]
+    if defects:
+        _APP_DEFECTS[key] = defects
     reds = parse_red(res)
     # A row Artemis's RUN disputes (dispute_test_row) goes back to Athena — through the cross-card
     # revision when there is one (the next Athena round reads _CSV_DISPUTES), else on its own.
@@ -1089,6 +1114,13 @@ def on_deploy_done(event):
                      f"{MAX_CROSS_CARD_REVISIONS} cross-card revision(s) — a person decides")
     return [make_event("tests.failed", failed)]
 
+
+MAX_APP_DEFECT_ROUNDS = int(os.getenv("MAX_APP_DEFECT_ROUNDS", "1"))
+_APP_DEFECT_ROUNDS: dict = {}
+_APP_DEFECTS: dict = {}   # defects waiting for the developer round Athena's testcsv.approved starts
+APP_DEFECT_NOTE = ("These rows are right and the deployed app fails them on QA. Reproduce each in a test that "
+                   "behaves like the real page or service (a hand-made fake DOM element that keeps textContent "
+                   "and innerHTML apart hid ONODE-53's bug), see it red, fix the code, and push.")
 
 MAX_DESIGN_MISMATCH_ROUNDS = int(os.getenv("MAX_DESIGN_MISMATCH_ROUNDS", "1"))
 _DESIGN_MISMATCH_ROUNDS: dict = {}

@@ -96,6 +96,38 @@ try:
 finally:
     ar.run_artemis_task = _orig
 
+print("\n== 3b. a correct row the app fails goes to the developer (APP DEFECT, ONODE-53) ==")
+from core.amend_scope import format_app_defects, parse_app_defects  # noqa: E402
+dline = format_app_defects([{"card": "ONODE-53", "case_id": "TC-012", "row_expects": "Screen shows ['ราคา']",
+                             "app_does": "textContent after innerHTML wipes the fields"}])
+check("format/parse round-trip", parse_app_defects("x\n" + dline) == [dline], dline)
+ar.run_artemis_task = lambda task, **kw: "⛔ red\n" + dline
+try:
+    ch._APP_DEFECT_ROUNDS.clear()
+    out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-53"}})
+    rej = next((e for e in out if e["type"] == "code.rejected"), None)
+    check("alone → tests.failed + code.rejected with the defect and the fake-DOM note",
+          [e["type"] for e in out] == ["tests.failed", "code.rejected"] and dline in rej["payload"]["gaps"]
+          and any("fake DOM" in g for g in rej["payload"]["gaps"]), out)
+    check("…once per card per process", [e["type"] for e in ch.on_deploy_done({"payload": {"issue_key": "ONODE-53"}})]
+          == ["tests.failed"])
+    ch._APP_DEFECT_ROUNDS.clear()
+    ch._CSV_DISPUTE_ROUNDS.clear()
+    ar.run_artemis_task = lambda task, **kw: ("⛔ red\n" + dline + "\nCSV DISPUTE: ONODE-53: TC-009 — the row "
+                                              "expects 'a'; the run shows 'b'")
+    _pp = ch._persist_disputes
+    ch._persist_disputes = lambda k, d: None
+    try:
+        out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-53"}})
+    finally:
+        ch._persist_disputes = _pp
+    check("with disputes → Athena first; the defect waits for the developer round her approval starts",
+          [e["type"] for e in out] == ["tests.failed", "design.approved"] and ch._APP_DEFECTS.get("ONODE-53") == [dline],
+          ([e["type"] for e in out], ch._APP_DEFECTS))
+    ch._APP_DEFECTS.clear()
+finally:
+    ar.run_artemis_task = _orig
+
 print("\n== 4. registered and declared ==")
 from core.guardrails import REGISTRY  # noqa: E402
 from core.roles import load_role  # noqa: E402

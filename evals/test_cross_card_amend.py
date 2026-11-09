@@ -118,6 +118,13 @@ try:
     own[0]["ExpectedResult"] = "201 changed"
     check("…and not TC-003 — another card's declaration is not its own",
           "TC-003" in at._check_amend_scope("ONODE-12.csv", own, ""))
+    ac.set_issue_key("ONODE-12")
+    from core.amend_scope import disputed_cases
+    at._DISPUTED.update(disputed_cases("THIS IS A REVISION\n  - CSV DISPUTE: ONODE-12: TC-003 — the row expects 'a'; "
+                                       "the run shows 'b'"))
+    check("ONODE-53: a row Artemis's run disputed is this round's work — its correction is not refused as delivered",
+          at._check_amend_scope("ONODE-12.csv", own, "") == "", at._check_amend_scope("ONODE-12.csv", own, ""))
+    at._DISPUTED.clear()
     ac.set_issue_key(None)
     check("no card in context = the file's own declaration only",
           at._check_amend_scope("ONODE-12.csv", own, "") != "" and at._check_amend_scope("ONODE-12.csv", DELIVERED, "") == "")

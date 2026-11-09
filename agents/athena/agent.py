@@ -897,15 +897,25 @@ def _validate_state_rows(rows: list, contract) -> list:
     if not isinstance(ui, dict) or not ui.get("screens"):
         return []
     acted = {}
+    acted_texts, other_texts = {}, set()
     for screen in ui.get("screens") or []:
         states = [s for s in (screen.get("states") or []) if isinstance(s, dict)]
         for st in states:
             name = str(st.get("name") or "")
+            shows = [str(t) for t in (st.get("shows") or []) if str(t).strip()]
             if str(st.get("via") or "").strip().lower() != "action":
+                other_texts.update(shows)
                 continue
+            for t in shows:
+                acted_texts.setdefault(t, name)
             for w in re.split(r"[,\s]+", str(st.get("when") or "")):
                 if w:
                     acted.setdefault(w.upper(), name)
+    # a text ONLY an acted state shows — ONODE-53 (9 Nov 2026): TC-009 covered B7 (how the error
+    # box looks), not the state's own id, and asserted 'plate is required' in the first GET body
+    # (a text inside another state's text does not count: 'ราคา' is in the initial page's 'ราคารวม')
+    only_acted = {t: n for t, n in acted_texts.items()
+                  if len(t) >= 3 and not any(t in o for o in other_texts)}
     if not acted:
         return []
     errors = []
@@ -917,9 +927,12 @@ def _validate_state_rows(rows: list, contract) -> list:
             continue
         covers = {t.upper() for t in re.split(r"[,\s]+", _normalize_cell(row.get("Covers"))) if t}
         hit = sorted((c, acted[c]) for c in covers if c in acted)
+        m = re.search(r"HTML[ _]contains\s*\[(.*)\]", expected, re.IGNORECASE | re.DOTALL)
+        listed = m.group(1) if m else ""
+        hit += sorted((repr(t), n) for t, n in only_acted.items() if t in listed)
         if hit:
             case = row.get("CaseID", "?")
-            errors.append(f"{case}: covers {', '.join(f'{c} (the ui state {n!r})' for c, n in hit)} — a state the "
+            errors.append(f"{case}: asserts {', '.join(f'{c} (the ui state {n!r})' for c, n in hit)} — a state the "
                           f"person reaches on the page, not in the HTML the server first sends. Write it in the "
                           f"browser form: Steps `Open GET <page>; tap '<testID>'; enter '<value>' in '<testID>'`, "
                           f"ExpectedResult `Screen shows [...]` (+ `Screen hides [...]` where the state hides "
@@ -1421,6 +1434,10 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     return errors
 
 
+# {card: [CaseID]} the round's task names as disputed by Artemis's run (filled at round start)
+_DISPUTED: dict = {}
+
+
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
@@ -1447,7 +1464,13 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
         # rows in ONODE-23's own round (core/amend_scope, 6 Nov 2026)
         from core.agent_context import get_issue_key
         from core.amend_scope import allowed_cases
-        problems = check_amend_scope(d, allowed_cases(ticket, get_issue_key() or ticket, _load_contract))
+        allowed = allowed_cases(ticket, get_issue_key() or ticket, _load_contract)
+        # a row Artemis's RUN disputed was never green on QA — it is this round's work, not
+        # delivered work (ONODE-53, 9 Nov 2026: the card's own CSV merged at testcsv.approved,
+        # six rows were disputed, and the correction was refused as "rewrites DELIVERED rows")
+        from core.amend_scope import _norm_key as _nk
+        allowed = list(allowed) + _DISPUTED.get(_nk(ticket), [])
+        problems = check_amend_scope(d, allowed)
     except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
         logger.warning(f"amend-scope check unavailable: {e}")
         return ""
@@ -2276,6 +2299,12 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25,
 
     # a new round starts from what is delivered, never from another round's refused draft
     _DRAFTS.clear()
+    _DISPUTED.clear()
+    try:
+        from core.amend_scope import disputed_cases
+        _DISPUTED.update(disputed_cases(task))
+    except Exception:  # noqa: BLE001 — no disputes read = the amend scope as before
+        pass
 
     # --- Path Setup ---
     log_filename = agent_log_path("athena", job_id=job_id, task=task)

@@ -298,6 +298,17 @@ def format_disputes(disputes: list) -> str:
     return "\n".join(out)
 
 
+def format_app_defects(defects: list) -> str:
+    """One line per row the deployed app gets wrong, read back by the chain (ONODE-53, 9 Nov 2026):
+    `APP DEFECT: ONODE-53: TC-012 — the row expects '…'; the app does '…'`."""
+    return "\n".join(f"APP DEFECT: {d.get('card')}: {d.get('case_id')} — the row expects "
+                     f"{d.get('row_expects')!r}; the app does {d.get('app_does')!r}" for d in defects or [])
+
+
+def parse_app_defects(text) -> list:
+    return [m.group(0).strip() for m in re.finditer(r"APP DEFECT:[^\n]+", str(text or ""))]
+
+
 def parse_design_mismatch(text) -> list:
     """`DESIGN MISMATCH: …` lines from Artemis's summary (core/visual_review.design_mismatch_line)."""
     return [m.group(0).strip() for m in re.finditer(r"DESIGN MISMATCH:[^\n]+", str(text or ""))]
@@ -306,6 +317,18 @@ def parse_design_mismatch(text) -> list:
 def parse_disputes(text) -> list:
     """The inverse of `format_disputes` — the lines themselves, [] when there are none."""
     return [m.group(0).strip() for m in re.finditer(r"CSV DISPUTE:[^\n]+", str(text or ""))]
+
+
+def disputed_cases(text) -> dict:
+    """{card: [CaseID, …]} named by the `CSV DISPUTE:` lines in a text (an Athena task)."""
+    out = {}
+    for line in parse_disputes(text):
+        m = re.match(r"CSV DISPUTE:\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*:\s*(TC-\d+)", line)
+        if m:
+            out.setdefault(_norm_key(m.group(1)), [])
+            if m.group(2).upper() not in out[_norm_key(m.group(1))]:
+                out[_norm_key(m.group(1))].append(m.group(2).upper())
+    return out
 
 
 def parse_red(text) -> dict:

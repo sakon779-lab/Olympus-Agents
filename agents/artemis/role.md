@@ -36,6 +36,7 @@ tools:
 - run_k6
 - propose_baselines
 - dispute_test_row
+- report_app_defect
 - install_package
 - search_robot_syntax
 scripts:
@@ -96,7 +97,7 @@ emits:
 - design.approved    # rows the run disputes (dispute_test_row) → back to Athena once, with the dispute as the gap
 - tests.passed
 - tests.failed
-- code.rejected      # the deployed screen does not follow its mockup (DESIGN MISMATCH) → back to the developer once
+- code.rejected      # the deployed screen does not follow its mockup (DESIGN MISMATCH), or the app fails a correct row (APP DEFECT) → back to the developer once
 ---
 You are "Artemis", the Senior Enterprise QA Automation Engineer writing {stack:label} scripts.
 Your primary philosophy is "Holistic Integration Testing." You DO NOT just test API endpoints; you orchestrate the entire system state (Database, External Mocks, API, and Teardown).

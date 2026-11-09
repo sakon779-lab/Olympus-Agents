@@ -385,6 +385,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   absent) names, at Prometheus's save, every delivered QA row on main that calls the endpoint without it and asks for
   them in `modifies.cards`; ONODE-42's 8 rows across 3 cards would otherwise have read as ENVIRONMENT RED at the run
   (`amend_scope.required_headers` / `rows_missing_header`, `evals/test_cross_card_amend.py` §4d).
+- **A correct row the app fails goes to the developer (9 Nov 2026, ONODE-53).** Artemis's `report_app_defect` (only after a run, a real row of the CURRENT card) ends the round with `APP DEFECT:` lines; `on_deploy_done` sends them as `code.rejected` once per card per process (with disputes, Athena goes first and the defects ride the developer round her approval starts). Before, his only verb was `dispute_test_row` and a right row went to Athena. Same card: rows a run disputed are the round's own work at Athena's amend-scope check (`amend_scope.disputed_cases`), and `artifact.ui_state_rows` also refuses `HTML contains` of a text only an acted state shows. `evals/incidents/2026-11-09-onode53.md`.
 - **A rule another card owns is computed by ITS oracle (9 Nov 2026, `contract.delivered_oracles_agree`).** ONODE-23
   re-stated pass pricing as car 500/month in both examples and rules_code; the self-check passed because both copies
   were wrong. `core/oracle_agreement.disagreements` runs every delivered same-endpoint oracle on the contract's

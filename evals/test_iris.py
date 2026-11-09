@@ -304,6 +304,18 @@ rows = [{"CaseID": "TC-013", "Steps": "Call GET /web/buy?vehicle=car&months=1",
 errs = _ath._validate_state_rows(rows, {"ui": UIV})
 check("an action state asserted on the first HTML is refused, naming the browser form; a load state and a "
       "browser row are not", len(errs) == 1 and errs[0].startswith("TC-013") and "browser form" in errs[0], errs)
+rows53 = [{"CaseID": "TC-009", "Steps": "Call GET /web/buy?vehicle=car&months=1", "Covers": "B7, X1",
+           "ExpectedResult": "HTTP 200 OK. HTML contains ['class=\"alert-danger\"', 'plate is required']"},
+          {"CaseID": "TC-002", "Steps": "Call GET /web/buy?vehicle=car&months=1", "Covers": "W1",
+           "ExpectedResult": "HTTP 200 OK. HTML contains ['ยืนยันซื้อ']"}]
+UI53 = {"screens": [{"id": "buy", "states": [dict(UIV["screens"][0]["states"][0], shows=["ยืนยันซื้อ", "ราคารวม"]),
+                                            UIV["screens"][0]["states"][1],
+                                            {"name": "success", "when": "W2", "via": "action", "shows": ["ราคา", "active"]}]}]}
+errs = _ath._validate_state_rows(rows53 + [{"CaseID": "TC-003", "Steps": "Call GET /web/buy", "Covers": "W1",
+                                            "ExpectedResult": "HTTP 200 OK. HTML contains ['ราคารวม']"}], {"ui": UI53})
+check("ONODE-53: a row covering a style rule (B7) that asserts a text ONLY an acted state shows is refused too; "
+      "a text inside the first page's own text ('ราคา' in 'ราคารวม') is not",
+      len(errs) == 1 and errs[0].startswith("TC-009") and "plate is required" in errs[0], errs)
 check("a ui that never says `via` (before 9 Nov 2026) is not judged",
       _ath._validate_state_rows(rows, {"ui": {"screens": [{"id": "b", "states": [
           {"name": "initial"}, {"name": "error:plate", "when": "B12"}]}]}}) == [])
