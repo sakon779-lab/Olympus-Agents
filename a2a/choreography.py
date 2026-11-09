@@ -1078,6 +1078,8 @@ def on_deploy_done(event):
     if disputes:
         _CSV_DISPUTES[key] = disputes
         _persist_disputes(key, disputes)
+        from core.amend_scope import disputed_cases, record_disputed
+        record_disputed(disputed_cases("\n".join(disputes)))
         failed["csv_disputes"] = disputes
     # a dispute rides the cross-card revision only when one will actually run; when that revision
     # is spent (or there is none) the disputes go to Athena on their own — ONODE-35 r3 (8 Nov
@@ -1312,6 +1314,8 @@ def on_tests_passed_done(event):
     from agents.themis.agent import advance_card
     advance_card(key, "done")
     _merge_artemis_qa_pr(key)
+    from core.amend_scope import clear_disputed
+    clear_disputed(key)   # green now: its rows are delivered again
     return []
 
 

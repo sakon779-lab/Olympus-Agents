@@ -121,6 +121,9 @@ def allowed_cases(file_key, current_key, contract_of) -> list:
 
     own = _load(fk) if fk else None
     allowed += declared(own)["cases"]
+    # rows a QA run disputed were never green — the card's next rounds may correct them, and every
+    # gate that asks this question (Athena's save, gate 2, Artemis's spec scope) hears the same answer
+    allowed += disputed_for(fk)
     if ck and ck != fk:
         cur = _load(ck)
         allowed += declared(cur)["cards"].get(fk, [])
@@ -329,6 +332,54 @@ def disputed_cases(text) -> dict:
             if m.group(2).upper() not in out[_norm_key(m.group(1))]:
                 out[_norm_key(m.group(1))].append(m.group(2).upper())
     return out
+
+
+def _disputed_file() -> str:
+    import os
+    return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "disputed_cases.json")
+
+
+def _read_disputed() -> dict:
+    import json, os
+    path = _disputed_file()
+    try:
+        return json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def record_disputed(by_card: dict) -> None:
+    """Remember which rows a QA run disputed, per card, until that card's tests pass (ONODE-53,
+    9 Nov 2026: Athena's save admitted the corrected rows, gate 2 refused them as delivered — a
+    second list of the same truth; the store is read by `allowed_cases`, the one place both ask)."""
+    import json, os
+    if not by_card:
+        return
+    data = _read_disputed()
+    for card, cases in by_card.items():
+        k = _norm_key(card)
+        data[k] = sorted(set(data.get(k) or []) | {str(c).strip().upper() for c in cases if str(c).strip()})
+    try:
+        os.makedirs(os.path.dirname(_disputed_file()), exist_ok=True)
+        with open(_disputed_file(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def disputed_for(card) -> list:
+    return list(_read_disputed().get(_norm_key(card)) or []) if card else []
+
+
+def clear_disputed(card) -> None:
+    import json
+    data = _read_disputed()
+    if data.pop(_norm_key(card), None) is not None:
+        try:
+            with open(_disputed_file(), "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
 
 
 def parse_red(text) -> dict:

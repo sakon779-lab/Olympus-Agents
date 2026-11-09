@@ -16,6 +16,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 FAILURES = []
+os.environ["CHAIN_STATE_DIR"] = tempfile.mkdtemp(prefix="fid_chain_")  # dispute stores off the real logs/
 
 
 def check(name, cond, detail=""):

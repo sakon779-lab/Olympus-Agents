@@ -120,11 +120,18 @@ try:
           "TC-003" in at._check_amend_scope("ONODE-12.csv", own, ""))
     ac.set_issue_key("ONODE-12")
     from core.amend_scope import disputed_cases
-    at._DISPUTED.update(disputed_cases("THIS IS A REVISION\n  - CSV DISPUTE: ONODE-12: TC-003 — the row expects 'a'; "
+    import tempfile as _tf
+    import core.amend_scope as _am
+    os.environ["CHAIN_STATE_DIR"] = _tf.mkdtemp(prefix="disputed_")
+    _am.record_disputed(disputed_cases("THIS IS A REVISION\n  - CSV DISPUTE: ONODE-12: TC-003 — the row expects 'a'; "
                                        "the run shows 'b'"))
-    check("ONODE-53: a row Artemis's run disputed is this round's work — its correction is not refused as delivered",
+    check("ONODE-53: a row a QA run disputed is the round's own work — its correction is not refused as delivered",
           at._check_amend_scope("ONODE-12.csv", own, "") == "", at._check_amend_scope("ONODE-12.csv", own, ""))
-    at._DISPUTED.clear()
+    check("…and gate 2 hears the same answer: allowed_cases itself admits it (one list, not two)",
+          "TC-003" in _am.allowed_cases("ONODE-12", "ONODE-12", lambda k: None))
+    _am.clear_disputed("ONODE-12")
+    check("…until the card's tests pass (cleared)", _am.disputed_for("ONODE-12") == [])
+    del os.environ["CHAIN_STATE_DIR"]
     ac.set_issue_key(None)
     check("no card in context = the file's own declaration only",
           at._check_amend_scope("ONODE-12.csv", own, "") != "" and at._check_amend_scope("ONODE-12.csv", DELIVERED, "") == "")

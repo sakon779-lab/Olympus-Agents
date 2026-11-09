@@ -1434,10 +1434,6 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     return errors
 
 
-# {card: [CaseID]} the round's task names as disputed by Artemis's run (filled at round start)
-_DISPUTED: dict = {}
-
-
 def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
@@ -1464,13 +1460,8 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
         # rows in ONODE-23's own round (core/amend_scope, 6 Nov 2026)
         from core.agent_context import get_issue_key
         from core.amend_scope import allowed_cases
-        allowed = allowed_cases(ticket, get_issue_key() or ticket, _load_contract)
-        # a row Artemis's RUN disputed was never green on QA — it is this round's work, not
-        # delivered work (ONODE-53, 9 Nov 2026: the card's own CSV merged at testcsv.approved,
-        # six rows were disputed, and the correction was refused as "rewrites DELIVERED rows")
-        from core.amend_scope import _norm_key as _nk
-        allowed = list(allowed) + _DISPUTED.get(_nk(ticket), [])
-        problems = check_amend_scope(d, allowed)
+        # (rows a QA run disputed are admitted inside allowed_cases — core/amend_scope.disputed_for)
+        problems = check_amend_scope(d, allowed_cases(ticket, get_issue_key() or ticket, _load_contract))
     except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
         logger.warning(f"amend-scope check unavailable: {e}")
         return ""
@@ -2299,10 +2290,10 @@ def run_athena_task(task: str, job_id: str = None, max_steps: int = 25,
 
     # a new round starts from what is delivered, never from another round's refused draft
     _DRAFTS.clear()
-    _DISPUTED.clear()
     try:
-        from core.amend_scope import disputed_cases
-        _DISPUTED.update(disputed_cases(task))
+        # a row a QA run disputed was never green — this round's work, not delivered work (ONODE-53)
+        from core.amend_scope import disputed_cases, record_disputed
+        record_disputed(disputed_cases(task))
     except Exception:  # noqa: BLE001 — no disputes read = the amend scope as before
         pass
 
