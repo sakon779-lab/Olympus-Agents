@@ -63,3 +63,11 @@ breaking_changes (`evals/test_environments.py` §3c). On the real ONODE history,
   to build a backstop that already existed. `close_finding` now closes a fix card that was never built,
   with the reason. The chain's close, which runs after the fix card passed QA (`card_delivered=True`), and a
   card that is already finished are left untouched.
+
+# ONODE-46 (same day): an annotated re-declaration is still the delivered error
+
+ONODE-46 re-declared POST /passes's eleven delivered errors as `… (POST /passes) — UNCHANGED from
+ONODE-23 → 400 "vehicle is required"`. `_inherited_proofs` matched only word for word, so it found
+none, and the DoD refused task_complete three times with all the work done. Now, on an endpoint both
+cards design, an E obligation is identified by its (status, detail), and the compat gate already keeps
+those verbatim (`evals/test_tdd_obligations.py`). On the real branch, all 36 ids are covered.

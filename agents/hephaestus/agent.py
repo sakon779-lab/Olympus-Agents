@@ -352,7 +352,12 @@ def _norm_obligation(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip().lower()
 
 
-def _inherited_proofs(workspace: str, key: str, tc, missing: list) -> set:
+def _endpoints_of(contract) -> set:
+    return {(str(e.get("method") or "").upper(), str(e.get("path") or ""))
+            for e in (contract or {}).get("endpoints") or [] if isinstance(e, dict) and e.get("path")}
+
+
+def _inherited_proofs(workspace: str, key: str, tc, missing: list, contract: dict = None) -> set:
     """Ids among `missing` that a DELIVERED contract already declares, word for word, and that a
     test somewhere on this branch cites under THAT contract's id. A hardening card re-declares
     the endpoint's existing errors for compatibility (ONODE-23 carried E1–E11 from ONODE-8/15);
@@ -362,13 +367,24 @@ def _inherited_proofs(workspace: str, key: str, tc, missing: list) -> set:
     try:
         from core.contract_store import delivered_contracts
         from core.test_obligations import obligations, cited_ids
-        by_text = {}
-        for k, contract, _at in delivered_contracts(key) or []:
-            if str(k).upper() == str(key).upper() or not isinstance(contract, dict):
+        from core.test_obligations import _OUTCOME
+        mine = _endpoints_of(contract)
+        by_text, by_error = {}, {}
+        for k, delivered, _at in delivered_contracts(key) or []:
+            if str(k).upper() == str(key).upper() or not isinstance(delivered, dict):
                 continue
-            for o in obligations(contract):
+            shares = bool(mine & _endpoints_of(delivered))
+            for o in obligations(delivered):
                 by_text.setdefault(_norm_obligation(o.text), set()).add(o.id)
-        if not by_text:
+                # ONODE-46 (9 Nov 2026): the card re-declared POST /passes's eleven delivered errors
+                # as "… (POST /passes) — UNCHANGED from ONODE-23 → 400 \"vehicle is required\"" —
+                # the same errors, annotated, so word-for-word matching found none and the DoD
+                # refused three times. On an endpoint both cards design, an error is its
+                # (status, detail): the compat gate already makes those verbatim.
+                if shares and o.kind == "E":
+                    for sig in _OUTCOME.findall(o.text):
+                        by_error.setdefault(sig, set()).add(o.id)
+        if not by_text and not by_error:
             return set()
         cited = set()
         for root, dirs, files in os.walk(workspace):
@@ -382,7 +398,15 @@ def _inherited_proofs(workspace: str, key: str, tc, missing: list) -> set:
                         cited |= cited_ids(fh.read())
                 except OSError:
                     continue
-        return {o.id for o in missing if by_text.get(_norm_obligation(o.text), set()) & cited}
+        out = set()
+        for o in missing:
+            ids = set(by_text.get(_norm_obligation(o.text), set()))
+            if o.kind == "E":
+                for sig in _OUTCOME.findall(o.text):
+                    ids |= by_error.get(sig, set())
+            if ids & cited:
+                out.add(o.id)
+        return out
     except Exception as e:  # noqa: BLE001
         logger.warning(f"inherited obligations: could not look ({e}) — nothing inherited")
         return set()
@@ -408,10 +432,11 @@ def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
             continue
     cov = unit_coverage(contract, texts)
     if cov["missing"]:
-        inherited = _inherited_proofs(workspace, key, tc, cov["missing"])
+        inherited = _inherited_proofs(workspace, key, tc, cov["missing"], contract)
         if inherited:
             print(f"✅ unit obligations: {sorted(inherited)} already proven by a delivered contract's "
-                  f"tests on this branch (identical text, cited under that card's id)")
+                  f"tests on this branch (identical text, or the same error on the same endpoint, "
+                  f"cited under that card's id)")
             cov["missing"] = [o for o in cov["missing"] if o.id not in inherited]
     if not cov["missing"]:
         if cov["required"]:

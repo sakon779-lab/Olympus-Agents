@@ -202,6 +202,31 @@ with tempfile.TemporaryDirectory() as ws:
                 f.write('it("[X1] something else (ONODE-8)", ...)\n')       # cites the OTHER id
             msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
             check("...but a delivered id cited for a DIFFERENT text proves nothing", "[X2]" in msg, msg)
+            # ONODE-46 (9 Nov 2026): the card re-declared a delivered error ANNOTATED
+            # ("… (POST /passes) — UNCHANGED from ONODE-23 → 400 "vehicle is required"") — same error
+            ANN = dict(CONTRACT, endpoints=[{"method": "POST", "path": "/passes"}], error_contract=[
+                {"condition": "vehicle missing (POST /passes) — UNCHANGED from ONODE-23", "status": 400,
+                 "body": {"detail": "vehicle is required"}}], edge_cases=[], worked_examples=[], business_rules=[])
+            DLV = {"ticket": "ONODE-23", "endpoints": [{"method": "POST", "path": "/passes"}], "error_contract": [
+                {"condition": "vehicle key absent or empty", "status": 400, "body": {"detail": "vehicle is required"}}]}
+            ha._card_contract = lambda ws, key: ANN
+            _cs.delivered_contracts = lambda scope, base_branch="main": [("ONODE-23", DLV, "2026-11-06")]
+            with open(os.path.join(ws, "tests", "old.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("[E1] missing vehicle -> 400 (ONODE-23)", ...)\n')
+            with open(os.path.join(ws, "tests", "passes.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("nothing cited here", ...)\n')
+            check("inherited: the same error (status + detail) on the same endpoint, annotated differently → accepted",
+                  ha._unit_obligation_gaps(ws, "ONODE-46", nodetc, ["tests/passes.test.ts"]) == "",
+                  ha._unit_obligation_gaps(ws, "ONODE-46", nodetc, ["tests/passes.test.ts"]))
+            _cs.delivered_contracts = lambda scope, base_branch="main": [
+                ("ONODE-23", dict(DLV, endpoints=[{"method": "POST", "path": "/other"}]), "2026-11-06")]
+            check("...but the same error on ANOTHER endpoint proves nothing",
+                  "[E1]" in ha._unit_obligation_gaps(ws, "ONODE-46", nodetc, ["tests/passes.test.ts"]))
+            _cs.delivered_contracts = lambda scope, base_branch="main": [("ONODE-23", dict(DLV, error_contract=[
+                {"condition": "x", "status": 400, "body": {"detail": "plate is required"}}]), "2026-11-06")]
+            check("...nor a different detail on the same endpoint",
+                  "[E1]" in ha._unit_obligation_gaps(ws, "ONODE-46", nodetc, ["tests/passes.test.ts"]))
+            ha._card_contract = lambda ws, key: CONTRACT
             _cs.delivered_contracts = lambda scope, base_branch="main": (_ for _ in ()).throw(RuntimeError("no clone"))
             msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
             check("...and when delivered contracts cannot be read, nothing is inherited (strict)", "[X2]" in msg, msg)
