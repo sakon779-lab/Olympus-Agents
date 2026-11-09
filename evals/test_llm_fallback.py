@@ -47,6 +47,8 @@ def fake_impl(messages, _cfg=None, **kw):
 
 
 lc._query_qwen_impl = fake_impl
+import core.history_recorder as _hr  # noqa: E402
+_hr.record_call = lambda *a, **k: None   # an eval writes no logs/history files
 for k in list(os.environ):
     if k.startswith("TESTFB_"):
         del os.environ[k]
@@ -79,6 +81,19 @@ check("once the provider's delay has passed the primary is tried again", calls[0
 calls.clear()
 lc.query_qwen([{"role": "user", "content": "x"}], agent="TestFB", model="gemini-3.6-flash")
 check("a caller that names its own model is never re-routed", [c[0] for c in calls] == ["gemini-3.6-flash"], calls)
+
+print("\n== 3. the provider's words survive the LangChain client ==")
+from core.llm_langchain import _err_text  # noqa: E402
+
+
+class _E(Exception):
+    message = "Error code: 429"
+    body = [{"error": {"message": "Quota exceeded ... Please retry in 19h53m12.5s.", "status": "RESOURCE_EXHAUSTED"}}]
+
+
+t = "Error: Server returned 429 - " + _err_text(_E())
+check("a list body (Gemini's streamed 429) rides along, so the retry delay is read",
+      lc.quota_spent(t) > 19 * 3600, t)
 
 print()
 if FAILURES:

@@ -40,6 +40,17 @@ from core.config import settings
 logger = logging.getLogger("LLMClient")
 
 
+def _err_text(e) -> str:
+    """The provider's own words for a failed call. openai's APIStatusError puts only "Error code: 429"
+    in `message` when the body is not a dict (Gemini's streamed 429 is a list) — the quota details
+    and the "retry in …" that core/llm_client.quota_spent reads live in `body` (ONODE-53, 9 Nov 2026)."""
+    msg = str(getattr(e, "message", None) or e)
+    body = getattr(e, "body", None)
+    if body and str(body) not in msg:
+        msg = f"{msg} - {body}"
+    return msg[:800]
+
+
 def _make_model(cfg, model_name, base_url, temperature, timeout, num_ctx, num_predict, think):
     """The LangChain chat model for this call. Factored out so evals can swap in a fake."""
     if cfg["provider"] == "ollama":
@@ -133,7 +144,7 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
             out, usage, took = _chat_native(llm, messages, cfg, model_name, tools)
         except Exception as e:  # noqa: BLE001
             status = getattr(e, "status_code", None)
-            msg = str(getattr(e, "message", None) or e)[:400]
+            msg = _err_text(e)
             logger.error(f"❌ [langchain native] {type(e).__name__}: {msg}")
             return (f"Error: Server returned {status} - {msg}" if status
                     else f"Error: {type(e).__name__}: {msg}")
@@ -171,7 +182,7 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
                 usage = chunk.usage_metadata
     except Exception as e:  # noqa: BLE001
         status = getattr(e, "status_code", None)
-        msg = str(getattr(e, "message", None) or e)[:400]
+        msg = _err_text(e)
         logger.error(f"❌ [langchain] {type(e).__name__}: {msg}")
         if status:
             return f"Error: Server returned {status} - {msg}"
