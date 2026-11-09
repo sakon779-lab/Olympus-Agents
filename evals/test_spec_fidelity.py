@@ -258,6 +258,33 @@ if csv_text and spec_text:
 else:
     print("  SKIP no QA clone with ONODE-4 on origin/main")
 
+print("\n== raw bytes under a JSON Content-Type are a Buffer (ONODE-46, 9 Nov 2026) ==")
+from agents.artemis.agent import raw_string_json_bodies  # noqa: E402
+SPEC = """
+test("TC-001 malformed", async ({ api }) => {
+  const res = await api.post("/passes", {
+    headers: { "Content-Type": "application/json" },
+    data: "{bad",
+  });
+});
+test("TC-002 raw ok", async ({ api }) => {
+  const res = await api.post("/passes", { headers: { "content-type": "application/json" }, data: Buffer.from("{bad") });
+});
+test("TC-003 object", async ({ api }) => {
+  const res = await api.post("/passes", { headers: { "Content-Type": "application/json" }, data: { vehicle: "car" } });
+});
+test("TC-004 helper", async ({ api }) => {
+  const res = await api.post("/passes", { headers: { "Content-Type": "application/json" }, data: padded(1048576) });
+});
+test("TC-005 xml", async ({ api }) => {
+  const res = await api.post("/passes", { headers: { "Content-Type": "application/xml" }, data: "<a/>" });
+});
+"""
+lines = raw_string_json_bodies(SPEC)
+check("a string `data` under a JSON Content-Type is named (literal and string-returning call)",
+      len(lines) == 2 and lines[0] == 3, lines)
+check("…a Buffer, an object, or a non-JSON Content-Type is not", all(x not in lines for x in (10, 13, 19)), lines)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -246,6 +246,31 @@ def _spec_cases(spec_text: str) -> dict:
             for i, m in enumerate(hits)}
 
 
+# A request whose JSON Content-Type rides with a STRING `data` (ONODE-46, 9 Nov 2026): Playwright
+# JSON-encodes that string, so `data: "{bad"` goes out as the valid JSON `"{bad"` and the route
+# answers its own validation error. Artemis read the four red rows as an app defect; the app
+# answered the real bytes correctly (400 "request body must be valid JSON"). Raw bytes are a Buffer.
+_JSON_CT = re.compile(r"""["']content-type["']\s*:\s*["'][^"']*json""", re.IGNORECASE)
+_STRING_DATA = re.compile(r"""\bdata\s*:\s*(?:["'`]|[A-Za-z_]\w*\s*\()""")
+
+
+def raw_string_json_bodies(spec_text: str) -> list:
+    """Request option blocks that send a JSON Content-Type with `data:` given as a string literal
+    or a string-returning call — what Playwright re-encodes. `Buffer.from(...)` is the raw form."""
+    out = []
+    for m in re.finditer(r"\.(?:post|put|patch|fetch|delete)\(\s*[^,]+,\s*\{", spec_text):
+        depth, j = 1, m.end()
+        while j < len(spec_text) and depth:
+            depth += {"{": 1, "}": -1}.get(spec_text[j], 0)
+            j += 1
+        block = spec_text[m.end():j]
+        dm = _STRING_DATA.search(block)
+        if _JSON_CT.search(block) and dm and not re.match(r"data\s*:\s*Buffer\.", block[dm.start():]):
+            line = spec_text[:m.start()].count("\n") + 1
+            out.append(line)
+    return out
+
+
 def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
     """The Playwright twin of _check_csv_fidelity — and the one place the row's WORLD is checked.
 
@@ -273,6 +298,11 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
     shared = "\n".join(re.findall(r"test\.(?:before|after)Each\([\s\S]*?\n\s*\}\);", spec_text))
 
     problems = []
+    for line in raw_string_json_bodies(spec_text):
+        problems.append(f"line {line}: a JSON Content-Type with `data:` as a STRING — Playwright JSON-encodes "
+                        f"that string, so the server receives a valid JSON string, never the bytes you wrote "
+                        f"(`data: \"{{bad\"` arrives as `\"{{bad\"`). Send raw bytes: `data: Buffer.from(\"{{bad\")`. "
+                        f"Until then a red row here is the TEST, not the app.")
     # the other direction: a test whose row is no longer in the CSV (a retired row — ONODE-32 r8,
     # 8 Nov 2026: Athena retired TC-011, its test stayed on QA main, and the round said "green")
     for case_id in sorted(set(cases) - set(expectations)):

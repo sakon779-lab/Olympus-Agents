@@ -7,3 +7,6 @@
 - ❌ CSS/XPath chains that encode layout (`div > div:nth-child(3)`) when a role, label or test id exists.
 - ❌ Hardcoded hosts, ports, credentials or absolute dates — use config, fixtures and generated values.
 - ❌ Running code inside the browser through a tool to "check" something — the spec is the check.
+- ❌ `data: "<raw text>"` with a JSON `Content-Type` — Playwright JSON-ENCODES a string under that header,
+  so `{bad` goes out as the valid JSON `"{bad"` and the server answers a different error. Malformed or
+  exact bytes go as `data: Buffer.from("{bad")` (ONODE-46: four rows read as an app defect were this).
