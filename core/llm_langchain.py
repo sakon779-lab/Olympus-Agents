@@ -56,7 +56,8 @@ def _make_model(cfg, model_name, base_url, temperature, timeout, num_ctx, num_pr
               streaming=True, stream_usage=True)
     if num_predict and num_predict > 0:
         kw["max_tokens"] = num_predict
-    if think is not None:
+    from core.llm_client import speaks_thinking_param
+    if think is not None and speaks_thinking_param(base_url):
         kw["extra_body"] = {"thinking": {"type": "enabled" if think else "disabled"}}
     return ChatOpenAI(**kw)
 

@@ -26,6 +26,15 @@ _SESSION = make_session(browser=True)
 # ✅ Setup Logger
 logger = logging.getLogger("LLM_Client")
 
+
+def speaks_thinking_param(base_url) -> bool:
+    """Whether the provider accepts DeepSeek's `thinking: {type: enabled|disabled}` field. An
+    OpenAI-compatible endpoint that does not know it refuses the WHOLE request: Iris on Gemini
+    (9 Nov 2026) got 400 on every call of the chain because her loop passes think=False, while a
+    plain call without `think` worked. Unknown providers are not sent a field they may refuse."""
+    u = str(base_url or "").lower()
+    return "deepseek" in u
+
 def allowed_gai_family():
     return socket.AF_INET
 
@@ -202,7 +211,7 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
     }
     if num_predict and num_predict > 0:
         payload["max_tokens"] = num_predict
-    if think is not None:
+    if think is not None and speaks_thinking_param(base_url):
         payload["thinking"] = {"type": "enabled" if think else "disabled"}
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 

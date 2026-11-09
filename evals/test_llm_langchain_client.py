@@ -80,6 +80,18 @@ class Err(Exception):
     message = "invalid key"
 
 
+print("== 0. the DeepSeek `thinking` field goes only to a provider that knows it (Iris on Gemini, 9 Nov 2026) ==")
+from core.llm_client import speaks_thinking_param  # noqa: E402
+check("DeepSeek gets it", speaks_thinking_param("https://api.deepseek.com/v1"))
+check("Gemini's OpenAI-compatible endpoint does not (it answers 400 to the whole request)",
+      not speaks_thinking_param("https://generativelanguage.googleapis.com/v1beta/openai/"))
+_cfg = {"provider": "openai", "api_key": "x"}
+_m = ll._make_model(_cfg, "gemini-3.6-flash", "https://generativelanguage.googleapis.com/v1beta/openai/", 0.2, 30, 0, 100, False)
+check("…so the LangChain model for Gemini carries no extra_body thinking",
+      not (getattr(_m, "extra_body", None) or {}).get("thinking"), getattr(_m, "extra_body", None))
+_m = ll._make_model(_cfg, "deepseek-v4-flash", "https://api.deepseek.com/v1", 0.2, 30, 0, 100, False)
+check("…and the one for DeepSeek does", (getattr(_m, "extra_body", None) or {}).get("thinking") == {"type": "disabled"})
+
 print("== 1-3. langchain path: thinking printed not returned · think forwarded · usage recorded ==")
 settings.LLM_CLIENT = "langchain"
 ll._make_model = fake_factory([

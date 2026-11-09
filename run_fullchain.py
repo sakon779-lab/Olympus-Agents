@@ -41,6 +41,7 @@ from a2a.choreography import register_all
 # Resuming assumes the artifacts earlier stages produce already exist (see module docstring).
 ENTRY_POINTS = {
     "design.requested",  # full: Prometheus → Themis(gate1) → {Athena, Hephaestus} → …
+    "ui.requested",      # a UI card whose contract is published: Iris draws, then gate 1 goes on
     "design.approved",   # skip Prometheus+Themis: Athena+Hephaestus on the published contract
     "testcsv.ready",     # re-run Themis gate2 against the existing test CSV
     "testcsv.approved",  # skip gate 2: publish the CSV PR and run Hephaestus on the approved design
