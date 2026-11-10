@@ -157,6 +157,45 @@ finally:
     else:
         os.environ["OLYMPUS_RERANKER_OWNER"] = orig_owner
 
+print("== one GPU reranker per machine, however many Apollo servers run (10 Nov 2026) ==")
+# the Claude app starts an Apollo MCP server per conversation; every one was the "owner" and each
+# put 1.1 GB on the card. A machine-wide OS file lock gives the card to the first; the rest go CPU.
+import subprocess as _sp  # noqa: E402
+import tempfile as _tf  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_lock = os.path.join(_tf.mkdtemp(prefix="rrlock_"), "gpu.lock")
+_env = dict(os.environ, RERANKER_GPU_LOCK=_lock, PYTHONIOENCODING="utf-8")
+os.environ["RERANKER_GPU_LOCK"] = _lock
+orig_dev, orig_owner = settings.RERANKER_DEVICE, os.environ.get("OLYMPUS_RERANKER_OWNER")
+settings.RERANKER_DEVICE = "auto"
+os.environ["OLYMPUS_RERANKER_OWNER"] = "1"
+rr.release_gpu_slot()
+_child = _sp.Popen([sys.executable, "-c",
+                    "import sys; sys.path.insert(0, r'" + ROOT + "'); import core.reranker as r; "
+                    "print('held' if r.claim_gpu_slot() else 'lost', flush=True); sys.stdin.read()"],
+                   stdin=_sp.PIPE, stdout=_sp.PIPE, text=True, env=_env)
+try:
+    check("another Apollo server took the slot first", _child.stdout.readline().strip() == "held")
+    check("…so this one reranks on CPU, even with the card empty", rr._pick_device(FakeCuda(free_mb=8000)) == "cpu")
+    check("…and can name who holds it (a pid, not this process)", rr.gpu_slot_holder().isdigit() and rr.gpu_slot_holder() != str(os.getpid()))
+finally:
+    _child.stdin.close()
+    _child.wait(timeout=20)
+check("the holder ended (the OS released its lock) → the next server gets the card",
+      rr._pick_device(FakeCuda(free_mb=8000)) == "cuda")
+check("…and holds it: a second claim in the same process stays true", rr.claim_gpu_slot() is True)
+rr._pick_device(FakeCuda(free_mb=500))
+_c2 = _sp.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'" + ROOT + "'); import core.reranker as r; "
+               "print('held' if r.claim_gpu_slot() else 'lost')"], capture_output=True, text=True, env=_env, timeout=60)
+check("a server that falls back to CPU (VRAM too tight) gives the slot back", _c2.stdout.strip() == "held")
+rr.release_gpu_slot()
+settings.RERANKER_DEVICE = orig_dev
+os.environ.pop("RERANKER_GPU_LOCK", None)
+if orig_owner is None:
+    os.environ.pop("OLYMPUS_RERANKER_OWNER", None)
+else:
+    os.environ["OLYMPUS_RERANKER_OWNER"] = orig_owner
+
 print("== the search lines actually call the reranker ==")
 from core.tools import neo4j_ops
 

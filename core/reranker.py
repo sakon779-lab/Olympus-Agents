@@ -52,6 +52,79 @@ def is_enabled() -> bool:
     return os.environ.get("RERANKER_ENABLED", "true").strip().lower() not in ("false", "0", "no")
 
 
+_GPU_SLOT = None   # the open lock file while this process holds the machine's one GPU reranker
+
+
+def _gpu_lock_path() -> str:
+    import tempfile
+    return os.getenv("RERANKER_GPU_LOCK") or os.path.join(tempfile.gettempdir(), "olympus_reranker_gpu.lock")
+
+
+def gpu_slot_holder() -> str:
+    """The pid written by whoever holds the GPU slot ("" when unknown)."""
+    try:
+        with open(_gpu_lock_path(), "rb") as f:
+            f.seek(16)
+            return f.read(32).decode("ascii", "ignore").strip("\x00 \r\n")
+    except OSError:
+        return ""
+
+
+def claim_gpu_slot() -> bool:
+    """Take the machine's ONE GPU reranker slot: an OS lock on a file, held open for the life of
+    this process and released by the OS when it ends, crash included. 10 Nov 2026: the Claude app
+    starts an Apollo MCP server per conversation, every one of them is the "owner", and each put
+    its own 1.1 GB reranker on the card (two of them plus the embeddings filled 5.7 of 8 GB while
+    another session needed it). The first owner gets the card; every later one reranks on CPU."""
+    global _GPU_SLOT
+    if _GPU_SLOT is not None:
+        return True
+    path = _gpu_lock_path()
+    try:
+        # read-write, created if absent, never truncated ("a" mode would append every write)
+        f = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)), "r+b")
+    except OSError as e:
+        logger.warning(f"⚠️ reranker GPU lock unavailable ({e}) — CPU")
+        return False
+    try:
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    try:
+        f.seek(16)
+        f.write(str(os.getpid()).encode("ascii").ljust(32, b" "))
+        f.flush()
+    except OSError:
+        pass
+    _GPU_SLOT = f
+    return True
+
+
+def release_gpu_slot() -> None:
+    global _GPU_SLOT
+    f, _GPU_SLOT = _GPU_SLOT, None
+    if f is None:
+        return
+    try:
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    f.close()
+
+
 def _pick_device(torch) -> str:
     """เลือก device ของ reranker — GPU เฉพาะเมื่อยังมีที่ว่างพอจริงๆ
 
@@ -82,6 +155,10 @@ def _pick_device(torch) -> str:
 
     if not torch.cuda.is_available():
         return "cpu"
+    if not claim_gpu_slot():
+        who = gpu_slot_holder()
+        logger.info(f"reranker on CPU — another Apollo server{f' (pid {who})' if who else ''} holds the GPU reranker")
+        return "cpu"
     try:
         free_bytes, _total = torch.cuda.mem_get_info()
         free_mb = free_bytes / 1024 / 1024
@@ -89,11 +166,13 @@ def _pick_device(torch) -> str:
         if free_mb < need:
             logger.warning(f"⚠️ VRAM ว่าง {free_mb:.0f}MB < {need}MB ที่ต้องการ — reranker ลง CPU "
                            f"(ปรับได้ที่ RERANKER_DEVICE / RERANKER_MIN_FREE_VRAM_MB)")
+            release_gpu_slot()   # not using the card: a later server may
             return "cpu"
         logger.info(f"🎮 VRAM ว่าง {free_mb:.0f}MB — reranker ขึ้น GPU")
         return "cuda"
     except Exception as e:
         logger.warning(f"⚠️ อ่าน VRAM ไม่ได้ ({e}) — reranker ลง CPU เพื่อความปลอดภัย")
+        release_gpu_slot()
         return "cpu"
 
 

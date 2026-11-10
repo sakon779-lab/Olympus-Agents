@@ -115,7 +115,7 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   never re-placed on a full card. (2) every process that touched `search_knowledge_graph` loaded its
   own 1.1 GB reranker on the card (2 Apollo servers + kb_sync + Ares + the chain = full). Under
   `RERANKER_DEVICE=auto` only the reranker OWNER — `server_apollo.py`, `OLYMPUS_RERANKER_OWNER=1` —
-  goes to the GPU; everyone else reranks on CPU (seconds). Read `.env` values through `settings`,
+  goes to the GPU; everyone else reranks on CPU (seconds). And only ONE owner per machine (10 Nov 2026): the Claude app starts an Apollo server per conversation, so the first takes an OS file lock (`reranker.claim_gpu_slot`, `%TEMP%/olympus_reranker_gpu.lock`, released by the OS when it exits) and later servers rerank on CPU — two of them had held 2.2 GB while another session needed the card. Read `.env` values through `settings`,
   never `os.getenv` (`VLM_API_KEY` fell the same way that morning). `evals/test_reranker.py`.
 
 ## Critical Patterns
