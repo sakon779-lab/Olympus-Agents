@@ -126,6 +126,47 @@ try:
           [e["type"] for e in out] == ["tests.failed", "design.approved"] and ch._APP_DEFECTS.get("ONODE-53") == [dline],
           ([e["type"] for e in out], ch._APP_DEFECTS))
     ch._APP_DEFECTS.clear()
+    check("…with a defect riding along, the round is NOT marked CSV-only", not ch._csv_only_rounds().get("ONODE-53"))
+
+    # a dispute-only round: Athena corrects rows, the developer is not called (ONODE-53, 10 Nov 2026)
+    ch._CSV_DISPUTE_ROUNDS.clear()
+    ar.run_artemis_task = lambda task, **kw: ("⛔ red\nCSV DISPUTE: ONODE-53: TC-009 — the row expects 'a'; "
+                                              "the run shows 'b'")
+    _pp = ch._persist_disputes
+    ch._persist_disputes = lambda k, d: None
+    try:
+        out = ch.on_deploy_done({"payload": {"issue_key": "ONODE-53"}})
+    finally:
+        ch._persist_disputes = _pp
+    check("a dispute alone → Athena, and the round is marked CSV-only",
+          [e["type"] for e in out] == ["tests.failed", "design.approved"] and ch._csv_only_rounds().get("ONODE-53"), out)
+    import agents.hephaestus.agent as hp
+    _hrun, _merged, _maint, _hdiff = hp.run_hephaestus_task, ch._card_code_merged, ch._maintenance_only, ch._hephaestus_diff
+    called = []
+    hp.run_hephaestus_task = lambda task, **kw: called.append(task) or "✅ done"
+    ch._card_code_merged = lambda k: True
+    ch._maintenance_only = lambda k: False
+    try:
+        out = ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-53"}})
+        check("…its approval skips the developer: code.merged (already merged), no Hephaestus round",
+              [e["type"] for e in out] == ["code.merged"] and out[0]["payload"].get("csv_only") and not called, (out, called))
+        check("…and the mark is spent: the next hand-off runs him", not ch._csv_only_rounds().get("ONODE-53"))
+        ch._mark_csv_only("ONODE-53")
+        ch._card_code_merged = lambda k: False
+        ch._hephaestus_diff = lambda k: ""
+        ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-53"}})
+        check("…but a card whose code is NOT merged yet still gets its developer round", len(called) == 1, called)
+        ch._mark_csv_only("ONODE-53")
+        _pt = __import__("agents.prometheus.agent", fromlist=["x"])
+        _prun = _pt.run_prometheus_task
+        _pt.run_prometheus_task = lambda task, **kw: "⛔ stub"
+        try:
+            ch.on_design_requested({"payload": {"issue_key": "ONODE-53"}})
+        finally:
+            _pt.run_prometheus_task = _prun
+        check("…and a design revision clears the mark (it may change code)", not ch._csv_only_rounds().get("ONODE-53"))
+    finally:
+        hp.run_hephaestus_task, ch._card_code_merged, ch._maintenance_only, ch._hephaestus_diff = _hrun, _merged, _maint, _hdiff
 finally:
     ar.run_artemis_task = _orig
 

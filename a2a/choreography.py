@@ -108,6 +108,7 @@ MAX_DESIGN_REVISIONS = 2
 def on_design_requested(event):
     key = _key(event)
     payload = event.get("payload", {})
+    _take_csv_only(key)   # a design revision may change code: the developer is never skipped after one
     settings.CURRENT_AGENT_NAME = "Prometheus"
     from agents.prometheus.agent import run_prometheus_task
     task = f"Design the technical Design Contract for Jira Ticket: {key}"
@@ -438,6 +439,16 @@ def on_design_approved_hephaestus(event):
     key = _key(event)
     if _maintenance_only(key):
         return _deliver_contract_branch(key)
+    # A round that only corrected disputed CSV rows changes no code. ONODE-53 (9 Nov 2026): every
+    # dispute-only Athena round still started a full Hephaestus LLM round. It re-read the card,
+    # re-ran the tests, found nothing to change and ended with "nothing new to review". When the
+    # card's code is already merged and no app defect waits for the developer, the shipped code
+    # goes straight back to deploy and QA. Anything else (defects pending, code not merged yet)
+    # runs him as before.
+    if _take_csv_only(key) and not _APP_DEFECTS.get(key) and _card_code_merged(key):
+        logger.info(f"⏭️ {key}: the round only corrected disputed CSV rows and the card's code is merged — "
+                    f"no developer round; on to deploy/QA")
+        return [make_event("code.merged", {"issue_key": key, "already_merged": True, "csv_only": True})]
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
@@ -1091,6 +1102,8 @@ def on_deploy_done(event):
             _CSV_DISPUTE_ROUNDS[key] = n + 1
             _CSV_DISPUTES.pop(key, None)
             _persist_disputes(key, [])
+            if not defects:
+                _mark_csv_only(key)   # Hephaestus is skipped when this round's CSV is approved
             logger.warning(f"🔁 {key}: Artemis's run disputes {len(disputes)} CSV row(s) — back to Athena "
                            f"({n + 1}/{MAX_CSV_DISPUTE_ROUNDS})")
             return [make_event("tests.failed", failed),
@@ -1141,6 +1154,47 @@ _MAINT_GATE3_ROUNDS: dict = {}   # gate-3 rejections of a maintenance card's con
 
 def _disputes_file() -> str:
     return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "csv_disputes.json")
+
+
+def _csv_only_file() -> str:
+    return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "csv_only_rounds.json")
+
+
+def _csv_only_rounds() -> dict:
+    import json
+    try:
+        path = _csv_only_file()
+        return json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark_csv_only(key: str) -> None:
+    """This card's next Athena round only corrects disputed rows: no code changes. The mark is
+    persisted so it outlives the process, like the disputes themselves."""
+    import json
+    data = _csv_only_rounds()
+    data[key] = True
+    try:
+        os.makedirs(os.path.dirname(_csv_only_file()), exist_ok=True)
+        with open(_csv_only_file(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError as e:
+        logger.warning(f"csv-only mark for {key} not persisted: {e}")
+
+
+def _take_csv_only(key: str) -> bool:
+    """Read and clear the mark: it decides one developer hand-off, never two."""
+    import json
+    data = _csv_only_rounds()
+    if not data.pop(key, None):
+        return False
+    try:
+        with open(_csv_only_file(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+    return True
 
 
 def _persist_disputes(key: str, disputes) -> None:
