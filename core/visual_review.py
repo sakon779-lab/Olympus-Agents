@@ -56,6 +56,36 @@ def _parse(raw: str) -> Optional[dict]:
     return {"visible": [str(t) for t in vis], "not_visible": [str(t) for t in nv]}
 
 
+def _reads() -> int:
+    """How many times the VLM reads one picture before a verdict (odd, 1..7). ONODE-53 (9 Nov 2026):
+    three byte-identical pictures got different verdicts in one round at temperature 0.1. One read
+    is a coin the gate flips; a majority of three is the gate's answer. The first two reads agreeing
+    settle it, so the usual cost is two calls."""
+    try:
+        n = int(os.getenv("VISUAL_REVIEW_READS", "3"))
+    except ValueError:
+        n = 3
+    n = max(1, min(7, n))
+    return n if n % 2 else n + 1
+
+
+def _majority(read, n: int, key) -> tuple:
+    """Call `read()` until the readable answers' `key` has a strict majority of `n`, or `n` calls.
+    -> (winning key | None, the answers that voted for it, every readable answer)."""
+    answers = []
+    for _ in range(n):
+        a = read()
+        if a is not None:
+            answers.append(a)
+        votes = {}
+        for x in answers:
+            votes.setdefault(key(x), []).append(x)
+        for k, group in votes.items():
+            if len(group) > n // 2:
+                return k, group, answers
+    return None, [], answers
+
+
 def review_shot(png_path: str, shows: List[str], hides: List[str]) -> dict:
     """{"ok": True|False|None, "missing": [shows not seen], "forbidden": [hides seen],
     "error": str|None, "raw": str}. ok=None = unreviewed (no expectations, or the VLM could not
@@ -69,15 +99,31 @@ def review_shot(png_path: str, shows: List[str], hides: List[str]) -> dict:
     except OSError as e:
         return {"ok": None, "missing": [], "forbidden": [], "error": f"cannot read {png_path}: {e}", "raw": ""}
     from core.vlm_client import describe_image
-    raw = describe_image(data, PROMPT % json.dumps(texts, ensure_ascii=False)) or ""
-    parsed = _parse(raw)
-    if parsed is None:
+    raws: List[str] = []
+
+    def read():
+        raw = describe_image(data, PROMPT % json.dumps(texts, ensure_ascii=False)) or ""
+        raws.append(raw)
+        parsed = _parse(raw)
+        if parsed is None:
+            return None
+        visible = set(parsed["visible"])
+        return ([t for t in shows or [] if t not in visible], [t for t in hides or [] if t in visible])
+
+    n = _reads()
+    won, _group, answers = _majority(read, n, key=lambda a: (tuple(a[0]), tuple(a[1])))
+    last = (raws[-1] if raws else "")[:300]
+    if not answers:
         logger.warning(f"visual review: the VLM gave no readable answer for {os.path.basename(png_path)}")
-        return {"ok": None, "missing": [], "forbidden": [], "error": "the VLM gave no readable answer", "raw": raw[:300]}
-    visible = set(parsed["visible"])
-    missing = [t for t in shows or [] if t not in visible]
-    forbidden = [t for t in hides or [] if t in visible]
-    return {"ok": not missing and not forbidden, "missing": missing, "forbidden": forbidden, "error": None, "raw": raw[:300]}
+        return {"ok": None, "missing": [], "forbidden": [], "error": "the VLM gave no readable answer", "raw": last}
+    if won is None:
+        # no reading won a majority: unreviewed, flagged for a person, never a pass
+        split = f"the VLM's {len(answers)} reading(s) disagreed with each other"
+        logger.warning(f"visual review: {os.path.basename(png_path)}: {split}")
+        return {"ok": None, "missing": [], "forbidden": [], "error": split, "raw": last, "reads": len(raws)}
+    missing, forbidden = list(won[0]), list(won[1])
+    return {"ok": not missing and not forbidden, "missing": missing, "forbidden": forbidden, "error": None,
+            "raw": last, "reads": len(raws)}
 
 
 def review_baselines(workspace: str, rels: List[str], expectations: Dict[str, dict]) -> List[dict]:
@@ -215,11 +261,24 @@ def design_fidelity(shot_png: str, mockup_html: str, state: str) -> dict:
     if not pair:
         return {"ok": None, "differences": [], "error": "could not compose the comparison image"}
     from core.vlm_client import describe_image
-    parsed = _parse_fidelity(describe_image(pair, FIDELITY_PROMPT) or "")
-    if parsed is None:
-        return {"ok": None, "differences": [], "error": "the VLM gave no readable answer"}
-    ok = parsed["matches"] or not parsed["differences"]
-    return {"ok": ok, "differences": [] if ok else parsed["differences"], "error": None}
+    calls = []
+
+    def read():
+        calls.append(1)
+        parsed = _parse_fidelity(describe_image(pair, FIDELITY_PROMPT) or "")
+        if parsed is None:
+            return None
+        ok = parsed["matches"] or not parsed["differences"]
+        return {"ok": ok, "differences": [] if ok else parsed["differences"]}
+
+    won, group, answers = _majority(read, _reads(), key=lambda a: a["ok"])
+    if not answers:
+        return {"ok": None, "differences": [], "error": "the VLM gave no readable answer", "reads": len(calls)}
+    if won is None:
+        # a split reader is not a verdict either way: reported for a person, never a pass
+        return {"ok": None, "differences": [d for a in answers for d in a["differences"]][:6],
+                "error": f"the VLM's {len(answers)} reading(s) disagreed with each other", "reads": len(calls)}
+    return {"ok": won, "differences": [] if won else group[0]["differences"], "error": None, "reads": len(calls)}
 
 
 def review_design(workspace: str, rels: List[str], ui: dict, mockup_html: str, covers_of: Dict[str, List[str]],

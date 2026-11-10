@@ -1314,6 +1314,13 @@ def _merge_artemis_qa_pr(key: str) -> bool:
         if not branch or branch in ("main", "master", "HEAD"):
             logger.info(f"qa merge: no QA branch to merge for {key} (on '{branch}')")
             return False
+        # a round with nothing to publish opened no PR (ONODE-32 r11, 10 Nov 2026): say so, do not
+        # report a failed merge or comment on a PR that does not exist
+        pr = subprocess.run(["gh", "pr", "view", branch, "--json", "state", "-q", ".state"],
+                            cwd=ws, capture_output=True, text=True, timeout=30)
+        if pr.returncode != 0 and "no pull requests found" in (pr.stderr or "").lower():
+            logger.info(f"qa merge: {key} opened no QA PR this round (nothing to publish) — nothing to merge")
+            return False
         from core.visual import baseline_dirs
         bdirs = [d.rstrip("/") + "/" for d in baseline_dirs(ws)]
         changes = _qa_pr_changes(ws)

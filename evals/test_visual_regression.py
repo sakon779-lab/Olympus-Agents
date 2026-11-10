@@ -232,6 +232,21 @@ check("review_shot: unreviewed is ok=None", v["ok"] is None and v["error"])
 ANSWERS["reply"] = _json.dumps({"visible": [], "not_visible": ["Err", "Buy"]})
 v = _vr.review_shot(os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png"), ["Err"], ["Buy"])
 check("review_shot: a shown text not seen = missing, ok False", v["ok"] is False and v["missing"] == ["Err"] and v["forbidden"] == [])
+_png = os.path.join(ws, "baselines", "mobile", "X-1-TC-006.png")
+_seen = ['{"visible": ["Err"], "not_visible": ["Buy"]}', '{"visible": ["Err", "Buy"], "not_visible": []}',
+         '{"visible": ["Err"], "not_visible": ["Buy"]}']
+_orig_di = _vlm.describe_image
+_vlm.describe_image = lambda data, prompt="": _seen.pop(0)
+try:
+    _vv = _vr.review_shot(_png, ["Err"], ["Buy"])
+    check("review_shot: a 2–1 majority wins (the stray read that saw 'Buy' is outvoted)",
+          _vv["ok"] is True and _vv["reads"] == 3 and not _seen, _vv)
+    _seen[:] = ['{"visible": ["Err"], "not_visible": ["Buy"]}', '{"visible": [], "not_visible": ["Err", "Buy"]}', "no json"]
+    _vv = _vr.review_shot(_png, ["Err"], ["Buy"])
+    check("review_shot: readings that never agree are unreviewed (ok=None), never a pass",
+          _vv["ok"] is None and "disagreed" in (_vv["error"] or ""), _vv)
+finally:
+    _vlm.describe_image = _orig_di
 check("review_shot: no expectations = unreviewed", _vr.review_shot("nowhere.png", [], [])["ok"] is None)
 check("report lines", any("⛔" in ln for ln in _vr.report([dict(v, case="TC-006")])))
 check("the role declares the review guard", "tool.visual_review" in load_role("Artemis").guardrails)

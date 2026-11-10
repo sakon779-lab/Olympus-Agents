@@ -145,8 +145,8 @@ try:
         orig_review, orig_mode = ch._review_added_baselines, type(ch.settings).gate3_mode_for
 
         class _Done:
-            def __init__(self, rc=0, out=""):
-                self.returncode, self.stdout, self.stderr = rc, out, ""
+            def __init__(self, rc=0, out="", err=""):
+                self.returncode, self.stdout, self.stderr = rc, out, err
 
         def fake_git(cmd, cwd=None, **kw):
             if "rev-parse --abbrev-ref HEAD" in cmd:
@@ -184,6 +184,14 @@ try:
             GIT["diff"] = "A\ttests/node_demo/ONODE-9.spec.ts\n"
             GH.clear()
             check("no baseline at all (an API suite) → merged", ch._merge_artemis_qa_pr("ONODE-9") is True and ["gh", "pr", "merge"] in GH, GH)
+            # ONODE-32 r11 (10 Nov 2026): nothing to publish → no PR → no "merge failed", no comment
+            _fr = _sp.run
+            _sp.run = lambda cmd, **kw: (GH.append(cmd[:3]) or _Done(1, "", 'no pull requests found for branch "x"'))                 if cmd[:3] == ["gh", "pr", "view"] else fake_run(cmd, **kw)
+            GH.clear()
+            check("a round that opened no PR → nothing to merge, no comment, no merge attempt",
+                  ch._merge_artemis_qa_pr("ONODE-9") is False and ["gh", "pr", "merge"] not in GH
+                  and ["gh", "pr", "comment"] not in GH, GH)
+            _sp.run = _fr
             type(ch.settings).gate3_mode_for = lambda self, key=None: "advisory"
             GH.clear()
             check("mode advisory → never merges", ch._merge_artemis_qa_pr("ONODE-9") is False and GH == [], GH)

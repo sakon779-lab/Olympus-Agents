@@ -70,6 +70,29 @@ ANSWER["v"] = "I think they look similar."
 check("an unreadable answer is ok=None — never a pass", vr.design_fidelity(shot, MOCK, "success")["ok"] is None)
 check("a state the mockup does not have is not judged", vr.design_fidelity(shot, MOCK, "nope")["ok"] is None)
 
+# ONODE-53 (9 Nov 2026): byte-identical pictures got different verdicts in one round — one read is a
+# coin; the gate's answer is a majority of VISUAL_REVIEW_READS (3) reads, stopping when two agree
+_MATCH = '{"matches": true, "differences": []}'
+_MISS = '{"matches": false, "differences": ["LEFT: card / RIGHT: one line"]}'
+_seq, _calls = [], []
+vlm.describe_image = lambda data, prompt="": (_calls.append(1), _seq.pop(0) if _seq else _MATCH)[1]
+_seq[:], _calls[:] = [_MATCH, _MATCH, _MISS], []
+v = vr.design_fidelity(shot, MOCK, "success")
+check("two reads agreeing settle it — the third is never asked", v["ok"] is True and len(_calls) == 2, (v, _calls))
+_seq[:], _calls[:] = [_MATCH, _MISS, _MISS], []
+v = vr.design_fidelity(shot, MOCK, "success")
+check("a 1–2 split goes to the majority, with the majority's differences",
+      v["ok"] is False and v["differences"] == ["LEFT: card / RIGHT: one line"] and len(_calls) == 3, (v, _calls))
+_seq[:], _calls[:] = [_MATCH, "unreadable", _MISS], []
+v = vr.design_fidelity(shot, MOCK, "success")
+check("a reader that disagrees with itself (1–1, one unreadable) is ok=None — a person looks, never a pass",
+      v["ok"] is None and "disagreed" in v["error"], v)
+os.environ["VISUAL_REVIEW_READS"] = "1"
+_seq[:], _calls[:] = [_MISS], []
+check("VISUAL_REVIEW_READS=1 is one read, as before", vr.design_fidelity(shot, MOCK, "success")["ok"] is False and len(_calls) == 1)
+os.environ.pop("VISUAL_REVIEW_READS")
+vlm.describe_image = lambda data, prompt="": ANSWER["v"]
+
 print("\n== 3. the machine line and its route ==")
 ANSWER["v"] = '{"matches": false, "differences": ["LEFT: error box / RIGHT: plain text"]}'
 dv = vr.review_design(tmp, ["ONODE-50-TC-018.png"], UI, MOCK, {"TC-018": ["B10"]})
