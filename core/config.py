@@ -250,6 +250,12 @@ class Settings(BaseSettings):
     # กับดักเงียบ — เครื่องที่ไม่มี EMBEDDING_MODEL ใน .env จะสร้างเวกเตอร์ 768 มิติยิงใส่
     # index 1024 มิติโดยไม่มีด่านไหนทัก ดีฟอลต์ต้องเป็นของที่ระบบใช้จริง ไม่ใช่ของที่เบาที่สุด
     EMBEDDING_MODEL: str = "bge-m3"
+    # The size every vector in the graph has. get_text_embedding refuses (returns []) a vector of any
+    # other size on the default path, and the KB drift check counts stored vectors that differ.
+    # 10 Nov 2026: Jenkins' Olympus-QA-Sync job set EMBEDDING_MODEL='nomic-embed-text' in its own
+    # environment and had re-written 832 TestCases and 500 TestScripts with 768-dim vectors every night
+    # since the SCRUM-44 move — the comment above warned of exactly this, and nothing checked it.
+    EMBEDDING_DIMS: int = 1024
     # GPU layers for the embedding model (99 = whole model on the card, 0 = CPU, -1 = ollama decides).
     # Lives HERE, not in os.getenv: a plain process (chain, run_*.py, kb_sync) never sees .env through
     # os.environ — only pydantic does — so the old os.getenv read fell back to 0 and every embedding

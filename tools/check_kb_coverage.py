@@ -108,6 +108,13 @@ def scan(qa_repo: str) -> dict:
                           root=path).single()["n"]
                 if not n:
                     gaps.append((prefix, "no CodeNodes", [path]))
+            # a stored vector of another size matches nothing in the index: the node is invisible
+            # to every semantic search while it looks fine (10 Nov 2026: 1,332 test nodes at 768)
+            want = getattr(settings, "EMBEDDING_DIMS", 1024)
+            for r in s.run("MATCH (n) WHERE n.embedding IS NOT NULL AND size(n.embedding) <> $d "
+                           "RETURN labels(n)[0] AS label, size(n.embedding) AS dims, count(*) AS n",
+                           d=want):
+                gaps.append(("KB", f"{r['label']} vectors at {r['dims']} dims (want {want})", [str(r["n"])]))
     finally:
         driver.close()
     return {"suites": len(suites), "gaps": gaps}
@@ -119,7 +126,10 @@ _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_te
         "no verdict": "no run of this suite reached the graph — Jenkins (Robot) or Artemis's "
                       "run_project_checks (Playwright JSON) pushes results via tools/sync_test_results",
         "no CodeNodes": "merged code never reached the graph — the code.merged autosync, or "
-                        "tools/sync_code_pipeline on the project's clone"}
+                        "tools/sync_code_pipeline on the project's clone",
+        "wrong dims": "vectors from another embedding model — find the writer whose EMBEDDING_MODEL "
+                      "differs (get_text_embedding now refuses them), then re-embed in place: "
+                      "python -m tools.migrate_graph_embeddings reembed"}
 
 
 def report(res: dict) -> str:
@@ -129,7 +139,7 @@ def report(res: dict) -> str:
         shown = ", ".join(detail[:6]) + (f" (+{len(detail) - 6} more)" if len(detail) > 6 else "")
         lines.append(f"  {key:<10} {what:<14} {shown}")
     for what in sorted({g[1] for g in gaps}):
-        lines.append(f"  👉 {what}: {_FIX[what]}")
+        lines.append(f"  👉 {what}: {_FIX.get(what) or _FIX['wrong dims']}")
     lines.append(CLEAN_PHRASE if not gaps else
                  f"⚠️ kb coverage {len(gaps)} gap(s) across {len({g[0] for g in gaps})} card(s)/project(s)")
     return "\n".join(lines)

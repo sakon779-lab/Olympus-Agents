@@ -169,6 +169,12 @@ def reembed_tickets_and_tests():
             s, "MATCH (n:TestCase) WHERE n.raw_text IS NOT NULL",
             "n.tc_uid", "n.raw_text", "n.embedding = $emb", dim)
         logger.info(f"  TestCase: {done}/{total} re-embedded, {fails} failed")
+        # TestScripts too (10 Nov 2026: Jenkins' QA-Sync had written 500 of them with nomic)
+        logger.info("🤖 TestScripts...")
+        done, fails, total = _reembed(
+            s, "MATCH (n:TestScript) WHERE n.raw_text IS NOT NULL",
+            "elementId(n)", "n.raw_text", "n.embedding = $emb", dim)
+        logger.info(f"  TestScript: {done}/{total} re-embedded, {fails} failed")
 
 
 def sweep_leftover_code():

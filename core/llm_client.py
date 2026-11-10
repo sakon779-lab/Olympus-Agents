@@ -122,7 +122,16 @@ def get_text_embedding(text: str, model: str = None) -> list:
         if response.status_code == 200:
             embeddings = response.json().get("embeddings", [])
             if embeddings:
-                return embeddings[0]
+                vec = embeddings[0]
+                want = getattr(settings, "EMBEDDING_DIMS", 1024)
+                # the default path feeds the graph: a vector of another size would sit in the
+                # index matching nothing (Jenkins wrote 1,332 of them with nomic until 10 Nov 2026).
+                # An explicit model= (an A/B, a migration) is the caller's own business.
+                if model is None and want and len(vec) != want:
+                    logger.error(f"❌ Embedding refused: {target_model} gave {len(vec)} dims, the graph "
+                                 f"holds {want} (EMBEDDING_MODEL / EMBEDDING_DIMS disagree with the KB)")
+                    return []
+                return vec
         else:
             logger.error(f"❌ Embedding API Error: Status {response.status_code} - {response.text}")
 
