@@ -73,9 +73,14 @@ from core.tools import neo4j_ops  # noqa: E402
 from tools import check_kb_coverage as cov  # noqa: E402
 
 
+class _R(list):
+    def single(self):
+        return self[0] if self else None
+
+
 class _S:
-    def __init__(self, rows):
-        self.rows = rows
+    def __init__(self, rows, missing):
+        self.rows, self.missing = rows, missing
 
     def __enter__(self):
         return self
@@ -84,15 +89,20 @@ class _S:
         return False
 
     def run(self, q, **kw):
-        return self.rows if "size(n.embedding)" in q else []
+        if "size(n.embedding)" in q:
+            return _R(self.rows)
+        if "embedding IS NULL" in q:
+            label = q.split("(n:", 1)[1].split(")", 1)[0]
+            return _R([{"n": self.missing.get(label, 0)}])
+        return _R()
 
 
 class _D:
-    def __init__(self, rows):
-        self.rows = rows
+    def __init__(self, rows, missing=None):
+        self.rows, self.missing = rows, missing or {}
 
     def session(self):
-        return _S(self.rows)
+        return _S(self.rows, self.missing)
 
     def close(self):
         pass
@@ -108,6 +118,12 @@ try:
     check("…and the report is not the clean phrase", cov.CLEAN_PHRASE not in cov.report(res), cov.report(res))
     neo4j_ops.get_neo4j_driver = lambda: _D([])
     check("no wrong-sized vector = no gap", cov.scan("unused")["gaps"] == [])
+    neo4j_ops.get_neo4j_driver = lambda: _D([], {"RobotKeyword": 516})
+    res = cov.scan("unused")
+    check("516 RobotKeywords with no vector at all is a gap too (10 Nov 2026: Artemis's keyword "
+          "search had answered nothing)", any(g[1] == "RobotKeyword without a vector" for g in res["gaps"]), res)
+    check("…and its hint names the ingester, not a model mismatch",
+          "robot_ingestor" in cov.report(res), cov.report(res))
 finally:
     neo4j_ops.get_neo4j_driver, cov.delivered_suites, cov.code_targets = _drv, _suites, _targets
 

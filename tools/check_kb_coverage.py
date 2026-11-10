@@ -36,6 +36,8 @@ settings.CURRENT_AGENT_NAME = "Apollo"
 
 # the tool's contract with run_kb_sync — it compares this exact text
 CLEAN_PHRASE = "kb coverage 0 gaps"
+# labels semantic search reads: every node of these must carry a vector
+SEARCHABLE = ("Chunk", "CodeChunk", "CodeNode", "TestCase", "TestScript", "RobotKeyword")
 DEFAULT_QA_REPO = os.getenv("KB_SYNC_QA_REPO", r"D:\WorkSpace\qa-automation-repo_Artemis")
 
 
@@ -115,6 +117,12 @@ def scan(qa_repo: str) -> dict:
                            "RETURN labels(n)[0] AS label, size(n.embedding) AS dims, count(*) AS n",
                            d=want):
                 gaps.append(("KB", f"{r['label']} vectors at {r['dims']} dims (want {want})", [str(r["n"])]))
+            # a searchable node with NO vector is just as invisible (10 Nov 2026: all 516
+            # RobotKeywords — Artemis's keyword search answered nothing, and no check said so)
+            for label in SEARCHABLE:
+                n = s.run(f"MATCH (n:{label}) WHERE n.embedding IS NULL RETURN count(n) AS n").single()["n"]
+                if n:
+                    gaps.append(("KB", f"{label} without a vector", [str(n)]))
     finally:
         driver.close()
     return {"suites": len(suites), "gaps": gaps}
@@ -129,7 +137,10 @@ _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_te
                         "tools/sync_code_pipeline on the project's clone",
         "wrong dims": "vectors from another embedding model — find the writer whose EMBEDDING_MODEL "
                       "differs (get_text_embedding now refuses them), then re-embed in place: "
-                      "python -m tools.migrate_graph_embeddings reembed"}
+                      "python -m tools.migrate_graph_embeddings reembed",
+        "no vector": "an embed failed when the node was written — re-embed in place: "
+                     "python -m tools.migrate_graph_embeddings reembed (tickets, tests) / sweep (code); "
+                     "RobotKeyword: python tools/robot_ingestor.py"}
 
 
 def report(res: dict) -> str:
@@ -139,7 +150,7 @@ def report(res: dict) -> str:
         shown = ", ".join(detail[:6]) + (f" (+{len(detail) - 6} more)" if len(detail) > 6 else "")
         lines.append(f"  {key:<10} {what:<14} {shown}")
     for what in sorted({g[1] for g in gaps}):
-        lines.append(f"  👉 {what}: {_FIX.get(what) or _FIX['wrong dims']}")
+        lines.append(f"  👉 {what}: {_FIX.get(what) or _FIX['no vector' if 'without a vector' in what else 'wrong dims']}")
     lines.append(CLEAN_PHRASE if not gaps else
                  f"⚠️ kb coverage {len(gaps)} gap(s) across {len({g[0] for g in gaps})} card(s)/project(s)")
     return "\n".join(lines)

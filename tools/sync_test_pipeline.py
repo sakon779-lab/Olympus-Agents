@@ -135,9 +135,42 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
 
 
 
+_REPO_MARKERS = ("tests/", "test_designs/", "resources/")
+
+
+def repo_path(file_path: str) -> str:
+    """A test file's identity in the graph: its path from the root of the repo it lives in,
+    forward slashes (`tests/payment_service/SCRUM-29.robot`). 10 Nov 2026: the same suite sat in
+    the graph under five spellings — Jenkins' `../qa-content/…`, Artemis's and Athena's workspace
+    clones, D:\\Project\\qa-automation-repo, a bare relative path — 320 duplicate TestScripts,
+    because the node was keyed by wherever the writer's clone happened to be."""
+    p = os.path.abspath(file_path)
+    try:
+        import subprocess
+        top = subprocess.run(["git", "-C", os.path.dirname(p), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=15).stdout.strip()
+        if top:
+            rel = os.path.relpath(p, os.path.abspath(top)).replace("\\", "/")
+            if not rel.startswith("../"):
+                return rel
+    except Exception:                                          # noqa: BLE001 — fall back below
+        pass
+    s = file_path.replace("\\", "/")
+    for m in _REPO_MARKERS:
+        i = s.find("/" + m)
+        if i >= 0:
+            return s[i + 1:]
+        if s.startswith(m):
+            return s
+    return s
+
+
 def _write_scripts(issue_key: str, file_path: str, scripts: list, valid_tc_ids: list) -> dict:
     """Upsert TestScript nodes (IMPLEMENTS → TestCase, is_automated) and drop the ones this file
-    no longer has — the same graph shape for every e2e stack (Robot, Playwright, …)."""
+    no longer has — the same graph shape for every e2e stack (Robot, Playwright, …).
+    The node is keyed by (tc_uid, repo_path(file)) — never by the writer's local path."""
+    file_path = repo_path(file_path)
+    scripts = [dict(s, file_path=file_path) for s in scripts]
     # 🕸️ Cypher: อัปเดตข้อมูล สร้าง property Tags และปรับ is_automated เป็น true
     upsert_query = """
     UNWIND $robot_scripts AS script
