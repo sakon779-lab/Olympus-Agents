@@ -10,5 +10,18 @@
       "Bash(python -m py_compile core/tools/git_ops.py agents/athena/agent.py agents/artemis/agent.py agents/hephaestus/agent.py)",
       "Bash(D:\\Project\\Olympus-Agents\\.venv\\Scripts\\python.exe:*)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"D:/Project/Olympus-Agents/.venv/Scripts/python.exe\" \"D:/Project/Olympus-Agents/tools/daemon_watchdog.py\" --brief 2>/dev/null || true",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
   }
 }

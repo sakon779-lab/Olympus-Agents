@@ -87,11 +87,45 @@ def run_probe() -> dict:
             "clean": not missed and not bleed}
 
 
-def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
-    """หนึ่งรอบ sync+check — คืน state dict (แยก runner ไว้ให้ eval ยิงแบบไม่แตะระบบจริง)"""
-    report = {"at": datetime.now().isoformat(timespec="seconds"), "steps": {}, "drift": {}}
+MAX_CATCHUP_H = int(os.getenv("KB_SYNC_MAX_CATCHUP_H", "336"))   # 14 days
 
-    rc, out = runner(["tools.sync_jira_pipeline", str(LOOKBACK_H)])  # positional: lookback hours
+
+def _previous_state() -> dict:
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def lookback_for(step: str, prev: dict, now: datetime) -> int:
+    """Hours a windowed step must look back: since that step last SUCCEEDED, not a fixed 2 h.
+    10 Nov 2026: the daemon had been dead four days (6 Nov 03:47 → found by hand) and its first
+    round back would have read only the last 2 h of Jira and git — everything merged or edited
+    while it was down would never have reached the KB. A step that failed last round keeps its
+    older mark, so a failure is caught up too. No previous state (a fresh machine) = LOOKBACK_H;
+    the catch-up is capped at KB_SYNC_MAX_CATCHUP_H."""
+    last = (prev.get("last_ok") or {}).get(step)
+    if not last and (prev.get("steps") or {}).get(step, {}).get("ok"):
+        last = prev.get("at")                       # state written before last_ok existed
+    if not last:
+        return LOOKBACK_H
+    try:
+        gap_h = (now - datetime.fromisoformat(last)).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return LOOKBACK_H
+    import math
+    return max(LOOKBACK_H, min(MAX_CATCHUP_H, math.ceil(gap_h) + 1))
+
+
+def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = None) -> dict:
+    """หนึ่งรอบ sync+check — คืน state dict (แยก runner ไว้ให้ eval ยิงแบบไม่แตะระบบจริง)"""
+    now = now or datetime.now()
+    prev = _previous_state()
+    report = {"at": now.isoformat(timespec="seconds"), "steps": {}, "drift": {},
+              "lookback_h": {s: lookback_for(s, prev, now) for s in ("jira", "code")}}
+
+    rc, out = runner(["tools.sync_jira_pipeline", str(report["lookback_h"]["jira"])])  # positional: hours
     report["steps"]["jira"] = {"ok": rc == 0, "tail": out[-400:]}
 
     rc, out = runner(["tools.sync_ticket_status"])
@@ -99,7 +133,7 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
 
     # code merged OUTSIDE the chain (SOB2's own session, a person's hand) has no code.merged
     # event to ride on — every registered project's recent main is ingested here instead
-    rc, out = runner(["tools.sync_registered_code", str(LOOKBACK_H)])
+    rc, out = runner(["tools.sync_registered_code", str(report["lookback_h"]["code"])])
     report["steps"]["code"] = {"ok": rc == 0, "tail": out[-400:]}
 
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
@@ -142,6 +176,11 @@ def run_round(runner=_default_runner, with_probe: bool = False) -> dict:
             report["probe"] = {"error": str(e)[:200], "clean": None,
                                "at": datetime.now().isoformat(timespec="seconds")}
 
+    # when each windowed step last succeeded — the next round's lookback starts there
+    report["last_ok"] = {s: (report["at"] if report["steps"][s]["ok"]
+                             else (prev.get("last_ok") or {}).get(s)
+                             or ((prev.get("steps") or {}).get(s, {}).get("ok") and prev.get("at")) or None)
+                         for s in ("jira", "code")}
     report["ok"] = all(s["ok"] for s in report["steps"].values())
     report["drift_clean"] = all(d["clean"] for d in report["drift"].values())
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
@@ -208,6 +247,9 @@ def main(once: bool = False):
                     extra = (f" · probe {p.get('passed')}/{p.get('scored')}"
                              f"{' · ปน ' + str(p['bleed']) if p.get('bleed') else ''}"
                              if "error" not in p else f" · probe error: {p['error'][:60]}")
+                lb = rep.get("lookback_h") or {}
+                if any(h > LOOKBACK_H for h in lb.values()):
+                    extra += " · caught up " + ", ".join(f"{s} {h}h" for s, h in lb.items())
                 print(f"{mark} round done in {time.time()-t0:.0f}s — "
                       f"steps ok={rep['ok']} drift clean={rep['drift_clean']}{extra}", flush=True)
             except Exception as e:

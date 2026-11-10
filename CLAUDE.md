@@ -482,6 +482,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (reviewed: the label is removed; problem: the note is commented + `review-problem`, a fix card stays the person's call), marks
   them applied, then re-collects and rewrites `prs`. Found while building it: every agent PR body and commit message had been cut
   to its first line by `shell=True` on Windows; now `git commit -F` / `gh pr create --body-file` (`evals/test_git_messages.py`).
+- **A dead daemon is restarted and announced (10 Nov 2026, `tools/daemon_watchdog.py`).** The KB sync daemon died
+  6 Nov 03:47 and was found by hand four days later (no Jira/status/code sync, no drift check, no security nightly;
+  the yellow "offline" chip on /monitor was the only sign). Task Scheduler `Olympus-Daemon-Watchdog` runs the
+  watchdog every 15 min (`--install` registers it; no session owns the daemon any more): no live lock holder = down,
+  alive but no state write for `WATCHDOG_STALL_ROUNDS` rounds = stalled (tree killed) → started detached, the
+  incident goes to `logs/daemon_incidents.jsonl` + a Windows notification, and the project's SessionStart hook
+  (`--brief`) tells every new Claude session until someone runs `--ack`. The daemon catches up by itself: the
+  jira and code steps look back to that step's last SUCCESS (`run_kb_sync.lookback_for`, `last_ok` in the state,
+  capped `KB_SYNC_MAX_CATCHUP_H`), not a fixed 2 h. `evals/test_daemon_watchdog.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
