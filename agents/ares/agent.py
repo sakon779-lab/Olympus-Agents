@@ -83,6 +83,8 @@ def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int =
         armed = s.arm(stub.get("method", "POST"), stub["path"], stub.get("status", 200),
                       stub.get("body")) + " · "
     res = s.request(method, path, body, headers, repeat)
+    _LAST_RESPONSE.update({"request": f"{method.upper()} {path}", "status": res[-1]["status"],
+                           "body": str(res[-1]["body"] or "")})
     if armed and len(res) == 1:
         return (f"[SUCCESS] {armed}{method.upper()} {path} → {res[0]['status']} "
                 f"{json.dumps(res[0]['headers'])}\n{shown_body(res[0]['body'], needles)}\n"
@@ -94,6 +96,32 @@ def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int =
     statuses = [r["status"] for r in res]
     return (f"[SUCCESS] {method.upper()} {path} ×{len(res)} → statuses {statuses}\nlast body: "
             f"{shown_body(res[-1]['body'], needles, head=800)}\n(probes left: {s.max_probes - s.used})")
+
+
+_LAST_RESPONSE: Dict[str, Any] = {}
+
+
+def read_response(start: int = 0, length: int = 4000, find=None) -> str:
+    """Read more of the LAST probe's answer — no new request, no probe spent. ONODE-53 r3 (10 Nov
+    2026): reading one page's inline script took 38 of 54 probes (one GET per `find`, one of them
+    sent 14 times)."""
+    from core.security_probe import shown_body
+    body = _LAST_RESPONSE.get("body")
+    if body is None:
+        return "❌ read_response: no probe has answered yet this round — probe first."
+    try:
+        start, length = max(0, int(start or 0)), max(1, min(20000, int(length or 4000)))
+    except (TypeError, ValueError):
+        return "❌ read_response: start and length are numbers."
+    head = (f"[SUCCESS] {_LAST_RESPONSE.get('request')} → {_LAST_RESPONSE.get('status')} · "
+            f"chars {start}..{min(len(body), start + length)} of {len(body)} (no probe spent)\n")
+    text = body[start:start + length]
+    if find is not None:
+        needles = [str(f) for f in (find if isinstance(find, (list, tuple)) else [find]) if str(f)]
+        where = "\n".join(ln for ln in shown_body(body, needles, head=0).splitlines()
+                          if ln and not ln.startswith("… ["))   # the needle lines, not the empty head
+        return head + text + "\n" + where
+    return head + text
 
 
 def arm_stub(method: str, path: str, status: int, body=None) -> str:
@@ -233,6 +261,7 @@ TOOLS = {
     "get_attack_surface": get_attack_surface,
     "ask_apollo": ask_apollo,
     "probe": probe,
+    "read_response": read_response,
     "arm_stub": arm_stub,
     "query_db": query_db,
     "record_finding": record_finding,
@@ -284,6 +313,9 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    The answer shows the body's first 2000 chars and, however deep in the page, every place your
    payload came back (raw, HTML- or JSON-escaped) with the text around it — or that it did not.
    Payload-looking values are found for you; `find` names any other string to look for.
+   `read_response(start=0, length=4000, find=None)` — read more of the LAST probe's answer (a page's
+   script, a long JSON) with no new request and no probe spent; `find` shows where strings sit.
+   Never re-send a request only to read more of what it already answered.
 4. `arm_stub(method, path, status, body=None)` — make the external service (e.g. the payment
    gateway at "/charge") answer your own following requests with this status/body. Arming the
    same method+path again REPLACES the previous answer. Stubs match your session's X-Request-Id,

@@ -151,7 +151,7 @@ _REG = [
        "A call that already returned the same answer three times is skipped, not re-run.",
        "SCRUM-37: 14 of 25 steps on git_pull answering 'Nothing to pull'; Iris re-read one contract three times (7 Nov 2026)",
        {"Athena": _turn("Athena", "run_tool("), "Iris": _turn("Iris", "run_tool("),
-        "Hephaestus": _turn("Hephaestus", "run_tool(")},
+        "Hephaestus": _turn("Hephaestus", "run_tool("), "Ares": _turn("Ares", "run_tool(")},
        hooks={"before_tool": "core.guard_hooks:repeat_call_before", "after_tool": "core.guard_hooks:repeat_call_after"}),
 
     # ── completion: no finish line without the deliverable ────────────────────────────────

@@ -19,6 +19,7 @@ tools:
 - get_attack_surface
 - ask_apollo
 - probe
+- read_response
 - arm_stub
 - query_db
 - record_finding
@@ -36,6 +37,7 @@ guardrails:
 - runtime.token_cap
 - runtime.role_tools
 - loop.no_action_cap
+- loop.repeat_call
 - security.target_allowlist
 - security.probe_budget
 - security.read_only_db

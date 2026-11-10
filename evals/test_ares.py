@@ -406,6 +406,38 @@ try:
 finally:
     requests.request = _orig
 
+print("\n== reading a long answer costs no probe; an identical probe is not sent a 4th time (ONODE-53 r3) ==")
+# r3 spent 38 of 54 probes reading one page's script, one find-probe sent 14 times
+_ks = aa._SESSION
+aa._SESSION = sp.Session("ONODE-53", targets={"base": "http://localhost:8006", "mock": None, "db": None})
+_page2 = "<style>" + "z" * 5000 + "</style><script>var VEHICLE = \"motorcycle\"; var MONTHS = 12;</script>"
+aa._SESSION.request = lambda m, p, b=None, h=None, rep=1, count=True: (
+    setattr(aa._SESSION, "used", aa._SESSION.used + 1), [{"status": 200, "body": _page2, "headers": {}}])[1]
+aa._LAST_RESPONSE.clear()
+try:
+    check("read_response before any probe says so", "probe first" in aa.read_response())
+    aa.probe("GET", "/web/buy?vehicle=motorcycle&months=12")
+    used = aa._SESSION.used
+    out = aa.read_response(start=5000, length=200)
+    check("read_response reads deep into the last answer, no probe spent",
+          "var VEHICLE = \"motorcycle\"" in out and "no probe spent" in out and aa._SESSION.used == used, out[:300])
+    out = aa.read_response(length=10, find="var MONTHS")
+    check("…and `find` shows where a string sits (no empty-head noise)",
+          "🔎 'var MONTHS' comes back raw 1×" in out and "the first 0 shown" not in out, out[-300:])
+    check("read_response is a granted tool", "read_response" in aa.TOOLS
+          and "read_response" in roles.load_role("Ares").tools)
+    check("Ares declares loop.repeat_call", "loop.repeat_call" in roles.load_role("Ares").guardrails)
+    from core.guard_runtime import run_tool, reset as _greset
+    _greset()
+
+    outs = [run_tool("Ares", "probe", {"method": "GET", "path": "/web/buy?vehicle=car&months=6", "find": "x"},
+                     aa.execute_tool_dynamic, step=i, max_steps=60) for i in range(4)]
+    _o = lambda o: str(o.get("output") if isinstance(o, dict) else o)
+    check("the 4th identical probe is not sent — the guard hands back its last answer",
+          "NOT RUN" in _o(outs[3]) and aa._SESSION.used == used + 3, [_o(o)[:80] for o in outs])
+finally:
+    aa._SESSION = _ks
+
 roles.declared_project = orig_decl
 print()
 if FAILURES:
