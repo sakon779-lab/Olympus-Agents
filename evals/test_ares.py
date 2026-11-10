@@ -350,6 +350,9 @@ check("a payload-looking query value is a needle, a plain one is not",
 check("`find` adds the attacker's own string; body and header payloads are found too",
       sp.payload_needles("/x", {"plate": "<img src=x>"}, {"X-A": "${7*7}"}, find="abc")
       == ["abc", "<img src=x>", "${7*7}"])
+check("`find` may be a number or a list (the DSML translator turns \"5760\" into 5760)",
+      sp.payload_needles("/x", find=5760) == ["5760"] and sp.payload_needles("/x", find=["a", 7]) == ["a", "7"]
+      and sp.payload_needles("/x", find=0) == ["0"] and sp.payload_needles("/x", find=None) == [])
 _v = sp.shown_body(_page, [_pay])
 check("the view keeps the head, says the length, and shows the HTML-escaped landing past char 2000",
       _v.startswith(_page[:2000]) and f"{len(_page)} chars in all" in _v and "HTML-escaped 1×" in _v
@@ -370,6 +373,9 @@ try:
     v, t = sp.replay(deep, aa._SESSION)
     check("a replay's body_contains is judged on the whole body, not its first 2000 chars",
           v == sp.OPEN and "at char" in t, t)
+    v, t = sp.replay([{"request": {"method": "GET", "path": "/web/buy"}, "expect": {"body_contains": "var VEHICLE = \"car\""},
+                       "evidence": True}], aa._SESSION)
+    check("a body_contains that fails says it searched the WHOLE body", v == sp.CLOSED and "NOT anywhere in the whole" in t, t)
 finally:
     aa._SESSION = _keep_sess
 

@@ -200,7 +200,9 @@ def payload_needles(path: str, body=None, headers=None, find=None) -> List[str]:
     body / header value that looks like a payload (markup, quotes, template or path syntax)."""
     from urllib.parse import parse_qsl, urlsplit
     vals: List[str] = []
-    for f in ([find] if isinstance(find, str) else list(find or [])):
+    # `find` may arrive as a number: the DSML translator json-parses "5760" to 5760, and
+    # `list(5760)` crashed the probe (ONODE-53 r3, 10 Nov 2026) — any scalar is one string
+    for f in (list(find) if isinstance(find, (list, tuple, set)) else ([] if find is None else [find])):
         if str(f):
             vals.append(str(f))
     try:
@@ -468,7 +470,11 @@ def replay(steps: List[Dict], session: Session) -> tuple:
         if "body_contains" in exp:
             needle = str(exp["body_contains"])
             at = str(res["body"]).find(needle)
-            if at > 160 - len(needle):
+            if at == -1:
+                # said in words: Ares (ONODE-53 r3) read a 160-char line as "the replay only checks
+                # the first 2000 chars" and blamed the tool for a hole that was not there
+                where = f" [{needle[:60]!r} is NOT anywhere in the whole {len(str(res['body']))}-char body]"
+            elif at > 160 - len(needle):
                 a = max(0, at - 80)
                 where = f" [at char {at}: …{str(res['body'])[a:at + len(needle) + 80]}…]"
         lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')}{hdrs} → {res['status']} "
