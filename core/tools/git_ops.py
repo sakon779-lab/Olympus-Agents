@@ -176,6 +176,35 @@ def _resume_brief(workspace: str, branch: str, base_branch: str) -> str:
             f"Discarding this work is a human's call (OLYMPUS_FRESH_START=1), not yours.")
 
 
+def _message_file(text: str) -> str:
+    """A commit message or PR body as a UTF-8 file. A multi-line text through `shell=True` on
+    Windows is cut at its first newline: every agent PR on 10 Nov 2026 carried only its first
+    line (qa#310's body was '## What'; app PR bodies were 10 characters) and every agent commit
+    only its subject. A file passes the text whole, quotes and newlines included."""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="olympus_msg_", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(str(text or ""))
+    return path
+
+
+def _run_args(args: list, cwd: str, timeout: int = 60) -> str:
+    """run_git_cmd's twin for an argument LIST (no shell): nothing in an argument is re-parsed."""
+    env = os.environ.copy()
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+                "GIT_ASKPASS": "echo", "SSH_ASKPASS": "echo"})
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=env, input="", timeout=timeout)
+    if r.stdout.strip():
+        logger.info(f"   [Git Output]: {_redact(r.stdout.strip()[:200])}...")
+    if r.returncode != 0:
+        logger.error(f"❌ Command Failed: {_redact(' '.join(str(a) for a in args[:3]))}")
+        logger.error(f"   Stderr: {_redact(r.stderr)}")
+        raise subprocess.CalledProcessError(r.returncode, " ".join(str(a) for a in args[:3]),
+                                            output=r.stdout, stderr=r.stderr)
+    return r.stdout
+
+
 def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -> str:
     """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
     check=False: return stdout silently even on non-zero exit (best-effort commands)."""
@@ -599,7 +628,14 @@ def git_commit(message: str) -> str:
                         "task_complete and a person accepts the new picture with "
                         "`python -m tools.visual_approve <repo> --replace <name>`. Your other changes "
                         "are still staged — commit again.")
-        run_git_cmd(f'git commit -m "{message}"', cwd=workspace)
+        _mf = _message_file(message)
+        try:
+            _run_args(["git", "commit", "-F", _mf], cwd=workspace)
+        finally:
+            try:
+                os.remove(_mf)
+            except OSError:
+                pass
         return f"✅ Committed: {message}"
     except Exception as e:
         return f"❌ Commit Failed: {e}"
@@ -692,7 +728,14 @@ def commit_and_push_paths(workspace: str, rel_paths, message: str) -> str:
         staged = run_git_cmd("git diff --cached --name-only", cwd=workspace, check=False).strip()
         committed = False
         if staged:
-            run_git_cmd(f'git commit -m "{message.replace(chr(34), chr(39))}"', cwd=workspace)
+            _mf = _message_file(message)
+            try:
+                _run_args(["git", "commit", "-F", _mf], cwd=workspace)
+            finally:
+                try:
+                    os.remove(_mf)
+                except OSError:
+                    pass
             committed = True
         try:
             run_git_cmd(f"git push -u origin {branch}", cwd=workspace, timeout=120)
@@ -765,10 +808,16 @@ def create_pr(title: str, body: str = "Automated PR by Hephaestus", base_branch:
                     "Make/commit your changes first (git_commit), then git_push, then create_pr.")
             return f"❌ PR Error: Branch '{head_branch}' has NO commits ahead of {base_branch}. {hint}"
 
-        cmd = f'gh pr create --title "{title}" --body "{body}" --head "{head_branch}" --base "{base_branch}"'
-
         logger.info(f"🔀 Creating PR: {head_branch} -> {base_branch}")
-        output = run_git_cmd(cmd, cwd=workspace)
+        _bf = _message_file(body)
+        try:
+            output = _run_args(["gh", "pr", "create", "--title", str(title or "").strip(), "--body-file", _bf,
+                                "--head", head_branch, "--base", base_branch], cwd=workspace, timeout=90).strip()
+        finally:
+            try:
+                os.remove(_bf)
+            except OSError:
+                pass
 
         return f"✅ PR Created: {output}"
 
