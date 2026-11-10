@@ -23,3 +23,6 @@ experiments/*/raw/
 
 # บทสนทนาเต็มที่บันทึกไว้เพื่อ replay — ก้อนใหญ่ และมีเนื้อโค้ดของ repo ปลายทาง
 logs/history/
+
+# shared board between AI tools on this machine (AGENTS.md)
+.handoff/
