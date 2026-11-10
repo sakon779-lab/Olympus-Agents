@@ -475,6 +475,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   conflict anywhere else aborts, names the files, and the approved-but-unmergeable PR becomes `code.rejected`
   for Hephaestus (rebase) — any other merge failure stays `code.approved` for a person.
   `evals/test_gate3_merge_conflicts.py` (real git on a temp remote).
+- **The human side of the review: a queue (10 Nov 2026).** `python -m tools.review_queue collect` reads every PR still labelled
+  `ai-merged` (title, diff size, files, the Olympus merge record) and scores its risk with reasons (an order to read in, never a
+  verdict); the person reads and decides on a claude.ai page, https://claude.ai/artifact/4cWxCuWWADySwjLiy4Nde2 (db: `prs` written
+  by Claude, `reviews` by the page, `meta/sync`). "sync คิวรีวิว" = Claude reads `reviews`, runs `tools.review_queue apply`
+  (reviewed: the label is removed; problem: the note is commented + `review-problem`, a fix card stays the person's call), marks
+  them applied, then re-collects and rewrites `prs`. Found while building it: every agent PR body and commit message had been cut
+  to its first line by `shell=True` on Windows; now `git commit -F` / `gh pr create --body-file` (`evals/test_git_messages.py`).
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
