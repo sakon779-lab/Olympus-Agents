@@ -186,6 +186,86 @@ def auto_fix_decision(policy: Dict, finding: Dict):
     return True, f"severity {sev} is within security.auto_fix ({auto} and above)"
 
 
+
+BODY_KEEP = int(os.getenv("ARES_BODY_KEEP", "200000"))
+SHOW_HEAD = 2000          # what a probe shows of the body's start
+SHOW_WINDOW = 240         # chars shown either side of each place a payload lands
+SHOW_HITS = 3             # places shown per payload
+
+_PAYLOADISH = re.compile(r"[<>\"'`{}$;|&]|script|\.\./|%[0-9a-f]{2}", re.I)
+
+
+def payload_needles(path: str, body=None, headers=None, find=None) -> List[str]:
+    """The strings worth looking for in the answer: `find` (the attacker's own), plus every query /
+    body / header value that looks like a payload (markup, quotes, template or path syntax)."""
+    from urllib.parse import parse_qsl, urlsplit
+    vals: List[str] = []
+    for f in ([find] if isinstance(find, str) else list(find or [])):
+        if str(f):
+            vals.append(str(f))
+    try:
+        vals += [v for _, v in parse_qsl(urlsplit(str(path or "")).query, keep_blank_values=True)
+                 if len(v) >= 4 and _PAYLOADISH.search(v)]
+    except ValueError:
+        pass
+
+    def walk(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif isinstance(x, str) and len(x) >= 4 and _PAYLOADISH.search(x):
+            vals.append(x)
+    walk(body)
+    walk(list((headers or {}).values()))
+    return list(dict.fromkeys(vals))[:6]
+
+
+def _variants(needle: str) -> List[tuple]:
+    """How a payload can come back: raw, HTML-escaped, JSON-escaped — escaped is the answer an
+    XSS probe needs as much as raw."""
+    import html as _html
+    out = [("raw", needle)]
+    for label, v in (("HTML-escaped", _html.escape(needle, quote=True)),
+                     ("HTML-escaped (quotes kept)", _html.escape(needle, quote=False)),
+                     ("JSON-escaped", json.dumps(needle)[1:-1]),
+                     ("JSON-escaped (</ as <\\/)", json.dumps(needle)[1:-1].replace("</", "<\\/")),
+                     ("JSON unicode-escaped", json.dumps(needle, ensure_ascii=True)[1:-1]
+                      .replace("<", "\\u003c").replace(">", "\\u003e"))):
+        if v != needle and all(v != o for _, o in out):
+            out.append((label, v))
+    return out
+
+
+def shown_body(body, needles: Optional[List[str]] = None, head: int = SHOW_HEAD) -> str:
+    """The body as a probe shows it: its first `head` chars, its total length when longer, and for
+    every payload the places it landed — raw or escaped — with the text around each."""
+    text = str(body or "")
+    out = text[:head]
+    if len(text) > head:
+        out += f"\n… [{len(text)} chars in all; the first {head} shown]"
+    for n in needles or []:
+        found = False
+        for label, v in _variants(n):
+            idx, at = [], text.find(v)
+            while at != -1 and len(idx) < 50:
+                idx.append(at)
+                at = text.find(v, at + 1)
+            if not idx:
+                continue
+            found = True
+            out += (f"\n🔎 {n[:80]!r} comes back {label} {len(idx)}× "
+                    f"(at char {', '.join(str(i) for i in idx[:8])}{', …' if len(idx) > 8 else ''})")
+            for i in idx[:SHOW_HITS]:
+                a, b = max(0, i - SHOW_WINDOW), min(len(text), i + len(v) + SHOW_WINDOW)
+                out += f"\n   [{a}..{b}] …{text[a:i]}«{text[i:i + len(v)]}»{text[i + len(v):b]}…"
+        if not found:
+            out += f"\n🔎 {n[:80]!r} is NOT in the response (raw, HTML- or JSON-escaped)"
+    return out
+
+
 class Session:
     """One red-team run against one project's QA target: its own X-Request-Id (so MockServer
     stubs it arms answer only its calls), its own budget."""
@@ -241,7 +321,12 @@ class Session:
                     kw["data"] = str(body)
             try:
                 r = requests.request(method.upper(), url, **kw)
-                out.append({"status": r.status_code, "body": r.text[:2000],
+                # the WHOLE body is kept (capped by ARES_BODY_KEEP): a replay's body_contains and
+                # the shown view both judge it. It was cut at 2000 chars — ONODE-53 (10 Nov 2026):
+                # /web/buy's CSS alone fills that, Ares could not see where his payload landed and
+                # judged "no XSS" from the source, and a replay of a reflection past char 2000
+                # would have read CLOSED.
+                out.append({"status": r.status_code, "body": r.text[:BODY_KEEP],
                             "headers": {k: v for k, v in r.headers.items()
                                         if k.lower() in ("content-type", "location", "retry-after",
                                                          "x-ratelimit-remaining", "server")}})
@@ -368,8 +453,16 @@ def replay(steps: List[Dict], session: Session) -> tuple:
             else:
                 results.append(ok)
         hdrs = _shown_headers(rq.get("headers"))
+        where = ""
+        if "body_contains" in exp:
+            needle = str(exp["body_contains"])
+            at = str(res["body"]).find(needle)
+            if at > 160 - len(needle):
+                a = max(0, at - 80)
+                where = f" [at char {at}: …{str(res['body'])[a:at + len(needle) + 80]}…]"
         lines.append(f"{i}. {rq.get('method', 'GET')} {rq.get('path')}{hdrs} → {res['status']} "
-                     f"{str(res['body'])[:160]}" + (f"  {'✓' if ok else '✗'} {exp}{_role(st, ok)}" if exp else ""))
+                     f"{str(res['body'])[:160]}{where}"
+                     + (f"  {'✓' if ok else '✗'} {exp}{_role(st, ok)}" if exp else ""))
     session.clear_stubs()
     erased = protocol_normalised(steps)
     if erased:

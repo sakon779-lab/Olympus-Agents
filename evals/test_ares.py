@@ -337,6 +337,56 @@ check("every security guardrail is declared", {"security.target_allowlist", "sec
                                                "security.documented_behaviour"} <= set(role.guardrails))
 check("no card → refused before any session", "name the card" in aa.run_ares_task("attack everything"))
 
+print("\n== probe view: a payload is found however deep the page (ONODE-53, 10 Nov 2026) ==")
+# /web/buy's CSS filled the 2000 chars a probe showed; Ares judged "no XSS" from the source because
+# he could not see where his payload landed, and a replay's body_contains judged the same 2000 chars
+_css = "<style>" + ("x" * 3000) + "</style>"
+_page = (_css + "<script>const VEHICLE = " + '"car\\u003c/script\\u003e"' + ";</script>"
+         + "<p>bad &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; link</p>")
+_pay = "</script><script>alert(1)</script>"
+check("a payload-looking query value is a needle, a plain one is not",
+      sp.payload_needles("/web/buy?vehicle=" + _pay + "&months=1") == [_pay]
+      and sp.payload_needles("/web/buy?vehicle=car&months=1") == [])
+check("`find` adds the attacker's own string; body and header payloads are found too",
+      sp.payload_needles("/x", {"plate": "<img src=x>"}, {"X-A": "${7*7}"}, find="abc")
+      == ["abc", "<img src=x>", "${7*7}"])
+_v = sp.shown_body(_page, [_pay])
+check("the view keeps the head, says the length, and shows the HTML-escaped landing past char 2000",
+      _v.startswith(_page[:2000]) and f"{len(_page)} chars in all" in _v and "HTML-escaped 1×" in _v
+      and "«&lt;/script&gt;" in _v, _v[-600:])
+check("a payload that never comes back is said so",
+      "is NOT in the response" in sp.shown_body(_page, ["<svg onload=1>"]))
+check("a raw landing is named raw, with its offset",
+      f"comes back raw 1× (at char {(_css + 'A').find('A')})" in sp.shown_body(_css + _pay, [_pay]))
+_keep_sess = aa._SESSION
+aa._SESSION = sp.Session("ONODE-53", targets={"base": "http://localhost:8006", "mock": None, "db": None})
+aa._SESSION.request = lambda m, p, b=None, h=None, rep=1, count=True: [{"status": 200, "body": _page, "headers": {}}]
+aa._SESSION.clear_stubs = lambda: None
+try:
+    out = aa.probe("GET", "/web/buy?vehicle=" + _pay)
+    check("probe() shows where the payload landed deep in the page", "🔎" in out and "«&lt;/script&gt;" in out, out[-400:])
+    deep = [{"request": {"method": "GET", "path": "/web/buy"}, "expect": {"body_contains": "alert(1)&lt;"},
+             "evidence": True}]
+    v, t = sp.replay(deep, aa._SESSION)
+    check("a replay's body_contains is judged on the whole body, not its first 2000 chars",
+          v == sp.OPEN and "at char" in t, t)
+finally:
+    aa._SESSION = _keep_sess
+
+
+class _Big:
+    status_code, headers = 200, {}
+    text = "y" * 5000 + "NEEDLE"
+
+
+_orig = requests.request
+requests.request = lambda m, u, **k: _Big()
+try:
+    _s = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": None})
+    check("Session.request keeps the whole body", _s.request("GET", "/x")[0]["body"].endswith("NEEDLE"))
+finally:
+    requests.request = _orig
+
 roles.declared_project = orig_decl
 print()
 if FAILURES:

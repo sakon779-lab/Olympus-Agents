@@ -70,9 +70,13 @@ def get_attack_surface(issue_key: str = None) -> str:
 
 
 def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int = 1,
-          stub: Dict = None) -> str:
+          stub: Dict = None, find: str = None) -> str:
     """One request (or a short burst) to the declared QA target — optionally arming the external
-    service's answer first, so one attack is one step (round 2 spent half its 40 steps arming)."""
+    service's answer first, so one attack is one step (round 2 spent half its 40 steps arming).
+    The answer shows the body's start plus every place a payload (or `find`) came back — raw or
+    escaped — with the text around it, however deep in the page."""
+    from core.security_probe import payload_needles, shown_body
+    needles = payload_needles(path, body, headers, find)
     s = _session()
     armed = ""
     if stub:
@@ -81,14 +85,15 @@ def probe(method: str, path: str, body=None, headers: Dict = None, repeat: int =
     res = s.request(method, path, body, headers, repeat)
     if armed and len(res) == 1:
         return (f"[SUCCESS] {armed}{method.upper()} {path} → {res[0]['status']} "
-                f"{json.dumps(res[0]['headers'])}\n{res[0]['body']}\n(probes left: {s.max_probes - s.used})")
+                f"{json.dumps(res[0]['headers'])}\n{shown_body(res[0]['body'], needles)}\n"
+                f"(probes left: {s.max_probes - s.used})")
     if len(res) == 1:
         r = res[0]
         return (f"[SUCCESS] {method.upper()} {path} → {r['status']} {json.dumps(r['headers'])}\n"
-                f"{r['body']}\n(probes left: {s.max_probes - s.used})")
+                f"{shown_body(r['body'], needles)}\n(probes left: {s.max_probes - s.used})")
     statuses = [r["status"] for r in res]
     return (f"[SUCCESS] {method.upper()} {path} ×{len(res)} → statuses {statuses}\nlast body: "
-            f"{res[-1]['body'][:800]}\n(probes left: {s.max_probes - s.used})")
+            f"{shown_body(res[-1]['body'], needles, head=800)}\n(probes left: {s.max_probes - s.used})")
 
 
 def arm_stub(method: str, path: str, status: int, body=None) -> str:
@@ -272,10 +277,13 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
 1. `get_attack_surface(issue_key=None)` — every shipped endpoint, request shape, rule and declared
    error of the project, the card under attack first. Call it once, first.
 2. `ask_apollo(question)` — the knowledge base: code behind an endpoint, what changed, past issues.
-3. `probe(method, path, body=None, headers=None, repeat=1, stub=None)` — one request (or a burst
+3. `probe(method, path, body=None, headers=None, repeat=1, stub=None, find=None)` — one request (or a burst
    of up to 20) to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw
    string to send malformed input). `stub` arms the external service FIRST, in the same step:
    {"method": "POST", "path": "/charge", "status": 200, "body": {"status": "DECLINED"}}.
+   The answer shows the body's first 2000 chars and, however deep in the page, every place your
+   payload came back (raw, HTML- or JSON-escaped) with the text around it — or that it did not.
+   Payload-looking values are found for you; `find` names any other string to look for.
 4. `arm_stub(method, path, status, body=None)` — make the external service (e.g. the payment
    gateway at "/charge") answer your own following requests with this status/body. Arming the
    same method+path again REPLACES the previous answer. Stubs match your session's X-Request-Id,
