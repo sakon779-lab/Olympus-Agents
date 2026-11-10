@@ -384,6 +384,19 @@ requests.request = lambda m, u, **k: _Big()
 try:
     _s = sp.Session("ONODE-8", targets={"base": "http://localhost:8006", "mock": None, "db": None})
     check("Session.request keeps the whole body", _s.request("GET", "/x")[0]["body"].endswith("NEEDLE"))
+    _seen = []
+    requests.request = lambda m, u, **k: _seen.append(k) or _Big()
+    _s.request("POST", "/passes", '{"plate": "<b>x</b>"')
+    _s.request("POST", "/passes", "plate=x")
+    _s.request("POST", "/passes", '{"a": 1}', headers={"content-type": "text/plain"})
+    check("a JSON-shaped raw body goes as application/json (else the app answers 415 and nothing is tested)",
+          _seen[0]["headers"].get("Content-Type") == "application/json"
+          and "Content-Type" not in _seen[1]["headers"]
+          and _seen[2]["headers"].get("content-type") == "text/plain"
+          and "Content-Type" not in _seen[2]["headers"], _seen)
+    check("a JSON text sent as a string: its values are the needles, never the whole text",
+          sp.payload_needles("/passes", '{"plate": "<b>x</b>", "n": 1}') == ["<b>x</b>"]
+      and sp.payload_needles("/passes", '{"vehicle":"car","plate":"') == [])
 finally:
     requests.request = _orig
 

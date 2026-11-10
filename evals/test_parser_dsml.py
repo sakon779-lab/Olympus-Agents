@@ -56,6 +56,21 @@ check("every parameter is recovered, not just the first", a and a[0]["action"] =
 t2 = t.replace("POST", "GET").replace(">{}", ">")
 a = actions(t2)
 check("an empty run-on value is not an argument", a and a[0]["args"] == {"method": "GET", "path": "/passes/quote"}, a)
+# ONODE-53 (10 Nov 2026): a value holding markup was cut at its first "<" — the XSS probe's body
+# {"plate":"<b>x</b>"} arrived as the string '{"vehicle":"car","months":1,"plate":"' and the app said 415
+t3 = (f"{D}calls>\n{D}invoke name=\"probe\">\n"
+      f"{D}parameter name=\"method\" string=\"true\">POST{E}parameter name=\"path\" string=\"true\">/passes"
+      f"{E}parameter name=\"body\" string=\"true\">{{\"vehicle\":\"car\",\"months\":1,\"plate\":\"<b>x</b>\"}}"
+      f"{E}parameter name=\"stub\" string=\"true\">{{\"method\":\"POST\",\"path\":\"/charge\",\"status\":200}}"
+      f"{E}parameter>\n{E}invoke>\n{E}calls>")
+a = actions(t3)
+check("a run-on value may hold markup: it ends at the next DSML tag, not the next '<'",
+      a and a[0]["args"].get("body") == {"vehicle": "car", "months": 1, "plate": "<b>x</b>"}
+      and a[0]["args"].get("stub", {}).get("path") == "/charge", a)
+t4 = t3.replace(f"{D}parameter name=\"method\" string=\"true\">POST{E}parameter name=\"path\"",
+                f"{D}parameter name=\"method\" string=\"true\">POST</b>{E}parameter name=\"path\"")
+a = actions(t4)
+check("...and the first run-on value too", a and a[0]["args"].get("method") == "POST</b>", a)
 
 print("\n== 2. the attribute shape ==")
 t = f"{D}calls>\n{D}invoke name=\"read_file\">\n{D}parameter name=\"file_path\" string=\"tests/x.spec.ts\"{E}>\n{E}invoke>\n{E}calls>"

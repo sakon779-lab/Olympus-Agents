@@ -34,7 +34,13 @@ _DSML_PARAM_ATTR = re.compile(r'<[^<>]*DSML[^<>]*parameter\s+name="([^"]+)"\s+st
 #   <parameter name="method" string="true">POST</｜｜DSML｜｜ parameter name="path" string="true">/passes/quote</…>
 # The regex above matched one parameter and the call ran as probe(method="POST") — "missing
 # 'path'" five turns in a row. This one reads every `name="…" …>value` up to the next tag.
-_DSML_PARAM_RUNON = re.compile(r'parameter\s+name="([^"]+)"(?:\s+string="[^"]*")?\s*>([^<]*)')
+# The value runs to the next DSML TAG, not the next "<": Ares on ONODE-53 (10 Nov 2026) sent
+# body {"plate":"<b>x</b>"} and it arrived cut at the "<" as the string '{"…","plate":"' — the
+# server answered 415 and an XSS probe tested nothing. A value may hold markup; only a tag carrying
+# the DSML marker ends it.
+_DSML_TAG = r'</?[^<>]*DSML'
+_DSML_PARAM_RUNON = re.compile(r'parameter\s+name="([^"]+)"(?:\s+string="[^"]*")?\s*>((?:(?!'
+                               + _DSML_TAG + r')[\s\S])*)')
 # A sixth shape (Artemis on ONODE-24, 6 Nov 2026, 8 of 48 replies): the VALUE sits in the `string`
 # attribute whose quote never closes and whose tag never opens — straight into the close tag:
 #   <｜｜DSML｜｜ parameter name="file_path" string="tests/node_demo/ONODE-15.spec.ts</｜｜DSML｜｜ parameter>
@@ -73,7 +79,7 @@ def _dsml_to_action_json(text: str) -> str:
             if re.search(r'parameter\s+name=', raw):
                 # a run-on: this "value" swallowed the next parameters' tags — keep only the text
                 # before the first tag; the run-on pass below reads the rest
-                raw = raw.split("<", 1)[0].strip()
+                raw = re.split(_DSML_TAG, raw, maxsplit=1)[0].strip()
             try:                      # a nested object/array/number arrives as its literal text
                 args[name] = json.loads(raw)
             except (ValueError, TypeError):

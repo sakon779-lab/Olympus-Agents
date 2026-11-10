@@ -218,6 +218,11 @@ def payload_needles(path: str, body=None, headers=None, find=None) -> List[str]:
                 walk(v)
         elif isinstance(x, str) and len(x) >= 4 and _PAYLOADISH.search(x):
             vals.append(x)
+    if isinstance(body, str):
+        try:                     # a JSON text sent as a string: its values, not the whole text
+            body = json.loads(body)
+        except ValueError:
+            body = None if body.lstrip()[:1] in ("{", "[") else body
     walk(body)
     walk(list((headers or {}).values()))
     return list(dict.fromkeys(vals))[:6]
@@ -319,6 +324,12 @@ class Session:
                     kw["json"] = body
                 else:
                     kw["data"] = str(body)
+                    # a raw body that is JSON-shaped (malformed on purpose, or a JSON text the model
+                    # sent as a string) goes as JSON unless the caller named a type: without one the
+                    # app answers 415 and the probe tested the content-type check, nothing else
+                    if str(body).lstrip()[:1] in ("{", "[") and not any(
+                            k.lower() == "content-type" for k in h):
+                        kw["headers"] = {**h, "Content-Type": "application/json"}
             try:
                 r = requests.request(method.upper(), url, **kw)
                 # the WHOLE body is kept (capped by ARES_BODY_KEEP): a replay's body_contains and
