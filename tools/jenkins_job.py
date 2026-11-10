@@ -4,6 +4,9 @@
     python -m tools.jenkins_job --show-pipeline        # just the inline pipeline script
     python -m tools.jenkins_job --to-scm               # switch it to Pipeline-from-SCM
     python -m tools.jenkins_job --set-config out.xml   # write a config.xml back
+    python -m tools.jenkins_job --job <NAME> --disable # stop a job running (its definition is kept)
+    python -m tools.jenkins_job --job <NAME> --enable
+Every command takes --job <NAME> (default: the PLRS regression job, this tool's first use).
 
 Why this is separate from tools/trigger_jenkins.py: starting a build needs only a crumb and the
 job's own token, which anonymous access has. Reading or writing the DEFINITION needs a real user —
@@ -86,6 +89,16 @@ def put_config(opener, xml_text: str):
         return r.status
 
 
+def set_enabled(opener, enabled: bool) -> int:
+    """POST /job/<JOB>/enable|disable — the job and its history stay; it just stops being run."""
+    field, crumb = _crumb(opener)
+    req = urllib.request.Request(
+        f"{settings.JENKINS_URL}/job/{JOB}/{'enable' if enabled else 'disable'}", method="POST",
+        data=b"", headers={"Authorization": _auth_header(), field: crumb})
+    with opener.open(req, timeout=20) as r:
+        return r.status
+
+
 def to_scm(xml_text: str) -> str:
     """Replace the inline <definition> with a Pipeline-from-SCM one, touching nothing else."""
     root = ET.fromstring(xml_text)
@@ -126,15 +139,25 @@ def to_scm(xml_text: str) -> str:
 
 
 def main():
+    global JOB
     p = argparse.ArgumentParser()
+    p.add_argument("--job", default=JOB)
+    p.add_argument("--disable", action="store_true")
+    p.add_argument("--enable", action="store_true")
     p.add_argument("--show", action="store_true")
     p.add_argument("--show-pipeline", action="store_true")
     p.add_argument("--to-scm", action="store_true")
     p.add_argument("--set-config", metavar="FILE")
     p.add_argument("--backup", metavar="FILE", help="write the CURRENT config here first")
     args = p.parse_args()
+    JOB = args.job
 
     opener = _opener()
+    if args.disable or args.enable:
+        print(f"{JOB} {'enabled' if args.enable else 'disabled'}: HTTP {set_enabled(opener, args.enable)}")
+        disabled = re.search(r"<disabled>(true|false)</disabled>", get_config(opener))
+        print(f"config now says disabled={disabled.group(1) if disabled else '?'}")
+        return 0
     if args.set_config:
         with open(args.set_config, encoding="utf-8") as f:
             print(f"config.xml written: HTTP {put_config(opener, f.read())}")
