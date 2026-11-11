@@ -6,6 +6,7 @@
     python -m tools.jenkins_agent run              # the agent in the foreground (holds the lock)
     python -m tools.jenkins_agent status           # lock holder + is the node online in Jenkins
     python -m tools.jenkins_agent build <JOB> [--wait]   # queue a build; --wait prints its verdict
+    python -m tools.jenkins_agent install          # its own scheduled task (a person runs this once)
 
 Why a node on the host and not another job in the controller's container: the container has its
 own checkout, venv and job-level environment, and that copy drifted for seven weeks without a
@@ -201,11 +202,24 @@ def agent_env(base: dict = None) -> dict:
                 PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
 
 
-def run() -> int:
+TASK_NAME = "Olympus-Jenkins-Agent"
+LOG_PATH = os.path.join(ROOT, "logs", "jenkins_agent.out")
+
+
+def run(log_path: str = None) -> int:
+    """The agent in the foreground. `--log` = started by its scheduled task (pythonw, no console):
+    everything — this wrapper's lines and java's — goes to that file."""
     from core.daemon_lock import acquire, holder, release
+    log = None
+    if log_path:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        log = open(log_path, "a", encoding="utf-8", errors="replace", buffering=1)
+        sys.stdout = sys.stderr = log
     if not acquire("jenkins_agent"):
-        print(f"⛔ jenkins agent already running (pid {holder('jenkins_agent')})", flush=True)
-        return 1
+        # another copy holds the node: that is the state we want, not a failure (exit 0 keeps the
+        # task's restart-on-failure from looping every minute against a healthy agent)
+        print(f"jenkins agent already running (pid {holder('jenkins_agent')})", flush=True)
+        return 0
     try:
         d = agent_dir()
         os.makedirs(d, exist_ok=True)
@@ -219,10 +233,66 @@ def run() -> int:
         with open(secret_file, "w", encoding="utf-8") as f:
             f.write(_secret(opener))
         print(f"🔌 jenkins agent {name()} → {settings.JENKINS_URL} (work dir {d}, OLYMPUS_HOME {ROOT})", flush=True)
+        no_window = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW: java is a console app
         return subprocess.run(agent_cmd(_java(), jar, secret_file), cwd=d, env=agent_env(),
-                              stdin=subprocess.DEVNULL).returncode
+                              stdin=subprocess.DEVNULL, stdout=log,
+                              stderr=subprocess.STDOUT if log else None,
+                              creationflags=no_window).returncode
     finally:
         release("jenkins_agent")
+
+
+def install_script(pyw: str) -> str:
+    """PowerShell that registers the agent's OWN scheduled task (11 Nov 2026). Started as a child of
+    the watchdog it sat in a Windows job object, and restarting the Claude app at 17:15 killed it
+    hard (no shutdown line in its log). Under its own task it belongs to Task Scheduler: at logon,
+    a 5-minute repeating trigger (ignored while it runs), restart within a minute on failure, no
+    time limit. Some machines refuse a logon trigger without admin — then the repeating one alone."""
+    script = os.path.join(ROOT, "tools", "jenkins_agent.py")
+    action_args = f'"{script}" run --log "{LOG_PATH}"'.replace("'", "''")
+    return (f"$a = New-ScheduledTaskAction -Execute '{pyw}' -Argument '{action_args}' -WorkingDirectory '{ROOT}';"
+            "$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) "
+            "-RepetitionInterval (New-TimeSpan -Minutes 5);"
+            '$t2 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME";'
+            "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
+            "-AllowStartIfOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) "
+            "-RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1);"
+            "$d = 'Keeps the Olympus Jenkins agent (node windows-host) connected (tools/jenkins_agent.py)';"
+            f"try {{ Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger @($t,$t2) -Settings $s "
+            "-Description $d -Force -ErrorAction Stop | Out-Null; 'triggers: at logon + every 5 min' } "
+            f"catch {{ Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger $t -Settings $s "
+            "-Description $d -Force | Out-Null; "
+            "'triggers: every 5 min (at-logon refused: ' + $_.Exception.Message + ')' };"
+            f"(Get-ScheduledTask -TaskName '{TASK_NAME}').State")
+
+
+def install() -> int:
+    """Register the task, hand the node over to it (the copy the watchdog started is stopped), start it."""
+    from tools.daemon_watchdog import _kill_tree, _python
+    pyw = _python().replace("python.exe", "pythonw.exe")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", install_script(pyw)],
+                       capture_output=True, text=True, timeout=60)
+    print((r.stdout + r.stderr).strip())
+    if r.returncode != 0:
+        return 1
+    from core.daemon_lock import holder
+    old = holder("jenkins_agent")
+    if old:
+        print(f"stopping the agent the watchdog started (pid {old}) — the task owns it from now on")
+        _kill_tree(old)
+        time.sleep(2)
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                    f"Start-ScheduledTask -TaskName '{TASK_NAME}'"], capture_output=True, timeout=60)
+    for _ in range(12):
+        time.sleep(5)
+        try:
+            if online():
+                print(f"✅ node {name()} online, started by the task {TASK_NAME}")
+                return 0
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"⚠️ the task is registered but node {name()} is not online yet — see {LOG_PATH}")
+    return 1
 
 
 def online(opener=None) -> bool:
@@ -266,7 +336,10 @@ def main(argv=None) -> int:
     if cmd == "setup":
         return setup()
     if cmd == "run":
-        return run()
+        i = argv.index("--log") if "--log" in argv else -1
+        return run(argv[i + 1] if 0 <= i < len(argv) - 1 else None)
+    if cmd == "install":
+        return install()
     if cmd == "start":
         from tools.daemon_watchdog import start
         print(f"started jenkins agent (pid {start('jenkins_agent')})")

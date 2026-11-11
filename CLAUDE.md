@@ -518,7 +518,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `--security-nightly`, marks the day). Jobs run in THIS checkout via `OLYMPUS_HOME` from the agent's environment —
   never a container copy (Olympus-QA-Sync's job-level `EMBEDDING_MODEL=nomic` drifted 7 weeks). The agent
   (`tools/jenkins_agent.py run`, secret fetched per start, passed as `@file`) is what the watchdog keeps alive in
-  that mode; the rounds are only watched (`late` = alarm once per outage, nothing started). `evals/test_jenkins_host.py`.
+  that mode; the rounds are only watched (`late` = alarm once per outage, nothing started).   The agent has its OWN scheduled task `Olympus-Jenkins-Agent` (`python -m tools.jenkins_agent install`, a person
+  runs it once): at logon + every 5 min (ignored while running), restart on failure, no time limit; the watchdog
+  starts that task instead of a child of itself — as its child the agent sat in a job object and a Claude app
+  restart killed it (11 Nov 2026, 17:15). `evals/test_jenkins_host.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

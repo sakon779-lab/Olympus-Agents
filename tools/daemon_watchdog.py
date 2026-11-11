@@ -60,7 +60,10 @@ ALL = {
     # the Jenkins node that is this machine (tools/jenkins_agent.py): no state file of its own —
     # up/down by its lock; whether rounds really arrive is judged on kb_sync's state file
     "jenkins_agent": {"script": "tools/jenkins_agent.py", "args": ["run"], "state": None,
-                      "out": os.path.join(LOGS, "jenkins_agent.out"), "interval_s": None},
+                      "out": os.path.join(LOGS, "jenkins_agent.out"), "interval_s": None,
+                      # once `python -m tools.jenkins_agent install` registered it, the agent is
+                      # started through ITS task, never as this watchdog's child (11 Nov 2026)
+                      "task": "Olympus-Jenkins-Agent"},
 }
 
 
@@ -142,9 +145,20 @@ def _kill_tree(pid):
         os.kill(pid, signal.SIGKILL)
 
 
-def start(name: str) -> int:
-    """Start the daemon detached from this process, its console and any job it runs in."""
+def _task_exists(task: str) -> bool:
+    if os.name != "nt":
+        return False
+    return subprocess.run(["schtasks", "/Query", "/TN", task], capture_output=True).returncode == 0
+
+
+def start(name: str):
+    """Start the daemon detached from this process, its console and any job it runs in — or, when
+    it has a scheduled task of its own, ask Task Scheduler to start that (returns 'task:<name>')."""
     d = DAEMONS.get(name) or ALL[name]
+    if d.get("task") and _task_exists(d["task"]):
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        f"Start-ScheduledTask -TaskName '{d['task']}'"], capture_output=True, timeout=60)
+        return f"task:{d['task']}"
     os.makedirs(LOGS, exist_ok=True)
     log = open(d["out"], "a", encoding="utf-8", errors="replace")
     kw = dict(cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

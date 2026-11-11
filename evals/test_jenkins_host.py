@@ -143,6 +143,35 @@ try:
 finally:
     wd.DAEMONS, wd.INCIDENTS, wd.holder = _d, _inc, _holder
 
+print("\n== the agent has its own scheduled task; the watchdog starts THAT, not a child of itself ==")
+ps = ja.install_script(r"C:\py\pythonw.exe")
+check("task runs `run --log` under pythonw (no console)", "pythonw.exe" in ps and " run --log " in ps, ps[:200])
+check("at logon, every 5 min (ignored while running), no time limit, restart on failure",
+      "-AtLogOn" in ps and "-Minutes 5" in ps and "IgnoreNew" in ps and "-Seconds 0" in ps
+      and "-RestartCount 999" in ps, ps)
+check("a refused logon trigger falls back to the repeating one", "catch {" in ps and "at-logon refused" in ps)
+import subprocess as _sp  # noqa: E402
+calls = []
+_te, _run = wd._task_exists, wd.subprocess.run
+wd._task_exists = lambda t: t == "Olympus-Jenkins-Agent"
+wd.subprocess.run = lambda cmd, **kw: calls.append(cmd) or _sp.CompletedProcess(cmd, 0)
+try:
+    got = wd.start("jenkins_agent")
+finally:
+    wd._task_exists, wd.subprocess.run = _te, _run
+check("with the task registered, the watchdog asks Task Scheduler to start it",
+      got == "task:Olympus-Jenkins-Agent" and any("Start-ScheduledTask" in " ".join(c) for c in calls), (got, calls))
+import core.daemon_lock as dl  # noqa: E402
+_acq, _hold = dl.acquire, dl.holder
+dl.acquire, dl.holder = (lambda n: False), (lambda n: 4242)
+try:
+    rc = ja.run(os.path.join(TMP, "agent.out"))
+finally:
+    dl.acquire, dl.holder = _acq, _hold
+    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+check("a second copy finding the node held exits 0 (restart-on-failure must not loop)", rc == 0, rc)
+check("…and says so in the task's log", "already running" in open(os.path.join(TMP, "agent.out"), encoding="utf-8").read())
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
