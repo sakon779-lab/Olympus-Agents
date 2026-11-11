@@ -113,6 +113,58 @@ check("the survivor is renamed to the repo path", ("b", "tests/payment_service/S
 check("a node already on the repo path is neither renamed nor deleted",
       "d" not in p["delete"] and not any(i == "d" for i, _ in p["rename"]), p)
 check("one node per (case, file) remains", p["kept"] == 2, p)
+p = dd.plan(rows, {"tests/payment_service/S.robot"}, {"S": {"TC-1"}})
+check("a script for a case its suite on main no longer runs is stale (a retired row)",
+      "d" in p["delete"] and p["kept"] == 1, p)
+p = dd.plan(rows, {"tests/payment_service/S.robot"}, {"OTHER": {"TC-9"}})
+check("…a card whose suite the case list does not know is judged by its file only", "d" not in p["delete"], p)
+
+print("\n== the coverage check sees a stale script every round ==")
+from core.tools import neo4j_ops  # noqa: E402
+from tools import check_kb_coverage as cov  # noqa: E402
+
+
+class _R(list):
+    def single(self):
+        return self[0] if self else None
+
+
+class _S:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def run(self, q, **kw):
+        if "VALIDATES" in q:
+            return _R([{"tc": "TC-001", "auto": True, "st": "PASS"}])
+        if "MATCH (t:TestScript) WHERE t.tc_uid STARTS WITH" in q:
+            return _R([{"tc": "TC-001"}, {"tc": "TC-007"}])
+        if "embedding IS NULL" in q:
+            return _R([{"n": 0}])
+        return _R()
+
+
+class _D:
+    def session(self):
+        return _S()
+
+    def close(self):
+        pass
+
+
+_d, _s, _t = neo4j_ops.get_neo4j_driver, cov.delivered_suites, cov.code_targets
+neo4j_ops.get_neo4j_driver = lambda: _D()
+cov.delivered_suites = lambda repo: {"ONODE-29": {"file": "tests/node_demo/ONODE-29.spec.ts", "tcs": {"TC-001"}}}
+cov.code_targets = lambda: {}
+try:
+    res = cov.scan("unused")
+finally:
+    neo4j_ops.get_neo4j_driver, cov.delivered_suites, cov.code_targets = _d, _s, _t
+check("TC-007's script outlived its row → a 'stale TestScript' gap naming it",
+      ("ONODE-29", "stale TestScript", ["TC-007"]) in res["gaps"], res)
+check("…and the hint names the cleanup tool", "dedupe_test_scripts" in cov.report(res), cov.report(res))
 
 print()
 if FAILURES:

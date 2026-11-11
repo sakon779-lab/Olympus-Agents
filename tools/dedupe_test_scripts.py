@@ -55,12 +55,15 @@ def files_on_main(repo: str = QA_REPO) -> set:
     return set(out.stdout.split())
 
 
-def plan(rows: list, on_main: set) -> dict:
-    """rows: [{id, tc_uid, file_path, updated_at}] → {rename: [(id, new)], delete: [id], stale: n, dup: n}"""
+def plan(rows: list, on_main: set, cases: dict = None) -> dict:
+    """rows: [{id, tc_uid, file_path, updated_at}] → {rename: [(id, new)], delete: [id], stale: n, dup: n}
+    cases: {KEY: {TC ids its suite on main runs}} — a script for a case its suite no longer has is
+    stale too (11 Nov 2026: 11 ONODE scripts whose rows were retired from the CSV and the spec)."""
     groups, stale = {}, []
     for r in rows:
         rp = rel_path(r["file_path"])
-        if rp not in on_main:
+        key, _, tc = (r.get("tc_uid") or "").partition("::")
+        if rp not in on_main or (cases is not None and key in cases and tc not in cases[key]):
             stale.append(r["id"])
             continue
         groups.setdefault((r["tc_uid"], rp), []).append(r)
@@ -88,9 +91,12 @@ def main(argv=None) -> int:
                          "RETURN elementId(t) AS id, t.tc_uid AS tc_uid, t.file_path AS file_path, "
                          "t.updated_at AS updated_at, properties(t) AS props, "
                          "collect(tc.tc_uid) AS implements").data()
-            p = plan(rows, on_main)
+            # which cases each suite on QA main still runs (git, the same reader as the coverage check)
+            from tools.check_kb_coverage import DEFAULT_QA_REPO, delivered_suites
+            cases = {k: v["tcs"] for k, v in delivered_suites(DEFAULT_QA_REPO).items()}
+            p = plan(rows, on_main, cases)
             print(f"TestScript {len(rows)} → keep {p['kept']} · delete {len(p['delete'])} "
-                  f"({p['stale']} whose file is not on QA main, {p['dup']} duplicate copies) · "
+                  f"({p['stale']} whose file or case is not on QA main, {p['dup']} duplicate copies) · "
                   f"rename {len(p['rename'])} to the repo path")
             stale_files = sorted({rel_path(r["file_path"]) for r in rows if r["id"] in set(p["delete"])
                                   and rel_path(r["file_path"]) not in on_main})

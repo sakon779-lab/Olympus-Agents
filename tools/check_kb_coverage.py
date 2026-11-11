@@ -101,6 +101,15 @@ def scan(qa_repo: str) -> dict:
                     gaps.append((key, "no TestScript", no_script))
                 if no_verdict:
                     gaps.append((key, "no verdict", no_verdict))
+                # the other direction: a script for a case its suite no longer runs (11 Nov 2026:
+                # 11 ONODE scripts outlived rows retired from both the CSV and the spec — search
+                # still returned them as automated tests of the card)
+                gone = sorted({r["tc"] for r in s.run(
+                    "MATCH (t:TestScript) WHERE t.tc_uid STARTS WITH $p "
+                    "RETURN split(t.tc_uid, '::')[1] AS tc",
+                    p=f"{key}::")} - want - {None})
+                if gone:
+                    gaps.append((key, "stale TestScript", gone))
             for prefix, path in sorted(code_targets().items()):
                 designed = s.run("MATCH (t:Ticket) WHERE t.id STARTS WITH $p AND t.id ENDS WITH '-DESIGN' "
                                  "RETURN count(t) AS n", p=f"{prefix}-").single()["n"]
@@ -132,6 +141,8 @@ _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_te
         "no TestScript": "the suite never reached the graph — Artemis syncs it on a green run "
                          "(tools/sync_test_pipeline for a .robot / sync_spec_pipeline for a spec / "
                          "sync_flow_pipeline for each Maestro flow)",
+        "stale TestScript": "a script for a case its suite on QA main no longer runs (the row was retired) — "
+                            "python -m tools.dedupe_test_scripts (dry run), then --apply (backs up first)",
         "no verdict": "no run of this suite reached the graph — Jenkins (Robot) or Artemis's "
                       "run_project_checks (Playwright JSON) pushes results via tools/sync_test_results",
         "no CodeNodes": "merged code never reached the graph — the code.merged autosync, or "
