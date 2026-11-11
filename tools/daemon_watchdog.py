@@ -225,7 +225,7 @@ def brief() -> str:
 
 
 def install() -> str:
-    """Register the scheduled task (current user, no admin): every EVERY_MIN minutes, hidden."""
+    """Register the scheduled task (current user, no admin): every EVERY_MIN minutes and at logon, hidden."""
     pyw = _python().replace("python.exe", "pythonw.exe")
     script = os.path.join(ROOT, "tools", "daemon_watchdog.py")
     ps = (f"$a = New-ScheduledTaskAction -Execute '{pyw}' -Argument '\"{script}\"' -WorkingDirectory '{ROOT}';"
@@ -233,8 +233,16 @@ def install() -> str:
           f"-RepetitionInterval (New-TimeSpan -Minutes {EVERY_MIN});"
           "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
           "-AllowStartIfOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5);"
-          f"Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger $t -Settings $s "
-          "-Description 'Restarts the Olympus KB sync daemon when it is down (tools/daemon_watchdog.py)' -Force | Out-Null;"
+          # at logon too: after a restart the daemon is back the moment the user signs in, not up
+          # to EVERY_MIN later. Some machines refuse a logon trigger without admin — then the
+          # repeating trigger alone (it survives a restart; it fires once the user is signed in).
+          "$t2 = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\$env:USERNAME\";"
+          "$d = 'Restarts the Olympus KB sync daemon when it is down (tools/daemon_watchdog.py)';"
+          f"try {{ Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger @($t,$t2) -Settings $s "
+          "-Description $d -Force -ErrorAction Stop | Out-Null; 'triggers: every "
+          f"{EVERY_MIN} min + at logon' }} catch {{ Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a "
+          f"-Trigger $t -Settings $s -Description $d -Force | Out-Null; 'triggers: every {EVERY_MIN} min "
+          "(at-logon refused: ' + $_.Exception.Message + ')' };"
           f"(Get-ScheduledTask -TaskName '{TASK_NAME}').State")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
                        capture_output=True, text=True, timeout=60)
