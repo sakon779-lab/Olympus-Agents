@@ -19,7 +19,7 @@ datasources:
     secureJsonData:
       password: $__env{DB_PASSWORD}
     jsonData:
-      database: payment_poc
+      database: olympus
       sslmode: disable
       maxOpenConns: 100
       maxIdleConns: 100

@@ -4,7 +4,7 @@ Ollama returns `prompt_eval_count` (input) and `eval_count` (output) plus durati
 final streamed chunk; query_qwen used to just log them. Here we persist them so token spend
 becomes a first-class, dashboard-able metric (which agent burns the most, tokens/sec, cost).
 
-Writes to the same Postgres (payment_poc) that Grafana already reads for test results, so a
+Writes to the same Postgres (database `olympus`) that Grafana already reads for test results, so a
 Grafana panel can query `agent_token_usage` directly. Best-effort: a DB failure never breaks
 the agent — it just logs a warning.
 """

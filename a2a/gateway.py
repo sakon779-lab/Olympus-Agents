@@ -245,7 +245,7 @@ def security_stats():
         import psycopg2
         conn = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
                                 port=int(os.getenv("TOKEN_DB_PORT", "5432")),
-                                dbname=os.getenv("TOKEN_DB_NAME", "payment_poc"),
+                                dbname=os.getenv("TOKEN_DB_NAME", "olympus"),
                                 user=os.getenv("TOKEN_DB_USER", "postgres"),
                                 password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"),
                                 connect_timeout=4)
@@ -278,7 +278,7 @@ def token_stats():
     monitor shows tokens/sec and total spend, filling as agents run."""
     host = os.getenv("TOKEN_DB_HOST", "host.docker.internal")
     port = int(os.getenv("TOKEN_DB_PORT", "5432"))
-    name = os.getenv("TOKEN_DB_NAME", "payment_poc")
+    name = os.getenv("TOKEN_DB_NAME", "olympus")
     user = os.getenv("TOKEN_DB_USER", "postgres")
     pwd = os.getenv("TOKEN_DB_PASSWORD", "secretpassword")
     try:
@@ -401,7 +401,7 @@ def token_breakdown(days: int = 7):
 
     host = os.getenv("TOKEN_DB_HOST", "host.docker.internal")
     port = int(os.getenv("TOKEN_DB_PORT", "5432"))
-    name = os.getenv("TOKEN_DB_NAME", "payment_poc")
+    name = os.getenv("TOKEN_DB_NAME", "olympus")
     user = os.getenv("TOKEN_DB_USER", "postgres")
     pwd = os.getenv("TOKEN_DB_PASSWORD", "secretpassword")
     # rows written before the provider column existed are Ollama by definition
@@ -562,7 +562,7 @@ def ops_status():
         import psycopg2
         conn = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
                                 port=int(os.getenv("TOKEN_DB_PORT", "5432")),
-                                dbname=os.getenv("TOKEN_DB_NAME", "payment_poc"),
+                                dbname=os.getenv("TOKEN_DB_NAME", "olympus"),
                                 user=os.getenv("TOKEN_DB_USER", "postgres"),
                                 password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"),
                                 connect_timeout=4)

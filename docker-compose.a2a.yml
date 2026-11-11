@@ -50,6 +50,8 @@ services:
       # gateway has no business with either. Compose substitutes this from .env at up-time,
       # so editing the rates needs a `docker compose up -d` to take effect.
       - MODEL_RATES_JSON=${MODEL_RATES_JSON:-}
+      # the token / test-result panels read Olympus's Postgres; follows .env DB_NAME (olympus)
+      - TOKEN_DB_NAME=${DB_NAME:-olympus}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

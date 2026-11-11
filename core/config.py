@@ -104,7 +104,9 @@ class Settings(BaseSettings):
     # --- 🗄️ Database ---
     DB_USER: str = "postgres"
     DB_PASSWORD: str = "secret"
-    DB_NAME: str = "payment_poc"
+    # Olympus's own store (11 Nov 2026): it lived in a database called payment_poc, after the POC
+    # app it started with, though every table in it was Olympus's. The old one stays a week as a fallback.
+    DB_NAME: str = "olympus"
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
 
