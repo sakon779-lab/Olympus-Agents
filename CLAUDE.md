@@ -491,6 +491,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (`--brief`) tells every new Claude session until someone runs `--ack`. The daemon catches up by itself: the
   jira and code steps look back to that step's last SUCCESS (`run_kb_sync.lookback_for`, `last_ok` in the state,
   capped `KB_SYNC_MAX_CATCHUP_H`), not a fixed 2 h. `evals/test_daemon_watchdog.py`.
+  **Since 11 Nov 2026 the rounds can be a Jenkins job on a node that IS the host** (`KB_SYNC_SCHEDULER=jenkins`):
+  `python -m tools.jenkins_agent setup` applies `jenkins/host/node.xml` (node `windows-host`, label `olympus-host`,
+  EXCLUSIVE) and `jenkins/host/jobs/*.xml` — `Olympus-KB-Sync` (H/30, `run_kb_sync.py --scheduled`: probe only when
+  due from the state file, exit 0 green / 3 UNSTABLE drift-or-probe / 1-2 red) and `Olympus-Security-Nightly` (H 2,
+  `--security-nightly`, marks the day). Jobs run in THIS checkout via `OLYMPUS_HOME` from the agent's environment —
+  never a container copy (Olympus-QA-Sync's job-level `EMBEDDING_MODEL=nomic` drifted 7 weeks). The agent
+  (`tools/jenkins_agent.py run`, secret fetched per start, passed as `@file`) is what the watchdog keeps alive in
+  that mode; the rounds are only watched (`late` = alarm once per outage, nothing started). `evals/test_jenkins_host.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

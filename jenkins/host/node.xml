@@ -1,0 +1,26 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!-- The permanent Jenkins node that IS the Olympus host (applied by `python -m tools.jenkins_agent setup`;
+     {NAME} and {DIR} come from settings JENKINS_AGENT_NAME / JENKINS_AGENT_DIR).
+     EXCLUSIVE: only jobs that ask for the label `olympus-host` run here; the regression jobs stay
+     in the controller's container. Why a host node at all: a job in the container has its own
+     checkout, venv and environment, and that copy drifted silently for seven weeks (Olympus-QA-Sync
+     embedded with nomic-embed-text while the graph held bge-m3). On this node a job runs in the
+     agents' own checkout with the agents' own .env, GPU, clones and gh login. -->
+<slave>
+  <name>{NAME}</name>
+  <description>The Olympus host itself: jobs here use the host's own checkout, .env, venv, GPU, clones and gh login. Started by tools/jenkins_agent.py; kept alive by tools/daemon_watchdog.py. Defined in Olympus-Agents jenkins/host/node.xml.</description>
+  <remoteFS>{DIR}</remoteFS>
+  <numExecutors>2</numExecutors>
+  <mode>EXCLUSIVE</mode>
+  <retentionStrategy class="hudson.slaves.RetentionStrategy$Always"/>
+  <launcher class="hudson.slaves.JNLPLauncher">
+    <workDirSettings>
+      <disabled>false</disabled>
+      <internalDir>remoting</internalDir>
+      <failIfWorkDirIsMissing>false</failIfWorkDirIsMissing>
+    </workDirSettings>
+    <webSocket>true</webSocket>
+  </launcher>
+  <label>olympus-host</label>
+  <nodeProperties/>
+</slave>

@@ -1,0 +1,55 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>One KB sync round every 30 minutes on the Olympus host: Jira tickets, ticket status, registered projects' code, then the drift checks (status, retired cases, contracts, KB coverage, board) and, every 2 h, the retrieval probe. Green = clean · yellow (UNSTABLE) = a drift or probe finding, read the console · red = a step failed or the round crashed. Runs `run_kb_sync.py --scheduled` in the agents' own checkout (%OLYMPUS_HOME%, set by tools/jenkins_agent.py). Defined in Olympus-Agents jenkins/host/jobs/Olympus-KB-Sync.xml; change it there and re-run `python -m tools.jenkins_agent setup`.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <jenkins.model.BuildDiscarderProperty>
+      <strategy class="hudson.tasks.LogRotator">
+        <daysToKeep>14</daysToKeep>
+        <numToKeep>-1</numToKeep>
+        <artifactDaysToKeep>-1</artifactDaysToKeep>
+        <artifactNumToKeep>-1</artifactNumToKeep>
+      </strategy>
+    </jenkins.model.BuildDiscarderProperty>
+  </properties>
+  <scm class="hudson.scm.NullSCM"/>
+  <assignedNode>olympus-host</assignedNode>
+  <canRoam>false</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers>
+    <hudson.triggers.TimerTrigger>
+      <spec>H/30 * * * *</spec>
+    </hudson.triggers.TimerTrigger>
+  </triggers>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.BatchFile>
+      <command>@echo off
+chcp 65001 &gt;nul
+if not defined OLYMPUS_HOME (
+  echo OLYMPUS_HOME is not set: start this node with "python -m tools.jenkins_agent start" from the Olympus checkout
+  exit /b 2
+)
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+cd /d "%OLYMPUS_HOME%"
+".venv\Scripts\python.exe" run_kb_sync.py --scheduled</command>
+      <configuredLocalRules/>
+      <unstableReturn>3</unstableReturn>
+    </hudson.tasks.BatchFile>
+  </builders>
+  <publishers/>
+  <buildWrappers>
+    <hudson.plugins.timestamper.TimestamperBuildWrapper plugin="timestamper"/>
+    <hudson.plugins.build__timeout.BuildTimeoutWrapper plugin="build-timeout">
+      <strategy class="hudson.plugins.build_timeout.impl.AbsoluteTimeOutStrategy">
+        <timeoutMinutes>120</timeoutMinutes>
+      </strategy>
+      <operationList>
+        <hudson.plugins.build__timeout.operations.FailOperation/>
+      </operationList>
+    </hudson.plugins.build__timeout.BuildTimeoutWrapper>
+  </buildWrappers>
+</project>

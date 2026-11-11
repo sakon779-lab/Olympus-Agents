@@ -20,7 +20,13 @@ state เขียนลง logs/kb_sync_state.json ทุกรอบ → gatew
 (mtime = last run, drift flag = เขียว/แดง)
 
     python run_kb_sync.py          # เฝ้าไปเรื่อยๆ (ทุก KB_SYNC_INTERVAL_S — default 30 นาที)
-    python run_kb_sync.py --once   # รอบเดียวจบ (ใช้กับ scheduler ภายนอก)
+    python run_kb_sync.py --once   # รอบเดียวจบ ยิง probe เสมอ (เช็คด้วยมือ)
+    python run_kb_sync.py --scheduled          # one round for an external scheduler (Jenkins job
+                                               # Olympus-KB-Sync): probe only when one is due, and
+                                               # the exit code IS the verdict — 0 clean · 3 drift
+                                               # or probe unclean (Jenkins: UNSTABLE) · 1 a step
+                                               # failed or the lock is held · 2 the round crashed
+    python run_kb_sync.py --security-nightly   # the red-team nightly, in the foreground (its own job)
 """
 import json
 import os
@@ -62,6 +68,30 @@ def _default_runner(args: list) -> tuple:
 
 
 PROBE_EVERY_N = int(os.getenv("KB_PROBE_EVERY_N", "4"))   # 4 รอบ × 30 นาที = ทุก 2 ชม.
+
+
+def probe_due(prev: dict, now: datetime) -> bool:
+    """A scheduled round probes when the last probe is PROBE_EVERY_N rounds old — the loop daemon
+    counted rounds in memory, a scheduler starts a fresh process every time (11 Nov 2026: --once
+    probed on EVERY run, 16 Apollo questions every 30 min instead of every 2 h). Ten minutes of
+    slack: a timer's H/30 jitter must not push a due probe to the round after."""
+    last = prev.get("probe_at") or (prev.get("probe") or {}).get("at")
+    if not last:
+        return True
+    try:
+        age = (now - datetime.fromisoformat(last)).total_seconds()
+    except (TypeError, ValueError):
+        return True
+    return age >= PROBE_EVERY_N * INTERVAL_S - 600
+
+
+def verdict_code(rep: dict) -> int:
+    """The exit code a scheduler reads: 0 clean · 3 drift/probe unclean · 1 a step failed."""
+    if not rep.get("ok"):
+        return 1
+    if not rep.get("drift_clean") or (rep.get("probe") or {}).get("clean") is False:
+        return 3
+    return 0
 
 
 def run_probe() -> dict:
@@ -176,6 +206,9 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
             report["probe"] = {"error": str(e)[:200], "clean": None,
                                "at": datetime.now().isoformat(timespec="seconds")}
 
+    # when the last probe ran — a scheduled round (a fresh process) decides from this
+    report["probe_at"] = (((report.get("probe") or {}).get("at") if with_probe else None)
+                          or prev.get("probe_at") or (prev.get("probe") or {}).get("at"))
     # when each windowed step last succeeded — the next round's lookback starts there
     report["last_ok"] = {s: (report["at"] if report["steps"][s]["ok"]
                              else (prev.get("last_ok") or {}).get(s)
@@ -223,11 +256,29 @@ def maybe_start_security_nightly(now=None, spawn=None) -> bool:
     return True
 
 
-def main(once: bool = False):
+def run_security_nightly_now(now=None) -> int:
+    """The nightly in the FOREGROUND for a scheduler's own job (Olympus-Security-Nightly): marks
+    the day exactly like maybe_start_security_nightly, so a loop daemon started the same day does
+    not run it a second time, then waits for it and returns its exit code."""
+    import subprocess
+    now = now or datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    os.makedirs(os.path.dirname(_NIGHTLY_MARK), exist_ok=True)
+    with open(_NIGHTLY_MARK, "w", encoding="utf-8") as f:
+        f.write(today)
+    print(f"🛡️ security nightly ({today})", flush=True)
+    return subprocess.run([sys.executable, "-m", "tools.security_nightly"], cwd=ROOT,
+                          stdin=subprocess.DEVNULL,
+                          env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")).returncode
+
+
+def main(once: bool = False, scheduled: bool = False) -> int:
     from core.daemon_lock import acquire, holder, release
+    once = once or scheduled
     if not acquire("kb_sync"):
         print(f"⛔ kb sync daemon already running (pid {holder('kb_sync')})", flush=True)
-        return
+        return 1
+    code = 0
     try:
         print(f"🔄 KB sync daemon — every {INTERVAL_S}s, lookback {LOOKBACK_H}h, "
               f"probe every {PROBE_EVERY_N} rounds (state: {STATE_PATH})", flush=True)
@@ -237,7 +288,8 @@ def main(once: bool = False):
             try:
                 # probe ถี่กว่านี้ไม่ได้ข้อมูลเพิ่ม — คุณภาพการค้นขยับตามข้อมูลที่ ingest เข้ามา
                 # ไม่ได้ขยับทุกครึ่งชั่วโมง · รอบเดียวจบ (--once) ยิงเสมอ จะได้ใช้เช็คด้วยมือได้
-                do_probe = once or (rounds % PROBE_EVERY_N == 0)
+                do_probe = (probe_due(_previous_state(), datetime.now()) if scheduled
+                            else once or (rounds % PROBE_EVERY_N == 0))
                 rep = run_round(with_probe=do_probe)
                 rounds += 1
                 p = rep.get("probe") or {}
@@ -252,10 +304,18 @@ def main(once: bool = False):
                     extra += " · caught up " + ", ".join(f"{s} {h}h" for s, h in lb.items())
                 print(f"{mark} round done in {time.time()-t0:.0f}s — "
                       f"steps ok={rep['ok']} drift clean={rep['drift_clean']}{extra}", flush=True)
+                code = verdict_code(rep)
+                if scheduled and code:
+                    for kind in ("steps", "drift"):
+                        for k, v in rep[kind].items():
+                            if not v.get("ok", v.get("clean")):
+                                print(f"--- {kind}.{k} ---", flush=True)
+                                print(v.get("tail", ""), flush=True)
             except Exception as e:
                 print(f"❌ round failed: {e}", flush=True)
+                code = 2
             if once:
-                return
+                return code
             try:
                 maybe_start_security_nightly()
             except Exception as e:                              # noqa: BLE001
@@ -266,4 +326,6 @@ def main(once: bool = False):
 
 
 if __name__ == "__main__":
-    main(once="--once" in sys.argv)
+    if "--security-nightly" in sys.argv:
+        sys.exit(run_security_nightly_now())
+    sys.exit(main(once="--once" in sys.argv, scheduled="--scheduled" in sys.argv) or 0)

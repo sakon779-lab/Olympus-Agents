@@ -128,6 +128,13 @@ class Settings(BaseSettings):
     JENKINS_URL: str = os.getenv("JENKINS_URL", "http://localhost:8080")
     JENKINS_USER: str = os.getenv("JENKINS_USER", "")
     JENKINS_API_TOKEN: str = os.getenv("JENKINS_API_TOKEN", "")
+    # Who runs the KB sync rounds (11 Nov 2026): "daemon" = run_kb_sync.py loops on its own and the
+    # watchdog restarts it; "jenkins" = the Jenkins job Olympus-KB-Sync runs one round every 30 min
+    # on the host agent (tools/jenkins_agent.py), the watchdog keeps that AGENT alive and only
+    # alarms when rounds stop arriving.
+    KB_SYNC_SCHEDULER: str = "daemon"
+    JENKINS_AGENT_NAME: str = "windows-host"      # the permanent node that IS this machine
+    JENKINS_AGENT_DIR: str = ""                   # its work dir; "" = ~/jenkins-agent
 
     GRAFANA_URL: str = os.getenv("GRAFANA_URL", "http://localhost:3000")
     GRAFANA_API_KEY: str = os.getenv("GRAFANA_API_KEY", "")

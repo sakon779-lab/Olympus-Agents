@@ -43,12 +43,38 @@ TASK_NAME = "Olympus-Daemon-Watchdog"
 EVERY_MIN = int(os.getenv("WATCHDOG_EVERY_MIN", "15"))
 STALL_ROUNDS = int(os.getenv("WATCHDOG_STALL_ROUNDS", "4"))
 
-DAEMONS = {
+def _scheduler() -> str:
+    """settings.KB_SYNC_SCHEDULER (.env is read by pydantic only — never os.getenv)."""
+    try:
+        from core.config import settings
+        return (settings.KB_SYNC_SCHEDULER or "daemon").strip().lower()
+    except Exception:                                           # noqa: BLE001 — the hook never fails
+        return "daemon"
+
+
+ALL = {
     "kb_sync": {"script": "run_kb_sync.py",
                 "state": os.path.join(LOGS, "kb_sync_state.json"),
                 "out": os.path.join(LOGS, "kb_sync_daemon.out"),
                 "interval_s": int(os.getenv("KB_SYNC_INTERVAL_S", "1800"))},
+    # the Jenkins node that is this machine (tools/jenkins_agent.py): no state file of its own —
+    # up/down by its lock; whether rounds really arrive is judged on kb_sync's state file
+    "jenkins_agent": {"script": "tools/jenkins_agent.py", "args": ["run"], "state": None,
+                      "out": os.path.join(LOGS, "jenkins_agent.out"), "interval_s": None},
 }
+
+
+def watched(scheduler: str = None) -> dict:
+    """What this machine must keep alive. daemon: the loop daemon. jenkins: the agent, and the
+    KB sync rounds are only WATCHED (`external`) — Jenkins starts them, so a quiet state file is
+    an alarm for a person (the job or its node is not running), never a process to start."""
+    scheduler = scheduler or _scheduler()
+    if scheduler == "jenkins":
+        return {"jenkins_agent": ALL["jenkins_agent"], "kb_sync": dict(ALL["kb_sync"], external=True)}
+    return {"kb_sync": ALL["kb_sync"]}
+
+
+DAEMONS = watched()
 # the merge watcher is retired (the choreography deploys on code.merged); it is not watched
 
 
@@ -84,13 +110,18 @@ def inspect(name: str, now: float = None) -> dict:
     """{name, state: up|down|stalled, pid, last_round, quiet_s} for one daemon."""
     d, now = DAEMONS[name], now or time.time()
     pid = holder(name)
-    quiet = _age_s(d["state"], now)
+    quiet = _age_s(d["state"], now) if d["state"] else None
     try:
-        last = _iso(os.path.getmtime(d["state"]))
+        last = _iso(os.path.getmtime(d["state"])) if d["state"] else None
     except OSError:
         last = None
+    if d.get("external"):
+        # started by a scheduler, between rounds nobody holds the lock: only the rounds' arrival counts
+        late = quiet is None or quiet > STALL_ROUNDS * d["interval_s"]
+        return {"name": name, "state": "late" if late else "up", "pid": pid, "last_round": last,
+                "quiet_s": int(quiet) if quiet is not None else None}
     st = "up" if pid else "down"
-    if pid:
+    if pid and d.get("interval_s"):
         limit = STALL_ROUNDS * d["interval_s"]
         born = _started_at(pid)
         running_for = (now - born) if born else None
@@ -113,12 +144,12 @@ def _kill_tree(pid):
 
 def start(name: str) -> int:
     """Start the daemon detached from this process, its console and any job it runs in."""
-    d = DAEMONS[name]
+    d = DAEMONS.get(name) or ALL[name]
     os.makedirs(LOGS, exist_ok=True)
     log = open(d["out"], "a", encoding="utf-8", errors="replace")
     kw = dict(cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
               env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-    cmd = [_python(), os.path.join(ROOT, d["script"])]
+    cmd = [_python(), os.path.join(ROOT, d["script"])] + list(d.get("args") or [])
     if os.name != "nt":
         return subprocess.Popen(cmd, start_new_session=True, **kw).pid
     detached, group, breakaway = 0x00000008, 0x00000200, 0x01000000
@@ -192,6 +223,19 @@ def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify) 
         s = inspect(name, now)
         if s["state"] == "up":
             continue
+        if s["state"] == "late":
+            # a scheduler owns these rounds: say so once per outage, start nothing
+            if any(r["daemon"] == name and r["what"] == "late" for r in incidents()):
+                continue
+            _record({"at": datetime.now().isoformat(timespec="seconds"), "daemon": name, "what": "late",
+                     "last_round": s["last_round"], "quiet_s": s["quiet_s"], "action": "alerted",
+                     "acked": None})
+            msg = (f"no {name} round for {_human(s['quiet_s'])} (last {s['last_round'] or 'never'}) — "
+                   "the Jenkins job Olympus-KB-Sync or the host node is not running: "
+                   "python -m tools.jenkins_agent status")
+            notifier("Olympus: KB sync rounds stopped", msg)
+            out.append(msg)
+            continue
         if s["state"] == "stalled":
             killer(s["pid"])
         pid = starter(name)
@@ -212,13 +256,19 @@ def brief() -> str:
     lines = []
     for name in DAEMONS:
         s = inspect(name)
-        if s["state"] != "up":
+        if s["state"] == "late":
+            lines.append(f"⚠️ No Olympus {name} round for {_human(s['quiet_s'])} (last "
+                         f"{s['last_round'] or 'never'}). Jenkins runs them (job Olympus-KB-Sync on the "
+                         f"host node): `python -m tools.jenkins_agent status`.")
+        elif s["state"] != "up":
             lines.append(f"⚠️ Olympus daemon {name} is {s['state'].upper()} now — last round "
                          f"{s['last_round'] or 'never'} ({_human(s['quiet_s'])} ago). "
                          f"`python -m tools.daemon_watchdog` restarts it.")
     for r in incidents():
+        did = ("nothing was started — the Jenkins job Olympus-KB-Sync owns the rounds"
+               if r.get("action") == "alerted" else "the watchdog restarted it")
         lines.append(f"⚠️ {r['at']}: {r['daemon']} had been {r['what']} for {_human(r.get('quiet_s'))} "
-                     f"(last round {r.get('last_round') or 'never'}); the watchdog restarted it.")
+                     f"(last round {r.get('last_round') or 'never'}); {did}.")
     if lines:
         lines.append("Tell the user. After they have seen it: `python -m tools.daemon_watchdog --ack`.")
     return "\n".join(lines)
