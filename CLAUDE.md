@@ -8,6 +8,15 @@ Olympus-Agents is a multi-agent AI system where LLM agents automate software dev
 
 **Models (checked 22 Oct 2026 — verify against `.env` before trusting this paragraph).** Every agent now talks to the **DeepSeek API**, not Ollama: `deepseek-v4-flash` for Themis/Apollo/Hephaestus/Athena/Artemis, `deepseek-reasoner` for Prometheus. The RunPod endpoint this file used to name is gone — it answers 404. Ollama remains on localhost for **embeddings only**. **VLM (images → UI contract, `core/vlm_client.py`) is DeepSeek too since 5 Nov 2026:** `deepseek-flash` carries vision at text prices (≤384 tokens/image); the old local `qwen2.5vl:7b` default had never been pulled on this machine, so every image read returned "" silently. A/B against PLRS-97/98/99's real mockups read every label, 6-row table and number correctly; its one weakness is Thai ช↔ซ. Hephaestus ran on `deepseek-reasoner` until 20 Oct, when it turned out to emit its own tool-call markup instead of the action JSON the loop parses, and a whole round produced nothing; `tools/check_agent_protocol.py` exists because of that, with its limits written into it.
 
+**Where Olympus lives (11 Nov 2026).** Olympus's own cards are Jira project **OLY** — 46 moved out of SCRUM
+(SCRUM-11..21, 23, 27, 31..35, 39..66; the epic SCRUM-32 is OLY-1; Jira redirects the old keys). **SCRUM is the
+payment POC alone**: epic SCRUM-6, plus SCRUM-24..30/36, the demo features the agents built in the payment repo
+(their suites `tests/payment_service/SCRUM-*.robot` stay valid). Olympus's Postgres is database **`olympus`**
+(it was `payment_poc`, named after the POC, though every table was Olympus's; the old DB is a fallback until
+18 Nov). Olympus's code is registered for KB code sync (`DEV_REPO_URL_OLY`, `CODESYNC_EPIC_OLY=OLY-1`, Apollo's
+clone `D:\WorkSpace\Olympus-Agents_Apollo`). `DEV_REPO_URL_OLY` also means a chain run on an OLY card would put
+Hephaestus in this repo — nothing triggers that automatically; start one only on purpose.
+
 ## Running Agents
 
 Each agent has a dedicated runner script. **Must set `CURRENT_AGENT_NAME` before importing agent logic** — the runner scripts do this automatically.
