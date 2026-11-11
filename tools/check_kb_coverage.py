@@ -113,7 +113,8 @@ def scan(qa_repo: str) -> dict:
             for prefix, path in sorted(code_targets().items()):
                 designed = s.run("MATCH (t:Ticket) WHERE t.id STARTS WITH $p AND t.id ENDS WITH '-DESIGN' "
                                  "RETURN count(t) AS n", p=f"{prefix}-").single()["n"]
-                if not designed:
+                from core.config import env_value
+                if not designed and not env_value(f"CODESYNC_EPIC_{prefix}"):
                     continue
                 n = s.run("MATCH (c:CodeNode) WHERE c.file_path STARTS WITH $root RETURN count(c) AS n",
                           root=path).single()["n"]

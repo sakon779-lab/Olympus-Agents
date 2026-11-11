@@ -89,6 +89,9 @@ check("…while jira is back to the normal window", jira_arg == str(kb.LOOKBACK_
 print("\n== the watchdog: down → restarted, recorded, notified, told to the next session ==")
 dw.LOGS = TMP
 dw.INCIDENTS = os.path.join(TMP, "daemon_incidents.jsonl")
+# the loop-daemon mode, whatever this machine's .env says (KB_SYNC_SCHEDULER=jenkins here since
+# 11 Nov 2026 — the jenkins mode has its own eval, test_jenkins_host)
+dw.DAEMONS = {"kb_sync": dict(dw.ALL["kb_sync"])}
 dw.DAEMONS["kb_sync"].update(state=kb.STATE_PATH, out=os.path.join(TMP, "kb.out"))
 old = time.time() - 4 * 86400
 os.utime(kb.STATE_PATH, (old, old))

@@ -26,7 +26,7 @@ logger = logging.getLogger("ApolloAgent")
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
 
-def sync_codebase_to_graph(epic_key: str = "SCRUM-32", target_directory: str = None) -> str:
+def sync_codebase_to_graph(epic_key: str = "", target_directory: str = None) -> str:
     """
     Scans the codebase, updates AI summaries, and maps code to Jira tickets in Neo4j.
     """

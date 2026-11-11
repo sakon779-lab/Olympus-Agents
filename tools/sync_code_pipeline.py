@@ -1355,7 +1355,8 @@ def ingest_code_to_graph(nodes_data: list):
                 embedding = None
             
             node_id = _node_id_for(data)
-            epic_key = data.get("epic_key", "SCRUM-32")
+            from core.card_keys import require_card_key
+            epic_key = require_card_key(data.get("epic_key"), "a CodeNode")   # no default epic
             code_snippet = data.get('code_snippet', '')
 
             query_node = """
@@ -1672,7 +1673,7 @@ def drop_undiscriminating_links(session, epic_key: str) -> int:
     return res["n"] if res else 0
 
 
-def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
+def run_auto_mapper(epic_key: str = "", target_file: str = None):
     logger.info(f"🚀 เริ่มต้น AI Auto-Mapper สำหรับ Epic {epic_key}...")
     if target_file:
         logger.info(f"🎯 โหมด: ทำงานเฉพาะไฟล์เป้าหมาย -> {target_file}")
@@ -1740,7 +1741,7 @@ def run_auto_mapper(epic_key: str = "SCRUM-32", target_file: str = None):
 
 # ========================= MAIN PIPELINE FUNCTIONS =========================
 
-def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
+def run_code_file_sync(file_path: str, epic_key: str = "") -> str:
     # SCRUM-39: "ยังไม่รองรับ" กับ "ไม่มีอะไร" เป็นคนละคำตอบ — ไฟล์ .ts ที่ตอบ "skipped" ทำให้คน
     # ตรวจความครบของกราฟเข้าใจว่าไฟล์นั้นว่าง ทั้งที่จริงคืออ่านไม่ออก. เช็คก่อน validate epic
     # เพราะคำตอบนี้ไม่ต้องพึ่งกราฟ
@@ -1804,7 +1805,7 @@ def run_code_file_sync(file_path: str, epic_key: str = "SCRUM-32") -> str:
         return err_msg
 
 
-def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM-32") -> str:
+def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "") -> str:
     try:
         epic_key = validate_epic_key(epic_key)
     except ValueError as e:
@@ -1866,7 +1867,7 @@ def run_recent_code_sync(repo_path: str, hours: int = 24, epic_key: str = "SCRUM
         return err_msg
 
 
-def run_full_sync_pipeline(project_root: str, epic_key: str = "SCRUM-32", extra_excludes=None):
+def run_full_sync_pipeline(project_root: str, epic_key: str = "", extra_excludes=None):
     epic_key = validate_epic_key(epic_key)  # raises — a full sync is too expensive to run and discard
     # เหตุผลเดียวกันใช้กับ path: scan_codebase log "Path not found" แล้วคืน 0 โหนด
     # ส่วน pipeline เดินต่อจนปิดท้ายว่า SUCCESS — ผู้เรียกได้ "สำเร็จ" ที่ไม่ได้ sync อะไรเลย
@@ -1926,14 +1927,14 @@ if __name__ == "__main__":
             hours = int(hours_str) if hours_str.strip() else 24
         except (ValueError, TypeError):
             hours = 24
-        epic_key = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4].strip() else "SCRUM-32"
+        epic_key = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4].strip() else ""
         
         result = run_recent_code_sync(repo_path, hours, epic_key)
         print(result)
         
     else:
         target_file = sys.argv[1]
-        epic_key = sys.argv[2] if len(sys.argv) > 2 else "SCRUM-32"
+        epic_key = sys.argv[2] if len(sys.argv) > 2 else ""
         
         result = run_code_file_sync(target_file, epic_key)
         print(result)

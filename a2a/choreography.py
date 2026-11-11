@@ -1506,7 +1506,9 @@ def on_security_finding(event):
 # other project reads Apollo's own clone and binds its code to the card that merged it.
 _CODESYNC_LEGACY = {
     "PLRS": (r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus", "PLRS-1"),
-    "SCRUM": (r"D:\WorkSpace\payment_Hephaestus", "SCRUM-32"),
+    # SCRUM-32 (the old agent-platform epic) moved to OLY-1 on 11 Nov 2026; payment code is the
+    # payment epic's. Every code-sync entry point used to default to "SCRUM-32" as well.
+    "SCRUM": (r"D:\WorkSpace\payment_Hephaestus", "SCRUM-6"),
 }
 
 

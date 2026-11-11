@@ -54,10 +54,14 @@ def main() -> int:
                                 "LIMIT 1", p=f"{prefix}-").single()
             finally:
                 d.close()
-            if not rec:
-                print(f"{prefix}: no published design yet — nothing to bind code to, skipped")
+            # a project whose cards never go through the chain (Olympus itself, OLY) has no design
+            # to bind to: CODESYNC_EPIC_<PREFIX> names its epic (11 Nov 2026)
+            from core.config import env_value
+            epic = env_value(f"CODESYNC_EPIC_{prefix}") or (rec["k"] if rec else None)
+            if not epic:
+                print(f"{prefix}: no published design yet and no CODESYNC_EPIC_{prefix} — nothing to bind code to, skipped")
                 continue
-            out = str(run_recent_code_sync(repo_path=repo, hours=hours, epic_key=rec["k"]))
+            out = str(run_recent_code_sync(repo_path=repo, hours=hours, epic_key=epic))
             print(f"{prefix}: {out.strip().splitlines()[-1][:200] if out.strip() else 'done'}")
         except Exception as e:  # noqa: BLE001 — one project failing must not hide the others
             failed += 1

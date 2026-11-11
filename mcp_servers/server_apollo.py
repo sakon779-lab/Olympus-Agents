@@ -217,13 +217,13 @@ def background_worker(job_id: str, action_type: str, args: dict):
                         {"issue_key": args.get("issue_key")}),
         "sync_recent": ("tools.sync_jira_pipeline:sync_recent_tickets", {"hours": args.get("hours", 24)}),
         "sync_codebase": ("agents.apollo.agent:sync_codebase_to_graph",
-                          {"epic_key": args.get("epic_key", "SCRUM-32"),
+                          {"epic_key": args.get("epic_key", ""),
                            "target_directory": args.get("target_directory")}),
         "sync_code_file": ("tools.sync_code_pipeline:run_code_file_sync",
-                           {"file_path": args.get("file_path"), "epic_key": args.get("epic_key", "SCRUM-32")}),
+                           {"file_path": args.get("file_path"), "epic_key": args.get("epic_key", "")}),
         "sync_recent_code": ("tools.sync_code_pipeline:run_recent_code_sync",
                              {"repo_path": args.get("repo_path"), "hours": args.get("hours", 24),
-                              "epic_key": args.get("epic_key", "SCRUM-32")}),
+                              "epic_key": args.get("epic_key", "")}),
     }
     try:
         if action_type not in targets:
@@ -268,7 +268,7 @@ def background_worker(job_id: str, action_type: str, args: dict):
 # ==============================================================================
 
 @mcp.tool()
-def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") -> str:
+def sync_codebase_async(epic_key: str = "", target_directory: str = "") -> str:
     """
     Syncs the source code to the Knowledge Graph (Neo4j & Vector DB) (ASYNC).
 
@@ -278,7 +278,7 @@ def sync_codebase_async(epic_key: str = "SCRUM-32", target_directory: str = "") 
     Supported file types: .py .js .jsx .mjs .ts .tsx .md .sql .c .cc .cpp .h .hpp .ino .ini .gd
     (tools/sync_code_pipeline.SUPPORTED_EXTENSIONS) — other extensions are reported as unsupported.
     Args:
-        epic_key: The Jira Epic ticket ID to bind this codebase to (e.g., SCRUM-32).
+        epic_key: The Jira Epic ticket ID to bind this codebase to (e.g., PLRS-1) — required, no default.
         target_directory: (Optional) Absolute path to the repository. If not provided, uses default workspace.
     """
     job_id = f"code-{str(uuid.uuid4())[:6]}"
@@ -568,7 +568,7 @@ def cancel_job(job_id: str) -> str:
     return f"🚫 Job {job_id} cancelled — its process was stopped."
 
 @mcp.tool()
-def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
+def sync_code_file(file_path: str, epic_key: str = "") -> str:
     """
     Sync a single source code file to the Knowledge Graph (Neo4j & Vector DB) (ASYNC).
     This is useful for CI/CD pipelines or when you only need to sync one specific code file.
@@ -580,7 +580,7 @@ def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
     "ยังไม่รองรับนามสกุลนี้" instead of a misleading skip.
     Args:
         file_path: Absolute path to the source code file to sync.
-        epic_key: The Jira Epic ticket ID to bind this code to (e.g., SCRUM-32).
+        epic_key: The Jira Epic ticket ID to bind this code to (e.g., PLRS-1) — required, no default.
     """
     job_id = f"codefile-{str(uuid.uuid4())[:6]}"
 
@@ -613,14 +613,14 @@ def sync_code_file(file_path: str, epic_key: str = "SCRUM-32") -> str:
     )
 
 @mcp.tool()
-def sync_recent_code_updates(repo_path: str, hours: int = 24, epic_key: str = "SCRUM-32") -> str:
+def sync_recent_code_updates(repo_path: str, hours: int = 24, epic_key: str = "") -> str:
     """
     Sync all source code files modified within the last N hours (ASYNC).
     USE THIS TOOL WHEN: You need to update the graph with recently changed code files in a repository.
     Args:
         repo_path: Absolute path to the local git repository.
         hours: Number of hours to look back (e.g., 24).
-        epic_key: The Jira Epic ticket ID (e.g., SCRUM-32).
+        epic_key: The Jira Epic ticket ID (e.g., PLRS-1) — required, no default.
     """
     job_id = f"recentcode-{str(uuid.uuid4())[:6]}"
 
