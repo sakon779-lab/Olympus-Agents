@@ -76,6 +76,11 @@ def save_knowledge(issue_key: str, summary: str, status: str, business_logic: st
                 knowledge.story_point = None
         knowledge.epic_key = epic_key
         knowledge.epic_name = epic_name
+        # the column's name is a promise: WHEN Jira was last read for this card. onupdate alone
+        # fires only when another field changed, so a re-sync of an unchanged card kept a months-old
+        # stamp and a freshness check against Jira could not tell current from stale (11 Nov 2026)
+        from sqlalchemy import func
+        knowledge.last_synced_at = func.now()
 
         session.add(knowledge)
         session.commit()
