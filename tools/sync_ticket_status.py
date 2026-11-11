@@ -1,6 +1,6 @@
 """Refresh ticket STATUS in the knowledge base straight from Jira — no LLM, no re-analysis.
 
-    python -m tools.sync_ticket_status                 # every PLRS ticket already in the KB
+    python -m tools.sync_ticket_status                 # every ticket already in the KB, every project
     python -m tools.sync_ticket_status PLRS-103        # one ticket
     python -m tools.sync_ticket_status --project SCRUM
     python -m tools.sync_ticket_status --check         # report drift, write nothing
@@ -93,13 +93,48 @@ def _neo4j_drift(driver, jira: dict, only: set | None):
     return drift
 
 
-def sync_ticket_status(project: str = "PLRS", keys: list = None, check_only: bool = False) -> str:
-    only = set(keys) if keys else None
-    jira = fetch_jira_statuses(project)
+_CARD = r"^[A-Z][A-Z0-9]+-[0-9]+$"
 
+
+def kb_projects(engine, driver) -> list:
+    """Every project prefix that has a card in either store."""
+    import re
+    with engine.connect() as conn:
+        keys = {r[0] for r in conn.execute(text("SELECT issue_key FROM jira_knowledge"))}
+    with driver.session() as session:
+        keys |= {r["k"] for r in session.run("MATCH (t:Ticket) WHERE t.id IS NOT NULL RETURN t.id AS k")}
+    return sorted({k.split("-")[0] for k in keys if k and re.match(_CARD, k)})
+
+
+def sync_ticket_status(project: str = None, keys: list = None, check_only: bool = False) -> str:
+    """project None = EVERY project that has a card in the KB. 11 Nov 2026: the default was
+    "PLRS", and the KB sync daemon calls this with no project — so for months the status refresh
+    and the status drift check covered PLRS alone (stopped since 4 Nov) and said "0 stale" while
+    WM-21 read In Progress in a board that said Done. A project Jira will not list is named and
+    skipped, never silently counted as clean."""
+    only = set(keys) if keys else None
     engine = create_engine(settings.DATABASE_URI)
     driver = GraphDatabase.driver(settings.NEO4J_URI,
                                   auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+    if keys:
+        projects = sorted({k.split("-")[0] for k in keys})
+    elif project:
+        projects = [project]
+    else:
+        projects = kb_projects(engine, driver)
+    jira, skipped = {}, []
+    for p in projects:
+        try:
+            jira.update(fetch_jira_statuses(p))
+        except RuntimeError as e:
+            skipped.append(p)
+            print(f"⚠️ {p}: {str(e)[:160]} — its tickets were not checked")
+    if projects and len(skipped) == len(projects):
+        engine.dispose()
+        driver.close()
+        raise RuntimeError(f"Jira listed none of {projects}")
+    print(f"projects checked: {', '.join(p for p in projects if p not in skipped)}"
+          + (f" · skipped: {', '.join(skipped)}" if skipped else ""))
     try:
         pg = _postgres_drift(engine, jira, only)
         neo = _neo4j_drift(driver, jira, only)
@@ -139,7 +174,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("keys", nargs="*", help="issue keys; default = every ticket in the KB")
-    parser.add_argument("--project", default="PLRS")
+    parser.add_argument("--project", default=None, help="default: every project in the KB")
     parser.add_argument("--check", action="store_true", help="report drift, write nothing")
     args = parser.parse_args()
 
