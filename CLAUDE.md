@@ -97,6 +97,12 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 - **Neo4j** — the single store for BOTH graph (requirements/code relationships) AND vectors. Semantic search runs on node embeddings via `db.index.vector.queryNodes` (Ticket chunks, code chunks) or `vector.similarity.cosine` (test cases, Robot Framework keywords). ChromaDB was fully removed (2026-07-22) — one vector store, no second embedding path to keep in sync.
 - **PostgreSQL** — relational store (payment domain data), managed via docker-compose
 - Embeddings: **`bge-m3`** (1024 dims, multilingual Thai/English) on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`. SCRUM-44 moved the whole graph off `nomic-embed-text` (768 dims) after an A/B on real questions scored nomic 1/5 top-1 against bge-m3's 4/5, improving in **both** languages. Two things to know before changing it: every stored vector is 1024 dims, so a different model silently queries an index it does not match; and ollama truncates `/api/embed` input at **2048 tokens** no matter what `num_ctx` says — measured 18 Sep 2026 against per-request options, a Modelfile PARAMETER and `OLLAMA_CONTEXT_LENGTH`, all ignored (ollama #7741, #9519). `"truncate": false` turns that silent cut into a 400.
+- **No Ticket no Jira card matches (11 Nov 2026).** `MERGE (t:Ticket {id})` creates a missing ticket, so every writer
+  that can create one checks the key first (`core/card_keys.py`: sync_test_pipeline, media_ingest, sync_code_pipeline),
+  `evals/run_athena_eval.py` stubs the KB write (it had put SCRUM-DEMO-1's 20 TestCases into the real graph), and
+  `tools/check_kb_coverage` reports a `placeholder Ticket` (no summary + Jira 404 or not a key) and a `Ticket not
+  synced` (Jira has it, the graph only its id) every round; `python -m tools.prune_placeholder_tickets [--apply]`
+  removes the junk with what hangs off it, backing up first. `evals/test_placeholder_tickets.py`.
 - Robot Framework keyword search (Artemis): `knowledge_base/vector_store.py` stores `:RobotKeyword` nodes in Neo4j; re-populate with `python tools/robot_ingestor.py`
 - **Media attachments (since 5 Nov 2026, `core/media_ingest.py`).** The KB stores TEXT + a pointer, never
   the file (a picture's vector in the bge-m3 index would match nothing). Every image / audio / video on a

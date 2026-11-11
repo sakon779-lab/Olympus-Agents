@@ -57,6 +57,12 @@ def _stub_tools(fixture_md: str):
         "list_files": lambda directory=None: "test_designs/",
         "read_file": lambda file_path: "[ERROR] File reading is disabled in eval mode.",
     })
+    # Athena's save syncs the CSV into the KB as part of delivery — in an eval that is the REAL
+    # graph: every run had written its fixture (SCRUM-DEMO-1, 20 TestCases) into production Neo4j
+    # until 11 Nov 2026. The eval measures the CSV; the KB write is stubbed like git and Jira.
+    import tools.sync_test_pipeline as stp
+    stp.sync_test_pipeline = lambda issue_key, csv_file_path: {
+        "success": True, "note": "eval stub — nothing written to the KB"}
 
 
 def run_one(ticket: str, max_steps: int = 15) -> bool:

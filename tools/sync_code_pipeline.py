@@ -38,7 +38,7 @@ if getattr(settings, "CURRENT_AGENT_NAME", None) in (None, "", "Common"):
 # from the app repo (bookings.py, pages.py, the overnight tests) ended up under a Ticket called
 # "PLRS" that no Jira issue matches, so impact analysis from the real cards could never reach them.
 # Nothing failed, nothing logged — the graph just quietly grew a second, unreachable home for code.
-_EPIC_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+from core.card_keys import CARD_KEY as _EPIC_KEY_RE  # noqa: E402 — one definition for every writer
 
 
 def validate_epic_key(epic_key: str) -> str:

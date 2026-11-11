@@ -232,7 +232,9 @@ def store_asset(rec: dict) -> None:
 
 
 def _neo4j_set(rec: dict) -> None:
+    from core.card_keys import require_card_key
     from core.tools.neo4j_ops import get_neo4j_driver
+    require_card_key(rec.get("issue_key"), "an Asset")   # MERGE below would create the Ticket
     d = get_neo4j_driver()
     try:
         with d.session() as s:

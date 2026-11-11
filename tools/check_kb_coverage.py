@@ -132,16 +132,37 @@ def scan(qa_repo: str) -> dict:
                 n = s.run(f"MATCH (n:{label}) WHERE n.embedding IS NULL RETURN count(n) AS n").single()["n"]
                 if n:
                     gaps.append(("KB", f"{label} without a vector", [str(n)]))
+            # a Ticket no Jira card matches, and a real card the graph never synced (11 Nov 2026:
+            # SCRUM-DEMO-1 from an eval, SCRUM-999 from a dummy file, SCRUM-97/99 deleted in Jira,
+            # SCRUM-6 an id with no content). Jira is asked only about these few; no answer = no gap.
+            from tools.prune_placeholder_tickets import FIND, classify
+            ids = [r["id"] for r in s.run(FIND)]
+            if ids:
+                cls = classify(ids, jira=jira_status)
+                if cls["junk"]:
+                    gaps.append(("KB", "placeholder Ticket", cls["junk"]))
+                if cls["not_synced"]:
+                    gaps.append(("KB", "Ticket not synced", cls["not_synced"]))
     finally:
         driver.close()
     return {"suites": len(suites), "gaps": gaps}
+
+
+def jira_status(key: str) -> str:
+    """Seam for the eval (no network); the real check is the prune tool's."""
+    from tools.prune_placeholder_tickets import jira_status as real
+    return real(key)
 
 
 _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_test_pipeline <KEY> <csv>",
         "no TestScript": "the suite never reached the graph — Artemis syncs it on a green run "
                          "(tools/sync_test_pipeline for a .robot / sync_spec_pipeline for a spec / "
                          "sync_flow_pipeline for each Maestro flow)",
-        "stale TestScript": "a script for a case its suite on QA main no longer runs (the row was retired) — "
+        "placeholder Ticket": "a Ticket no Jira card matches (a fixture, a deleted card) and what was written under "
+                              "it — python -m tools.prune_placeholder_tickets (dry run), then --apply (backs up first)",
+        "Ticket not synced": "a real card the graph knows only by id — sync it: "
+                             "tools/sync_jira_pipeline.sync_ticket_to_knowledge_base(<KEY>)",
+        "stale TestScript":"a script for a case its suite on QA main no longer runs (the row was retired) — "
                             "python -m tools.dedupe_test_scripts (dry run), then --apply (backs up first)",
         "no verdict": "no run of this suite reached the graph — Jenkins (Robot) or Artemis's "
                       "run_project_checks (Playwright JSON) pushes results via tools/sync_test_results",
