@@ -439,6 +439,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   so an API card's QA round skips the Maestro gate; the regression of record runs all
   (`all_gates=True`). Maestro's JUnit (`results/maestro/*.xml`) reaches the KB like Playwright's.
   `evals/test_mobile_stacks.py`.
+  **What a suite file is lives in ONE place, `core/suite_files.py` (11 Nov 2026):** `.robot`, `.spec/.test.*`
+  and a Maestro flow `<KEY>/<CaseID>.yaml` — the retired-cases and KB-coverage drift checks, Artemis's
+  post-green KB sync (`sync_flow_pipeline`) and the tests-must-pass re-arm all ask it. Each had its own
+  pattern without flows: ONODE-14's 11 flows read as a deleted suite every round and never became
+  TestScripts. `evals/test_suite_files.py`.
 - **One deployment per kind of test (since 4 Nov 2026, `core/environments.py`).** Functional
   (many atomic tests in parallel), security (breaks things on purpose) and performance (measures
   time) never share a stack. `.olympus/project.json` `"environments": {"security": {...},

@@ -615,12 +615,15 @@ def _sync_changed_specs(workspace: str) -> str:
         return f"\n🕸️ KB sync: ⚠️ skipped — cannot list this branch's changes ({str(e)[:120]})"
     lines = []
     for rel in sorted({c.strip().replace("\\", "/") for c in changed if c.strip()}):
+        from core.suite_files import flow_case
         m = re.match(rf"({TICKET_KEY})\.(?:spec|test)\.[cm]?[jt]sx?$", rel.rsplit("/", 1)[-1])
-        if not m or not os.path.isfile(os.path.join(workspace, rel)):
+        flow = flow_case(rel)          # a Maestro flow: one file per case (11 Nov 2026)
+        if not (m or flow) or not os.path.isfile(os.path.join(workspace, rel)):
             continue
         try:
-            from tools.sync_test_pipeline import sync_spec_pipeline
-            res = sync_spec_pipeline(m.group(1), os.path.join(workspace, rel))
+            from tools.sync_test_pipeline import sync_flow_pipeline, sync_spec_pipeline
+            res = (sync_flow_pipeline(os.path.join(workspace, rel)) if flow
+                   else sync_spec_pipeline(m.group(1), os.path.join(workspace, rel)))
             ok = res.get("success") if isinstance(res, dict) else bool(res)
             lines.append(f"🕸️ KB sync {rel}: {'OK' if ok else '⚠️ DEGRADED — ' + str(res)[:160]}")
         except Exception as se:  # noqa: BLE001
@@ -628,12 +631,13 @@ def _sync_changed_specs(workspace: str) -> str:
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
-_TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
 
 
 def _is_test_file(path) -> bool:
     """A suite file of any supported stack — writing one invalidates the last green run."""
-    return bool(_TEST_FILE.search(str(path or "")))
+    # one definition for every stack, Maestro flows included (core/suite_files, 11 Nov 2026)
+    from core.suite_files import is_suite_file
+    return is_suite_file(path)
 
 
 def run_k6(script_path: str) -> str:

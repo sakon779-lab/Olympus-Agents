@@ -251,6 +251,33 @@ def sync_spec_pipeline(issue_key: str, spec_file_path: str) -> dict:
         return {"success": False, "error": "No test titled 'TC-XXX …' found in the spec."}
     return _write_scripts(issue_key, spec_file_path, scripts, valid)
 
+
+def sync_flow_pipeline(flow_file_path: str) -> dict:
+    """A Maestro flow (`tests/<svc>/<KEY>/<CaseID>.yaml`, ONE file per case) → its TestScript node.
+    The card and the case come from the path itself (core/suite_files); the node's text is the
+    whole flow. Without it ONODE-14's 11 delivered flows never reached the graph (11 Nov 2026)."""
+    from core.suite_files import flow_case
+    case = flow_case(flow_file_path)
+    if not case:
+        return {"success": False, "error": f"Not a Maestro flow path (<KEY>/<CaseID>.yaml): {flow_file_path}"}
+    if not os.path.exists(flow_file_path):
+        return {"success": False, "error": f"File not found: {flow_file_path}"}
+    issue_key, tc_id = case
+    try:
+        with open(flow_file_path, encoding="utf-8") as f:
+            text = f.read()
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": str(e)}
+    name = re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", text, re.M)
+    embedding = get_text_embedding(text)
+    if not embedding:
+        return {"success": False, "error": f"Embedding failed for {tc_id} (embedding service "
+                                           f"unavailable?). Aborting sync — no partial data written."}
+    script = {"tc_uid": f"{issue_key}::{tc_id}", "tc_id": tc_id,
+              "name": name.group(1) if name else tc_id, "file_path": flow_file_path,
+              "chunk_text": text.strip(), "embedding": embedding, "tags": []}
+    return _write_scripts(issue_key, flow_file_path, [script], [tc_id])
+
 # =====================================================================
 # 2. 🤖 Pipeline สำหรับไฟล์ Robot Framework (.robot)
 # =====================================================================

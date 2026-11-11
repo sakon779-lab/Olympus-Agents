@@ -21,7 +21,8 @@ def role_tools_before(ctx):
 
 # ─────────────────────────────────────────────────────────── completion.tests_must_pass (Artemis)
 _PUBLISH = ("git_commit", "git_push", "create_pr")
-_TEST_FILE = re.compile(r"\.robot$|\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
+from core.suite_files import is_suite_file  # noqa: E402
+# which files are suites (Robot, Playwright, Maestro flows) is defined once: core/suite_files
 _SPEC_FILE = re.compile(r"\.(spec|test)\.(ts|tsx|js|mjs|cjs)$", re.IGNORECASE)
 
 
@@ -161,7 +162,7 @@ def tests_must_pass_after(ctx):
                         f"mentions {missing} — the run did not collect the spec(s) you wrote. A "
                         f"spec outside the config's testDir is never executed. Move it under the "
                         f"folder the gate's config covers, then run_project_checks again.")
-    elif ctx.action in ("write_file", "append_file") and _TEST_FILE.search(str(ctx.args.get("file_path", ""))):
+    elif ctx.action in ("write_file", "append_file") and is_suite_file(ctx.args.get("file_path", "")):
         ctx.state["passed"] = False
         path = str(ctx.args.get("file_path", ""))
         if path not in ctx.state.setdefault("written", []):

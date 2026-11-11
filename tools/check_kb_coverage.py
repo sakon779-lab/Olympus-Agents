@@ -130,7 +130,8 @@ def scan(qa_repo: str) -> dict:
 
 _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_test_pipeline <KEY> <csv>",
         "no TestScript": "the suite never reached the graph — Artemis syncs it on a green run "
-                         "(tools/sync_test_pipeline for a .robot / sync_spec_pipeline for a spec)",
+                         "(tools/sync_test_pipeline for a .robot / sync_spec_pipeline for a spec / "
+                         "sync_flow_pipeline for each Maestro flow)",
         "no verdict": "no run of this suite reached the graph — Jenkins (Robot) or Artemis's "
                       "run_project_checks (Playwright JSON) pushes results via tools/sync_test_results",
         "no CodeNodes": "merged code never reached the graph — the code.merged autosync, or "

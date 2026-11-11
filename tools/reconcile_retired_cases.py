@@ -54,22 +54,35 @@ MIN_SUITES = 5
 
 
 _SPEC_NAME = re.compile(r"(.+?)\.spec\.[cm]?[jt]sx?$")
+# Maestro (11 Nov 2026): ONE FLOW PER CASE, `tests/<svc>/<KEY>/<CaseID>.yaml` — the card is the
+# folder, the case is the file. Reading only basenames made ONODE-14's 11 flows a "deleted suite"
+# every daemon round, and the KB coverage check never looked at a mobile suite at all. The layout
+# is defined once, in core/suite_files.
+from core.suite_files import flow_case as _flow  # noqa: E402
 
 
 def suite_key(filename: str):
-    """The card key a suite file belongs to (`PLRS-9.robot`, `ONODE-8.spec.ts`), else None."""
+    """The card key a suite file belongs to (`PLRS-9.robot`, `ONODE-8.spec.ts`,
+    `ONODE-14/TC-001.yaml`), else None. Pass the PATH: a Maestro flow's key is its folder."""
     base = os.path.basename(filename)
     if base.endswith(".robot"):
         return os.path.splitext(base)[0]
     m = _SPEC_NAME.match(base)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    f = _flow(filename)
+    return f[0] if f else None
 
 
 def suite_tc_ids(filename: str, text: str) -> set:
     """The TC ids a suite defines — Robot: test names in column 1 open with the id; Playwright:
-    `test("TC-001 …")`. One reader for every tool that asks "which cases does this suite run"."""
+    `test("TC-001 …")`; Maestro: the flow's file name. One reader for every tool that asks
+    "which cases does this suite run"."""
     if filename.endswith(".robot"):
         return set(re.findall(r"^(TC-\d+)", text, re.MULTILINE))
+    f = _flow(filename)
+    if f:
+        return {f[1]}
     return {x.upper() for x in re.findall(r"""\btest(?:\.only)?\(\s*[`'"]\s*(TC-\d+)""", text, re.I)}
 
 
@@ -81,7 +94,10 @@ def _suites_on_disk(qa_repo: str) -> dict:
     if not os.path.isdir(root):
         raise SystemExit(f"❌ no tests/ directory under {qa_repo}")
     found = {}
-    paths = glob.glob(os.path.join(root, "**", "*.robot"), recursive=True) +         glob.glob(os.path.join(root, "**", "*.spec.*"), recursive=True)
+    paths = (glob.glob(os.path.join(root, "**", "*.robot"), recursive=True)
+             + glob.glob(os.path.join(root, "**", "*.spec.*"), recursive=True)
+             + glob.glob(os.path.join(root, "**", "*.yaml"), recursive=True)
+             + glob.glob(os.path.join(root, "**", "*.yml"), recursive=True))
     for path in paths:
         key = suite_key(path)
         if not key:
