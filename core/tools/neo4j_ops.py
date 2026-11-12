@@ -18,6 +18,11 @@ _MIN_IDENT_LEN = 4
 # Exact-match exists for SPECIFIC mentions; ambiguity is the semantic mapper's job.
 MAX_IMPLEMENTS_PER_NODE = 5
 
+# 12 Nov 2026 (match_code_identifiers): a name more nodes than this define is no pointer, and a
+# plain word (Done, main, load) is a pointer only when written as code
+_MAX_SAME_NAME = 2
+_PLAIN_WORD = re.compile(r"^[A-Za-z][a-z]*$")
+
 # สัญญาข้อความ "ค้นแล้วได้ศูนย์" ของ search_code_graph — SCRUM-46 ใช้ตัวนี้ตัดสินใจยิงซ้ำ
 # ด้วยคำแปล อย่าเปลี่ยนข้อความโดยไม่ตามไปแก้ฝั่งที่เช็ค
 NO_CODE_RESULTS = "❌ No relevant code chunk found in Graph."
@@ -37,15 +42,31 @@ def match_code_identifiers(text: str, nodes: list) -> list:
     a FILE, not a function; linking a whole file's symbols through it turns the one question
     this graph exists to answer — "การ์ดนี้ทำที่โค้ดไหน" — into "ทุกที่" ซึ่งเท่ากับตอบไม่ได้.
 
-    nodes: dicts carrying node_id, name.
+    A name is a POINTER only when it points at one thing (12 Nov 2026). Olympus's own repo went in
+    on 11 Nov and a sample of its code→OLY links was ~1 in 3 right: `main` is defined in dozens of
+    files, so one card that says "main" linked every one of them (46 nodes sat at the 5-card cap);
+    `Done`, `load`, `start`, `sync` are also ordinary words. So: a name defined by more than
+    _MAX_SAME_NAME nodes in this scope matches nothing, and a plain single word (no `_`, digit or
+    inner capital) matches only when the text writes it as code — `name`, name( or .name.
+
+    nodes: dicts carrying node_id, name — every node of the scope (the epic), so a name's
+    ambiguity can be counted.
     """
     matched = []
     if not text:
         return matched
+    from collections import Counter
+    defined = Counter(str(n.get("name") or "") for n in nodes)
     for n in nodes:
         name = str(n.get("name") or "")
-        if len(name) >= _MIN_IDENT_LEN and n.get("node_id") and re.search(
-                r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text):
+        if len(name) < _MIN_IDENT_LEN or not n.get("node_id") or defined[name] > _MAX_SAME_NAME:
+            continue
+        esc = re.escape(name)
+        if _PLAIN_WORD.match(name):
+            pattern = r"`" + esc + r"`|(?<![A-Za-z0-9_])" + esc + r"\s*\(|\." + esc + r"(?![A-Za-z0-9_])"
+        else:
+            pattern = r"(?<![A-Za-z0-9_])" + esc + r"(?![A-Za-z0-9_])"
+        if re.search(pattern, text):
             matched.append(n["node_id"])
     return matched
 

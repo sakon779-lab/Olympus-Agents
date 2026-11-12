@@ -92,6 +92,20 @@ check("camelCase name matches",
       "f::renderShare" in match_code_identifiers("ปุ่มแชร์มาจาก renderShare", NODES))
 check("empty text matches nothing", match_code_identifiers("", NODES) == [])
 
+# 12 Nov 2026: Olympus's code→OLY links were ~1 in 3 right — generic names linked everywhere
+MANY = NODES + [{"node_id": f"f{i}::main", "name": "main", "file_path": f"/x/tool{i}.py"} for i in range(5)] \
+    + [{"node_id": "f::Done", "name": "Done", "file_path": "/x/loop_graph.py"},
+       {"node_id": "f::lookback_for", "name": "lookback_for", "file_path": "/x/run_kb_sync.py"}]
+check("a name five files define points at none of them (`main`)",
+      not any(i.endswith("::main") for i in match_code_identifiers("แก้ `main` ให้ exit code ถูก", MANY)))
+check("a plain word in prose links nothing (status 'Done')",
+      "f::Done" not in match_code_identifiers("การ์ดนี้ Done แล้ว ปิดได้", MANY))
+check("…but the same word written as code does",
+      "f::Done" in match_code_identifiers("loop จบด้วย `Done` เมื่อได้คำตอบ", MANY)
+      and "f::Done" in match_code_identifiers("raise Done(result)", MANY))
+check("a specific identifier still matches in prose", "f::lookback_for" in match_code_identifiers(
+    "catch-up ใช้ lookback_for ย้อนถึงรอบที่สำเร็จ", MANY))
+
 # ── Tier 2: graph checks (local Neo4j) ───────────────────────────────────────
 print("== graph edges (Neo4j) ==")
 from neo4j import GraphDatabase  # noqa: E402
