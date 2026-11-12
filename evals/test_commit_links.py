@@ -144,6 +144,10 @@ check("an exact edge stays exact when history agrees",
 check("an AI guess on a node that now has evidence is dropped",
       "x.source IN ['exact', 'commit']" in csrc)
 
+asrc = open(os.path.join(ROOT, "tools", "audit_implements.py"), encoding="utf-8").read()
+check("the link audit never re-judges a commit edge as an AI guess (label / prune)",
+      "coalesce(r.source, '') <> 'commit'" in asrc)
+
 print()
 if FAILURES:
     print(f"FAILED {len(FAILURES)}: {FAILURES}")

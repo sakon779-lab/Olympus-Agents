@@ -15,6 +15,8 @@ the edge did not say which:
             does not: `main` in 46 files, the word "Done" in a card's prose
   generic   semantic, on a plain-word name or an imports block (core.tools.neo4j_ops.semantic_linkable):
             11 of the 13 wrong AI links in a 50-link hand check of DECO + MVPIT, 3 of the 37 right
+  commit    git blame credits the card whose commit wrote the lines (core.commit_links) — evidence,
+            listed, never labelled or pruned here
   semantic  neither explains it: the LLM mapper picked it from vector candidates. On OLY it
             pinned code written for ONODE work onto broad early cards ("[INFRA] Setup File System
             & Git" held 50); a person judged half of them wrong.
@@ -50,7 +52,10 @@ def classify_epic(s, epic: str) -> dict:
     kinds = {r["n"]: (r["name"] or "", r["type"] or "") for r in s.run(
         "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) RETURN c.node_id AS n, c.name AS name, c.type AS type",
         e=epic)}
-    edges = s.run("MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) MATCH (c)-[:IMPLEMENTS]->(t:Ticket) "
+    # a `commit` edge is git's evidence (core.commit_links), never re-judged by text here: without
+    # this it read as "semantic" and --label / --prune-semantic would rewrite or delete it
+    edges = s.run("MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) MATCH (c)-[r:IMPLEMENTS]->(t:Ticket) "
+                  "WHERE coalesce(r.source, '') <> 'commit' "
                   "RETURN DISTINCT c.node_id AS n, t.id AS t", e=epic).data()
     tickets = sorted({r["t"] for r in edges})
     texts = {r["id"]: " ".join(filter(None, [r["sm"] or ""] + [c for c in r["chunks"] if c])) for r in s.run(
@@ -60,7 +65,10 @@ def classify_epic(s, epic: str) -> dict:
     for t, text in texts.items():
         new_by_t[t] = set(match_code_identifiers(text, nodes))
         old_by_t[t] = old_rule(text, nodes)
-    out = {"exact": [], "overfire": [], "generic": [], "semantic": []}
+    out = {"exact": [], "overfire": [], "generic": [], "semantic": [],
+           "commit": [(r["n"], r["t"]) for r in s.run(
+               "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) MATCH (c)-[r:IMPLEMENTS]->(t:Ticket) "
+               "WHERE r.source = 'commit' RETURN DISTINCT c.node_id AS n, t.id AS t", e=epic)]}
     for r in edges:
         n, t = r["n"], r["t"]
         if n in new_by_t.get(t, ()):
@@ -107,11 +115,11 @@ def main(argv: list) -> int:
         with d.session() as s:
             epics = [r["e"] for r in s.run("MATCH (:CodeNode)-[:BELONGS_TO]->(e:Ticket) "
                                            "RETURN e.id AS e, count(*) AS n ORDER BY n DESC")]
-            print(f"{'epic':<10} {'exact':>6} {'overfire':>8} {'generic':>8} {'semantic':>8}")
+            print(f"{'epic':<10} {'exact':>6} {'commit':>6} {'overfire':>8} {'generic':>8} {'semantic':>8}")
             for epic in epics:
                 c = classify_epic(s, epic)
                 prefix = epic.split("-")[0]
-                print(f"{epic:<10} {len(c['exact']):>6} {len(c['overfire']):>8} {len(c['generic']):>8} "
+                print(f"{epic:<10} {len(c['exact']):>6} {len(c['commit']):>6} {len(c['overfire']):>8} {len(c['generic']):>8} "
                       f"{len(c['semantic']):>8}")
                 exact_all |= set(c["exact"])
                 sem_all |= set(c["semantic"]) | set(c["generic"])
