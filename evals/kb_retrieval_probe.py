@@ -59,11 +59,25 @@ QUESTIONS = [
     ("PLRS-1", "ค่าปรับเกินเวลาเริ่มนับเมื่อไหร่", ["PLRS-18"], []),   # S4.1 Overstay detection
     ("PLRS-1", "การจองที่จอดรถมีขั้นตอนอะไรบ้าง", [], []),
 
-    # ── SCRUM ────────────────────────────────────────────────────────────────
-    # โค้ดของ Olympus เองยังไม่ได้ลงกราฟ คำตอบจึงเป็น "ตั๋วใบที่ถูก" ไม่ใช่ชื่อค่าคงที่ —
-    # ยึดที่คำตอบจริง ไม่ใช่ที่คำที่เราหวังว่าจะโผล่ (ไล่ดูหัวเรื่องตั๋วแล้วว่าตรงเรื่อง)
-    ("SCRUM-1", "RUN_TOKEN_CAP มีไว้ทำอะไร", ["SCRUM-61"], []),        # token cap ต่อ job
-    ("SCRUM-1", "Themis gate 3 ทำงานยังไง", ["SCRUM-56"], []),         # gate 3 code review
+    # ── OLY (Olympus itself) ─────────────────────────────────────────────────
+    # 11 Nov 2026: the Olympus cards moved SCRUM → OLY (SCRUM-61 = OLY-46, SCRUM-56 = OLY-41) and
+    # Olympus's own code was ingested for the first time (3,282 CodeNodes from Apollo's clone).
+    # The two card questions moved with their cards — build #51 caught them at 14/16 the next
+    # morning. The code questions anchor on names checked in the ingested graph that day.
+    ("OLY-1", "RUN_TOKEN_CAP มีไว้ทำอะไร", ["OLY-46"], []),            # token cap ต่อ job
+    ("OLY-1", "Themis gate 3 ทำงานยังไง", ["OLY-41"], []),             # gate 3 code review
+    ("OLY-1", "daemon watchdog ตัดสินว่า daemon ค้างจากอะไร", ["STALL_ROUNDS"], []),     # tools/daemon_watchdog
+    ("OLY-1", "CARD_KEY กับ require_card_key ใช้ตรวจอะไร", ["CARD_KEY"], []),            # core/card_keys
+    # KNOWN MISSES, measured 12 Nov 2026 — not anchored, so the probe stays a regression gate:
+    #  - "ถ้า embedding ได้ขนาดไม่ตรงกับกราฟ ระบบทำอะไร" → migrate_graph_embeddings, never the guard
+    #    in core/llm_client.get_text_embedding; a paraphrase of new code does not reach its node
+    #  - "EMBEDDING_DIMS ใช้ทำอะไร" → missed even by name: a Settings FIELD is no node (the ingester
+    #    makes functions, classes and module constants), so every knob in core/config.py is
+    #    unfindable by its name. Anchor these once the ingester emits class attributes.
+
+    # ── SCRUM (the payment POC alone since 11 Nov 2026) ──────────────────────
+    # gate 1 keeps Olympus's cards and code out of a payment answer
+    ("SCRUM-6", "customer loyalty tier คิดจากอะไร", ["SCRUM-37"], []),  # Customer Loyalty Status API
 ]
 
 
