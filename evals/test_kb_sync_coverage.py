@@ -40,15 +40,18 @@ print("== 1. code autosync finds every registered project ==")
 import a2a.choreography as ch  # noqa: E402
 
 os.environ["DEV_REPO_URL_ZZT"] = "https://github.com/example/zz-tool.git"
+os.environ["CODESYNC_EPIC_ZZT"] = "ZZT-1"
 try:
     t = ch._codesync_target("ZZT-7")
-    check("a registered project → Apollo's clone, bound to the merged card",
-          t is not None and t[0].endswith("zz-tool_Apollo") and t[1] == "ZZT-7", t)
+    # 12 Nov 2026: the project's EPIC, never the merged card (test_project_epic.py)
+    check("a registered project → Apollo's clone, bound to the project's epic",
+          t is not None and t[0].endswith("zz-tool_Apollo") and t[1] == "ZZT-1", t)
     check("PLRS keeps its legacy clone and epic (absolute CodeNode ids)",
           ch._codesync_target("PLRS-12") == ch._CODESYNC_LEGACY["PLRS"])
     check("an unregistered project → None (never a guess)", ch._codesync_target("NOPE-1") is None)
 finally:
     os.environ.pop("DEV_REPO_URL_ZZT", None)
+    os.environ.pop("CODESYNC_EPIC_ZZT", None)
 src = open(os.path.join(ROOT, "a2a", "choreography.py"), encoding="utf-8").read()
 check("the old two-project table is gone", "_CODESYNC_REPOS" not in src)
 

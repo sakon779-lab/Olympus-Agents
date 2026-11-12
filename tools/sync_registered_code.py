@@ -41,25 +41,15 @@ def main() -> int:
         target = _codesync_target(f"{prefix}-1")
         if not target:
             continue
-        repo, _epic = target
+        repo = target[0]
         try:
             _refresh_clone(repo, f"{prefix}-1")
-            # bind to a ticket the graph has: the project's newest published design
-            from core.tools.neo4j_ops import get_neo4j_driver
-            d = get_neo4j_driver()
-            try:
-                with d.session() as s:
-                    rec = s.run("MATCH (t:Ticket) WHERE t.id STARTS WITH $p AND t.id ENDS WITH '-DESIGN' "
-                                "RETURN replace(t.id, '-DESIGN', '') AS k ORDER BY size(t.id) DESC, t.id DESC "
-                                "LIMIT 1", p=f"{prefix}-").single()
-            finally:
-                d.close()
-            # a project whose cards never go through the chain (Olympus itself, OLY) has no design
-            # to bind to: CODESYNC_EPIC_<PREFIX> names its epic (11 Nov 2026)
-            from core.config import env_value
-            epic = env_value(f"CODESYNC_EPIC_{prefix}") or (rec["k"] if rec else None)
+            # the project's EPIC, never a card (12 Nov 2026: this bound ONODE's code to its newest
+            # design, i.e. a Story, and SOB2's to SOB2-29) — core.project_epic decides
+            from core.project_epic import code_epic, epic_problem
+            epic = code_epic(prefix)
             if not epic:
-                print(f"{prefix}: no published design yet and no CODESYNC_EPIC_{prefix} — nothing to bind code to, skipped")
+                print(f"{prefix}: skipped — {epic_problem(prefix)}")
                 continue
             out = str(run_recent_code_sync(repo_path=repo, hours=hours, epic_key=epic))
             print(f"{prefix}: {out.strip().splitlines()[-1][:200] if out.strip() else 'done'}")

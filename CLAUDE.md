@@ -106,6 +106,17 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
 - **Neo4j** — the single store for BOTH graph (requirements/code relationships) AND vectors. Semantic search runs on node embeddings via `db.index.vector.queryNodes` (Ticket chunks, code chunks) or `vector.similarity.cosine` (test cases, Robot Framework keywords). ChromaDB was fully removed (2026-07-22) — one vector store, no second embedding path to keep in sync.
 - **PostgreSQL** — relational store (payment domain data), managed via docker-compose
 - Embeddings: **`bge-m3`** (1024 dims, multilingual Thai/English) on local Ollama (`OLLAMA_LOCAL_URL`), via `get_text_embedding()`. SCRUM-44 moved the whole graph off `nomic-embed-text` (768 dims) after an A/B on real questions scored nomic 1/5 top-1 against bge-m3's 4/5, improving in **both** languages. Two things to know before changing it: every stored vector is 1024 dims, so a different model silently queries an index it does not match; and ollama truncates `/api/embed` input at **2048 tokens** no matter what `num_ctx` says — measured 18 Sep 2026 against per-request options, a Modelfile PARAMETER and `OLLAMA_CONTEXT_LENGTH`, all ignored (ollama #7741, #9519). `"truncate": false` turns that silent cut into a 400.
+- **A project's KB starts from its epic (user, 12 Nov 2026, `core/project_epic.py`).** Every card is a child of the
+  project's epic, the project's code BELONGS_TO the epic (`code_epic`: `CODESYNC_EPIC_<P>` → the single Epic in the KB →
+  None with a reason — never a card), and a card reaches code only through IMPLEMENTS. ONODE had no epic: its 782
+  CodeNodes belonged to up to 21 Story cards each (the merged card / newest design), so the exact-match read Design
+  subtasks and the AI mapper guessed the rest; 17 OLY cards hung outside OLY-1. Now `validate_epic_key` refuses a
+  non-Epic, the AI mapper is offered only the epic's cards (it was "same key prefix"), every IMPLEMENTS edge carries
+  `source` = `exact` | `semantic`, Aegis's fix card inherits the epic, and `check_kb_coverage` reports `code bound to a
+  non-epic` and `card outside its epic`. `python -m tools.put_cards_under_epic <P> [--epic K | --create-epic "…"]
+  [--apply]` fixes a project (Jira parents, KB re-sync, code re-bound, exact backfill); `python -m
+  tools.audit_implements [--label] [--prune-overfire P,…] [--prune-semantic P,…]` measures and prunes links with a
+  backup. A sample of OLY's AI-mapped links was half wrong. `evals/test_project_epic.py`.
 - **No Ticket no Jira card matches (11 Nov 2026).** `MERGE (t:Ticket {id})` creates a missing ticket, so every writer
   that can create one checks the key first (`core/card_keys.py`: sync_test_pipeline, media_ingest, sync_code_pipeline),
   `evals/run_athena_eval.py` stubs the KB write (it had put SCRUM-DEMO-1's 20 TestCases into the real graph), and

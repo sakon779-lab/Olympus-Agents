@@ -120,6 +120,21 @@ def scan(qa_repo: str) -> dict:
                           root=path).single()["n"]
                 if not n:
                     gaps.append((prefix, "no CodeNodes", [path]))
+            # the KB of a project starts from its epic (12 Nov 2026): code bound to a CARD, and a
+            # card of a code-synced project outside every epic, both leave the code mapper blind
+            # (ONODE's 782 nodes belonged to up to 21 Story cards each; 17 OLY cards hung outside
+            # OLY-1 and the exact-match never read them)
+            for r in s.run("MATCH (c:CodeNode)-[:BELONGS_TO]->(t:Ticket) WHERE coalesce(t.type,'') <> 'Epic' "
+                           "RETURN t.id AS t, count(c) AS n ORDER BY t.id"):
+                gaps.append((r["t"], "code bound to a non-epic", [f"{r['n']} CodeNodes"]))
+            for prefix in sorted(code_targets()):
+                loose = [r["id"] for r in s.run(
+                    "MATCH (t:Ticket) WHERE t.id STARTS WITH $p AND NOT t.id ENDS WITH '-DESIGN' "
+                    "AND NOT coalesce(t.type,'') IN ['Epic','Subtask','Design'] "
+                    "AND NOT (t)-[:HAS_PARENT]->(:Ticket {type: 'Epic'}) "
+                    "RETURN t.id AS id ORDER BY size(t.id), t.id", p=f"{prefix}-")]
+                if loose:
+                    gaps.append((prefix, "card outside its epic", loose))
             # a stored vector of another size matches nothing in the index: the node is invisible
             # to every semantic search while it looks fine (10 Nov 2026: 1,332 test nodes at 768)
             want = getattr(settings, "EMBEDDING_DIMS", 1024)

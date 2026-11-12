@@ -23,6 +23,15 @@ MAX_IMPLEMENTS_PER_NODE = 5
 _MAX_SAME_NAME = 2
 _PLAIN_WORD = re.compile(r"^[A-Za-z][a-z]*$")
 
+
+def semantic_linkable(name: str, ntype: str = "") -> bool:
+    """May the AI mapper link this node by meaning alone? Not a plain word (`main`, `update`,
+    `setup`, `read`, `page`) and not an imports block: a hand check of 50 AI links (DECO + MVPIT,
+    12 Nov 2026) found 11 of the 13 wrong ones were such names — every card "needs" a main or an
+    update — and only 3 of the 37 right ones. They still link when a card names them AS CODE
+    (match_code_identifiers)."""
+    return bool(name) and ntype != "imports" and not _PLAIN_WORD.match(name)
+
 # สัญญาข้อความ "ค้นแล้วได้ศูนย์" ของ search_code_graph — SCRUM-46 ใช้ตัวนี้ตัดสินใจยิงซ้ำ
 # ด้วยคำแปล อย่าเปลี่ยนข้อความโดยไม่ตามไปแก้ฝั่งที่เช็ค
 NO_CODE_RESULTS = "❌ No relevant code chunk found in Graph."
@@ -86,8 +95,12 @@ def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) ->
         with get_neo4j_driver() as driver:
             with driver.session() as session:
                 # doc_section/module ไม่เข้าร่วม — heading กับชื่อไฟล์ไม่ใช่ identifier (SCRUM-45)
+                # the parent of a <KEY>-DESIGN ticket is its CARD; the code is under the card's
+                # epic (12 Nov 2026) — climb one level when the parent is not the epic
                 rows = session.run(
-                    "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id: $epic}) "
+                    "MATCH (p:Ticket {id: $epic}) OPTIONAL MATCH (p)-[:HAS_PARENT]->(gp:Ticket) "
+                    "WITH CASE WHEN p.type = 'Epic' OR gp IS NULL THEN p ELSE gp END AS e "
+                    "MATCH (c:CodeNode)-[:BELONGS_TO]->(e) "
                     "WHERE NOT coalesce(c.type, '') IN ['doc_section', 'module'] "
                     "OPTIONAL MATCH (c)-[r:IMPLEMENTS]->() "
                     "RETURN c.node_id AS node_id, c.name AS name, count(r) AS degree",
@@ -106,7 +119,7 @@ def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) ->
                         "MATCH (t:Ticket {id: $id}) "
                         "UNWIND $ids AS nid "
                         "MATCH (c:CodeNode {node_id: nid}) "
-                        "MERGE (c)-[:IMPLEMENTS]->(t)",
+                        "MERGE (c)-[r:IMPLEMENTS]->(t) SET r.source = 'exact'",
                         id=issue_key, ids=capped)
                     logger.info(f"🎯 IMPLEMENTS backfill: {issue_key} ← {len(capped)} code nodes")
                 return len(capped)

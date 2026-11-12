@@ -1503,7 +1503,9 @@ def on_security_finding(event):
 
 # The legacy pilots keep the clone and epic their code was first ingested from: CodeNode ids are
 # ABSOLUTE file paths, so reading PLRS from another clone would duplicate its whole graph. Every
-# other project reads Apollo's own clone and binds its code to the card that merged it.
+# other project reads Apollo's own clone and binds its code to the project's EPIC
+# (core.project_epic.code_epic) — until 12 Nov 2026 it was the card that merged it, and 782 ONODE
+# nodes ended up belonging to up to 21 Story cards each.
 _CODESYNC_LEGACY = {
     "PLRS": (r"D:\WorkSpace\Parking-Lot-Reservation-System_Hephaestus", "PLRS-1"),
     # SCRUM-32 (the old agent-platform epic) moved to OLY-1 on 11 Nov 2026; payment code is the
@@ -1526,7 +1528,9 @@ def _codesync_target(key: str):
     from core.config import env_value
     if not prefix or not env_value(f"DEV_REPO_URL_{prefix}"):
         return None
-    return settings.workspace_for("Apollo", key), key
+    from core.project_epic import code_epic
+    # epic None = the project has no single epic: the caller says so and binds nothing
+    return settings.workspace_for("Apollo", key), code_epic(prefix)
 
 
 def _refresh_clone(repo_path: str, key: str) -> None:
@@ -1551,6 +1555,10 @@ def on_code_merged_autosync(event):
     if not target:
         return []
     repo_path, epic = target
+    if not epic:
+        from core.project_epic import epic_problem
+        print(f"[autosync] {key}: code not synced — {epic_problem(key.split('-')[0])}", file=sys.stderr)
+        return []
 
     def _sync():
         settings.CURRENT_AGENT_NAME = "Apollo"  # threading.local — set INSIDE the thread

@@ -302,10 +302,12 @@ def get_issue_comments(issue_key: str, limit: int = 15) -> str:
 
 def create_issue_like(like_key: str, summary: str, body_text: str, labels: list = None) -> dict:
     """Create a card in `like_key`'s project, of the SAME issue type as that card (a team-managed
-    project's "Story" is an id, not a name), linked to it with "Relates". {success, key, url}."""
+    project's "Story" is an id, not a name), under the SAME epic (a project's KB starts from its
+    epic: a card outside it is never read by the code mapper — 12 Nov 2026), linked to it with
+    "Relates". {success, key, url}."""
     like_key = like_key.strip().upper()
     base = settings.JIRA_URL
-    status, body = _jira_api("GET", f"{base}/rest/api/3/issue/{like_key}?fields=issuetype")
+    status, body = _jira_api("GET", f"{base}/rest/api/3/issue/{like_key}?fields=issuetype,parent")
     if status != 200 or not isinstance(body, dict):
         return {"success": False, "error": f"cannot read {like_key}: {status} {str(body)[:200]}"}
     summary = " ".join(str(summary).split())
@@ -315,6 +317,9 @@ def create_issue_like(like_key: str, summary: str, body_text: str, labels: list 
                           "issuetype": {"id": body["fields"]["issuetype"]["id"]},
                           "summary": summary, "description": _text_to_adf(body_text),
                           "labels": [str(x).replace(" ", "-") for x in (labels or [])]}}
+    parent = (body["fields"].get("parent") or {})
+    if parent.get("key") and not body["fields"]["issuetype"].get("subtask"):
+        payload["fields"]["parent"] = {"key": parent["key"]}
     status, out = _jira_api("POST", f"{base}/rest/api/3/issue", payload)
     if status != 201 or not isinstance(out, dict):
         return {"success": False, "error": f"create failed: {status} {str(out)[:300]}"}

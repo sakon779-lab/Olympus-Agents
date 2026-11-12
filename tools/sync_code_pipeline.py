@@ -57,14 +57,21 @@ def validate_epic_key(epic_key: str) -> str:
                                   auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
     try:
         with driver.session() as session:
-            exists = session.run("MATCH (t:Ticket {id: $k}) RETURN count(t) AS n",
-                                 k=key).single()["n"]
+            rec = session.run("MATCH (t:Ticket {id: $k}) RETURN t.type AS type", k=key).single()
     finally:
         driver.close()
-    if not exists:
+    if rec is None:
         raise ValueError(
             f"epic_key '{key}' is not in the knowledge graph. Sync the ticket first "
             f"(python -m tools.sync_jira_pipeline {key}) — otherwise this run would invent it.")
+    # 12 Nov 2026: code is bound to the project's EPIC, never to a card. ONODE's code had been
+    # bound to Story cards (up to 21 each), which the exact-match pass reads the CHILDREN of —
+    # it found Design subtasks, never the cards. core.project_epic says which epic.
+    if (rec["type"] or "") != "Epic":
+        raise ValueError(
+            f"epic_key '{key}' is a {rec['type'] or 'ticket of no type'}, not an Epic. A project's "
+            f"code belongs to its epic (core.project_epic.code_epic); a card reaches code through "
+            f"IMPLEMENTS, never BELONGS_TO.")
     return key
 
 
@@ -1476,7 +1483,8 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
         return 0
 
     tickets = session.run("""
-        MATCH (t:Ticket)-[:HAS_PARENT]->(:Ticket {id: $epic_key})
+        MATCH (t:Ticket)-[:HAS_PARENT*1..2]->(:Ticket {id: $epic_key})
+        WHERE coalesce(t.type, '') <> 'Subtask'
         OPTIONAL MATCH (t)-[:HAS_CHUNK]->(ch)
         RETURN t.id AS ticket_id, t.summary AS summary, collect(ch.text) AS chunks
         """, epic_key=epic_key)
@@ -1508,7 +1516,8 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
                 MATCH (t:Ticket {id: $ticket_id})
                 UNWIND $ids AS nid
                 MATCH (c:CodeNode {node_id: nid})
-                MERGE (c)-[:IMPLEMENTS]->(t)
+                MERGE (c)-[r:IMPLEMENTS]->(t)
+                SET r.source = 'exact'
                 """, ticket_id=ticket_id, ids=keep)
             linked += len(keep)
             logger.info(f"🎯 exact-match: {ticket_id} ← {len(keep)} โหนด")
@@ -1529,22 +1538,39 @@ def get_unmapped_code_nodes(session, epic_key: str, specific_file: str = None) -
         normalized_path = specific_file.replace("\\", "/")
         base_query += f"  AND c.file_path ENDS WITH '{os.path.basename(normalized_path)}'\n"
         
-    base_query += " RETURN c.node_id AS node_id, c.name AS name, c.ai_summary AS summary, c.embedding AS embedding, c.file_path AS file_path"
-    
+    base_query += (" RETURN c.node_id AS node_id, c.name AS name, c.type AS type, c.ai_summary AS summary,"
+                   " c.embedding AS embedding, c.file_path AS file_path")
+
+    from core.tools.neo4j_ops import semantic_linkable
     result = session.run(base_query, epic_key=epic_key)
-    return [record.data() for record in result]
+    # plain-word names and imports blocks link only when a card names them as code (12 Nov 2026)
+    return [r.data() for r in result if semantic_linkable(r["name"] or "", r["type"] or "")]
 
 
-def find_candidate_tickets(session, embedding_vector, top_k=5):
-    query = """
-    CALL db.index.vector.queryNodes('chunk_embedding', $top_k, $embedding)
+# how many chunks the vector index is asked for before the epic filter: the index is global (every
+# project's tickets), so asking for top_k and filtering afterwards left most code with no candidate
+CANDIDATE_POOL = 200
+
+
+def find_candidate_tickets(session, embedding_vector, top_k=5, epic_key: str = ""):
+    """The tickets nearest to a code summary — only the epic's own cards and their Design Contracts
+    (<KEY>-DESIGN, a child of its card) when `epic_key` is given (12 Nov 2026: the same scope the
+    exact-match pass reads; before, it was "same key prefix", which offered cards no epic held and
+    pulled the matcher toward broad early cards). Jira's Design subtasks are left out: they mirror
+    the -DESIGN ticket."""
+    query = f"""
+    CALL db.index.vector.queryNodes('chunk_embedding', $pool, $embedding)
     YIELD node AS chunk, score
     MATCH (t:Ticket)-[:HAS_CHUNK]->(chunk)
-    RETURN DISTINCT t.id AS ticket_id, t.summary AS summary, chunk.text AS details, score
+    {"MATCH (t)-[:HAS_PARENT*1..2]->(:Ticket {id: $epic_key}) WHERE coalesce(t.type, '') <> 'Subtask'"
+     if epic_key else ""}
+    WITH t, max(score) AS score, head(collect(chunk.text)) AS details
+    RETURN t.id AS ticket_id, t.summary AS summary, details, score
     ORDER BY score DESC
     LIMIT $top_k
     """
-    result = session.run(query, top_k=top_k, embedding=embedding_vector)
+    result = session.run(query, pool=max(CANDIDATE_POOL, top_k), top_k=top_k,
+                         embedding=embedding_vector, epic_key=epic_key)
     return [record.data() for record in result]
 
 
@@ -1633,7 +1659,8 @@ def link_code_to_tickets(session, node_id, ticket_ids):
     MATCH (c:CodeNode {node_id: $node_id})
     UNWIND $ticket_ids AS ticket_id
     MATCH (t:Ticket {id: ticket_id})
-    MERGE (c)-[:IMPLEMENTS]->(t)
+    MERGE (c)-[r:IMPLEMENTS]->(t)
+    SET r.source = coalesce(r.source, 'semantic')
     """
     session.run(query, node_id=node_id, ticket_ids=ticket_ids)
 
@@ -1707,12 +1734,9 @@ def run_auto_mapper(epic_key: str = "", target_file: str = None):
 
                 logger.info(f"\n🔄 [{i + 1}/{len(unmapped_nodes)}] กำลังวิเคราะห์โค้ด: {name}")
 
-                candidates = find_candidate_tickets(session, embedding, top_k=4)
-
-                # กรอง candidate ให้อยู่ project เดียวกับ epic (เช่น SCRUM-*) — vector search
-                # เคยลาก ticket ข้ามโปรเจกต์ (WM-*) มาแล้ว LLM จับคู่ผิด
-                project_prefix = epic_key.split("-")[0] + "-"
-                candidates = [c for c in candidates if str(c.get("ticket_id", "")).startswith(project_prefix)]
+                # candidates = the epic's own cards (vector search had dragged WM-* across
+                # projects; then "same prefix" offered cards no epic held — 12 Nov 2026)
+                candidates = find_candidate_tickets(session, embedding, top_k=4, epic_key=epic_key)
 
                 if not candidates:
                     logger.warning(f"⚠️ ไม่พบตั๋วที่ใกล้เคียงสำหรับ {name}")
