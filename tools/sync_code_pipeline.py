@@ -1678,9 +1678,11 @@ UNDISCRIMINATING_MIN_COPIES = 3
 
 
 def drop_undiscriminating_links(session, epic_key: str) -> int:
+    # AI links only (12 Nov 2026): the same answer for every copy of a name is a sign the MAPPER
+    # read the name — an exact or commit edge is evidence and was being deleted with them
     rows = [r.data() for r in session.run(
         "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id:$e}) "
-        "MATCH (c)-[:IMPLEMENTS]->(t:Ticket) "
+        "MATCH (c)-[r:IMPLEMENTS]->(t:Ticket) WHERE coalesce(r.source, 'semantic') = 'semantic' "
         "RETURN c.node_id AS nid, c.name AS name, t.id AS tid", e=epic_key)]
     by_node, node_name = {}, {}
     for r in rows:
@@ -1701,6 +1703,7 @@ def drop_undiscriminating_links(session, epic_key: str) -> int:
         return 0
     res = session.run(
         "MATCH (c:CodeNode)-[r:IMPLEMENTS]->(:Ticket) WHERE c.node_id IN $ids "
+        "AND coalesce(r.source, 'semantic') = 'semantic' "
         "DELETE r RETURN count(r) AS n", ids=victims).single()
     return res["n"] if res else 0
 
@@ -1721,6 +1724,12 @@ def run_auto_mapper(epic_key: str = "", target_file: str = None):
             exact_count = run_exact_match_pass(session, epic_key, specific_file=target_file)
             if exact_count:
                 logger.info(f"🎯 exact-match ผูกไปแล้ว {exact_count} โหนด")
+            # 12 Nov 2026: then the cards whose commits WROTE the code (git blame) — evidence, so
+            # the AI below only sees what neither the card's text nor the history can place
+            from core.commit_links import run_commit_pass
+            commit_count = run_commit_pass(session, epic_key, specific_file=target_file)
+            if commit_count:
+                logger.info(f"🧾 commit history ผูกไปแล้ว {commit_count} เส้น")
 
             unmapped_nodes = get_unmapped_code_nodes(session, epic_key, specific_file=target_file)
 

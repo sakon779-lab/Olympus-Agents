@@ -117,6 +117,17 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   [--apply]` fixes a project (Jira parents, KB re-sync, code re-bound, exact backfill); `python -m
   tools.audit_implements [--label] [--prune-overfire P,…] [--prune-semantic P,…]` measures and prunes links with a
   backup. A sample of OLY's AI-mapped links was half wrong. `evals/test_project_epic.py`.
+- **Code → card links say where they came from (12 Nov 2026, `r.source` on every IMPLEMENTS).** `exact` = the card's
+  text names the code (`match_code_identifiers`; a name's ambiguity is counted over the WHOLE epic — counted over
+  the subset a sync held, `main` with 35 definitions looked unique); `commit` = `git blame` on the code as it stands,
+  each line credited to the card its commit SUBJECT declares (`Type(KEY): …`, `KEY: …`, trailing `(KEY)`; merges,
+  commits over 50 files and a ≤2-line touch-up of a 10-line node credit nobody; a moved key resolves through Jira,
+  cached in `logs/jira_key_moves.json`; `core/commit_links.py`); `semantic` = the AI mapper's guess, made only for
+  nodes neither can place, and dropped when evidence arrives. Precedence exact > commit > semantic. The pipeline
+  runs exact → commit → AI; `python -m tools.link_from_commits <P|all> [--sample N] [--apply]` backfills from
+  history. Samples: ONODE 24/25 commit links right (the user's memory: commit messages tell the card — the KB had
+  never read them). **Every Olympus commit carries an OLY key** in its subject (user, 12 Nov 2026) — a commit
+  without one leaves its code to the AI's guess. `evals/test_commit_links.py`.
 - **No Ticket no Jira card matches (11 Nov 2026).** `MERGE (t:Ticket {id})` creates a missing ticket, so every writer
   that can create one checks the key first (`core/card_keys.py`: sync_test_pipeline, media_ingest, sync_code_pipeline),
   `evals/run_athena_eval.py` stubs the KB write (it had put SCRUM-DEMO-1's 20 TestCases into the real graph), and
