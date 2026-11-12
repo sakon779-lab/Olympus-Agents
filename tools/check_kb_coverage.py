@@ -187,6 +187,11 @@ _FIX = {"no TestCase": "the design CSV never reached the graph — tools/sync_te
         "wrong dims": "vectors from another embedding model — find the writer whose EMBEDDING_MODEL "
                       "differs (get_text_embedding now refuses them), then re-embed in place: "
                       "python -m tools.migrate_graph_embeddings reembed",
+        "code bound to a non-epic": "code belongs to the project's epic, never to a card — python -m "
+                                    "tools.put_cards_under_epic <P> [--epic K] --apply (re-binds it); a project "
+                                    "with several epics declares CODESYNC_EPIC_<P> first",
+        "card outside its epic": "every card sits under the project's epic — python -m tools.put_cards_under_epic "
+                                 "<P> [--epic K] (dry run), then --apply (writes Jira parents)",
         "no vector": "an embed failed when the node was written — re-embed in place: "
                      "python -m tools.migrate_graph_embeddings reembed (tickets, tests) / sweep (code); "
                      "RobotKeyword: python tools/robot_ingestor.py"}

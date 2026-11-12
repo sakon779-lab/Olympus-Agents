@@ -37,7 +37,7 @@ def semantic_linkable(name: str, ntype: str = "") -> bool:
 NO_CODE_RESULTS = "❌ No relevant code chunk found in Graph."
 
 
-def match_code_identifiers(text: str, nodes: list) -> list:
+def match_code_identifiers(text: str, nodes: list, scope_names: list | None = None) -> list:
     """Return node_ids whose function/class/constant NAME appears verbatim in text.
 
     SCRUM-43(b): a ticket that literally names `drop_riders` is authoritative — the link must
@@ -58,14 +58,16 @@ def match_code_identifiers(text: str, nodes: list) -> list:
     _MAX_SAME_NAME nodes in this scope matches nothing, and a plain single word (no `_`, digit or
     inner capital) matches only when the text writes it as code — `name`, name( or .name.
 
-    nodes: dicts carrying node_id, name — every node of the scope (the epic), so a name's
-    ambiguity can be counted.
+    nodes: dicts carrying node_id, name — the candidates. scope_names: the name of EVERY node of
+    the scope (the epic); omitted = `nodes` is the whole scope. A caller holding a subset (only
+    the unlinked nodes, one file) must pass it: counted over the subset, `main` (35 definitions in
+    Olympus) looked unique and the 12 Nov per-file sync linked it to OLY-7 and OLY-37.
     """
     matched = []
     if not text:
         return matched
     from collections import Counter
-    defined = Counter(str(n.get("name") or "") for n in nodes)
+    defined = Counter(str(x or "") for x in scope_names) if scope_names is not None         else Counter(str(n.get("name") or "") for n in nodes)
     for n in nodes:
         name = str(n.get("name") or "")
         if len(name) < _MIN_IDENT_LEN or not n.get("node_id") or defined[name] > _MAX_SAME_NAME:

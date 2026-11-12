@@ -205,10 +205,24 @@ check("specific names still are",
 src = open(os.path.join(ROOT, "tools", "sync_code_pipeline.py"), encoding="utf-8").read()
 check("the mapper filters its nodes with semantic_linkable", "semantic_linkable(r[\"name\"]" in src)
 
+print("\n== 5c. a name's ambiguity is counted over the whole epic ==")
+from core.tools.neo4j_ops import match_code_identifiers  # noqa: E402
+one = [{"node_id": "f::main", "name": "main"}]
+text = "run `main` once"
+check("alone, a name written as code links", match_code_identifiers(text, one) == ["f::main"])
+check("…but not when the epic defines it 35 times (the subset a sync holds is not the scope)",
+      match_code_identifiers(text, one, ["main"] * 35) == [])
+src = open(os.path.join(ROOT, "tools", "sync_code_pipeline.py"), encoding="utf-8").read()
+check("the exact-match pass hands the matcher the epic's names",
+      "match_code_identifiers(text, nodes, scope_names)" in src)
+
 print("\n== 6. the drift check ==")
 src = open(os.path.join(ROOT, "tools", "check_kb_coverage.py"), encoding="utf-8").read()
 check("code bound to a non-epic is a gap", '"code bound to a non-epic"' in src)
 check("a card outside its epic is a gap", '"card outside its epic"' in src)
+import tools.check_kb_coverage as kc  # noqa: E402
+check("both gaps carry their own fix, not the embedding hint",
+      all("put_cards_under_epic" in kc._FIX.get(w, "") for w in ("code bound to a non-epic", "card outside its epic")))
 src = open(os.path.join(ROOT, "tools", "sync_code_pipeline.py"), encoding="utf-8").read()
 check("every link records where it came from",
       "SET r.source = 'exact'" in src and "'semantic')" in src)

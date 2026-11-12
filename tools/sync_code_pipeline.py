@@ -1481,6 +1481,11 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
     nodes = [r.data() for r in session.run(node_query, epic_key=epic_key)]
     if not nodes:
         return 0
+    # a name's ambiguity is counted over the WHOLE epic, never over the unlinked/one-file subset
+    scope_names = [r["name"] for r in session.run(
+        "MATCH (c:CodeNode)-[:BELONGS_TO]->(:Ticket {id: $epic_key}) "
+        "WHERE NOT coalesce(c.type, '') IN ['doc_section', 'module'] RETURN c.name AS name",
+        epic_key=epic_key)]
 
     tickets = session.run("""
         MATCH (t:Ticket)-[:HAS_PARENT*1..2]->(:Ticket {id: $epic_key})
@@ -1496,7 +1501,7 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
     tickets_per_node = {}
     for t in tickets:
         text = " ".join(filter(None, [t["summary"] or ""] + [c for c in (t["chunks"] or []) if c]))
-        matched_ids = match_code_identifiers(text, nodes)
+        matched_ids = match_code_identifiers(text, nodes, scope_names)
         matches_per_ticket[t["ticket_id"]] = matched_ids
         for nid in matched_ids:
             tickets_per_node.setdefault(nid, []).append(t["ticket_id"])
