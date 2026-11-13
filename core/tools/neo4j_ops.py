@@ -82,6 +82,27 @@ def match_code_identifiers(text: str, nodes: list, scope_names: list | None = No
     return matched
 
 
+_LINK_RANK = {"exact": 0, "commit": 1, "semantic": 2}
+_LINK_TAG = {"exact": "the card names it", "commit": "its commits wrote it", "semantic": "AI guess, unverified"}
+
+
+def format_links(links) -> str:
+    """Code -> card links for an answer, evidence first, each saying where it came from (13 Nov 2026).
+    The three sources had been ranked only when WRITING links; an answer showed an AI guess exactly
+    like a card that names the code. links: [{"id", "src"}] (a bare id counts as an AI guess)."""
+    seen = {}
+    for x in links or []:
+        tid, src = (x.get("id"), x.get("src")) if isinstance(x, dict) else (x, "semantic")
+        if not tid:
+            continue
+        src = src if src in _LINK_RANK else "semantic"
+        if tid not in seen or _LINK_RANK[src] < _LINK_RANK[seen[tid]]:
+            seen[tid] = src
+    if not seen:
+        return "None"
+    return ", ".join(f"{t} ({_LINK_TAG[src]})" for t, src in sorted(seen.items(), key=lambda kv: (_LINK_RANK[kv[1]], kv[0])))
+
+
 def backfill_implements_from_text(issue_key: str, parent_key: str, text: str) -> int:
     """SCRUM-41 + SCRUM-43(b): after a ticket lands, link it to code that is ALREADY in the graph.
 
@@ -574,7 +595,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
     // ดึง Impact (หน้า-หลัง-ตั๋ว)
     OPTIONAL MATCH (c)-[:CALLS]->(callee:CodeNode)
     OPTIONAL MATCH (caller:CodeNode)-[:CALLS]->(c)
-    OPTIONAL MATCH (c)-[:IMPLEMENTS]->(t:Ticket)
+    OPTIONAL MATCH (c)-[ri:IMPLEMENTS]->(t:Ticket)
     OPTIONAL MATCH (c)-[:BELONGS_TO]->(e:Ticket)
 
     RETURN c.name AS function_name,
@@ -586,7 +607,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
            e.id AS epic_ticket,
            collect(DISTINCT callee.name) AS calls_to,
            collect(DISTINCT caller.name) AS called_by,
-           collect(DISTINCT t.id) AS implemented_tickets,
+           collect(DISTINCT {id: t.id, src: coalesce(ri.source, 'semantic')}) AS implemented_tickets,
            final_score AS score
     """
 
@@ -604,7 +625,7 @@ def search_code_graph(question_embedding: list, question_text: str = "", top_k: 
                 for record in result:
                     deps_to = ", ".join(record["calls_to"]) if record["calls_to"] else "None"
                     deps_from = ", ".join(record["called_by"]) if record["called_by"] else "None"
-                    tickets = ", ".join(record["implemented_tickets"]) if record["implemented_tickets"] else "None"
+                    tickets = format_links(record["implemented_tickets"])
 
                     doc = (f"🛠️ Code: {record['function_name']} (in {record['file_path']})\n"
                            f"📖 Summary: {record['summary']}\n"
@@ -724,8 +745,11 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     epic_param = (epic_key or "").strip().upper() or None
 
     if ticket_match:
-        seed_clauses = [("MATCH (seed:CodeNode)-[:IMPLEMENTS]->(:Ticket {id: $target}) "
-                         f"WHERE {epic_filter}")]
+        # evidence first (13 Nov 2026): code the card names or its commits wrote, then the AI's guesses
+        seed_clauses = [("MATCH (seed:CodeNode)-[sr:IMPLEMENTS]->(:Ticket {id: $target}) "
+                         f"WHERE {epic_filter} "
+                         "WITH seed, min(CASE coalesce(sr.source, 'semantic') WHEN 'exact' THEN 0 "
+                         "WHEN 'commit' THEN 1 ELSE 2 END) AS rank ORDER BY rank")]
         params = {"target": target.strip().upper(), "top_k": top_k, "epic_key": epic_param}
     else:
         # SCRUM-45: exact ก่อน — 'match' เคยเด้งไป material_of, 'setUp' เด้งไป
@@ -751,7 +775,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
     OPTIONAL MATCH (caller:CodeNode)-[:CALLS]->(seed)
     OPTIONAL MATCH (up2:CodeNode)-[:CALLS]->(caller)
     OPTIONAL MATCH (seed)-[:CALLS]->(callee:CodeNode)
-    OPTIONAL MATCH (seed)-[:IMPLEMENTS]->(t:Ticket)
+    OPTIONAL MATCH (seed)-[ri:IMPLEMENTS]->(t:Ticket)
     OPTIONAL MATCH (tc:TestCase)-[:VALIDATES]->(t)
     OPTIONAL MATCH (tv:CodeNode)-[:VALIDATES]->(seed)
     OPTIONAL MATCH (seed)-[:BELONGS_TO]->(ep:Ticket)
@@ -765,7 +789,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
            collect(DISTINCT caller.name + '  [' + caller.file_path + ']') AS called_by,
            collect(DISTINCT up2.name) AS upstream_2hop,
            collect(DISTINCT callee.name) AS calls_to,
-           collect(DISTINCT t.id) AS tickets,
+           collect(DISTINCT {id: t.id, src: coalesce(ri.source, 'semantic')}) AS tickets,
            collect(DISTINCT tc.tc_id + ': ' + coalesce(tc.title, '')) AS test_cases,
            collect(DISTINCT tv.name) AS validated_by_code
     """
@@ -792,7 +816,7 @@ def trace_code_impact(target: str, top_k: int = 5, epic_key: str = None) -> str:
                        f"👆 Called by (จุดที่พังถ้าแก้): {', '.join(rec['called_by']) or 'None'}\n"
                        f"👆👆 Upstream 2-hop: {', '.join(rec['upstream_2hop']) or 'None'}\n"
                        f"👇 It calls: {', '.join(rec['calls_to']) or 'None'}\n"
-                       f"💼 Implements Tickets: {', '.join(rec['tickets']) or 'None'}\n"
+                       f"💼 Implements Tickets: {format_links(rec['tickets'])}\n"
                        f"🧪 Tests guarding: {', '.join(guards) or 'None'}\n"
                        f"🔗 Reference: {_code_ref(rec['file_path'], rec['lineno'], rec['end_lineno'])}\n"
                        f"---")

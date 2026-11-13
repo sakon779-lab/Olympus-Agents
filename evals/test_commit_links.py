@@ -154,6 +154,16 @@ check("a subject naming ANOTHER card still gets the round's (the round's card di
       cl.subject_keys(with_card_key("ONODE-12: amend TC-018", "ONODE-29")) == ["ONODE-29"])
 check("no key known → unchanged", with_card_key("tidy", "") == "tidy")
 
+print("\n== 5. an answer says where each link came from, evidence first ==")
+from core.tools.neo4j_ops import format_links  # noqa: E402
+got = format_links([{"id": "OLY-25", "src": "semantic"}, {"id": "OLY-30", "src": "commit"},
+                    {"id": "OLY-30", "src": "semantic"}, {"id": "OLY-28", "src": "exact"}, {"id": None}])
+check("exact, then commit, then the AI's guess - each labelled, a card listed once at its best",
+      got == "OLY-28 (the card names it), OLY-30 (its commits wrote it), OLY-25 (AI guess, unverified)", got)
+nsrc = open(os.path.join(ROOT, "core", "tools", "neo4j_ops.py"), encoding="utf-8").read()
+check("search and trace both read the source off the edge",
+      nsrc.count("collect(DISTINCT {id: t.id, src: coalesce(ri.source, 'semantic')})") == 2)
+
 asrc = open(os.path.join(ROOT, "tools", "audit_implements.py"), encoding="utf-8").read()
 check("the link audit never re-judges a commit edge as an AI guess (label / prune)",
       "coalesce(r.source, '') <> 'commit'" in asrc)
