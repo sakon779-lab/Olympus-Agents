@@ -56,6 +56,7 @@ guardrails:
 - revision.acceptance_kept
 - contract.acceptance_on_qa
 - contract.qa_env_declared
+- contract.blocked_by_evidence
 - contract.delivered_rows_affected
 - contract.delivered_oracles_agree
 - revision.declares_stranded_rows

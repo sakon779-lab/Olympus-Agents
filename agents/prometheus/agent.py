@@ -1608,6 +1608,14 @@ def save_design_contract(filename: str, content) -> str:
             "Configuration the QA stack must run with", qa_env_errors,
             "A variable the service fails closed without is SET on the functional QA stack; its "
             "not-set behaviour is a unit test's (test_layers `unit`)."))
+    from core.blocked_by import problems as _blocked_problems
+    blocked_errors = _policy_gate("contract.blocked_by_evidence", _blocked_problems, contract, advisory)
+    if blocked_errors:
+        sections.append((
+            "What the card waits on must be shown, and must open", blocked_errors,
+            "`blocked_by` says the card waits on something: each entry needs a `reason` and `evidence` that "
+            "OPENS — a file:lines in the project repo, a card key, a commit or a URL. Point at where the "
+            "blocker is written; a pointer that does not open is treated as made up. Not blocked? Drop the key."))
     if on_qa_errors:
         sections.append((
             "Acceptance obligations the QA stack cannot show", on_qa_errors,

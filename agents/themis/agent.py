@@ -496,6 +496,11 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
                         _dsys = None
                     gaps += [f"design: {g}" for g in validate_design(html, (_dsys or {}).get("tokens_css"))]
 
+    # review.blocked_by_evidence (13 Nov 2026): a card that says it waits on something points at it,
+    # and the pointer opens — a contract can reach the KB without Prometheus's save gate
+    from core.blocked_by import problems as _blocked_problems
+    gaps += _blocked_problems(contract)
+
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})
 

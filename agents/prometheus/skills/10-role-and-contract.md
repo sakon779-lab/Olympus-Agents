@@ -59,6 +59,13 @@ Output ONE JSON object with EXACTLY these keys:
   stack's environment. The check the variable feeds (a wrong or missing token → 401, the right one
   → 200) stays at acceptance. ONODE-42 had it the other way round and the test design could not be
   written.
+- `blocked_by` (ONLY when the card waits on something outside it — a decision, another card, an
+  external party): `[{"reason": "the owner decides company vs individual first", "evidence":
+  "plan.md:586-590"}]`. `evidence` is where the blocker is WRITTEN and it is opened by a machine:
+  a file in the project repo with optional lines (`docs/plan.md:586-590`), a card key (`ONODE-16`), a
+  commit sha, or a URL. A sentence like "blocked on the payment gateway" is never wrong and sends the
+  reader to the wrong place (MVPIT-85); a pointer that does not open is refused. A card that is not
+  waiting has no `blocked_by` at all — never an empty placeholder.
 - `notes` (optional) — a list of plain sentences for people: what the card's quoted strings
   were when the card only NARRATED them (evidence, a quoted bug body, the old behaviour), why
   a choice was made. Never a test obligation. Every `business_rules` entry IS one (B = QA must

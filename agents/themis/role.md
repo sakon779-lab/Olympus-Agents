@@ -30,6 +30,7 @@ guardrails:
 - completion.repo_gates
 - review.design
 - review.ui
+- review.blocked_by_evidence
 - review.visual
 - review.tests
 - review.amend_scope

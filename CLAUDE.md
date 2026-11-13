@@ -511,6 +511,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   decides (exit 99 = crossed). `completion.perf_budget` blocks publishing until a run passed this
   round; rewriting the script re-arms it. k6 v2.3.0 at `D:\Tools\k6\k6.exe` (`K6_BIN`).
   `evals/test_perf_budget.py` runs real k6 against a throwaway local server.
+- **A card that waits on something points at it (13 Nov 2026, `core/blocked_by.py`).** A contract MAY declare
+  `"blocked_by": [{"reason", "evidence"}]`; every evidence item is OPENED, no LLM — a file[:lines] in the project repo
+  (origin/main, else the card's branch), a card key (KB, else Jira), a commit (`git cat-file`), a URL (< 400). No evidence
+  = not known, evidence that does not open = made up; both refused at Prometheus's save (`contract.blocked_by_evidence`,
+  under the project's policy) and again at Themis gate 1 (`review.blocked_by_evidence`). Only a contract that declares
+  it is asked. Why: MVPIT-85's "blocked on the payment gateway" sent the reader to the merchant account; the blocker
+  was a decision at plan.md:586-590 — a sentence like that is never wrong, so only a pointer can be checked.
+  `evals/test_blocked_by.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
