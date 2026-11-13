@@ -582,8 +582,28 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
 # ==============================================================================
 # 📝 OTHER GIT OPERATIONS
 # ==============================================================================
+def with_card_key(message: str, key: str = None) -> str:
+    """The commit subject names the round's card (tool.commit_names_card, 13 Nov 2026): the KB links
+    code to cards from `git blame` + the commit subject (core.commit_links), so a commit that does not
+    name its card leaves its code to the AI mapper's guess. The agents wrote `ONODE-53: …` by habit;
+    now a subject without THIS round's key gets `<KEY>: ` in front. No key known = unchanged."""
+    from core.commit_links import subject_keys
+    if key is None:
+        from core.agent_context import get_issue_key
+        key = get_issue_key()
+    key = str(key or "").strip().upper()
+    text = str(message or "")
+    if not key:
+        return text
+    subject, _, rest = text.partition("\n")
+    if key in subject_keys(subject):
+        return text
+    return f"{key}: {subject}" + (f"\n{rest}" if rest else "")
+
+
 def git_commit(message: str) -> str:
     workspace = settings.AGENT_WORKSPACE
+    message = with_card_key(message)
     try:
         status = run_git_cmd("git status --porcelain", cwd=workspace)
         if not status:

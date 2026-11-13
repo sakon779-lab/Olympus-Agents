@@ -144,6 +144,16 @@ check("an exact edge stays exact when history agrees",
 check("an AI guess on a node that now has evidence is dropped",
       "x.source IN ['exact', 'commit']" in csrc)
 
+print("\n== 4. an agent's commit names its card ==")
+from core.tools.git_ops import with_card_key  # noqa: E402
+check("a keyless subject gets the round's key", with_card_key("fix the buy page", "ONODE-53") == "ONODE-53: fix the buy page")
+check("…the body is left alone", with_card_key("fix\n\nwhy", "ONODE-53") == "ONODE-53: fix\n\nwhy")
+check("a subject that already names it is unchanged",
+      with_card_key("Fix(ONODE-53): render the alert", "ONODE-53") == "Fix(ONODE-53): render the alert")
+check("a subject naming ANOTHER card still gets the round's (the round's card did the work)",
+      cl.subject_keys(with_card_key("ONODE-12: amend TC-018", "ONODE-29")) == ["ONODE-29"])
+check("no key known → unchanged", with_card_key("tidy", "") == "tidy")
+
 asrc = open(os.path.join(ROOT, "tools", "audit_implements.py"), encoding="utf-8").read()
 check("the link audit never re-judges a commit edge as an AI guess (label / prune)",
       "coalesce(r.source, '') <> 'commit'" in asrc)

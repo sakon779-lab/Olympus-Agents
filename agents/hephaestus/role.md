@@ -74,6 +74,7 @@ guardrails:
 - tool.infra_files
 - tool.no_push_protected
 - tool.contract_read_only
+- tool.commit_names_card
 - tool.no_push_uncommitted
 - tool.no_empty_pr
 - tool.branch_resume
