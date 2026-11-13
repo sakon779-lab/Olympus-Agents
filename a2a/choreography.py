@@ -1526,7 +1526,8 @@ def _codesync_target(key: str):
     if prefix in _CODESYNC_LEGACY:
         return _CODESYNC_LEGACY[prefix]
     from core.config import env_value
-    if not prefix or not env_value(f"DEV_REPO_URL_{prefix}"):
+    from core.project_epic import is_retired
+    if not prefix or not env_value(f"DEV_REPO_URL_{prefix}") or is_retired(prefix):
         return None
     from core.project_epic import code_epic
     # epic None = the project has no single epic: the caller says so and binds nothing

@@ -64,3 +64,16 @@ def epic_problem(prefix: str) -> str:
                 f"bound to a card instead")
     return (f"{prefix}: {len(epics)} epics in the KB ({', '.join(epics)}) — declare which one the "
             f"code belongs to: CODESYNC_EPIC_{prefix}=<EPIC> in .env")
+
+
+def retired_projects() -> set:
+    """Projects that have ended (`KB_RETIRED_PROJECTS=SOB2,…`, 13 Nov 2026): the KB keeps nothing of
+    them, so no sync may bring them back — Jira's `updated >= -Nh` sweep reads every project, and
+    one edit on an old card would re-create its ticket. A team retires a project here, no code change."""
+    from core.config import env_value
+    return {p.strip().upper() for p in str(env_value("KB_RETIRED_PROJECTS") or "").split(",") if p.strip()}
+
+
+def is_retired(key_or_prefix: str) -> bool:
+    return str(key_or_prefix or "").split("-")[0].upper() in retired_projects()
+

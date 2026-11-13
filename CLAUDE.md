@@ -12,8 +12,8 @@ Olympus-Agents is a multi-agent AI system where LLM agents automate software dev
 (SCRUM-11..21, 23, 27, 31..35, 39..66; the epic SCRUM-32 is OLY-1; Jira redirects the old keys). **SCRUM is the
 payment POC alone**: epic SCRUM-6, plus SCRUM-24..30/36, the demo features the agents built in the payment repo
 (their suites `tests/payment_service/SCRUM-*.robot` stay valid). Olympus's Postgres is database **`olympus`**
-(it was `payment_poc`, named after the POC, though every table was Olympus's; the old DB is a fallback until
-18 Nov). Olympus's code is registered for KB code sync (`DEV_REPO_URL_OLY`, `CODESYNC_EPIC_OLY=OLY-1`, Apollo's
+(it was `payment_poc`, named after the POC, though every table was Olympus's; `payment_poc` was dropped on 13 Nov
+2026, dump in `logs/kb_backups/pg_payment_poc_20261113.dump`). Olympus's code is registered for KB code sync (`DEV_REPO_URL_OLY`, `CODESYNC_EPIC_OLY=OLY-1`, Apollo's
 clone `D:\WorkSpace\Olympus-Agents_Apollo`). `DEV_REPO_URL_OLY` also means a chain run on an OLY card would put
 Hephaestus in this repo — nothing triggers that automatically; start one only on purpose.
 
@@ -128,6 +128,12 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   history. Samples: ONODE 24/25 commit links right (the user's memory: commit messages tell the card — the KB had
   never read them). **Every Olympus commit carries an OLY key** in its subject (user, 12 Nov 2026) — a commit
   without one leaves its code to the AI's guess. `evals/test_commit_links.py`.
+- **A project that ends leaves the KB (13 Nov 2026, `KB_RETIRED_PROJECTS`).** `core.project_epic.retired_projects()`:
+  the Jira sweep (`updated >= -Nh` reads EVERY project) excludes them, the merge autosync and the status sync skip
+  them. SOB2 ended 13 Nov 2026 (user: "SOB2 clear ออกเลย ทุกที่"): 5,332 graph nodes (39 tickets, 2,181 CodeNodes +
+  their chunks), 39 `jira_knowledge` rows, its `.env` registration and the three agent clones removed; backups
+  `logs/kb_backups/kb_SOB2_20261113.json` + `pg_jira_knowledge_SOB2_20261113.csv`. `agent_token_usage` keeps its
+  rows — money spent is Olympus's ledger. Comments that cite SOB2 incidents stay: they say why a rule exists.
 - **No Ticket no Jira card matches (11 Nov 2026).** `MERGE (t:Ticket {id})` creates a missing ticket, so every writer
   that can create one checks the key first (`core/card_keys.py`: sync_test_pipeline, media_ingest, sync_code_pipeline),
   `evals/run_athena_eval.py` stubs the KB write (it had put SCRUM-DEMO-1's 20 TestCases into the real graph), and
@@ -545,7 +551,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   starts that task instead of a child of itself — as its child the agent sat in a job object and a Claude app
   restart killed it (11 Nov 2026, 17:15). `evals/test_jenkins_host.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
-  auto; global advisory; SOB2 blocking — never auto). Before merging, Themis posts a merge record on
+  auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
   `ai-merged`; a REJECT also leaves its reasons on the PR.
 - **Iris, the UX/UI designer (since 5 Nov 2026).** A card people meet through a screen ([WEB]/[MOBILE]/[UI]
@@ -648,7 +654,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   round (`drift.board`) — a card whose contract is on origin/main must be Done, and so must its
   Design Contract subtask; the KB↔Jira status check alone said "clean" for those three days (two
   copies wrong the same way agree). `--fix` is a person's call: SCRUM/PLRS contracts were bulk-copied
-  to main on 1 Nov (on main ≠ delivered for those), and SOB2's board belongs to the SOB2 session.
+  to main on 1 Nov (on main ≠ delivered for those), and SOB2's board belonged to the SOB2 session (the project ended 13 Nov 2026).
 - **Visual regression — real screenshots, a person approves (since 5 Nov 2026, `core/visual.py`).** A text
   assertion stays green while the screen is broken (a button under the keyboard, a price over an error).
   Every UI flow ends with a picture — Maestro `takeScreenshot: <KEY>-<CaseID>` (a BARE name: Maestro 2.12

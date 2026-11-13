@@ -49,7 +49,11 @@ def get_recently_updated_issues(hours: int = 24, page_size: int = 100, max_total
     silently dropped everything past the 50 most-recently-updated tickets.) `max_total` is a
     safety ceiling; on a mid-pagination error we return what we gathered so far, not [].
     """
-    jql = f'updated >= "-{hours}h" ORDER BY updated DESC'
+    from core.project_epic import retired_projects
+    retired = sorted(retired_projects())
+    # an ended project stays out of the KB (KB_RETIRED_PROJECTS, 13 Nov 2026)
+    jql = (f'updated >= "-{hours}h"' + (f' AND project NOT IN ({", ".join(retired)})' if retired else "")
+           + " ORDER BY updated DESC")
     url = f"{settings.JIRA_URL}/rest/api/3/search/jql"
     auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
     jira_headers = {"Accept": "application/json"}

@@ -103,7 +103,8 @@ def kb_projects(engine, driver) -> list:
         keys = {r[0] for r in conn.execute(text("SELECT issue_key FROM jira_knowledge"))}
     with driver.session() as session:
         keys |= {r["k"] for r in session.run("MATCH (t:Ticket) WHERE t.id IS NOT NULL RETURN t.id AS k")}
-    return sorted({k.split("-")[0] for k in keys if k and re.match(_CARD, k)})
+    from core.project_epic import is_retired
+    return sorted({k.split("-")[0] for k in keys if k and re.match(_CARD, k) and not is_retired(k)})
 
 
 def sync_ticket_status(project: str = None, keys: list = None, check_only: bool = False) -> str:

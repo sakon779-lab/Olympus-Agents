@@ -216,6 +216,35 @@ src = open(os.path.join(ROOT, "tools", "sync_code_pipeline.py"), encoding="utf-8
 check("the exact-match pass hands the matcher the epic's names",
       "match_code_identifiers(text, nodes, scope_names)" in src)
 
+print("\n== 5d. a retired project stays out of the KB ==")
+os.environ["KB_RETIRED_PROJECTS"] = "zzr, ZZS"
+try:
+    check("retired projects are read from the setting, upper-cased", pe.retired_projects() == {"ZZR", "ZZS"})
+    check("…a card key of one is retired", pe.is_retired("ZZR-12") and not pe.is_retired("ZZA-1"))
+    import a2a.choreography as ch2  # noqa: E402
+    os.environ["DEV_REPO_URL_ZZR"] = "https://github.com/example/zz-r.git"
+    check("a retired project's merges sync no code", ch2._codesync_target("ZZR-3") is None)
+    os.environ.pop("DEV_REPO_URL_ZZR")
+    import core.tools.jira_ops as jo2  # noqa: E402
+    seen = {}
+
+    class _R:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"issues": [], "isLast": True}
+    orig_get = jo2.requests.get
+    jo2.requests.get = lambda url, params=None, **k: seen.update(params or {}) or _R()
+    try:
+        jo2.get_recently_updated_issues(2)
+    finally:
+        jo2.requests.get = orig_get
+    check("the Jira sweep leaves retired projects out", "project NOT IN (ZZR, ZZS)" in seen.get("jql", ""),
+          seen.get("jql"))
+finally:
+    os.environ.pop("KB_RETIRED_PROJECTS")
+
 print("\n== 6. the drift check ==")
 src = open(os.path.join(ROOT, "tools", "check_kb_coverage.py"), encoding="utf-8").read()
 check("code bound to a non-epic is a gap", '"code bound to a non-epic"' in src)
