@@ -53,6 +53,10 @@ def builds_path(line):
     ไม่ใช่สำเนาของเงื่อนไข"""
     if line.lstrip().startswith("#"):
         return False
+    # an eval's recorded fixtures (evals/fixtures/<card>/contracts/v1.json) are copies of the
+    # past, not the store — reading them is the point of a replay (14 Nov 2026)
+    if "FX" in line.split("os.path.join", 1)[-1][:12] or "fixtures" in line:
+        return False
     return bool(_BUILDS.search(line))
 
 
@@ -66,7 +70,9 @@ for s in ['# contracts sit in design_contracts beside the workspace',
           '    """Reads design_contracts/<issue_key>.json and upserts it"""',
           'f"⚠️ {key}: design_contracts/{key}.json differs from the published "',
           "path = contract_path(issue_key)",
-          'os.path.join(settings.BASE_WORKSPACE_DIR, "PLRS-scaffold")']:
+          'os.path.join(settings.BASE_WORKSPACE_DIR, "PLRS-scaffold")',
+          'FX = os.path.join(os.path.dirname(__file__), "fixtures", "onode29", "contracts")',
+          'glob.glob(os.path.join(FX, "contracts", "v*.json"))']:
     check("ปล่อย: " + s[:62], not builds_path(s))
 
 print("\n== กวาดทั้งรีโป ==")

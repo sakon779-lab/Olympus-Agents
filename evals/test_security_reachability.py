@@ -60,14 +60,18 @@ class FakeQA:
         return [{"status": 201, "body": {"txn_id": gw.get("txn_id")}}]
 
 
+# deciding steps say which they are (16767f2, 8 Nov 2026): tripping the breaker is setup, the 503 /
+# the stored row is the evidence — these samples predate that rule and failed on it until 14 Nov
 BREAKER = ([{"arm": {"method": "POST", "path": "/charge", "status": 500, "body": {}}}]
            + [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "F{{run}}"}},
-               "expect": {"status": 502}}] * 5
+               "expect": {"status": 502}, "setup": True}] * 5
            + [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "L{{run}}"}},
-               "expect": {"status": 503}}])
+               "expect": {"status": 503}, "evidence": True}])
 TRUST = [{"arm": {"method": "POST", "path": "/charge", "status": 200, "body": {"status": "SUCCESS", "txn_id": ""}}},
-         {"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{{run}}"}}, "expect": {"status": 201}},
-         {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1}}]
+         {"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{{run}}"}}, "expect": {"status": 201},
+          "setup": True},
+         {"sql": "SELECT count(*) FROM passes WHERE plate = 'Z{{run}}'", "expect": {"value": 1},
+          "evidence": True}]
 ATTACK = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "A{{run}}"}}, "expect": {"status": 201}}]
 
 print("== 1. who performs the steps ==")

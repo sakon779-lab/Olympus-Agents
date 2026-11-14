@@ -88,7 +88,8 @@ print("== 1. the card's own contract files: the branch's version wins, merge pus
 ws, bare = fresh_repo()
 ok, note = ch._resolve_contract_conflicts(ws, "ONODE-29", "feature/ONODE-29-hephaestus-design-r2")
 check("resolved and pushed", ok and "kept the branch's version" in note and ".olympus/contracts/ONODE-29.json" in note, (ok, note))
-with open(os.path.join(ws, ".olympus", "contracts", "ONODE-29.json"), encoding="utf-8") as f:
+from core.contract_store import contract_path_in  # noqa: E402
+with open(contract_path_in(ws, "ONODE-29"), encoding="utf-8") as f:
     txt = f.read()
 check("the contract is the revision's (v3), not main's (v2)", '"v": 3' in txt and "modifies" in txt, txt)
 check("main's other work came in (the compose file) and the tree is clean",

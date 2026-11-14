@@ -60,7 +60,8 @@ def main(argv=None) -> int:
     print(f"🎨 Iris dry run on {key} → {out}", flush=True)
     res = ia.run_iris_task(f"Design the UI contract and mockup for Jira ticket {key}.", max_steps=a.steps)
     print("\n=== result ===\n" + str(res)[:2000], flush=True)
-    html = os.path.join(out, ".olympus", "contracts", f"{key}.ui.html")
+    from core.contract_store import contract_dir_in
+    html = os.path.join(contract_dir_in(out), f"{key}.ui.html")
     if os.path.isfile(html):
         from core.design_system import render
         png = os.path.join(out, f"{key}.ui.png")
@@ -71,4 +72,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from core.utils import force_utf8_output
+    force_utf8_output()
     sys.exit(main())
