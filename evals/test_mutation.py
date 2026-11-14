@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""Do the round's tests catch a bug in the round's code? (core/mutation.py, OLY-47, 14 Nov 2026)
+
+After Meta's ACH: a few faults in the lines the branch adds, the stack's test command must turn
+red on each. Real git, a real test command, no LLM, no network.
+
+Run: python evals/test_mutation.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+import core.mutation as mu  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name)
+    if not condition:
+        FAILURES.append(name)
+        if detail:
+            print("        " + str(detail)[:500])
+
+
+print("== 1. one small fault per line, never inside a string or a comment ==")
+for line, want in [
+    ("    if n >= 10:", "    if n > 10:"),
+    ("    return a === b;", "    return a !== b;"),
+    ("    ok = x and y", "    ok = x or y"),
+    ("    return total + fee", "    return total - fee"),
+    ("    limit = 30", "    limit = 31"),
+    ("  if (a && b) {", "  if (a || b) {"),
+]:
+    got = mu.mutate_line(line)
+    check(f"{line.strip()!r} -> {want.strip()!r}", got and got[0] == want, got)
+check("a string's content is never mutated", mu.mutate_line('    msg = "a >= b and 10"') is None,
+      mu.mutate_line('    msg = "a >= b and 10"'))
+check("a comment is never mutated", mu.mutate_line("    x = y  # if a >= 10") is None)
+check("imports, defs and type lines are skipped",
+      all(mu.mutate_line(s) is None for s in ("import os", "from a import b", "def f(x=1):",
+                                               "export type T = 1 | 2", "interface X { a: 1 }")))
+
+print("\n== 1b. a line inside a multi-line string or template is text, not code (ONODE-50) ==")
+TS = ("export function page(n: number): string {\n"
+      "  return `<!doctype html>\n"
+      "<meta charset=\"utf-8\">\n"
+      "  :root { --space-4: 24px; }\n"
+      "  <p>${n > 10 ? 'many' : 'few'}</p>`;\n"
+      "}\n")
+lit = mu.literal_oracle("src/page.ts", TS)
+ln = TS.split("\n")
+check("HTML inside a template literal is not mutated",
+      mu.mutate_line(ln[2], lambda c: lit(3, c)) is None, mu.mutate_line(ln[2], lambda c: lit(3, c)))
+check("…nor CSS in it", mu.mutate_line(ln[3], lambda c: lit(4, c)) is None)
+got = mu.mutate_line(ln[4], lambda c: lit(5, c))
+check("…but a ${…} substitution is code again", got and "n >= 10" in got[0], got)
+PY = 'def f(n):\n    doc = """\n    a >= b and 10\n    """\n    return n >= 10\n'
+plit = mu.literal_oracle("src/f.py", PY)
+pl = PY.split("\n")
+check("a Python triple-quoted string's inner line is not mutated",
+      mu.mutate_line(pl[2], lambda c: plit(3, c)) is None)
+check("…the code after it is", (mu.mutate_line(pl[4], lambda c: plit(5, c)) or [""])[0].endswith("n > 10"))
+
+print("\n== 2. against a real branch: weak tests let faults live, strong tests kill them ==")
+tmp = tempfile.mkdtemp(prefix="olympus_mutation_")
+
+
+def git(*a):
+    subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                   check=True, capture_output=True)
+
+
+def write(rel, text):
+    p = os.path.join(tmp, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return p
+
+
+SRC = ("def price(months, car):\n"
+       "    if months >= 12:\n"
+       "        return months * 450 if car else months * 90\n"
+       "    return months * 500 if car else months * 100\n")
+try:
+    git("init", "-q", "-b", "main")
+    write("README.md", "x\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "-b", "feature/ZZM-1")
+    src = write("src/price.py", SRC)
+    write("tests/check_weak.py", "import sys; sys.path.insert(0, 'src')\nfrom price import price\n"
+                                 "assert isinstance(price(1, True), int)\n")
+    write("tests/check_strong.py", "import sys; sys.path.insert(0, 'src')\nfrom price import price\n"
+                                   "assert price(1, True) == 500 and price(1, False) == 100\n"
+                                   "assert price(11, True) == 5500 and price(12, True) == 5400\n"
+                                   "assert price(12, False) == 1080\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "ZZM-1: price")
+    is_src = lambda p: p.startswith("src/")
+    check("the lines the branch added are found", mu.added_lines(tmp).get("src/price.py") == [1, 2, 3, 4],
+          mu.added_lines(tmp))
+    weak = mu.run(tmp, "python tests/check_weak.py", is_src, limit=4)
+    check("a weak test lets faults survive", weak["baseline_ok"] and weak["survived"] >= 2, [
+        (m.line, m.label, m.status) for m in weak["mutants"]])
+    rep = mu.report(weak)
+    check("…and the report names each survivor with the line and the bug",
+          "src/price.py:2" in rep and "bug:" in rep and "FAILS on the bug" in rep, rep)
+    with open(src, encoding="utf-8", newline="") as f:
+        check("the source file is restored byte for byte after every mutant", f.read() == SRC)
+    strong = mu.run(tmp, "python tests/check_strong.py", is_src, limit=4)
+    check("a test that asserts the values kills them all",
+          strong["counted"] >= 3 and strong["survived"] == 0, [(m.line, m.label, m.status) for m in strong["mutants"]])
+    check("…and has nothing to report", mu.report(strong) == "")
+
+    red = mu.run(tmp, "python -c \"raise SystemExit(1)\"", is_src, limit=4)
+    check("a red suite without any mutant judges nothing", red["baseline_ok"] is False and red["counted"] == 0)
+
+    calls = []
+
+    def fake(ws, cmd, t):
+        calls.append(cmd)
+        return 0, ""
+    mu.run(tmp, "x", lambda p: False, limit=4, runner=fake)
+    check("no source lines added = no test run at all", calls == [])
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("\n== 3. a mutant that does not parse is stillborn, never a kill ==")
+tmp = tempfile.mkdtemp(prefix="olympus_mutation_sb_")
+try:
+    git("init", "-q", "-b", "main")
+    write("README.md", "x\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    write("src/a.py", "def f(a, b):\n    return a == b\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "ZZM-2: f")
+    orig = mu.mutate_line
+    mu.mutate_line = lambda line, is_literal=None: (line + " ((", "broken") if "return" in line else None
+    try:
+        r = mu.run(tmp, "python -c \"pass\"", lambda p: p.startswith("src/"), limit=2)
+    finally:
+        mu.mutate_line = orig
+    check("a syntax-error mutant is stillborn and not counted",
+          [m.status for m in r["mutants"]] == ["stillborn"] and r["counted"] == 0, [m.status for m in r["mutants"]])
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("\n== 4. wiring ==")
+h = open(os.path.join(ROOT, "agents", "hephaestus", "agent.py"), encoding="utf-8").read()
+fn = h[h.index("def _mutation_gaps"):h.index("def run_sandbox_command")]
+check("the DoD runs it on a branch with source changes", "_mutation_gaps(\n" in h or "_mutation_gaps(" in h)
+check("…under the project's policy", 'mode_for("completion.mutants_killed"' in fn)
+check("…refusing once per round, then commenting the survivors on the PR",
+      'st.get("refused")' in fn and "_pr_comment(" in fn)
+check("…and a red baseline or a check that cannot run never blocks",
+      'res["baseline_ok"] is False' in fn and "never blocks" in fn)
+
+print()
+if FAILURES:
+    print(f"FAILED {len(FAILURES)}: {FAILURES}")
+    sys.exit(1)
+print("ALL PASS")

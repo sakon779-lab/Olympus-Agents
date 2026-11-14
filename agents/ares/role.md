@@ -36,6 +36,7 @@ scripts:
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- tool.untrusted_fenced
 - loop.no_action_cap
 - loop.repeat_call
 - security.target_allowlist

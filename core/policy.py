@@ -42,6 +42,7 @@ INVARIANTS = frozenset({
     "tool.visual_baseline_immutable", # a changed baseline is a person's call
     "security.close_requires_replay", # a finding closes on evidence
     "security.dismiss_not_reachable", # …and is not dismissed while the attacker can reproduce it
+    "tool.untrusted_fenced",          # card text never speaks as the operator
 })
 
 

@@ -53,6 +53,7 @@ scripts:
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- tool.untrusted_fenced
 - runtime.one_action_per_turn
 - loop.no_action_cap
 - loop.write_reject_cap
@@ -82,6 +83,7 @@ guardrails:
 - tool.dangerous_command
 - completion.ui_testids
 - completion.ui_tokens
+- completion.mutants_killed
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB) + .olympus/contracts/ on the branch

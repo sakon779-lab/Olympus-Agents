@@ -35,6 +35,7 @@ scripts:
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- tool.untrusted_fenced
 - loop.no_action_cap
 - security.one_fix_card
 - security.attacker_reachable

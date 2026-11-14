@@ -477,6 +477,60 @@ def _open_pr_count(workspace: str, branch: str):
     return int(out)
 
 
+def _pr_comment(workspace: str, branch: str, body: str) -> bool:
+    """Best-effort comment on the branch's open PR (body through a file: shell=True on Windows
+    had cut every PR body to its first line, evals/test_git_messages.py)."""
+    import tempfile
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
+            f.write(body)
+            bf = f.name
+        r = subprocess.run(["gh", "pr", "comment", branch, "--body-file", bf], cwd=workspace,
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        os.unlink(bf)
+        return r.returncode == 0
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ could not comment on the PR of {branch}: {e}")
+        return False
+
+
+def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
+    """completion.mutants_killed (OLY-47, 14 Nov 2026, after Meta's ACH): a few faults are put into
+    the lines this branch adds (core/mutation.py) and the stack's test command must turn red on
+    each. Survivors refuse completion ONCE per round (enforce) with each survivor named; the next
+    task_complete re-checks and, survivors or not, goes ahead with them commented on the PR — an
+    equivalent mutant can never be killed and must not trap the round. advisory = PR comment only."""
+    from core.guard_runtime import run_state
+    from core.policy import mode_for
+    mode = mode_for("completion.mutants_killed", key or None)
+    if mode == "off" or not getattr(tc, "test", ""):
+        return ""
+    st = run_state("completion.mutants_killed")
+    try:
+        from core import mutation
+        res = mutation.run(workspace, tc.test, lambda p: tc.classify(p) == "source"
+                           and (not tc.code_exts or p.endswith(tuple(tc.code_exts))))
+    except Exception as e:  # noqa: BLE001 — a check that cannot run never blocks
+        print(f"⚠️ mutation check could not run: {type(e).__name__}: {e}")
+        return ""
+    if res["baseline_ok"] is False:
+        print("⚠️ mutation check skipped: the suite is red without any mutant")
+        return ""
+    print(f"🧬 mutation check: {res['killed']}/{res['counted']} killed "
+          f"({len(res['mutants']) - res['counted']} stillborn/skipped)")
+    text = mutation.report(res)
+    if not text:
+        return ""
+    if mode == "enforce" and not st.get("refused"):
+        st["refused"] = True
+        return "❌ REJECTED (completion.mutants_killed):\n" + text
+    if not st.get("commented"):
+        st["commented"] = _pr_comment(workspace, branch, text.replace(
+            "this check refuses once per round.", "the developer was asked once; these remain.") )
+    print("ℹ️ mutation survivors recorded on the PR; completion goes ahead")
+    return ""
+
+
 def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> str:
     workspace = settings.AGENT_WORKSPACE
 
@@ -1440,6 +1494,10 @@ def _turn(st: dict) -> dict:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _unit_obligation_gaps(
                                 workspace, _km.group(1) if _km else "", _tc, changed_files) or None
+                        if not validation_error and has_changes and source_files and not is_main:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _mutation_gaps(
+                                workspace, _km.group(1) if _km else "", _tc, current_branch) or None
                         if not validation_error and not is_main and has_changes:
                             _prs = _open_pr_count(workspace, current_branch)
                             if _prs == 0:

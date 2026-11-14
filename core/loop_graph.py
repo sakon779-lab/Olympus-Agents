@@ -112,7 +112,7 @@ def make_checkpointer(agent: str):
         return None
 
 
-def build_graph(turn, state_keys, extra_keys=(), checkpointer=None):
+def build_graph(turn, state_keys, extra_keys=(), checkpointer=None, agent: str = ""):
     """One node = one turn; the edge loops until done / halted / out of steps.
     LangGraph drops state entries that are not in the schema, so every key is declared."""
     from typing import TypedDict
@@ -132,12 +132,20 @@ def build_graph(turn, state_keys, extra_keys=(), checkpointer=None):
         from core import guard_runtime
         gs = dict(st.get("guard_state") or {})
         prev = guard_runtime.bind(gs)
+        before = list(st.get("history") or [])     # a turn may append to the list in place
         try:
             out = turn(st)
         finally:
             guard_runtime.unbind(prev)
         out = dict(out)
         out["guard_state"] = gs
+        if agent:
+            # every refusal this turn produced goes into the project's lesson log (core/lessons)
+            try:
+                from core import lessons
+                lessons.observe(agent, before, out.get("history") or [])
+            except Exception:  # noqa: BLE001 — a log that cannot be written never stops a round
+                pass
         return out
 
     g = StateGraph(State)
@@ -169,6 +177,35 @@ def pack_locals(st: dict, local_vars: dict, state_keys, step: int, advance: bool
     st["step"] = step + (1 if advance else 0)
 
 
+def with_lessons(agent: str, task: str, start: dict) -> dict:
+    """A FRESH round's first user message carries what this project's earlier rounds were refused
+    for (core/lessons, OLY-47). Here, for every loop agent at once — four agents build their system
+    prompt at import, before the card is known, so a prompt-level brief would never reach them.
+    A resumed or continued round already has its own history and gets nothing."""
+    try:
+        import re as _re
+        from core import lessons
+        key = ""
+        try:
+            from core.agent_context import get_issue_key
+            key = get_issue_key() or ""
+        except Exception:  # noqa: BLE001
+            pass
+        if not key:
+            m = _re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", str(task or ""))
+            key = m.group(0) if m else ""
+        text = lessons.brief(agent, key)
+        hist = list(start.get("history") or [])
+        i = next((n for n, m in enumerate(hist) if m.get("role") == "user"), None)
+        if not text or i is None:
+            return start
+        hist[i] = dict(hist[i], content=str(hist[i].get("content") or "") + "\n\n" + text)
+        print(f"📚 {agent}: {text.count(chr(10) + chr(10)) - 1} lesson(s) from earlier {key.split('-')[0]} rounds")
+        return dict(start, history=hist)
+    except Exception:  # noqa: BLE001 — advice; failing to build it never stops a round
+        return start
+
+
 def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, initial_state,
              turn, resume: bool = False, resume_hint: str = "", extra_keys=(),
              follow_up: str = "") -> dict:
@@ -176,7 +213,7 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
     proceed. The caller reads `done`/`result`/`halted` and runs its own post-loop code.
     `follow_up` (with resume=True) continues a FINISHED job: its last state + one user message."""
     checkpointer = make_checkpointer(agent)
-    graph = build_graph(turn, state_keys, extra_keys, checkpointer)
+    graph = build_graph(turn, state_keys, extra_keys, checkpointer, agent=agent)
     cfg = graph_config(job_id, max_steps)
     start = None
     if resume:
@@ -224,6 +261,8 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
     else:
         start = initial_state(task, job_id, max_steps)
 
+    if start is not None:
+        start = with_lessons(agent, task, start)
     final = dict(graph.invoke(start, cfg))
     if final.get("done"):
         # A finished round's checkpoints are the whole history at EVERY turn. Keep only the last

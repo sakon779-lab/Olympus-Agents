@@ -28,6 +28,7 @@ scripts:
   for: the repo's own gates before a gate-3 verdict
 guardrails:
 - completion.repo_gates
+- tool.untrusted_fenced
 - review.design
 - review.ui
 - review.blocked_by_evidence

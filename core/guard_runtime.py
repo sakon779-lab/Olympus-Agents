@@ -129,6 +129,7 @@ def run_tool(agent: str, action: str, args: Dict[str, Any],
                 continue
             return {"success": False, "output": verdict.message, "blocked": True, "guardrail": gid}
     res_data = execute(action, args)
+    raw = res_data.get("output") if isinstance(res_data, dict) else None
     for gid, hook in active_hooks(agent, "after_tool", stack):
         mode = mode_for(gid)
         if mode == "off":
@@ -143,4 +144,8 @@ def run_tool(agent: str, action: str, args: Dict[str, Any],
             notes.append(verdict.text)
     if notes:
         res_data = dict(res_data, output=str(res_data.get("output", "")) + "\n\n" + "\n\n".join(notes))
+    if isinstance(res_data, dict) and res_data.get("output") != raw and "raw_output" not in res_data:
+        # the model reads `output`; code that PARSES the tool's answer reads this (Prometheus
+        # literal_evals get_jira_issue's dict — a fence or a note would have silently emptied it)
+        res_data = dict(res_data, raw_output=raw)
     return res_data

@@ -2591,7 +2591,7 @@ def _turn(st: dict) -> dict:
         if action == "get_jira_issue" and res.get("success"):
             try:
                 import ast
-                parsed = ast.literal_eval(str(res["output"]))
+                parsed = ast.literal_eval(str(res.get("raw_output", res["output"])))
                 card_description = str(parsed.get("description", "")) if isinstance(parsed, dict) else ""
             except (ValueError, SyntaxError):
                 card_description = ""

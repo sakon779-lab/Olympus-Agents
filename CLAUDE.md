@@ -519,6 +519,34 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   it is asked. Why: MVPIT-85's "blocked on the payment gateway" sent the reader to the merchant account; the blocker
   was a decision at plan.md:586-590 — a sentence like that is never wrong, so only a pointer can be checked.
   `evals/test_blocked_by.py`.
+- **Three ideas taken from outside, 14 Nov 2026 (OLY-47; the user: "find who builds something like Olympus, take
+  the three best").** (1) **Mutation check** (Meta's ACH, arXiv 2501.12862; `core/mutation.py`,
+  `completion.mutants_killed`): at Hephaestus's DoD a few faults (comparison flipped/loosened, &&↔||, boolean,
+  integer +1, +↔−) go into the lines the branch ADDS, the stack's `test` command runs per mutant, a survivor
+  refuses completion ONCE per round with each named (file:line, was, bug), then rides the PR as a comment (an
+  equivalent mutant can never be killed). A position inside a string/template/comment is skipped by the file's
+  parse (tree-sitter / tokenize) — the first real run, ONODE-50, reported HTML/CSS in a template literal as 4 of
+  5 survivors; after: 7/8 killed and the one survivor genuine (`months <= 11` → `< 11`: no test checks the 11-month
+  boundary). ONODE-46: 7/7. ~80 s per round on node-ts (`MUTATION_MAX` 8, `MUTATION_TIMEOUT_S`). Policy id as
+  usual (advisory = PR comment only). `evals/test_mutation.py`. (2) **Card text is fenced** (Microsoft
+  spotlighting, arXiv 2403.14720; ChatDev's malicious-agent scenario hit 71% attack success; `core/untrusted.py`,
+  `tool.untrusted_fenced`, a PLATFORM INVARIANT): get_jira_issue / ask_apollo / read_card_mockups answers and
+  Themis's judge prompt carry the card between markers saying people outside the run wrote it; delimiting, NOT
+  datamarking (agents copy error strings verbatim); an agent-protocol `{"action": …}` inside is broken with a word
+  joiner so an echo can never run; instruction-shaped text is flagged into `logs/security/injection_flags.jsonl`
+  (0 flags over the KB's 1,593 real ticket chunks — the first draft flagged "POST /check-password" and Olympus's
+  own "System Prompt" cards). `guard_runtime.run_tool` keeps `raw_output` when a hook changes `output` — code that
+  PARSES a tool's answer reads it (Prometheus's card literals would have gone silently empty). The containment is
+  still role tools + dangerous-command + no-push-to-main. `evals/test_untrusted_fence.py`. (3) **Lessons from
+  refusals** (experiential memory — Reflexion, IBM trajectory memory arXiv 2603.10600, ERL arXiv 2603.24639 —
+  without an LLM, because every refusal is already a guardrail's own words; `core/lessons.py`): each LangGraph turn
+  writes the refusals it produced (one row per bulleted rule, case parts folded into a signature) to
+  `logs/lessons/refusals.jsonl`; a FRESH round's first user message (`loop_graph.with_lessons` — four agents build
+  their system prompt at import, so it is not a prompt section) gets the top `LESSONS_TOP` (5) rules that refused
+  this agent on ≥2 cards of this project, ranked by cards and recency, each in its latest words. Backfilled from
+  `logs/history` (`python -m core.lessons --backfill`, idempotent; `--agent Athena --card ONODE-60` shows a brief):
+  1,284 rule-refusals, e.g. Athena's "Covers only unit ids" 131× on 10 ONODE cards, "Post-Assertions not scoped"
+  114× on 8. Advice; the guardrails still refuse. `LESSONS=0` off. `evals/test_lessons.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

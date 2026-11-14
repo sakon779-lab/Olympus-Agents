@@ -786,3 +786,25 @@ def spec_fidelity_before(ctx):
     print(f"⛔ SPEC FIDELITY — blocked {ctx.action} ({len(problems)} problem(s))")
     return Block(f"❌ BLOCKED: '{ctx.action}' — the spec does not do what the CSV says "
                  f"({len(problems)}):\n" + _fidelity_report(problems))
+
+
+# ─────────────────────────────────────────────────────────── tool.untrusted_fenced (every reader)
+UNTRUSTED_READS = ("get_jira_issue", "ask_apollo", "read_card_mockups")
+
+
+def untrusted_fenced_after(ctx):
+    """Card / KB / mockup text reaches the model between markers that say people outside the run
+    wrote it (core/untrusted.py, spotlighting by delimiting). The code that parses the tool's
+    output reads `raw_output` (guard_runtime keeps it when a hook changes `output`)."""
+    if ctx.action not in UNTRUSTED_READS or not (ctx.result or {}).get("success", True):
+        return None
+    from core.untrusted import fence, flags, is_fenced, record
+    out = str((ctx.result or {}).get("output", ""))
+    if not out.strip() or is_fenced(out):
+        return None
+    where = str((ctx.args or {}).get("issue_key") or (ctx.args or {}).get("question") or "")[:80]
+    found = flags(out)
+    if found:
+        print(f"⚠️ instruction-shaped text in {ctx.action} ({where}): {[k for k, _ in found]}")
+        record(ctx.action, where, found, ctx.agent)
+    return Rewrite(fence(out, ctx.action, where))

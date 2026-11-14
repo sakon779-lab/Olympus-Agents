@@ -39,6 +39,7 @@ scripts:
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
+- tool.untrusted_fenced
 - runtime.one_action_per_turn
 - loop.no_action_cap
 - loop.same_rejection_escalation

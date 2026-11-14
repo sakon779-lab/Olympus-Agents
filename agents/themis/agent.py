@@ -575,7 +575,8 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
                 "them. Raise a note ONLY for a genuine qualitative gap: a missing error_contract case, "
                 "an endpoint-shape mismatch, a whole behaviour dropped from the requirement, or a prose "
                 "hazard ignored in edge_cases.")
-    ctx = (f"REQUIREMENT:\n{requirement}\n\n"
+    from core.untrusted import fence as _fence   # tool.untrusted_fenced: the judge reads the card as data
+    ctx = (f"REQUIREMENT:\n{_fence(requirement, 'jira card', issue_key)}\n\n"
            f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}{note}")
 
     advice = _judge(_skill("20-design-review.md"), ctx)
