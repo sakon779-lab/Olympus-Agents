@@ -35,14 +35,10 @@ FIND = "MATCH (t:Ticket) WHERE t.summary IS NULL RETURN t.id AS id ORDER BY id"
 
 
 def jira_status(key: str) -> str:
-    """'exists' | 'gone' | 'unknown' — one GET per placeholder (there are few)."""
-    import core.network_fix  # noqa: F401
-    from core.config import settings
-    from core.tools.jira_ops import _jira_api
-    if not settings.JIRA_URL:
-        return "unknown"
-    code, _ = _jira_api("GET", f"{settings.JIRA_URL.rstrip('/')}/rest/api/3/issue/{key}?fields=summary")
-    return "exists" if code == 200 else ("gone" if code == 404 else "unknown")
+    """'exists' | 'gone' | 'unknown' — one GET per placeholder (there are few). The same answer the
+    writers ask (core.card_keys.jira_status)."""
+    from core.card_keys import jira_status as _status
+    return _status(key)
 
 
 def classify(ids: list, jira=jira_status) -> dict:

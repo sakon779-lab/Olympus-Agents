@@ -34,10 +34,15 @@ def get_neo4j_driver():
 # =====================================================================
 def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
     # the upsert MERGEs the Ticket: a key that is no card would create one (SCRUM-DEMO-1, 11 Nov 2026)
-    from core.card_keys import is_card_key
+    from core.card_keys import is_card_key, jira_status
     if not is_card_key(issue_key):
         return {"success": False, "error": f"'{issue_key}' is not an issue key (PROJ-123) — nothing "
                                            f"written; a Ticket under it would match no Jira card"}
+    # a well-formed key Jira answers 404 for is no card either (SCRUM-97/99, 15 Nov 2026); a Jira
+    # that does not answer never blocks the write
+    if jira_status(issue_key) == "gone":
+        return {"success": False, "error": f"Jira has no card {issue_key} (404) — nothing written; "
+                                           f"a Ticket under it would match no Jira card"}
     if not os.path.exists(csv_file_path):
         return {"success": False, "error": f"File not found: {csv_file_path}"}
 

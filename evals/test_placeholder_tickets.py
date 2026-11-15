@@ -16,7 +16,8 @@ try:
 except Exception:
     pass
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 from core.card_keys import is_card_key, require_card_key  # noqa: E402
 
@@ -52,6 +53,33 @@ finally:
     stp.get_neo4j_driver = _drv
 check("the CSV sync refuses SCRUM-DEMO-1 before touching the graph",
       res.get("success") is False and not touched, res)
+
+# a WELL-FORMED key Jira answers 404 for (SCRUM-97/99 came back 14 Nov through test_athena_unit)
+import core.card_keys as ck  # noqa: E402
+_seen = dict(ck._JIRA_SEEN)
+ck._JIRA_SEEN.update({"SCRUM-97": "gone", "ONODE-56": "exists"})
+stp.get_neo4j_driver = lambda: touched.append(1)
+try:
+    res = stp.sync_test_pipeline("SCRUM-97", __file__)
+    gone_refused = res.get("success") is False and "404" in res.get("error", "") and not touched
+    ck._JIRA_SEEN.pop("SCRUM-97")
+    _js = ck.jira_status
+    stp_status = []
+    ck.jira_status = lambda k: stp_status.append(k) or "unknown"
+    try:
+        res2 = stp.sync_test_pipeline("SCRUM-5", os.path.join(ROOT, "no-such.csv"))
+    finally:
+        ck.jira_status = _js
+finally:
+    stp.get_neo4j_driver = _drv
+    ck._JIRA_SEEN.clear()
+    ck._JIRA_SEEN.update(_seen)
+check("…and refuses a well-formed key Jira says is gone (404), before the graph", gone_refused, res)
+check("…while a Jira that does not answer never blocks the write (it goes on to read the CSV)",
+      "File not found" in str(res2.get("error", "")), res2)
+check("prune and the writers ask the same Jira answer",
+      "card_keys import jira_status" in open(os.path.join(ROOT, "tools", "prune_placeholder_tickets.py"),
+                                             encoding="utf-8").read())
 
 import core.media_ingest as mi  # noqa: E402
 import core.tools.neo4j_ops as no  # noqa: E402

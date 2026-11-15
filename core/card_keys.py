@@ -19,6 +19,36 @@ def is_card_key(key) -> bool:
     return bool(CARD_KEY.match(str(key or "").strip()))
 
 
+_JIRA_SEEN = {}
+
+
+def jira_status(key: str) -> str:
+    """'exists' | 'gone' | 'unknown' — Jira's own answer for a well-formed key, cached per process.
+    'unknown' (no Jira configured, a network stumble, 401/5xx) never blocks a writer: only a 404 is
+    proof that no card matches. Added 15 Nov 2026: SCRUM-97/99 — cards deleted in Jira — came back
+    into the graph a fourth day after they were pruned, because evals/test_athena_unit.py sent its
+    fixtures through Athena's real save → sync_test_pipeline, and the shape check alone let a
+    well-formed key through."""
+    k = str(key or "").strip().upper()
+    if not CARD_KEY.match(k):
+        return "gone"
+    if k in _JIRA_SEEN:
+        return _JIRA_SEEN[k]
+    try:
+        import core.network_fix  # noqa: F401
+        from core.config import settings
+        from core.tools.jira_ops import _jira_api
+        if not settings.JIRA_URL:
+            return "unknown"
+        code, _ = _jira_api("GET", f"{settings.JIRA_URL.rstrip('/')}/rest/api/3/issue/{k}?fields=summary")
+        st = "exists" if code == 200 else ("gone" if code == 404 else "unknown")
+    except Exception:
+        st = "unknown"
+    if st != "unknown":
+        _JIRA_SEEN[k] = st
+    return st
+
+
 def require_card_key(key, what: str = "ticket") -> str:
     """The key, or ValueError naming what would have been written under it."""
     k = str(key or "").strip()

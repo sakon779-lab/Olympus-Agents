@@ -152,6 +152,12 @@ class FakeSettings:
 
 
 agent_mod.settings = FakeSettings()
+# …and the KB write. save_test_design syncs its CSV into the REAL graph as part of delivery, so
+# every run of this file put SCRUM-97/99 back into production Neo4j (pruned 11 Nov, back 14 Nov).
+import tools.sync_test_pipeline as _stp  # noqa: E402
+_real_sync, _kb_calls = _stp.sync_test_pipeline, []
+_stp.sync_test_pipeline = lambda issue_key, csv_file_path: (
+    _kb_calls.append(issue_key) or {"success": True, "note": "unit stub — nothing written to the KB"})
 res = agent_mod.save_test_design("SCRUM-99", json.dumps(rows))
 check("save ok", res.startswith("✅") and "2 test cases" in res, res)
 with open(os.path.join(out_dir, "SCRUM-99.csv"), encoding="utf-8") as f:
@@ -185,6 +191,9 @@ else:
     print("  SKIP live-repo side-effect check (workspace is not a git repo here)")
 
 agent_mod.settings = settings
+_stp.sync_test_pipeline = _real_sync
+check("every save's KB write went to the stub, never the real graph",
+      _kb_calls == ["SCRUM-99", "SCRUM-97"], _kb_calls)
 
 print("== 7. prompt assembly from skill files ==")
 for marker in ["CORE PHILOSOPHY", "TESTTYPE RULE", "COVERAGE CHECKLIST", "MULTI-STEP RULE",
