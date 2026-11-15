@@ -6,6 +6,9 @@ runtime: judge
 mission: Judge each artifact against the requirement and its contract - machine checks first, LLM judgement
   only for what no rule can decide; fail closed.
 duties:
+- Gate 0 - before a card's first design round, check that the card says what is wanted, how
+  anyone will know it is done and what it does not touch; a card that does not gets a comment
+  saying what to add, and the chain does not start (no LLM, no token).
 - Gate 1 - review the design contract before anyone builds on it; a UI card goes to Iris for its
   `ui` section first, and the section and its mockup are checked with the rest.
 - Gate 2 - review the test design before it is published.
@@ -27,6 +30,7 @@ scripts:
   by: chain
   for: the repo's own gates before a gate-3 verdict
 guardrails:
+- review.card_ready
 - completion.repo_gates
 - tool.untrusted_fenced
 - review.design

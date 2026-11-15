@@ -183,10 +183,15 @@ try:
         _pt = __import__("agents.prometheus.agent", fromlist=["x"])
         _prun = _pt.run_prometheus_task
         _pt.run_prometheus_task = lambda task, **kw: "⛔ stub"
+        # gate 0 reads (and on a refusal comments on) the real card: never from an eval
+        import agents.themis.agent as _th
+        _cr = _th.card_readiness
+        _th.card_readiness = lambda k, post=True: {"ready": True, "missing": [], "open_questions": [], "mode": "off"}
         try:
             ch.on_design_requested({"payload": {"issue_key": "ONODE-53"}})
         finally:
             _pt.run_prometheus_task = _prun
+            _th.card_readiness = _cr
         check("…and a design revision clears the mark (it may change code)", not ch._csv_only_rounds().get("ONODE-53"))
     finally:
         hp.run_hephaestus_task, ch._card_code_merged, ch._maintenance_only, ch._hephaestus_diff = _hrun, _merged, _maint, _hdiff

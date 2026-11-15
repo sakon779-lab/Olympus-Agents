@@ -547,6 +547,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `logs/history` (`python -m core.lessons --backfill`, idempotent; `--agent Athena --card ONODE-60` shows a brief):
   1,284 rule-refusals, e.g. Athena's "Covers only unit ids" 131× on 10 ONODE cards, "Post-Assertions not scoped"
   114× on 8. Advice; the guardrails still refuse. `LESSONS=0` off. `evals/test_lessons.py`.
+- **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
+  After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
+  card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the
+  card is read by meaning slots, Thai or English words at the start of a line (ONODE's early cards have no markdown
+  headings) — `what` (enough text), `done` (acceptance / done when / worked examples / Given-When-Then / ≥2 `→`
+  examples / ≥3 items under a Wanted section), `scope` (out of scope / ห้ามเปลี่ยน / ไม่แตะ …), a bug's `now` — and an
+  open question (TBD, ยังไม่รู้ …) blocks. Not ready (enforce) = the chain does not start and the card gets a comment
+  saying what to add; advisory = the comment and the chain goes on; Jira not answering never blocks. A team sets
+  `.olympus/project.json` `"card_ready": {"requires": [...], "words": {slot: [...]}, "min_chars": N}`.
+  Calibrated on every real card: ONODE 31/31 ready (the chain built them), MVPIT 88/89. `python -m core.card_ready
+  <KEY>` shows the verdict without posting. `evals/test_card_ready.py`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

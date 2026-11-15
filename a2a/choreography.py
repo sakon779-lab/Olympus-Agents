@@ -105,10 +105,32 @@ def _key(event: dict) -> str:
 MAX_DESIGN_REVISIONS = 2
 
 
+def _first_design_round(key: str, payload: dict) -> bool:
+    """A round gate 0 judges: not a revision (gaps / revision), not an Aegis fix card (its text is
+    the red team's replay), not a card whose contract is already published (it was ready once)."""
+    if payload.get("gaps") or payload.get("revision") or payload.get("finding_id"):
+        return False
+    try:
+        from core.tools.apollo_client import get_design_contract
+        return not get_design_contract(key)
+    except Exception:  # noqa: BLE001 — cannot tell = judge the card; gate 0 itself fails open on Jira
+        return True
+
+
 def on_design_requested(event):
     key = _key(event)
     payload = event.get("payload", {})
     _take_csv_only(key)   # a design revision may change code: the developer is never skipped after one
+    # gate 0 (15 Nov 2026): a card's FIRST design round starts only when the card says what is
+    # wanted, how anyone will know it is done and what it does not touch — before any token is spent
+    if _first_design_round(key, payload):
+        settings.CURRENT_AGENT_NAME = "Themis"
+        from agents.themis.agent import card_readiness
+        gate = card_readiness(key)
+        if not gate["ready"]:
+            logger.error(f"🚦 {key}: card not ready to design (missing {gate['missing']}, open questions "
+                         f"{len(gate['open_questions'])}) — the chain does not start; the card says what to add")
+            return []
     settings.CURRENT_AGENT_NAME = "Prometheus"
     from agents.prometheus.agent import run_prometheus_task
     task = f"Design the technical Design Contract for Jira Ticket: {key}"

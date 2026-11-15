@@ -580,6 +580,10 @@ _REG = [
        {"Athena": _turn("Athena", ("_run_rules_check", "_validate_worksheet"))}),
 
     # ── review: Themis's machine checks ───────────────────────────────────────────────────
+    _g("review.card_ready", "review",
+       "Gate 0: a card's first design round starts only when the card says what is wanted, how anyone will know it is done, what it does not touch (a bug: what happens now), with no open question left in it.",
+       "Augment's ticket quality gate (15 Nov 2026): ONODE-50 named no price at the 11-month boundary; Prometheus guessed, and the mutation check found the hole after the merge",
+       {"Themis": ("agents.themis.agent:card_readiness", ('mode_for("review.card_ready"', "report(issue_key"))}),
     _g("review.design", "review",
        "Gate 1: structural keys, fake oracle, endpoint compat, rules-as-code, unapplied migrations.",
        "PLRS-55 was APPROVED while renaming every field of a delivered endpoint",

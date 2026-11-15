@@ -1111,6 +1111,48 @@ CARD_STATUS = {"building": "In Progress",   # gate 1 passed: Athena + Hephaestus
                "done": "Done"}              # QA green on the deployed, merged code
 
 
+def card_readiness(issue_key: str, post: bool = True) -> dict:
+    """Gate 0 — is the card ready to be designed? (core/card_ready.py, OLY-47, 15 Nov 2026)
+
+    Runs before Prometheus on a card's FIRST design round only: a revision, an Aegis fix card and a
+    card whose contract is already published were ready once by definition. No LLM, no token spent.
+    enforce = the chain does not start and the card gets a comment saying what to add; advisory =
+    the comment, and the chain goes on; off = nothing. Jira not answering never blocks.
+    {ready, mode, missing, open_questions, comment}"""
+    from core.card_ready import check, report
+    from core.policy import mode_for
+    mode = mode_for("review.card_ready", issue_key)
+    if mode == "off":
+        return {"ready": True, "mode": mode, "missing": [], "open_questions": [], "comment": ""}
+    try:
+        from core.tools.jira_ops import _jira_api
+        status, body = _jira_api("GET", f"{settings.JIRA_URL}/rest/api/3/issue/{issue_key}"
+                                        f"?fields=summary,description,issuetype")
+        if status != 200 or not isinstance(body, dict):
+            logger.warning(f"🚦 {issue_key}: card readiness skipped — Jira answered {status}")
+            return {"ready": True, "mode": mode, "missing": [], "open_questions": [], "comment": ""}
+        f = body.get("fields") or {}
+        from core.tools.jira_ops import _adf_to_text
+        from core.roles import declared_project
+        cfg = (declared_project(issue_key) or {}).get("card_ready") or {}
+        res = check(f.get("summary") or "", _adf_to_text(f.get("description")) if f.get("description") else "",
+                    (f.get("issuetype") or {}).get("name", ""), cfg)
+    except Exception as e:  # noqa: BLE001 — gate 0 is advice about the card, never a crash of the chain
+        logger.warning(f"🚦 {issue_key}: card readiness skipped — {e}")
+        return {"ready": True, "mode": mode, "missing": [], "open_questions": [], "comment": ""}
+    comment = report(issue_key, res)
+    if comment and post:
+        try:
+            from core.tools.jira_ops import add_issue_comment
+            add_issue_comment(issue_key, comment if mode == "enforce" else
+                              comment.replace("Olympus ยังไม่เริ่ม chain (ยังไม่ได้ใช้ token)",
+                                              "chain เดินต่อ (โหมด advisory)", 1))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"🚦 {issue_key}: readiness comment not posted — {e}")
+    return {"ready": res["ready"] or mode != "enforce", "mode": mode, "missing": res["missing"],
+            "open_questions": res["open_questions"], "comment": comment}
+
+
 def advance_card(issue_key: str, stage: str) -> dict:
     """Move the Jira card to the status the chain has reached, then refresh the KB's copy of it.
 
