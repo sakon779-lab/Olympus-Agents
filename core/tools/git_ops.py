@@ -156,6 +156,29 @@ def _catch_up_with_base(workspace: str, base_branch: str) -> str:
                 f"any file main has changed.")
 
 
+def _declared_checks_note(workspace: str) -> str:
+    """One line naming the checks the repo declares in .olympus/gates.json ("" when it declares
+    none or the file cannot be read — run_repo_gates is where a broken file is reported).
+
+    Why (15 Nov 2026): the record of what finished rounds did (core/worked) showed Hephaestus
+    reading .olympus/gates.json on 22 of 22 ONODE cards and Artemis on 16 of 24 — a turn per
+    round to learn the same commands. The workspace is already here; say them once."""
+    try:
+        from core.tools.repo_gates import load_gates
+        gates = load_gates(workspace)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not gates:
+        return ""
+    parts = []
+    for g in gates[:12]:
+        cond = [f"only if {g['if_exists']} exists" if g.get("if_exists") else "",
+                f"only when the branch touches {g['when_changed']}" if g.get("when_changed") else ""]
+        cond = ", ".join(c for c in cond if c)
+        parts.append(f"`{g['run']}`" + (f" ({cond})" if cond else ""))
+    return "\n📋 Checks this repo declares (.olympus/gates.json): " + " · ".join(parts)
+
+
 def _resume_brief(workspace: str, branch: str, base_branch: str) -> str:
     """What the agent reads instead of the code it would otherwise rewrite from scratch."""
     # --no-merges: the catch-up merge from base is not work of this card
@@ -561,6 +584,7 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
                     f"📦 Setup: {', '.join(toolchain.setup) or 'nothing declared'}"))
         if setup_notes:
             ready += "\n" + "\n".join(setup_notes)
+        ready += _declared_checks_note(agent_workspace)
         if leftovers_note:
             ready += "\n" + leftovers_note
         if job_id:

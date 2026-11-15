@@ -153,6 +153,15 @@ def record_call(messages, response, agent=None, model=None, usage=None, meta=Non
         return None            # การบันทึกพังต้องไม่ทำให้รอบงานพัง
 
 
+def recording(agent):
+    """True เมื่อโปรเซสนี้บันทึก LLM call ของ agent ตัวนี้ไปแล้วอย่างน้อยหนึ่งครั้ง — core/lessons และ
+    core/worked ใช้ตัดสินว่ารอบนี้เป็นรอบจริง (มีบทสนทนาให้ตามกลับไปดู) หรือเป็น eval ที่ใส่โมเดลปลอม
+    ชื่อ agent เทียบแบบไม่สนตัวพิมพ์: loop เรียกตัวเองว่า "athena" ส่วนที่นี่เก็บ "Athena" """
+    a = str(agent or "").strip().lower() + "|"
+    with _LOCK:
+        return any(k.lower().startswith(a) and st.get("n") for k, st in _STATE.items())
+
+
 def load(path):
     """อ่านไฟล์ที่บันทึกไว้ -> (meta, [call]) โดย call["messages"] ถูกคืนรูปเต็มแล้ว"""
     meta, blobs, calls = {}, {}, []

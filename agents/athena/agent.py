@@ -1713,6 +1713,8 @@ TOOL_SCHEMAS = {
 
 from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
 
+ARG_ALIASES = {"read_file": {"path": "file_path"}, "list_files": {"path": "directory"}}
+
 
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:
@@ -1722,6 +1724,13 @@ def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]
                            f"{', '.join(sorted(TOOLS.keys()))}. "
                            f"Note: git_commit already stages ALL files (no git_add needed); "
                            f"git_push takes no arguments.")}
+
+    # A name the model keeps reaching for is taken as the tool's own (15 Nov 2026). The record of
+    # what rounds cost (python -m core.worked --costly ONODE) put this first: read_file(path=…) and
+    # list_files(path=…) were refused 68 times in 45 days, each a whole turn, for a different word.
+    for alias, real in ARG_ALIASES.get(tool_name, {}).items():
+        if alias in args and real not in args:
+            args = {**{k: v for k, v in args.items() if k != alias}, real: args[alias]}
 
     # ✅ Schema Validation Logic
     if tool_name in TOOL_SCHEMAS:

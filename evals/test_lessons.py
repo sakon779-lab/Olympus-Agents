@@ -100,7 +100,9 @@ try:
             st["done"] = True
         return st
 
-    final = lg.run_loop("Athena", "job-zzl", 5, "Design test cases for ZZL-7", ("history",), initial, turn)
+    # "athena", as every agent names its own loop — the log says "Athena". With one spelling on
+    # both sides this eval passed on 14 Nov while no live round was ever told a lesson.
+    final = lg.run_loop("athena", "job-zzl", 5, "Design test cases for ZZL-7", ("history",), initial, turn)
     first_user = next(m for m in final["history"] if m["role"] == "user")["content"]
     check("the fresh round's first message carries the lessons", "What earlier ZZL rounds were refused for" in
           first_user and "acceptance row must prove E or B" in first_user, first_user[:300])

@@ -112,7 +112,7 @@ def make_checkpointer(agent: str):
         return None
 
 
-def build_graph(turn, state_keys, extra_keys=(), checkpointer=None, agent: str = ""):
+def build_graph(turn, state_keys, extra_keys=(), checkpointer=None, agent: str = "", job_id: str = ""):
     """One node = one turn; the edge loops until done / halted / out of steps.
     LangGraph drops state entries that are not in the schema, so every key is declared."""
     from typing import TypedDict
@@ -145,6 +145,12 @@ def build_graph(turn, state_keys, extra_keys=(), checkpointer=None, agent: str =
                 from core import lessons
                 lessons.observe(agent, before, out.get("history") or [])
             except Exception:  # noqa: BLE001 — a log that cannot be written never stops a round
+                pass
+            # …and what the turn's tools answered goes into the record of what worked (core/worked)
+            try:
+                from core import worked
+                worked.observe(agent, job_id, before, out.get("history") or [])
+            except Exception:  # noqa: BLE001
                 pass
         return out
 
@@ -179,9 +185,10 @@ def pack_locals(st: dict, local_vars: dict, state_keys, step: int, advance: bool
 
 def with_lessons(agent: str, task: str, start: dict) -> dict:
     """A FRESH round's first user message carries what this project's earlier rounds were refused
-    for (core/lessons, OLY-47). Here, for every loop agent at once — four agents build their system
-    prompt at import, before the card is known, so a prompt-level brief would never reach them.
-    A resumed or continued round already has its own history and gets nothing."""
+    for (core/lessons, OLY-47) and what its finished rounds read and ran (core/worked). Here, for
+    every loop agent at once — four agents build their system prompt at import, before the card is
+    known, so a prompt-level brief would never reach them. A resumed or continued round already
+    has its own history and gets nothing."""
     try:
         import re as _re
         from core import lessons
@@ -195,12 +202,22 @@ def with_lessons(agent: str, task: str, start: dict) -> dict:
             m = _re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", str(task or ""))
             key = m.group(0) if m else ""
         text = lessons.brief(agent, key)
+        try:
+            from core import worked
+            did = worked.brief(agent, key)
+        except Exception:  # noqa: BLE001
+            did = ""
         hist = list(start.get("history") or [])
         i = next((n for n, m in enumerate(hist) if m.get("role") == "user"), None)
-        if not text or i is None:
+        if not (text or did) or i is None:
             return start
-        hist[i] = dict(hist[i], content=str(hist[i].get("content") or "") + "\n\n" + text)
-        print(f"📚 {agent}: {text.count(chr(10) + chr(10)) - 1} lesson(s) from earlier {key.split('-')[0]} rounds")
+        hist[i] = dict(hist[i], content="\n\n".join(
+            t for t in (str(hist[i].get("content") or ""), text, did) if t))
+        name = lessons.who(agent)
+        if text:
+            print(f"📚 {name}: {text.count(chr(10) + chr(10)) - 1} lesson(s) from earlier {key.split('-')[0]} rounds")
+        if did:
+            print(f"🧭 {name}: what {key.split('-')[0]}'s finished rounds read and ran ({len(did)} chars)")
         return dict(start, history=hist)
     except Exception:  # noqa: BLE001 — advice; failing to build it never stops a round
         return start
@@ -213,7 +230,7 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
     proceed. The caller reads `done`/`result`/`halted` and runs its own post-loop code.
     `follow_up` (with resume=True) continues a FINISHED job: its last state + one user message."""
     checkpointer = make_checkpointer(agent)
-    graph = build_graph(turn, state_keys, extra_keys, checkpointer, agent=agent)
+    graph = build_graph(turn, state_keys, extra_keys, checkpointer, agent=agent, job_id=job_id)
     cfg = graph_config(job_id, max_steps)
     start = None
     if resume:
@@ -264,6 +281,11 @@ def run_loop(agent: str, job_id: str, max_steps: int, task: str, state_keys, ini
     if start is not None:
         start = with_lessons(agent, task, start)
     final = dict(graph.invoke(start, cfg))
+    try:        # the round's verdict closes its entry in the record of what worked (core/worked)
+        from core import worked
+        worked.round_end(agent, job_id, final)
+    except Exception:  # noqa: BLE001 — a record that cannot be written never fails a round
+        pass
     if final.get("done"):
         # A finished round's checkpoints are the whole history at EVERY turn. Keep only the last
         # one — the full final state — so a plain resume=True is still refused with the verdict,

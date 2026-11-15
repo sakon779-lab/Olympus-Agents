@@ -25,6 +25,10 @@ So, with no LLM:
     first round after this ships already knows what the last month cost.
 
 It is advice in the prompt (like team steering); the guardrails still refuse. LESSONS=0 turns it off.
+
+The other half of the memory, what the FINISHED rounds did (files read, commands that worked, how
+many tries each rule here took to get past), is core/worked.py; a rule's line in the brief carries
+its recovery figure from there.
 """
 from __future__ import annotations
 
@@ -59,6 +63,28 @@ def _path() -> str:
 
 def enabled() -> bool:
     return (os.getenv("LESSONS") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def who(agent) -> str:
+    """One spelling per agent. Every loop names itself in lower case (run_loop(agent="athena"): the
+    checkpoint file's name) while the history recorder and the backfill write "Athena" — so from
+    14 Nov, when this shipped, to 15 Nov the live brief asked for "athena", matched none of the
+    1,284 backfilled rows and reached no round at all. The eval used one spelling on both sides."""
+    return str(agent or "").strip().capitalize()
+
+
+def recordable(agent) -> bool:
+    """A live round's facts are kept only when its conversation is: the history recorder has
+    written this agent's LLM calls in this process (so every row can be traced to its turn), or
+    LESSONS_DIR names a store of the caller's own. An eval that drives a real loop with a scripted
+    model on a real card key would otherwise write its fiction into the project's record."""
+    if os.getenv("LESSONS_DIR"):
+        return True
+    try:
+        from core import history_recorder
+        return history_recorder.recording(agent)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def signature(message: str) -> str:
@@ -126,7 +152,7 @@ def rows(agent: str, action: str, message: str, key: str, ts: float, gid: str = 
     if not gid:
         m = _GID.search(msg)
         gid = m.group(1) if m else ""
-    return [dict({"ts": ts, "agent": agent, "project": _project(key), "card": key or "", "action": action,
+    return [dict({"ts": ts, "agent": who(agent), "project": _project(key), "card": key or "", "action": action,
                   "gid": gid, "sig": sig, "msg": text}, **extra) for sig, text in items(msg)]
 
 
@@ -172,8 +198,9 @@ def lessons(agent: str, project: str, days: int = 45, top: int = None, min_cards
     now = now or time.time()
     since = now - days * 86400
     groups = defaultdict(list)
+    agent = who(agent)
     for r in _load(path):
-        if r.get("agent") != agent or r.get("project") != project or float(r.get("ts") or 0) < since:
+        if who(r.get("agent")) != agent or r.get("project") != project or float(r.get("ts") or 0) < since:
             continue
         groups[(r.get("action"), r.get("gid") or "", r.get("sig"))].append(r)
     out = []
@@ -203,6 +230,7 @@ def brief(agent: str, key: Optional[str] = None, **kw) -> str:
     project = _project(key)
     if not project:
         return ""
+    agent = who(agent)
     ls = lessons(agent, project, **kw)
     if not ls:
         return ""
@@ -210,12 +238,19 @@ def brief(agent: str, key: Optional[str] = None, **kw) -> str:
              f"Olympus's own refusal log: each rule below refused {agent} on at least two different {project} "
              f"cards. The text is the rule's own words from its latest refusal. The rules still apply; "
              f"this is so you do not spend a turn finding them again."]
+    try:        # how hard each rule was to get past, from the record of what worked (core/worked)
+        from core import worked
+        got_past = worked.recovery(agent, project, **{k: v for k, v in kw.items() if k in ("days", "now")})
+    except Exception:  # noqa: BLE001
+        worked, got_past = None, {}
     for i, l in enumerate(ls, 1):
         when = time.strftime("%d %b", time.localtime(l["last"]))
         cards = ", ".join(l["cards"][-4:]) + (" …" if len(l["cards"]) > 4 else "")
-        who = f"[{l['gid']}] " if l["gid"] else ""
+        rule = f"[{l['gid']}] " if l["gid"] else ""
         excerpt = re.sub(r"\n{2,}", "\n", l["msg"].strip())[:420]
-        parts.append(f"{i}. {who}{l['action']} — {l['count']}× on {cards} (last {when}):\n{excerpt}")
+        note = worked.recovery_note(got_past.get((l["action"], l["sig"]))) if worked else ""
+        parts.append(f"{i}. {rule}{l['action']} — {l['count']}× on {cards} (last {when}"
+                     f"{'; ' + note if note else ''}):\n{excerpt}")
     return "\n\n".join(parts)
 
 
@@ -251,6 +286,8 @@ def refusals_in(msgs: list, start: int = 0):
 def observe(agent: str, before: list, after: list, key: Optional[str] = None) -> int:
     """Record the refusals a turn added (messages of `after` beyond `before`). A history compacted
     during the turn is shorter than before: then only its last four messages are read."""
+    if not recordable(agent):
+        return 0
     start = len(before) if len(after) >= len(before) else max(0, len(after) - 4)
     if not key:
         try:

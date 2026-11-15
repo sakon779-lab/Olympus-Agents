@@ -474,8 +474,11 @@ def on_design_approved_hephaestus(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
+    # "run the project's tests", not a runner's name: until 15 Nov 2026 this said "run pytest
+    # (in-memory DB)" to every stack, and the record of what worked (core/worked) showed
+    # `python -m pytest -q` failing on four ONODE cards of a Node repo and never once passing.
     task = (f"Implement {key}. Read the design contract via ask_apollo, code it, "
-            f"run pytest (in-memory DB), commit, push, open a PR.")
+            f"run the project's tests, commit, push, open a PR.")
     defects = _APP_DEFECTS.pop(key, [])
     if defects:
         task += ("\n\nTHE QA RUN SHOWS THE DEPLOYED APP FAILS THESE ROWS (the rows are right):\n"
@@ -851,7 +854,7 @@ def on_code_rejected(event):
         f"REVISION for {key}. Your branch is already open and its code is otherwise accepted — "
         f"git_setup_workspace will check that branch out again and list what is on it. "
         f"The reviewer asked for these specific fixes:\n{listed}\n\n"
-        f"Make ONLY those changes on the SAME branch (do not restart the feature), run pytest, "
+        f"Make ONLY those changes on the SAME branch (do not restart the feature), run the project's tests, "
         f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
         f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "
         f"contract, say so in your summary instead of inventing a test for it.", "Hephaestus", key)

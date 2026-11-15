@@ -554,6 +554,26 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `logs/history` (`python -m core.lessons --backfill`, idempotent; `--agent Athena --card ONODE-60` shows a brief):
   1,284 rule-refusals, e.g. Athena's "Covers only unit ids" 131× on 10 ONODE cards, "Post-Assertions not scoped"
   114× on 8. Advice; the guardrails still refuse. `LESSONS=0` off. `evals/test_lessons.py`.
+  **It reached no live round until 15 Nov:** every loop names itself in lower case (`run_loop(agent="athena")`), the
+  log says "Athena", and the eval used one spelling on both sides. `lessons.who()` is the one spelling now; the
+  eval drives the loop as agents do.
+- **What FINISHED rounds did — the success half of that memory (15 Nov 2026, OLY-47, `core/worked.py`).** After IBM's
+  three kinds of tip, read off the record with no LLM (a fact is what a tool answered): **strategy** = the files this
+  agent's finished rounds on this project read and the commands that exited 0 for them, each counted by CARDS (≥3;
+  a file named after a card folds to `tests/<KEY>.spec.ts`; a file no longer on origin/main is dropped; shell
+  plumbing and piped commands are not counted — a pipe's exit code is its last program's); **optimization** = commands
+  that failed on ≥2 cards and never exited 0; **recovery** = for each rule, the tries a round needed before the same
+  action was accepted, or that it ended still refused — it rides the rule's line in the lessons brief. Each turn is
+  recorded in `logs/lessons/worked.jsonl` (`loop_graph` node → `worked.observe`, the verdict → `round_end`; finished =
+  Done with a result that is not ❌/BLOCKED/NOTHING TO DELIVER) and a FRESH round's first message gets the section
+  after the lessons. A round is recorded only when its LLM calls are (`history_recorder.recording`), so an eval's
+  scripted round on a real key writes nothing. `python -m core.worked --backfill` (827 history files → 4,276 rows),
+  `--agent Hephaestus --card ONODE-60` (the brief), `--costly ONODE` (rules ranked by tries lost — a rule that takes
+  four tries has a message that does not teach). `LESSONS_WORKED=0` off. The first read changed three things: the
+  chain's task said "run pytest" to every stack (`python -m pytest -q` failed on 4 ONODE cards, never passed) — now
+  "run the project's tests"; Athena's `read_file`/`list_files` were refused 68× for `path=` — now an alias
+  (`ARG_ALIASES`); Hephaestus read `.olympus/gates.json` on 22 of 22 cards — `git_setup_workspace` now names the
+  repo's declared checks in its answer. `evals/test_worked.py`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the
