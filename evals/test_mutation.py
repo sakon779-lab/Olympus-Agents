@@ -112,7 +112,7 @@ try:
         (m.line, m.label, m.status) for m in weak["mutants"]])
     rep = mu.report(weak)
     check("…and the report names each survivor with the line and the bug",
-          "src/price.py:2" in rep and "bug:" in rep and "FAILS on the bug" in rep, rep)
+          "src/price.py:2 in price" in rep and "bug:" in rep and "differs between `was` and `bug`" in rep, rep)
     with open(src, encoding="utf-8", newline="") as f:
         check("the source file is restored byte for byte after every mutant", f.read() == SRC)
     strong = mu.run(tmp, "python tests/check_strong.py", is_src, limit=4)
@@ -155,13 +155,97 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+print("\n== 3b. the same survivors are re-judged after the fix, and code the branch CALLS is judged too ==")
+PASSES = ("def discount(months):\n"
+          "    if months <= 5:\n"
+          "        return 0\n"
+          "    if months <= 11:\n"
+          "        return 10\n"
+          "    return 20\n"
+          "\n\n"
+          "def quote(months):\n"
+          "    return 1500 * months * (100 - discount(months)) // 100\n")
+PYTEST = f'"{sys.executable}" -m pytest -q -p no:cacheprovider'
+WEAK = "import sys; sys.path.insert(0, 'src')\nfrom buy import page\ndef test_page():\n    assert page(1).endswith('THB')\n"
+STRONG_PASSES = ("import sys; sys.path.insert(0, 'src')\nfrom passes import quote\ndef test_tiers():\n"
+                 "    assert [quote(m) for m in (5, 6, 11, 12)] == [7500, 8100, 14850, 14400]\n")
+is_src = lambda p: p.startswith("src/")
+
+
+def reuse_repo(main_tests: dict):
+    """ONODE-56's shape: main has the shared rule; the branch's page drops its own copy and calls it."""
+    global tmp
+    tmp = tempfile.mkdtemp(prefix="olympus_mutation_reach_")
+    git("init", "-q", "-b", "main")
+    write("src/passes.py", PASSES)
+    for rel, text in main_tests.items():
+        write(rel, text)
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "-b", "feature/ZZM-3")
+    write("src/buy.py", "from passes import quote\n\n\ndef page(months):\n    price = quote(months)\n"
+                        "    return f\"{price} THB\"\n")
+    write("tests/test_buy.py", WEAK)
+    git("add", "-A")
+    git("commit", "-q", "-m", "ZZM-3: buy reuses quote")
+    return tmp
+
+
+try:
+    reuse_repo({"tests/test_smoke.py": "def test_smoke():\n    assert True\n"})   # nothing pins passes.py
+    reach = mu.reached_lines(tmp, mu.added_lines(tmp), is_src)
+    check("the functions the added lines call are found, to depth 2 (quote → discount)",
+          set(reach.get("src/passes.py", {})) >= {2, 4, 10}, reach)
+    r1 = mu.run(tmp, PYTEST, is_src, limit=4, reached_limit=4)
+    surv = [m for m in r1["mutants"] if m.status == "survived"]
+    check("with no operator added, the code the branch now calls is what gets mutated",
+          r1["mutants"] and all(m.scope == "reached" for m in r1["mutants"]),
+          [(m.path, m.line, m.scope) for m in r1["mutants"]])
+    check("…and when no test anywhere pins it, the faults survive", len(surv) >= 2,
+          [(m.line, m.label, m.status) for m in r1["mutants"]])
+    rep = mu.report(r1)
+    check("…the report says it is code the branch calls, with the chain back to the branch's line",
+          "now CALLS" in rep and "quote <- src/buy.py:5" in rep and "in discount" in rep, rep)
+    # the developer sharpens the test, AT the boundaries the survivors name
+    with open(os.path.join(tmp, "tests/test_buy.py"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("import sys; sys.path.insert(0, 'src')\nfrom buy import page\n"
+                "def test_page():\n"
+                "    assert [page(m) for m in (5, 6, 11, 12)] == ['7500 THB', '8100 THB', '14850 THB', '14400 THB']\n")
+    git("commit", "-q", "-am", "ZZM-3: test the tier boundaries")
+    saved = [m.as_dict() for m in surv]
+    r2 = mu.run(tmp, PYTEST, is_src, recheck=[mu.Mutant.from_dict(d) for d in saved])
+    check("re-run: the SAME faults, nothing new", [(m.path, m.line, m.label) for m in r2["mutants"]]
+          == [(d["path"], d["line"], d["label"]) for d in saved], r2["mutants"])
+    check("…and the new test kills every one of them", r2["survived"] == 0 and r2["counted"] == len(saved),
+          [(m.line, m.status) for m in r2["mutants"]])
+    left = mu.Mutant("a.py", 1, "x", "y", "l", "survived")
+    check("…which the next report names as killed since the last check",
+          "killed since the last check" in mu.report({"mutants": [left], "killed": 0, "counted": 1},
+                                                     killed_since=r2["mutants"]))
+    with open(os.path.join(tmp, "src/passes.py"), encoding="utf-8", newline="") as f:
+        check("passes.py is restored byte for byte", f.read() == PASSES)
+    gone = mu.Mutant("src/passes.py", 4, "    if months <= 99:", "    if months < 99:", "<= -> <", scope="reached")
+    r3 = mu.run(tmp, PYTEST, is_src, recheck=[gone])
+    check("a survivor whose line the fix changed is 'gone', never a kill",
+          r3["mutants"][0].status == "gone" and r3["counted"] == 0, r3["mutants"][0].status)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    reuse_repo({"tests/test_passes.py": STRONG_PASSES})          # main already pins the helper
+    r4 = mu.run(tmp, PYTEST, is_src, limit=4, reached_limit=4)
+    check("a helper main's own tests already pin is not the branch's work: the WHOLE suite judges",
+          r4["counted"] >= 3 and r4["survived"] == 0, [(m.line, m.status) for m in r4["mutants"]])
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
 print("\n== 4. wiring ==")
 h = open(os.path.join(ROOT, "agents", "hephaestus", "agent.py"), encoding="utf-8").read()
 fn = h[h.index("def _mutation_gaps"):h.index("def run_sandbox_command")]
 check("the DoD runs it on a branch with source changes", "_mutation_gaps(\n" in h or "_mutation_gaps(" in h)
 check("…under the project's policy", 'mode_for("completion.mutants_killed"' in fn)
-check("…refusing once per round, then commenting the survivors on the PR",
-      'st.get("refused")' in fn and "_pr_comment(" in fn)
+check("…refusing up to MUTATION_TRIES times, then commenting the survivors on the PR",
+      "MUTATION_TRIES" in fn and 'st["survivors"]' in fn and "_pr_comment(" in fn)
+check("…re-running the SAME survivors after the fix, not a new sample", "recheck=" in fn)
 check("…and a red baseline or a check that cannot run never blocks",
       'res["baseline_ok"] is False' in fn and "never blocks" in fn)
 

@@ -527,7 +527,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   equivalent mutant can never be killed). A position inside a string/template/comment is skipped by the file's
   parse (tree-sitter / tokenize) — the first real run, ONODE-50, reported HTML/CSS in a template literal as 4 of
   5 survivors; after: 7/8 killed and the one survivor genuine (`months <= 11` → `< 11`: no test checks the 11-month
-  boundary). ONODE-46: 7/7. ~80 s per round on node-ts (`MUTATION_MAX` 8, `MUTATION_TIMEOUT_S`). Policy id as
+  boundary). ONODE-46: 7/7. ~80 s per round on node-ts (`MUTATION_MAX` 8, `MUTATION_TIMEOUT_S`). Since 15 Nov the
+  survivors are the round's WORK: the SAME faults are re-run at the next task_complete (a kill is measured; a line
+  the fix changed is `gone`, never a kill), up to `MUTATION_TRIES` (2) refusals, each naming the function and the
+  boundary to test; and code the branch now CALLS is mutated too (`MUTATION_REACHED_MAX` 4, depth 2, a name
+  defined once in the repo's source), judged by the whole suite — ONODE-56 (buy.ts dropped its pricing copy for
+  `quotePass`) read 0/0, now 4/4 in `discountForMonths`; a weak test there leaves 4/4 survivors. Judging reached
+  code by the branch's own tests alone was tried and dropped: every caller of a helper main already pins would
+  have had to re-test it. Policy id as
   usual (advisory = PR comment only). `evals/test_mutation.py`. (2) **Card text is fenced** (Microsoft
   spotlighting, arXiv 2403.14720; ChatDev's malicious-agent scenario hit 71% attack success; `core/untrusted.py`,
   `tool.untrusted_fenced`, a PLATFORM INVARIANT): get_jira_issue / ask_apollo / read_card_mockups answers and

@@ -506,27 +506,41 @@ def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
     if mode == "off" or not getattr(tc, "test", ""):
         return ""
     st = run_state("completion.mutants_killed")
+    # 15 Nov 2026: the survivors are the round's WORK — the same faults are re-run after the fix (a
+    # kill is measured, not claimed), up to MUTATION_TRIES refusals; and code the branch now CALLS is
+    # mutated too, judged by the whole suite (ONODE-56 read 0/0 after a reuse refactor).
+    tries_max = int(os.getenv("MUTATION_TRIES") or 2)
+    prior = st.get("survivors") or []
     try:
         from core import mutation
-        res = mutation.run(workspace, tc.test, lambda p: tc.classify(p) == "source"
-                           and (not tc.code_exts or p.endswith(tuple(tc.code_exts))))
+        is_src = (lambda p: tc.classify(p) == "source" and (not tc.code_exts or p.endswith(tuple(tc.code_exts))))
+        if prior:
+            res = mutation.run(workspace, tc.test, is_src, recheck=[mutation.Mutant.from_dict(d) for d in prior])
+        else:
+            res = mutation.run(workspace, tc.test, is_src)
     except Exception as e:  # noqa: BLE001 — a check that cannot run never blocks
         print(f"⚠️ mutation check could not run: {type(e).__name__}: {e}")
         return ""
     if res["baseline_ok"] is False:
         print("⚠️ mutation check skipped: the suite is red without any mutant")
         return ""
-    print(f"🧬 mutation check: {res['killed']}/{res['counted']} killed "
-          f"({len(res['mutants']) - res['counted']} stillborn/skipped)")
-    text = mutation.report(res)
+    reached = sum(1 for m in res["mutants"] if m.scope == "reached")
+    print(f"🧬 mutation check{' (re-run of the last survivors)' if prior else ''}: {res['killed']}/{res['counted']} "
+          f"killed ({len(res['mutants']) - res['counted']} stillborn/skipped/gone; {reached} in code the branch calls)")
+    killed_since = [m for m in res["mutants"] if prior and m.status in ("killed", "timeout")]
+    text = mutation.report(res, killed_since=killed_since)
     if not text:
+        st.pop("survivors", None)
         return ""
-    if mode == "enforce" and not st.get("refused"):
+    if mode == "enforce" and int(st.get("tries") or 0) < tries_max:
+        st["tries"] = int(st.get("tries") or 0) + 1
         st["refused"] = True
-        return "❌ REJECTED (completion.mutants_killed):\n" + text
+        st["survivors"] = [m.as_dict() for m in res["mutants"] if m.status == "survived"]
+        return (f"❌ REJECTED (completion.mutants_killed, {st['tries']}/{tries_max}):\n" + text)
     if not st.get("commented"):
         st["commented"] = _pr_comment(workspace, branch, text.replace(
-            "this check refuses once per round.", "the developer was asked once; these remain.") )
+            "The SAME faults are re-run at your next task_complete.",
+            "The developer was asked and these remain; the round went ahead.") )
     print("ℹ️ mutation survivors recorded on the PR; completion goes ahead")
     return ""
 

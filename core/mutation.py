@@ -24,8 +24,20 @@ How, with no LLM:
   5. survivors are named: file:line, the original and the mutant — "add a test that fails here"
 
 The cap (`MUTATION_MAX`, default 8) keeps the cost to a few test runs. An equivalent mutant (one
-that changes nothing observable) can never be killed, so the gate that uses this refuses ONCE per
-round and then lets the round through with the survivors written down (agents/hephaestus).
+that changes nothing observable) can never be killed, so the gate that uses this refuses a bounded
+number of times and then lets the round through with the survivors written down (agents/hephaestus).
+
+Two additions (15 Nov 2026, the second half of ACH: the faults are the developer's work, not a note):
+  * the SAME survivors are re-judged after the developer's fix (`run(recheck=…)`), so "a test now
+    kills it" is a measurement, not a claim; each survivor is named with the function it sits in.
+  * REACHED code: a branch that deletes its own logic and calls a function that already exists
+    (ONODE-56: buy.ts dropped its pricing copy for `quotePass`) adds no line worth mutating, and the
+    check read 0/0. Now the functions the added lines call (to depth 2, each defined exactly once in
+    the repo's source) are mutated too (`MUTATION_REACHED_MAX`, default 4), judged like every other
+    mutant by the WHOLE suite: a survivor is a fault in code this branch now depends on that no test
+    anywhere notices. Judging them by the branch's own test files alone was tried first and dropped
+    the same day: every branch that calls a helper main already pins (ONODE-56's quotePass, pinned
+    by passes.test.ts) would have been refused until it re-tested the helper.
 """
 from __future__ import annotations
 
@@ -74,7 +86,19 @@ class Mutant:
     original: str        # the line as it is
     mutated: str         # the line with one fault
     label: str           # "=== -> !=="
-    status: str = ""     # killed | survived | stillborn | timeout | error
+    status: str = ""     # killed | survived | stillborn | timeout | error | gone
+    scope: str = "added"  # added = a line this branch wrote | reached = a function it now calls
+    where: str = ""      # the function the line sits in ("discountPercent")
+    via: str = ""        # reached: the added line that calls it ("quotePass (called from src/web/buy.ts:92)")
+
+    _FIELDS = ("path", "line", "original", "mutated", "label", "scope", "where", "via")
+
+    def as_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self._FIELDS}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Mutant":
+        return cls(**{k: d.get(k, "") for k in cls._FIELDS})
 
 
 def _blank_literals(line: str) -> str:
@@ -198,6 +222,100 @@ def _parses(path: str, text: str) -> bool:
         return True
 
 
+_CALL = re.compile(r"(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(")
+_NOT_CALLEES = {"if", "for", "while", "switch", "return", "function", "catch", "typeof", "new", "await",
+                "async", "def", "class", "print", "len", "str", "int", "float", "list", "dict", "set",
+                "tuple", "range", "isinstance", "super", "require", "import", "assert", "elif", "not",
+                "and", "or", "in", "with", "yield", "lambda", "String", "Number", "Boolean", "Array",
+                "Object", "JSON", "Math", "Promise", "Error", "Date", "parseInt", "parseFloat"}
+REACHED_DEFAULT = 4
+_INDEX_MAX_FILES = 400
+
+
+def _definitions(rel: str, text: str):
+    try:
+        from core.code_spans import language_of, top_level_definitions
+        lang = language_of(rel)
+        return top_level_definitions(lang, text) if lang else []
+    except Exception:  # noqa: BLE001 - a file that does not parse defines nothing we can use
+        return []
+
+
+def enclosing(rel: str, text: str, line: int) -> str:
+    """The top-level definition a 1-based line sits in ("" when none)."""
+    for d in _definitions(rel, text):
+        if d.start < line <= d.end:
+            return d.name
+    return ""
+
+
+def _source_files(workspace: str, is_source) -> List[str]:
+    r = subprocess.run(["git", "-C", workspace, "ls-files"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    try:
+        from core.code_spans import language_of
+    except Exception:  # noqa: BLE001
+        return []
+    return [p for p in (r.stdout or "").splitlines() if is_source(p) and language_of(p)][:_INDEX_MAX_FILES]
+
+
+def _called(lines: List[str], lit, numbers) -> List[Tuple[str, int]]:
+    """(name, 1-based line) for every call on the given lines, strings/comments ignored."""
+    out = []
+    for no in numbers:
+        if not 1 <= no <= len(lines):
+            continue
+        # the file's parse decides what is text (a TS `${quote(x)}` is code again); without one, blank
+        # strings and comments on the line itself (a Python 3.11 f-string's call stays unseen)
+        raw = lines[no - 1]
+        code = raw if lit is not None else _blank_literals(raw)
+        for m in _CALL.finditer(code):
+            if lit is not None and lit(no, m.start(1)):
+                continue
+            if m.group(1) not in _NOT_CALLEES:
+                out.append((m.group(1), no))
+    return out
+
+
+def reached_lines(workspace: str, added: dict, is_source, depth: int = 2) -> dict:
+    """{path: {1-based line: via}}: the bodies of the functions the added lines call, followed to
+    `depth`, for a name defined exactly ONCE among the repo's source files and not written by this
+    branch (its own lines are mutated as added lines already)."""
+    index, texts = {}, {}
+    for rel in _source_files(workspace, is_source):
+        try:
+            with open(os.path.join(workspace, rel), encoding="utf-8", newline="") as f:
+                texts[rel] = f.read()
+        except OSError:
+            continue
+        for d in _definitions(rel, texts[rel]):
+            if d.kind in ("function", "const"):
+                index.setdefault(d.name, []).append((rel, d))
+    out, seen, frontier = {}, set(), []
+    for rel, nums in added.items():
+        if rel in texts:
+            ls = texts[rel].split("\n")
+            frontier += [(n, f"{rel}:{no}") for n, no in _called(ls, literal_oracle(rel, texts[rel]), nums)]
+    for _ in range(depth):
+        nxt = []
+        for name, via in frontier:
+            hits = index.get(name) or []
+            if len(hits) != 1 or name in seen:
+                continue
+            seen.add(name)
+            rel, d = hits[0]
+            body = range(d.start + 1, d.end + 1)
+            if set(added.get(rel) or []) & set(body):
+                continue
+            ls = texts[rel].split("\n")
+            for no in body:
+                out.setdefault(rel, {}).setdefault(no, f"{name} (called from {via})")
+            # the chain leads back to the branch's own line: "discount (called from quote <- src/buy.py:5)"
+            nxt += [(n, f"{name} <- {via}") for n, _no in _called(ls, literal_oracle(rel, texts[rel]), body)]
+        frontier = nxt
+    return out
+
+
 def candidates(workspace: str, files: dict, limit: int = MAX_DEFAULT) -> List[Mutant]:
     """Up to `limit` mutants, spread across files and lines round-robin (deterministic)."""
     per_file = []
@@ -210,12 +328,15 @@ def candidates(workspace: str, files: dict, limit: int = MAX_DEFAULT) -> List[Mu
             continue
         lines = text.split("\n")
         lit = literal_oracle(rel, text)
+        vias = files[rel] if isinstance(files[rel], dict) else {}
         found = []
-        for no in files[rel]:
+        for no in sorted(files[rel]):
             if 1 <= no <= len(lines):
                 got = mutate_line(lines[no - 1], lambda c, _n=no: lit(_n, c))
                 if got:
-                    found.append(Mutant(rel, no, lines[no - 1], got[0], got[1]))
+                    found.append(Mutant(rel, no, lines[no - 1], got[0], got[1],
+                                        scope="reached" if vias else "added",
+                                        where=enclosing(rel, text, no), via=vias.get(no, "")))
         if found:
             # spread within the file too: every k-th changed line, not the first `limit`
             step = max(1, len(found) // max(1, limit))
@@ -247,31 +368,31 @@ def _default_run(workspace: str, command: str, timeout: int) -> Tuple[Optional[i
         return None, f"timed out after {timeout}s"
 
 
-def run(workspace: str, test_command: str, is_source: Callable[[str], bool], limit: int = None,
-        timeout: int = None, base: str = "origin/main", runner=None) -> dict:
-    """Mutate, test, restore. {"baseline_ok", "mutants": [Mutant], "killed", "survived", "counted"}.
-    A RED baseline (the suite fails without any mutant) runs nothing — a mutant cannot be judged."""
-    limit = int(limit if limit is not None else os.getenv("MUTATION_MAX") or MAX_DEFAULT)
-    timeout = int(timeout or os.getenv("MUTATION_TIMEOUT_S") or TIMEOUT_DEFAULT)
-    runner = runner or _default_run
-    files = {p: ls for p, ls in added_lines(workspace, base).items() if is_source(p)}
-    muts = candidates(workspace, files, limit)
-    result = {"baseline_ok": None, "mutants": muts, "killed": 0, "survived": 0, "counted": 0}
+def judge(workspace: str, muts: List[Mutant], test_command: str, timeout: int, runner) -> Optional[bool]:
+    """Run the command once clean (the baseline), then once per mutant; set each status; restore the
+    file byte for byte. The baseline verdict (None = nothing to judge, False = red without a mutant)."""
     if not muts or not test_command:
-        return result
+        return None
     code, _ = runner(workspace, test_command, timeout)
-    result["baseline_ok"] = code == 0
     if code != 0:
-        return result
+        return False
     for m in muts:
         p = os.path.join(workspace, m.path)
-        with open(p, "rb") as f:
-            raw = f.read()
+        try:
+            with open(p, "rb") as f:
+                raw = f.read()
+        except OSError:
+            m.status = "gone"
+            continue
         text = raw.decode("utf-8")
         lines = text.split("\n")
-        if lines[m.line - 1] != m.original:
-            m.status = "error"
-            continue
+        if not (1 <= m.line <= len(lines)) or lines[m.line - 1] != m.original:
+            # the fix moved the line: find it by its text; changed or deleted = the code is not that any more
+            at = [i for i, ln in enumerate(lines) if ln == m.original]
+            if len(at) != 1:
+                m.status = "gone"
+                continue
+            m.line = at[0] + 1
         lines[m.line - 1] = m.mutated
         mutated = "\n".join(lines)
         if not _parses(m.path, mutated):
@@ -285,25 +406,64 @@ def run(workspace: str, test_command: str, is_source: Callable[[str], bool], lim
         finally:
             with open(p, "wb") as f:
                 f.write(raw)
-    counted = [m for m in muts if m.status in ("killed", "survived", "timeout")]
+    return True
+
+
+def _tally(result: dict) -> dict:
+    counted = [m for m in result["mutants"] if m.status in ("killed", "survived", "timeout")]
     result["counted"] = len(counted)
     result["killed"] = sum(1 for m in counted if m.status != "survived")
     result["survived"] = sum(1 for m in counted if m.status == "survived")
     return result
 
 
-def report(result: dict) -> str:
+def run(workspace: str, test_command: str, is_source: Callable[[str], bool], limit: int = None,
+        timeout: int = None, base: str = "origin/main", runner=None, reached_limit: int = None,
+        recheck: List[Mutant] = None) -> dict:
+    """Mutate, test, restore. {"baseline_ok", "mutants": [Mutant], "killed", "survived", "counted"}.
+    A RED baseline (the suite fails without any mutant) judges nothing: a mutant cannot be judged.
+    `recheck` = judge exactly these mutants again (after the developer's fix), nothing new.
+    `reached_limit` = how many faults go into the functions the added lines call (0 = none)."""
+    limit = int(limit if limit is not None else os.getenv("MUTATION_MAX") or MAX_DEFAULT)
+    reached_limit = int(reached_limit if reached_limit is not None
+                        else os.getenv("MUTATION_REACHED_MAX") or REACHED_DEFAULT)
+    timeout = int(timeout or os.getenv("MUTATION_TIMEOUT_S") or TIMEOUT_DEFAULT)
+    runner = runner or _default_run
+    result = {"baseline_ok": None, "mutants": [], "killed": 0, "survived": 0, "counted": 0}
+    if recheck is not None:
+        muts = list(recheck)
+    else:
+        files = {p: ls for p, ls in added_lines(workspace, base).items() if is_source(p)}
+        muts = candidates(workspace, files, limit)
+        if reached_limit > 0:
+            try:
+                muts += candidates(workspace, reached_lines(workspace, files, is_source), reached_limit)
+            except Exception:  # noqa: BLE001 - reached code is extra evidence, never a crash
+                pass
+    result["mutants"] = muts
+    if not muts or not test_command:
+        return result
+    result["baseline_ok"] = judge(workspace, muts, test_command, timeout, runner)
+    return _tally(result)
+
+
+def report(result: dict, killed_since: List[Mutant] = None) -> str:
     """The survivors, named, for the developer (or a PR comment)."""
     surv = [m for m in result.get("mutants") or [] if m.status == "survived"]
     if not surv:
         return ""
-    lines = [f"🧬 Mutation check: {result['killed']}/{result['counted']} faults put into the code this branch "
-             f"adds were caught by a failing test; {len(surv)} were NOT — every test stayed green:"]
+    lines = [f"🧬 Mutation check: {result['killed']}/{result['counted']} faults were caught by a failing test; "
+             f"{len(surv)} were NOT - every test stayed green:"]
+    if killed_since:
+        lines.append("  (killed since the last check by your new tests: "
+                     + ", ".join(f"{m.path}:{m.line}" for m in killed_since) + ")")
     for m in surv:
-        lines.append(f"  - {m.path}:{m.line} ({m.label})\n      was: {m.original.strip()}\n"
+        where = f" in {m.where}" if m.where else ""
+        how = f" - code this branch now CALLS: {m.via}" if m.scope == "reached" else ""
+        lines.append(f"  - {m.path}:{m.line}{where} ({m.label}){how}\n      was: {m.original.strip()}\n"
                      f"      bug: {m.mutated.strip()}")
-    lines.append("A test that cannot tell the code from this bug is not checking that line. Add or sharpen "
-                 "a test that FAILS on the bug (assert the value, not just the status), run the tests, "
-                 "commit + push. If the change truly cannot be observed (an equivalent mutant), say so in "
-                 "your summary — this check refuses once per round.")
+    lines.append("For each: write a test whose expected value differs between `was` and `bug` (pick the input "
+                 "on the boundary the bug moves: `<= 11` -> `< 11` needs a case AT 11), assert the value, "
+                 "not just the status, run the tests, commit + push. The SAME faults are re-run at your next "
+                 "task_complete. If one truly cannot be observed (an equivalent mutant), say so in your summary.")
     return "\n".join(lines)
