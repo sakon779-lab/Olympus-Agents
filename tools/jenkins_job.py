@@ -6,7 +6,9 @@
     python -m tools.jenkins_job --set-config out.xml   # write a config.xml back
     python -m tools.jenkins_job --job <NAME> --disable # stop a job running (its definition is kept)
     python -m tools.jenkins_job --job <NAME> --enable
-Every command takes --job <NAME> (default: the PLRS regression job, this tool's first use).
+Every command needs --job <NAME>. It defaulted to Olympus-PLRS-Regression (this tool's first use)
+until that job was removed on 15 Nov 2026; there is no default now, so a write never lands on a
+job nobody named.
 
 Why this is separate from tools/trigger_jenkins.py: starting a build needs only a crumb and the
 job's own token, which anonymous access has. Reading or writing the DEFINITION needs a real user —
@@ -34,7 +36,7 @@ except Exception:
 import core.network_fix  # noqa: F401
 from core.config import settings
 
-JOB = "Olympus-PLRS-Regression"
+JOB = ""
 SCM_URL = "https://github.com/sakon779-lab/qa-automation-repo.git"
 SCM_BRANCH = "main"
 SCRIPT_PATH = "Jenkinsfile"
@@ -141,7 +143,7 @@ def to_scm(xml_text: str) -> str:
 def main():
     global JOB
     p = argparse.ArgumentParser()
-    p.add_argument("--job", default=JOB)
+    p.add_argument("--job", required=True)
     p.add_argument("--disable", action="store_true")
     p.add_argument("--enable", action="store_true")
     p.add_argument("--show", action="store_true")

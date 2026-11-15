@@ -384,7 +384,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   added by a PR — no Jenkins admin or token for anyone. `jenkins/playwright.Jenkinsfile` (param
   SERVICE) = npm ci → playwright → JUnit page + archived reports + `sync_test_results` (run id
   `jenkins-<service>-<n>`). `Olympus-ONODE-Regression` #1: 85/85, 82 linked. PLRS's Robot job is
-  moving into jobs.groovy (qa#213). `python -m tools.trigger_jenkins --job ONODE|PLRS`.
+  moving into jobs.groovy (qa#213); PLRS left it on 15 Nov 2026 (qa#314, project ended). `python -m tools.trigger_jenkins --job ONODE`.
   **Not every team uses Jenkins:** `core/ci.py` reads `.olympus/project.json` `"ci": {"kind":
   "jenkins"|"github-actions"|"none", "regression": <job | workflow file>}` and
   `python -m tools.run_regression <KEY>` starts it — jenkins queues the job; github-actions runs

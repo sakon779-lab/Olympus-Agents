@@ -1,7 +1,7 @@
 """Trigger a project's regression job on Jenkins from the command line.
 
-    python -m tools.trigger_jenkins                      # PLRS (Robot): trigger + last build
-    python -m tools.trigger_jenkins --job ONODE          # ONODE (Playwright)
+    python -m tools.trigger_jenkins                      # ONODE (Playwright): trigger + last build
+    python -m tools.trigger_jenkins --job ONODE          # the same, by name
     python -m tools.trigger_jenkins --job ONODE --status # just show the last build
 
 Why this exists: the job has had a remote-trigger token since the Jenkins bootstrap, but a bare
@@ -22,10 +22,10 @@ BASE = "http://localhost:8080"
 # credential — it only queues that one job on localhost. A token set in the Jenkins UI for a new
 # job can live in .env as JENKINS_TRIGGER_TOKEN_<PREFIX> instead of here.
 JOBS = {
-    "PLRS": ("Olympus-PLRS-Regression", "plrs-trigger-7f3a"),
     "ONODE": ("Olympus-ONODE-Regression", "onode-trigger-4c1e"),   # qa repo jenkins/jobs.groovy
 }
-JOB, TRIGGER_TOKEN = JOBS["PLRS"]
+# PLRS left on 15 Nov 2026 (no longer developed, QA stack shut down, job removed from jobs.groovy)
+JOB, TRIGGER_TOKEN = JOBS["ONODE"]
 
 
 def _opener():
@@ -77,7 +77,7 @@ def queue(job: str, token: str = None) -> int:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--status", action="store_true", help="show last build only")
-    parser.add_argument("--job", default="PLRS", help=f"project prefix: {', '.join(JOBS)}")
+    parser.add_argument("--job", default="ONODE", help=f"project prefix: {', '.join(JOBS)}")
     args = parser.parse_args()
     global JOB, TRIGGER_TOKEN
     prefix = args.job.upper()
