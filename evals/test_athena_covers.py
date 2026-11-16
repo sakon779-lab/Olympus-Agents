@@ -248,6 +248,22 @@ finally:
 check("without test_layers every error is still QA's", len(aa._acceptance_errors(CONTRACT, CONTRACT["error_contract"])) == 2)
 check("save_test_design uses it (through _row_errors)", "_acceptance_errors(contract, error_contract)" in rowerr)
 tsrc = open(os.path.join(ROOT, "agents", "themis", "agent.py"), encoding="utf-8").read()
+# ONODE-60 (16 Nov 2026): a 409 that only exists as the SECOND purchase. The row's expectation is
+# two answers; read whole it was (201, the 409's detail) and the error had "NO test case at all".
+_two_step = [{"CaseID": "TC-003", "TestType": "Negative",
+              "ExpectedResult": ["HTTP 201 Created. JSON contains {'plate': 'W<dynamic_id>', 'status': 'ACTIVE'}",
+                                 "HTTP 409 Conflict. JSON contains {'detail': 'txn_id already used for a different purchase'}"]}]
+_e409 = [{"condition": "the trimmed txn_id already backs a different purchase", "status": 409,
+          "body": {"detail": "txn_id already used for a different purchase"}}]
+check("a multi-step row covers the error its LAST step answers (list form)",
+      aa._validate_error_coverage(_two_step, _e409) == [], aa._validate_error_coverage(_two_step, _e409))
+_piped = [dict(_two_step[0], ExpectedResult=" | ".join(_two_step[0]["ExpectedResult"]))]
+check("…and in the delivered ' | ' form (ONODE-29's TC-002)", aa._validate_error_coverage(_piped, _e409) == [])
+_wrong = [dict(_two_step[0], ExpectedResult="HTTP 201 Created. JSON contains {'status': 'ACTIVE'} | HTTP 200 OK. "
+                                            "JSON contains {'detail': 'txn_id already used for a different purchase'}")]
+check("…but a step with the right text under the wrong status covers nothing",
+      len(aa._validate_error_coverage(_wrong, _e409)) == 1)
+
 check("Themis gate 2 runs the same rules (acceptance errors, Covers, parallel-safe)",
       "_acceptance_errors(contract" in tsrc and "_validate_covers(" in tsrc and "_validate_parallel_safe(" in tsrc)
 

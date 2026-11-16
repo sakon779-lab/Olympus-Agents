@@ -105,6 +105,43 @@ check("an invented name -> refused, listing what IS declared",
 check("a contract with no constraint -> the row is refused",
       ath._validate_constraint_rows([GOOD], {"schema_changes": []}) != [])
 
+# ONODE-60 (16 Nov 2026): the card keeps ONODE-23's UNIQUE index as its last line of defence and
+# changes no schema itself. The deployed database carries every delivered card's schema_changes;
+# the gate read only this card's and refused the row five saves running.
+import core.contract_store as _cs  # noqa: E402
+
+_real_delivered = _cs.delivered_contracts
+_asked = []
+
+
+def _fake_delivered(scope):
+    _asked.append(scope)
+    return [("ZZD-23", {"schema_changes": ["CREATE UNIQUE INDEX IF NOT EXISTS passes_txn_id_unique ON passes (txn_id)"]}, "main"),
+            ("ZZD-12", {"schema_changes": [f"ALTER TABLE passes ADD CONSTRAINT {NAME} CHECK (length(btrim(txn_id)) > 0) NOT VALID;"]}, "main")]
+
+
+_cs.delivered_contracts = _fake_delivered
+try:
+    UNIQ = row(INSERT, "SQL rejected by constraint 'passes_txn_id_unique'")
+    card = {"ticket": "ZZD-60", "schema_changes": []}
+    check("a constraint a DELIVERED card declared is on the deployed database -> clear",
+          ath._validate_constraint_rows([UNIQ], card) == [] and _asked == ["ZZD"], (_asked,))
+    errs = ath._validate_constraint_rows([row(INSERT, "SQL rejected by constraint 'passes_made_up'")], card)
+    check("a name nobody declared is still refused, and the refusal lists the delivered ones too",
+          len(errs) == 1 and "passes_made_up" in errs[0] and "passes_txn_id_unique" in errs[0]
+          and "delivered" in errs[0], errs)
+    _asked.clear()
+    ath._validate_constraint_rows([GOOD], dict(CONTRACT, ticket="ZZD-12"))
+    check("the delivered contracts are read only when a name is missing from the card's own", _asked == [], _asked)
+
+    def _no_clone(scope):
+        raise RuntimeError("no clone")
+    _cs.delivered_contracts = _no_clone
+    check("the project cannot be read -> the card's own declaration decides (refused, no crash)",
+          len(ath._validate_constraint_rows([UNIQ], card)) == 1)
+finally:
+    _cs.delivered_contracts = _real_delivered
+
 print("== Artemis: the spec must assert the rejection by name ==")
 HEADER = "CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown,Covers\n"
 CSV = HEADER + (f"TC-014,Negative,Verify the DB refuses a blank txn_id,None,\"{INSERT}\","

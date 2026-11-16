@@ -837,6 +837,15 @@ def _validate_error_coverage(rows: list, error_contract: list) -> list:
         if not isinstance(row, dict):
             continue
         expected_raw = _normalize_cell(row.get("ExpectedResult"))
+        # A MULTI-STEP row answers once per step ("HTTP 201 … | HTTP 409 … {'detail': …}"): read
+        # whole, it is the FIRST status with the only detail — (201, 'txn_id already used…') — and
+        # the 409 it proves counts for nothing. ONODE-60 (16 Nov 2026): a 409 that only exists as
+        # the second purchase was "NO test case at all" five saves running, with the row on the
+        # page; "add one row per missing case" could only be answered with the same row.
+        for part in expected_raw.split(" | "):
+            p_status, p_details = _extract_status_details(part)
+            if p_status is not None:
+                covered |= {(p_status, d) for d in p_details}
         status, details = _extract_status_details(expected_raw)
         if status is not None:
             covered |= {(status, d) for d in details}
@@ -1117,29 +1126,71 @@ def _validate_constraint_rows(rows: list, contract) -> list:
     into prose (TC-014). The name ties the row to the contract: an invented constraint, or one
     the deploy never applies, is refused here rather than going red against QA."""
     from core.schema_gate import _ADD_CHECK_RE, unique_target
-    declared = set()
-    for s in (contract or {}).get("schema_changes") or []:
-        m = _ADD_CHECK_RE.match(s) if isinstance(s, str) else None
-        if m:
-            declared.add(m.group(2).lower())
-        # a UNIQUE INDEX refuses a write too, and Postgres names it as a constraint in the error
-        # ('duplicate key value violates unique constraint "passes_txn_id_unique"') — ONODE-23's
-        # revision round died on 8 identical refusals of a row naming exactly that (6 Nov 2026)
-        t = unique_target(s) if isinstance(s, str) else None
-        if t:
-            declared.add(t[0].lower())
-    errors = []
+
+    def names(c) -> set:
+        out = set()
+        for s in (c or {}).get("schema_changes") or []:
+            m = _ADD_CHECK_RE.match(s) if isinstance(s, str) else None
+            if m:
+                out.add(m.group(2).lower())
+            # a UNIQUE INDEX refuses a write too, and Postgres names it as a constraint in the error
+            # ('duplicate key value violates unique constraint "passes_txn_id_unique"') — ONODE-23's
+            # revision round died on 8 identical refusals of a row naming exactly that (6 Nov 2026)
+            t = unique_target(s) if isinstance(s, str) else None
+            if t:
+                out.add(t[0].lower())
+        return out
+
+    declared = names(contract)
+    wanted = []
     for i, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             continue
         m = _SQL_REJECTED_RE.search(_normalize_cell(row.get("ExpectedResult")) or "")
         if m and m.group(1).lower() not in declared:
-            case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
-            errors.append(
-                f"[{case_id}] ExpectedResult expects the constraint '{m.group(1)}' to refuse the "
-                f"write, but the contract's schema_changes declare "
-                f"{sorted(declared) or 'no constraint'} — name one the deploy actually applies.")
+            wanted.append((_normalize_cell(row.get("CaseID")) or f"row {i}", m.group(1)))
+    if not wanted:
+        return []
+    # The deployed database carries every DELIVERED card's schema_changes, not only this card's.
+    # ONODE-60 (16 Nov 2026) keeps ONODE-23's UNIQUE index as its last line of defence (B6), changes
+    # no schema itself, and its row naming 'passes_txn_id_unique' was refused five saves running as
+    # a constraint "the contract" does not declare. Read only when a name is missing here.
+    delivered = _delivered_constraints(contract)
+    errors = []
+    for case_id, name in wanted:
+        if name.lower() in delivered:
+            continue
+        errors.append(
+            f"[{case_id}] ExpectedResult expects the constraint '{name}' to refuse the write, but "
+            f"neither this card's schema_changes ({sorted(declared) or 'none'}) nor any delivered "
+            f"contract of the project ({sorted(delivered) or 'none'}) declares it — name one the "
+            f"deploy actually applies.")
     return errors
+
+
+def _delivered_constraints(contract) -> dict:
+    """{constraint name: the card that declared it} over the project's delivered contracts
+    (origin/main). {} when the project cannot be read — the card's own declaration then decides."""
+    from core.schema_gate import _ADD_CHECK_RE, unique_target
+    m = re.search(rf"({TICKET_KEY})", str((contract or {}).get("ticket") or ""))
+    if not m:
+        return {}
+    out = {}
+    try:
+        from core.contract_store import delivered_contracts
+        for key, c, _w in delivered_contracts(m.group(1).split("-")[0]):
+            for s in (c or {}).get("schema_changes") or []:
+                if not isinstance(s, str):
+                    continue
+                mm = _ADD_CHECK_RE.match(s)
+                if mm:
+                    out.setdefault(mm.group(2).lower(), key)
+                t = unique_target(s)
+                if t:
+                    out.setdefault(t[0].lower(), key)
+    except Exception:  # noqa: BLE001 — no clone, no git: judge by the card alone
+        return {}
+    return out
 
 
 # an id a stubbed dependency HANDS the system in a Mock reply ('txn_id': 'txn_6')
