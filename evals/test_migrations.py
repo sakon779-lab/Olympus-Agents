@@ -170,6 +170,32 @@ check("…and so is a revision that drops it", len(p) == 1 and "declares none" i
 check("a card whose file is not on main yet may still change its schema freely",
       mg.contract_problems("ZZM-7", C2, cfg, repo) == [])
 
+# THE BASELINE: files a person wrote from the schema a database already had (ONODE's first six
+# schema cards). Their contracts predate schema_rollback, so a generated file would differ — and
+# overwriting one would change a changeset every database has already run.
+BASE_SQL = ("--liquibase formatted sql\n-- ZZM-0: the passes table. BASELINE — written from the schema the databases had.\n\n"
+            "--changeset olympus:ZZM-0-1\nCREATE TABLE passes (id serial primary key);\n--rollback DROP TABLE IF EXISTS passes;\n")
+OLD = {"ticket": "ZZM-0", "schema_changes": ["CREATE TABLE IF NOT EXISTS passes (id serial primary key)"]}
+check("a file whose header says BASELINE is recognised; a generated one is not",
+      mg.is_baseline(BASE_SQL) and not mg.is_baseline(sql) and not mg.is_baseline(""))
+bws = tempfile.mkdtemp(prefix="mg_base_")
+git(bws, "init", "-q")
+os.makedirs(os.path.join(bws, "db/changelog/cards"))
+with open(os.path.join(bws, "db/changelog/cards/ZZM-0.sql"), "w", encoding="utf-8", newline="\n") as f:
+    f.write(BASE_SQL)
+with open(os.path.join(bws, "db/changelog/master.yaml"), "w", encoding="utf-8", newline="\n") as f:
+    f.write(mg.master_with("", "ZZM-0"))
+git(bws, "add", "-A")
+git(bws, "commit", "-q", "-m", "baseline")
+git(bws, "update-ref", "refs/remotes/origin/main", "HEAD")
+check("the deploy does not compare a baseline file with what its old contract would generate",
+      mg.file_problems(bws, "ZZM-0", OLD, cfg) == [])
+check("publishing a revision of that card never rewrites the baseline file",
+      mg.write_card(bws, "ZZM-0", dict(OLD, schema_rollback=["DROP TABLE IF EXISTS passes"]), cfg) == []
+      and open(os.path.join(bws, "db/changelog/cards/ZZM-0.sql"), encoding="utf-8").read() == BASE_SQL)
+check("…and the revision is not asked to restate a schema that is history (no schema_rollback demanded)",
+      mg.contract_problems("ZZM-0", OLD, cfg, bws) == [])
+
 print("\n== 6. how the tool is called ==")
 j = mg.jdbc_parts("postgresql://onode:s3cr%40t@localhost:5442/onode")
 check("a local database is reached through host.docker.internal; the password is URL-decoded",

@@ -184,6 +184,17 @@ def changeset_sql(key: str, contract: Optional[dict]) -> str:
     return "\n".join(out)
 
 
+_BASELINE_RE = re.compile(r"^--[^\n]*\bBASELINE\b", re.M)
+
+
+def is_baseline(text: str) -> bool:
+    """A card file a person wrote from the schema a database ALREADY had (its header says
+    BASELINE) — the history before the project was versioned. It is not generated from the card's
+    contract (that contract predates `schema_rollback`), so it is never compared with one, never
+    rewritten, and a revision of that card is not asked to restate its schema."""
+    return bool(_BASELINE_RE.search("\n".join(str(text or "").splitlines()[:8])))
+
+
 _INCLUDE_RE = re.compile(r"cards/([A-Za-z][A-Za-z0-9]*-\d+)\.sql")
 
 
@@ -220,6 +231,8 @@ def write_card(repo_dir: str, key: str, contract: Optional[dict], cfg: Optional[
         path = os.path.join(repo_dir, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         old = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
+        if old is not None and is_baseline(old):
+            continue                     # the baseline is history: it has run, and it stays as written
         if old != text:
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
@@ -251,7 +264,7 @@ def file_problems(repo_dir: str, key: str, contract: Optional[dict], cfg: Option
                 f"its database, but the card's changeset file is not in the deployed code."]
     have = open(path, encoding="utf-8").read().replace("\r\n", "\n")
     problems = []
-    if have.strip() != want.strip():
+    if not is_baseline(have) and have.strip() != want.strip():
         problems.append(f"{rel_card} does not say what the contract of {key} says (it was edited by hand, or the "
                         f"contract was revised after the file was written). The file is generated from "
                         f"schema_changes / schema_rollback — regenerate it: python -m tools.db_version {key} --write")
@@ -286,10 +299,12 @@ def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], w
     design is refused here, where the author can still act: a new card adds a new change."""
     if not cfg:
         return []
+    delivered = delivered_card_text(workspace, cfg, key) if workspace else ""
+    if is_baseline(delivered):
+        return []                        # a baseline card: its schema is history, not this revision's
     problems = rollback_problems(contract)
     if problems or not workspace:
         return problems
-    delivered = delivered_card_text(workspace, cfg, key)
     want = changeset_sql(key, contract)
     if delivered.strip() and delivered.strip() != want.strip():
         problems.append(
