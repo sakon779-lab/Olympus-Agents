@@ -201,9 +201,15 @@ def _write_scripts(issue_key: str, file_path: str, scripts: list, valid_tc_ids: 
     """
 
     # Cleanup: ถ้าโดนลบสคริปต์ทิ้ง ต้องปรับให้ TestCase กลับไปเป็น is_automated = false
+    # Matched by the script's OWN key (file + card), not through its TestCase: when a row is retired
+    # the TestCase is pruned first, and a script reached only through `-[:IMPLEMENTS]->(tc)` could
+    # then never be found again — ONODE-58 TC-009 and ONODE-60 TC-016 (retired by ONODE-64, 16 Nov
+    # 2026) stayed in the graph as scripts of tests no suite runs, and every round's coverage check
+    # said so until a person ran a cleanup tool.
     cleanup_query = """
-    MATCH (ts:TestScript {file_path: $file_path})-[r:IMPLEMENTS]->(tc:TestCase)-[:VALIDATES]->(ticket:Ticket {id: $issue_key})
-    WHERE NOT ts.tc_id IN $valid_tc_ids
+    MATCH (ts:TestScript {file_path: $file_path})
+    WHERE ts.tc_uid STARTS WITH $uid_prefix AND NOT ts.tc_id IN $valid_tc_ids
+    OPTIONAL MATCH (ts)-[:IMPLEMENTS]->(tc:TestCase)
     SET tc.is_automated = false
     DETACH DELETE ts
     """
@@ -212,7 +218,7 @@ def _write_scripts(issue_key: str, file_path: str, scripts: list, valid_tc_ids: 
     try:
         with driver.session() as session:
             session.run(upsert_query, issue_key=issue_key, robot_scripts=scripts)
-            result = session.run(cleanup_query, issue_key=issue_key, file_path=file_path,
+            result = session.run(cleanup_query, uid_prefix=f"{issue_key}::", file_path=file_path,
                                  valid_tc_ids=valid_tc_ids)
             deleted_count = result.consume().counters.nodes_deleted
 

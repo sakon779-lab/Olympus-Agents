@@ -189,6 +189,57 @@ check("results are synced on red runs too (outside the `if ok`)",
       "_sync_run_results(workspace, since=started)" in body
       and body.index("_sync_run_results(") > body.index("_sync_changed_specs("))
 
+print("== a retired test's script leaves the graph when its file is synced again (16 Nov 2026) ==")
+# ONODE-64 retired ONODE-58 TC-009 and ONODE-60 TC-016. The CSV sync pruned the TestCase first; the
+# script cleanup looked for stale scripts THROUGH their TestCase, so the two scripts could never be
+# found again and every round's coverage check said "stale TestScript" until a person cleaned up.
+try:
+    _drv = stp.get_neo4j_driver()
+    with _drv.session() as _s:
+        _s.run("RETURN 1")
+except Exception as e:  # noqa: BLE001
+    print(f"  SKIP Neo4j unreachable ({e}) — graph-tier check NOT run")
+    _drv = None
+if _drv:
+    ZK, ZF = "ZZEVAL-81", "tests/zz_eval/ZZEVAL-81.spec.ts"
+
+    def _zz_clean(s):
+        s.run("MATCH (n) WHERE (n:TestScript OR n:TestCase) AND n.tc_uid STARTS WITH 'ZZEVAL-81::' DETACH DELETE n")
+        s.run("MATCH (t:Ticket {id: 'ZZEVAL-81'}) DETACH DELETE t")
+
+    def _zz_script(tc):
+        return {"tc_uid": f"{ZK}::{tc}", "tc_id": tc, "name": f"{tc} x", "file_path": ZF,
+                "chunk_text": f"test('{tc} x')", "embedding": [0.0] * 8, "tags": []}
+    try:
+        with _drv.session() as _s:
+            _zz_clean(_s)
+            _s.run("MERGE (t:Ticket {id: $k}) WITH t UNWIND ['TC-001', 'TC-009'] AS c "
+                   "MERGE (tc:TestCase {tc_uid: $k + '::' + c}) SET tc.tc_id = c MERGE (tc)-[:VALIDATES]->(t)", k=ZK)
+        stp._write_scripts(ZK, ZF, [_zz_script("TC-001"), _zz_script("TC-009")], ["TC-001", "TC-009"])
+        with _drv.session() as _s:
+            # the row is retired: the CSV sync prunes the TestCase BEFORE the spec loses its test
+            _s.run("MATCH (tc:TestCase {tc_uid: 'ZZEVAL-81::TC-009'}) DETACH DELETE tc")
+            n0 = _s.run("MATCH (ts:TestScript {file_path: $f}) RETURN count(ts) AS n", f=ZF).single()["n"]
+        res = stp._write_scripts(ZK, ZF, [_zz_script("TC-001")], ["TC-001"])
+        with _drv.session() as _s:
+            left = [r["id"] for r in _s.run("MATCH (ts:TestScript {file_path: $f}) RETURN ts.tc_id AS id", f=ZF)]
+        check("the script of the retired test is deleted although its TestCase is already gone",
+              n0 == 2 and left == ["TC-001"] and "Deleted 1 stale" in str(res.get("message")), (n0, left, res))
+        with _drv.session() as _s:
+            _s.run("MERGE (t:Ticket {id: 'ZZEVAL-82'}) MERGE (tc:TestCase {tc_uid: 'ZZEVAL-82::TC-009'}) "
+                   "SET tc.tc_id = 'TC-009' MERGE (tc)-[:VALIDATES]->(t) "
+                   "MERGE (ts:TestScript {tc_uid: 'ZZEVAL-82::TC-009', file_path: $f}) SET ts.tc_id = 'TC-009'", f=ZF)
+        stp._write_scripts(ZK, ZF, [_zz_script("TC-001")], ["TC-001"])
+        with _drv.session() as _s:
+            other = _s.run("MATCH (ts:TestScript {tc_uid: 'ZZEVAL-82::TC-009'}) RETURN count(ts) AS n").single()["n"]
+            _s.run("MATCH (n) WHERE (n:TestScript OR n:TestCase) AND n.tc_uid STARTS WITH 'ZZEVAL-82::' DETACH DELETE n")
+            _s.run("MATCH (t:Ticket {id: 'ZZEVAL-82'}) DETACH DELETE t")
+        check("…and only THIS card's scripts in the file are judged (another card's stays)", other == 1, other)
+    finally:
+        with _drv.session() as _s:
+            _zz_clean(_s)
+        _drv.close()
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
