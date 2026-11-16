@@ -264,6 +264,36 @@ _wrong = [dict(_two_step[0], ExpectedResult="HTTP 201 Created. JSON contains {'s
 check("…but a step with the right text under the wrong status covers nothing",
       len(aa._validate_error_coverage(_wrong, _e409)) == 1)
 
+# ONODE-66 (16 Nov 2026): the card keeps a route's OWN 404 as it is (B5); the row proving that
+# asserts ONODE-10's 'pass not found' — an error a DELIVERED card declares — and was refused as
+# "NOT in the design contract's error_contract" while the Covers gate demanded a row for B5.
+import core.contract_store as _cs66  # noqa: E402
+
+_real_dc = _cs66.delivered_contracts
+_cs66.delivered_contracts = lambda scope: [
+    ("ZZE-10", {"error_contract": [{"condition": "no such pass", "status": 404, "body": {"detail": "pass not found"}}]}, "main")]
+try:
+    C66 = {"ticket": "ZZE-66", "error_contract": [{"condition": "no route matches", "status": 404, "body": {"detail": "Not Found"}}]}
+    own = [{"CaseID": "TC-001", "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'Not Found'}"}]
+    theirs = [{"CaseID": "TC-006", "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'pass not found'}"}]
+    made_up = [{"CaseID": "TC-007", "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'nothing here'}"}]
+    check("an error of the card's own contract is fine, as ever",
+          aa._validate_error_contract(own, C66["error_contract"], C66) == [])
+    check("an error a DELIVERED card declares, asserted verbatim, is not an invented one",
+          aa._validate_error_contract(theirs, C66["error_contract"], C66) == [],
+          aa._validate_error_contract(theirs, C66["error_contract"], C66))
+    errs = aa._validate_error_contract(made_up, C66["error_contract"], C66)
+    check("an invented detail is still refused, and the refusal lists the delivered ones too",
+          len(errs) == 1 and "'nothing here'" in errs[0] and "pass not found" in errs[0], errs)
+    check("without the contract (no project to ask) the card's own list decides, as before",
+          len(aa._validate_error_contract(theirs, C66["error_contract"])) == 1)
+    two = [{"CaseID": "TC-008", "ExpectedResult": "HTTP 201 Created. JSON contains {'status': 'ACTIVE'} | "
+                                                  "HTTP 404 Not Found. JSON contains {'detail': 'made up'}"}]
+    check("every step of a multi-step row is judged, not only the first",
+          len(aa._validate_error_contract(two, C66["error_contract"], C66)) == 1)
+finally:
+    _cs66.delivered_contracts = _real_dc
+
 check("Themis gate 2 runs the same rules (acceptance errors, Covers, parallel-safe)",
       "_acceptance_errors(contract" in tsrc and "_validate_covers(" in tsrc and "_validate_parallel_safe(" in tsrc)
 

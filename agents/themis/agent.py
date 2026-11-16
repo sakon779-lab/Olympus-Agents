@@ -664,7 +664,7 @@ def _row_validator_errors(issue_key: str, rows: list, contract: dict = None) -> 
         # pass alongside the others.
         contract_errors = (contract or {}).get("error_contract") or []
         if contract_errors:
-            errors += list(_validate_error_contract(rows, contract_errors))
+            errors += list(_validate_error_contract(rows, contract_errors, contract))
             errors += list(_validate_error_coverage(rows, _acceptance_errors(contract, contract_errors)))
     except Exception as e:  # validator infra must never fake a rejection
         logger.warning(f"gate-2 CSV validation unavailable: {e}")

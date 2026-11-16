@@ -187,6 +187,39 @@ try:
     check("the loop asks that check before it accepts the verdict without a refused save",
           "_delivered_stands(" in turn and "nothing to deliver|already stands" in turn
           and "does not cover this contract yet" in turn)
+
+    print("\n== 6. BLOCKED on the contract is a finish, when a save was refused (ONODE-66, 16 Nov 2026) ==")
+    # Her gates end their messages with "end the round with BLOCKED: contract gap — …"; the loop
+    # answered "You have NOT created a Pull Request yet". She said BLOCKED nine times, correctly,
+    # was refused nine times and ran out of steps — and the chain only reads BLOCKED from a round
+    # that ends.
+    BLOCKED = ('{"action": "task_complete", "args": {"summary": "BLOCKED — contract gap: B5, W4 cannot be shown '
+               'on QA. The error_contract lists only HTTP 404 Not Found, so no row may assert the route-owned 404."}}')
+    _q = at.query_qwen_with_retry
+    at.query_qwen_with_retry = lambda history, **kw: BLOCKED
+    try:
+        st = at._initial_state(f"Design test cases for {KEY}.", "job-blocked", 6)
+        out = at._turn(dict(st))
+        said = str(out["history"][-1].get("content"))
+        check("with NO refused save in the round, BLOCKED is not taken on her word",
+              not out.get("done") and "BLOCKED rests on a refusal" in said, said[:300])
+        st2 = at._initial_state(f"Design test cases for {KEY}.", "job-blocked", 6)
+        st2["history"] = st2["history"] + [
+            {"role": "assistant", "content": '{"action": "save_test_design", "args": {"filename": "ZZA-1.csv"}}'},
+            {"role": "user", "content": "Tool Output (save_test_design): [ERROR] CSV Validation Failed (1 error(s)). "
+                                        "Fix ALL issues and call save_test_design again:\n  - [TC-006] …"}]
+        out = at._turn(dict(st2))
+        check("after a refused save, BLOCKED ends the round — no PR demanded",
+              out.get("done") and str(out.get("result")).startswith("⛔ BLOCKED — contract gap: B5, W4"), out.get("result"))
+        import a2a.choreography as ch
+        check("…and the chain reads that result as a contract gap for the designer",
+              ch._blocked_on_contract(out.get("result")).startswith("BLOCKED — contract gap: B5, W4"))
+        check("a refused save is recognised in the history; an accepted one is not",
+              at._save_refused_this_round(st2["history"])
+              and not at._save_refused_this_round([{"role": "user", "content": "Tool Output (save_test_design): "
+                                                                               "[SUCCESS] Test Design Saved: x.csv"}]))
+    finally:
+        at.query_qwen_with_retry = _q
 finally:
     ad.delivered_rows, at._load_contract, at._contract_for_file, at.settings = _orig[:4]
     ac._issue_key = _orig[4]

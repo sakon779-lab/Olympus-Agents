@@ -687,11 +687,37 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
     return errors
 
 
-def _validate_error_contract(rows: list, error_contract: list) -> list:
+def _delivered_errors(contract) -> dict:
+    """{status: {detail: KEY}} over the error_contracts of the project's delivered contracts
+    (origin/main). {} when the project cannot be read — the card's own contract then decides."""
+    m = re.search(rf"({TICKET_KEY})", str((contract or {}).get("ticket") or ""))
+    if not m:
+        return {}
+    out = {}
+    try:
+        from core.contract_store import delivered_contracts
+        for key, c, _w in delivered_contracts(m.group(1).split("-")[0]):
+            for e in (c or {}).get("error_contract") or []:
+                body = e.get("body") if isinstance(e, dict) and isinstance(e.get("body"), dict) else {}
+                if isinstance(e, dict) and isinstance(e.get("status"), int) and isinstance(body.get("detail"), str):
+                    out.setdefault(e["status"], {}).setdefault(body["detail"].strip(), key)
+    except Exception:  # noqa: BLE001 — no clone, no git: judge by the card alone
+        return {}
+    return out
+
+
+def _validate_error_contract(rows: list, error_contract: list, contract=None) -> list:
     """Deterministic gate: every row that asserts an error `detail` must match the design contract's
     error_contract (HTTP status + detail) VERBATIM. This is what stops the LLM defaulting to an invented
     generic message (e.g. a 422 'Invalid request payload format.') when the contract specifies flat 400s
-    with named messages — the copy-verbatim RULE, now machine-enforced like the rules-as-code gate."""
+    with named messages — the copy-verbatim RULE, now machine-enforced like the rules-as-code gate.
+
+    An error a DELIVERED card of the project declares is not invented either. ONODE-66 (16 Nov
+    2026) makes unknown routes answer 404 'Not Found' and its B5 says a route's OWN 404 stays as
+    it is; the row proving that asserts ONODE-10's 404 'pass not found' — refused here as "NOT in
+    the design contract's error_contract", four saves running, while the Covers gate demanded a
+    row for B5. `contract` (with its ticket) lets the delivered contracts be asked; without it the
+    card's own list decides, as before."""
     allowed = {}  # status -> {detail, ...}
     for e in error_contract:
         if not isinstance(e, dict):
@@ -706,19 +732,30 @@ def _validate_error_contract(rows: list, error_contract: list) -> list:
 
     hint = "; ".join(f"HTTP {s} → {sorted(ds)}" for s, ds in sorted(allowed.items()))
     errors = []
+    delivered = None                      # read once, and only when a row is about to be refused
     for i, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         expected = _normalize_cell(row.get("ExpectedResult"))
-        status, detail = _extract_status_detail(expected)
-        if detail is None or status is None or status < 400:
-            continue  # only rows that assert an error detail are checked
-        if status not in allowed or detail not in allowed[status]:
+        # a multi-step row answers once per step: every step that asserts an error is judged
+        for part in (expected.split(" | ") if " | " in expected else [expected]):
+            status, detail = _extract_status_detail(part)
+            if detail is None or status is None or status < 400:
+                continue  # only steps that assert an error detail are checked
+            if status in allowed and detail in allowed[status]:
+                continue
+            if delivered is None:
+                delivered = _delivered_errors(contract) if contract else {}
+            if detail in delivered.get(status, {}):
+                continue                  # another delivered card's own error, asserted verbatim
             case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+            also = ("; and, declared by delivered cards of the project: "
+                    + "; ".join(f"HTTP {s} → {sorted(d)}" for s, d in sorted(delivered.items()))[:600]
+                    ) if delivered else ""
             errors.append(
                 f"[{case_id}] ExpectedResult asserts HTTP {status} detail '{detail}', which is NOT in "
                 f"the design contract's error_contract. Do NOT invent error messages — copy a case "
-                f"VERBATIM from the contract. Allowed error cases: {hint}")
+                f"VERBATIM from the contract. Allowed error cases: {hint}{also}")
     return errors
 
 
@@ -1550,7 +1587,7 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     errors += _validate_state_rows(rows, contract)
     if error_contract:
         # error rows match the contract verbatim; every declared error (not unit-only) is covered
-        errors += _validate_error_contract(rows, error_contract)
+        errors += _validate_error_contract(rows, error_contract, contract)
         errors += _validate_error_coverage(rows, _acceptance_errors(contract, error_contract))
         errors += _validate_env_gated_endpoints(rows, error_contract)
         # an env-gated error must NOT be asserted positively (the suite cannot set env)
@@ -1742,6 +1779,17 @@ def _cross_card_rows(key: str) -> list:
         return sorted((k, [str(x) for x in v]) for k, v in cross_cards(_load_contract(key) or {}).items() if v)
     except Exception:  # noqa: BLE001
         return []
+
+
+def _save_refused_this_round(history: list) -> bool:
+    """Did a save_test_design answer in this round's history refuse the rows? (the evidence a
+    BLOCKED verdict rests on)"""
+    for m in history or []:
+        c = str(m.get("content") or "") if isinstance(m, dict) else ""
+        if m.get("role") == "user" and "save_test_design" in c[:400] and (
+                "CSV Validation Failed" in c or "rewrites" in c or "NOT RUN" in c[:200] or "[ERROR]" in c[:200]):
+            return True
+    return False
 
 
 def save_test_design(filename: str, content) -> str:
@@ -2435,6 +2483,25 @@ def _turn(st: dict) -> dict:
                           "already-delivered) — no PR expected")
                     break
                 # 🛡️ DoD gate: เคยเกิด agent หลุด chat mode แล้วจบงานปลอมทั้งที่ยังไม่ push/PR
+                # BLOCKED ON THE CONTRACT is an honest finish too, when a save was refused in this
+                # round (the refusal is the evidence). Half a dozen gates end their message with
+                # "end the round with BLOCKED: contract gap — …", and this branch then answered
+                # "You have NOT created a Pull Request yet": ONODE-66 (16 Nov 2026) — she said
+                # BLOCKED nine times, correctly, was refused nine times and ran out of steps; the
+                # chain reads the BLOCKED text (_blocked_on_contract) only from a round that ENDS.
+                if not pr_created and re.search(r"\bBLOCKED\b", _sum) and re.search(
+                        r"contract gap|prometheus|modifies\.cases", _sum, re.IGNORECASE):
+                    if _save_refused_this_round(history):
+                        task_finished = True
+                        final_result = "⛔ " + _sum[_sum.index("BLOCKED"):].strip()
+                        step_outputs.append(f"Task Completed: {final_result}")
+                        print("⛔ Athena finished BLOCKED on the contract — no PR expected; the designer hears it")
+                        break
+                    step_outputs.append(
+                        "❌ REJECTED: BLOCKED rests on a refusal, and no save_test_design was refused in "
+                        "this round. Send the rows you would deliver with save_test_design first — if the "
+                        "contract really stops them, the refusal says so, and then BLOCKED is accepted.")
+                    continue
                 if not pr_created:
                     print("🚫 blocked task_complete: no successful create_pr yet")
                     step_outputs.append(
