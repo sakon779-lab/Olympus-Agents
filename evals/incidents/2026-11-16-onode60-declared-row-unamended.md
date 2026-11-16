@@ -54,3 +54,17 @@ answers; the hook and `report_app_defect` on ONODE-60's run) and `evals/test_ame
   not reach him, but the dead end is still there.
 - The paragraph that misled Athena was written to cure a different loop (re-typing delivered
   files). A first-message paragraph is read as a rule about everything it could be about.
+
+# The recovery round found a fourth place
+
+The chain was started again at `deploy.done` so the unamended row would be disputed. It was not:
+Artemis rewrote ONODE-12's TC-004 test himself "to match its amended row" — there was no amended
+row — the suite went 343/343, the QA PR merged, the card went Done and SEC-ONODE-29-3 closed on a
+CLOSED replay. Main was green with `tests/node_demo/ONODE-12.spec.ts` asserting the trimmed txn_id
+and `test_designs/ONODE-12.csv` TC-004 still asserting the untrimmed one. The note written for
+this case hangs on a red run, and the run was never red.
+
+- `tool.spec_amend_scope`: a test of another card that this card's contract declares may not
+  change while no commit of this card has touched that card's CSV on origin/main
+  (`amend_scope.csv_amended_on_main`, the same question gate 2 asks). The delivered test stays,
+  goes red, and is disputed; the test follows the row in the next round.

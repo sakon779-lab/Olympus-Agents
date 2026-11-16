@@ -703,6 +703,21 @@ def _spec_scope_problems(path: str) -> list:
         if not old:
             return []
         allowed = set(allowed_cases(file_key, get_issue_key() or file_key, get_design_contract))
+        # A test of ANOTHER card that this card's contract declares follows its ROW, never leads it.
+        # ONODE-60 (16 Nov 2026): the contract declared ONODE-12 TC-004, the test designer had not
+        # amended the row, and the test was rewritten "to match its amended row" — there was none.
+        # The suite went green, the PR merged, and main held a spec and a CSV saying opposite
+        # things. The declared CaseIDs whose row no commit of this card has touched yet:
+        ahead = set()
+        own = (get_issue_key() or "").strip().upper()
+        if own and own != file_key:
+            try:
+                from core.amend_scope import cross_cards, csv_amended_on_main
+                declared = {str(x).upper() for x in cross_cards(get_design_contract(own) or {}).get(file_key, [])}
+                if declared and csv_amended_on_main(ws, file_key, own) is False:
+                    ahead = declared
+            except Exception:  # noqa: BLE001
+                ahead = set()
         # whitespace is free, and so is the tail: `_spec_cases` slices a test up to the NEXT test, so
         # the last test carries the describe's closing `});` — a test added after it would read
         # as a change to it. Trailing closers are not the test.
@@ -724,6 +739,16 @@ def _spec_scope_problems(path: str) -> list:
         if csv_main and "fatal:" not in csv_main[:200]:
             rows_on_main = {m.upper() for m in re.findall(r"(?m)^(TC-\d+),", csv_main)}
         for tc, body in old.items():
+            if tc in ahead and tc in new and norm(new[tc]) != norm(body):
+                problems.append(
+                    f"{file_key} {tc}: {own}'s contract declares this test, but its ROW in "
+                    f"test_designs/{file_key}.csv is still the delivered text — no commit of {own} has "
+                    f"touched that file on origin/main. A test follows its row, never leads it: restore "
+                    f"the delivered test, run, and when it is red call dispute_test_row(card='{file_key}', "
+                    f"case_id='{tc}', …) with the rule of {own}'s contract — the test designer amends the "
+                    f"row, and the test is rewritten from it in the next round")
+                _SPEC_DELIVERED[f"{file_key} {tc}"] = body
+                continue
             if tc in allowed:
                 continue
             if tc not in new:

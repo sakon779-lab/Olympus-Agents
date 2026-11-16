@@ -748,16 +748,8 @@ def _validate_amend_scope(issue_key: str, contract: dict) -> list:
 def _amended_on_main(ws: str, file_key: str, changing_key: str):
     """True when a commit whose subject names `changing_key` has touched test_designs/<file_key>.csv
     on origin/main, False when none has, None when git cannot say (never a refusal by itself)."""
-    import subprocess
-    try:
-        r = subprocess.run(["git", "log", "origin/main", "--format=%s", "--", f"test_designs/{file_key}.csv"],
-                           cwd=ws, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return None
-    pat = re.compile(rf"(?<![A-Z0-9]){re.escape(changing_key.upper())}(?![0-9])")
-    return any(pat.search(line.upper()) for line in r.stdout.splitlines())
+    from core.amend_scope import csv_amended_on_main
+    return csv_amended_on_main(ws, file_key, changing_key, fetch=True)
 
 
 @_logged("tests")

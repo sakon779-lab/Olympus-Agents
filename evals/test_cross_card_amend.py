@@ -639,6 +639,30 @@ try:
     ac.set_issue_key("ONODE-23")
     write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct"))
     check("another card's round may change the test its modifies.cards names", gh._spec_scope_problems(spec_rel) == [])
+    # ONODE-60 (16 Nov 2026): the declared test was rewritten while its ROW was still the delivered
+    # text — green suite, merged PR, and a spec and a CSV on main saying opposite things.
+    _real_amended = am.csv_amended_on_main
+    try:
+        am.csv_amended_on_main = lambda ws, fk, ck, fetch=False: False
+        probs = gh._spec_scope_problems(spec_rel)
+        check("…but not AHEAD of its row: no commit of the changing card has touched that card's CSV → refused",
+              len(probs) == 1 and probs[0].startswith("ONODE-16 TC-016:") and "still the delivered text" in probs[0]
+              and "dispute_test_row(card='ONODE-16', case_id='TC-016'" in probs[0], probs)
+        out = gh.spec_amend_scope_before(GuardCtx("Artemis", "git_commit", {}, "playwright", {}, {}))
+        gh._branch_changed_files = lambda: [spec_rel]
+        out = gh.spec_amend_scope_before(GuardCtx("Artemis", "git_commit", {}, "playwright", {}, {}))
+        check("…publishing is blocked, with the delivered test to restore",
+              isinstance(out, Block) and "DELIVERED ONODE-16 TC-016" in out.message and "INSERT same txn twice" in out.message,
+              getattr(out, "message", out))
+        write_spec(DELIVERED_SPEC)
+        check("…the delivered test left as it is publishes (it will be red, and disputed)",
+              gh._spec_scope_problems(spec_rel) == [])
+        write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct"))
+        am.csv_amended_on_main = lambda ws, fk, ck, fetch=False: True
+        check("…once the row's amendment is on origin/main, the test follows it", gh._spec_scope_problems(spec_rel) == [])
+    finally:
+        am.csv_amended_on_main = _real_amended
+        gh._branch_changed_files = lambda: []
     write_spec(DELIVERED_SPEC.replace("INSERT same txn twice", "INSERT distinct").replace("TC-017 pure read", "TC-017 reworded"))
     check("…and nothing else in that file", [p for p in gh._spec_scope_problems(spec_rel) if "TC-017" in p] != [])
     go.run_git_cmd = lambda cmd, cwd=None, **kw: "fatal: path not in origin/main"

@@ -104,6 +104,30 @@ def cross_cards(contract) -> dict:
     return dict(declared(contract)["cards"])
 
 
+def csv_amended_on_main(ws: str, file_key: str, changing_key: str, fetch: bool = False):
+    """Has the CHANGING card's amendment of test_designs/<file_key>.csv reached origin/main?
+
+    True when a commit whose subject names `changing_key` has touched that file there, False when
+    none has, None when git cannot say (never a refusal by itself). The record decides, because a
+    declared row "unchanged vs origin/main" is two different things: amended and merged in an
+    earlier round (ONODE-29 r15), or never amended at all (ONODE-60, 16 Nov 2026 — the row stayed
+    as delivered, the test was rewritten ahead of it, and main had a spec and a CSV saying
+    opposite things under a green suite)."""
+    import re
+    import subprocess
+    try:
+        if fetch:
+            subprocess.run(["git", "fetch", "--quiet", "origin", "main"], cwd=ws, capture_output=True, timeout=45)
+        r = subprocess.run(["git", "log", "origin/main", "--format=%s", "--", f"test_designs/{file_key}.csv"],
+                           cwd=ws, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    pat = re.compile(rf"(?<![A-Z0-9]){re.escape(str(changing_key).upper())}(?![0-9])")
+    return any(pat.search(line.upper()) for line in r.stdout.splitlines())
+
+
 def allowed_cases(file_key, current_key, contract_of) -> list:
     """The CaseIDs a save of test_designs/<file_key>.csv may change or drop during
     <current_key>'s round: the file's own card's `modifies.cases` (its own revision, as before)
