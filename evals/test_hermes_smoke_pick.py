@@ -60,6 +60,52 @@ check("an ordinary example (the body's own fields) is not a wire description",
       and ha._raw_request({}, None) is None)
 check("an API whose request really has a `raw_body` field keeps it as a field",
       ha._raw_request({"raw_body": "string", "note": "string"}, {"raw_body": "x", "note": "y"}) is None)
+print("\n== a card whose deliverable IS the not-found answer (ONODE-66, 16 Nov 2026) ==")
+# ONODE-66 makes unknown routes answer 404 {"detail": "Not Found"}. Its contract's "endpoints" are
+# requests that match no route, and the surface check read all four as unimplemented endpoints.
+import core.tools.apollo_client as _apc  # noqa: E402
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code, self._body, self.headers = status, body, {}
+
+    def json(self):
+        return self._body
+
+
+class _Sess:
+    def __init__(self, answers):
+        self.answers = answers
+
+    def request(self, method, url, **kw):
+        return self.answers[(method, url.split("//", 1)[1].split("/", 1)[1])]
+
+
+NF = _Resp(404, {"detail": "Not Found"})
+C66 = {"ticket": "ZZS-66", "endpoints": [{"method": "GET", "path": "/nope"}, {"method": "DELETE", "path": "/passes/{id}"}],
+       "success": {"status": 404, "body": {"detail": "Not Found"}}}
+_orig_gdc, _orig_ms = _apc.get_design_contract, ha.make_session
+try:
+    ha.make_session = lambda: _Sess({("GET", "nope"): NF, ("DELETE", "passes/1"): NF, ("GET", "passes/1"): _Resp(200, {}),
+                                     ("GET", "not-built"): NF, ("POST", "passes"): _Resp(400, {"detail": "vehicle is required"})})
+    _apc.get_design_contract = lambda k: C66
+    ok, report = ha._surface_check("ZZS-66", {"url": "http://localhost:8006"})
+    check("the contract says these requests get 404 → a 404 is the deliverable, not a missing route",
+          ok and "2 of them with the 404 the contract declares" in report, report)
+    _apc.get_design_contract = lambda k: {"ticket": "ZZS-1", "endpoints": [{"method": "GET", "path": "/not-built"},
+                                                                           {"method": "POST", "path": "/passes"}],
+                                          "success": {"status": 201}}
+    ok, report = ha._surface_check("ZZS-1", {"url": "http://localhost:8006"})
+    check("an ordinary card's endpoint that answers the framework's not-found is still missing",
+          not ok and "GET /not-built — 404, nothing routed there" in report and "POST /passes" not in report, report)
+    _apc.get_design_contract = lambda k: {"ticket": "ZZS-2", "success": {"status": 200}, "endpoints": [
+        {"method": "GET", "path": "/passes/{id}"}, {"method": "GET", "path": "/nope", "success": {"status": 404}}]}
+    ok, report = ha._surface_check("ZZS-2", {"url": "http://localhost:8006"})
+    check("the endpoint's own `success` decides before the contract's", ok and "1 of them with the 404" in report, report)
+finally:
+    _apc.get_design_contract, ha.make_session = _orig_gdc, _orig_ms
+
 src = open(os.path.join(ROOT, "agents", "hermes", "agent.py"), encoding="utf-8").read()
 check("the smoke asks before it builds a JSON body",
       src.index("wire = _raw_request(request_shape, payload)") < src.index("body, body_unfilled = _smoke_body(request_shape, payload)"))

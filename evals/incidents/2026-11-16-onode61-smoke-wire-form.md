@@ -30,3 +30,15 @@ that text under that Content-Type, unless the contract's `request` declares thos
 
 The smoke's diagnosis has now twice named a docker service 'api' that does not exist (ONODE-6,
 ONODE-61) for a 400 the app answered correctly. It reads container logs it cannot interpret.
+
+# The same deploy step, two cards later (ONODE-66)
+
+ONODE-66 makes a request that matches no route answer 404 `{"detail": "Not Found"}` instead of
+the framework's default body. Its contract's `endpoints` are therefore requests that match no
+route (`GET /nope`, `DELETE /passes/1`, …) and its `success` is status 404. Hermes's surface check
+— "404 with the not-found body = nothing is routed there" — read all four as unimplemented
+endpoints and recorded a correct deploy as failed. `_declares_not_found`: an endpoint whose
+declared `success` (its own, else the contract's) is 404 gets a 404 as its deliverable.
+
+A side effect worth keeping: with that body in place, the surface check can for the first time
+tell a missing route on this Node app (Fastify's default body never matched its detector).

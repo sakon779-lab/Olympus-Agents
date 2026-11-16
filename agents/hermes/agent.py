@@ -428,7 +428,7 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
         return True, "no design contract in Apollo — surface check skipped"
 
     session = make_session()
-    problems, checked = [], 0
+    problems, checked, declared_404 = [], 0, 0
     for ep in _http_endpoints(contract):
         method = str(ep["method"]).upper()
         path = re.sub(r"\{[^}]+\}", "1", str(ep["path"])).partition("?")[0]
@@ -437,6 +437,13 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
         except Exception as e:                       # network trouble is not a contract verdict
             return True, f"surface check skipped — {type(e).__name__}: {str(e)[:60]}"
         checked += 1
+        if r.status_code == 404 and _declares_not_found(contract, ep):
+            # the card IS the not-found answer: its "endpoints" are requests that match no route,
+            # and 404 is what the contract says they get. ONODE-66 (16 Nov 2026) shipped
+            # {"detail": "Not Found"} for unknown routes, this check read its four example paths
+            # as four unimplemented endpoints, and a correct deploy was recorded as failed.
+            declared_404 += 1
+            continue
         if r.status_code == 404 and _is_route_missing(r):
             problems.append(f"  ❌ {method} {ep['path']} — 404, nothing routed there")
         elif r.status_code == 405:
@@ -447,7 +454,20 @@ def _surface_check(issue_key: str, cfg: dict) -> tuple:
     if problems:
         return False, (f"contract declares {checked} endpoint(s); the deployed app disagrees:\n"
                        + "\n".join(problems))
-    return True, f"all {checked} declared endpoint(s) answer by the declared method"
+    return True, (f"all {checked} declared endpoint(s) answer by the declared method"
+                  + (f" ({declared_404} of them with the 404 the contract declares for them)" if declared_404 else ""))
+
+
+def _declares_not_found(contract: dict, ep: dict) -> bool:
+    """Does the CONTRACT say this endpoint's own answer is 404? (its `success`, on the endpoint or
+    on the contract, carries status 404) — then a 404 from it is the deliverable, not a missing route."""
+    for spec in (ep.get("success"), (contract or {}).get("success")):
+        if isinstance(spec, dict) and spec.get("status") is not None:
+            try:
+                return int(spec["status"]) == 404
+            except (TypeError, ValueError):
+                return False
+    return False
 
 
 def _declared_success_names(contract: dict, method: str = "", path: str = ""):
