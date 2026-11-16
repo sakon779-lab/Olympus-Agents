@@ -81,8 +81,23 @@ unclosed invoke, the cut reply). Replaying the 9,710 recorded replies through th
 readable actions destroyed by the repair 81 → 0, changed 3 → 0; Ares's unreadable replies 89 → 68,
 all 68 being the two kinds no parser may read (no tool name, cut).
 
+# The live round
+
+ONODE-58 again, the same afternoon, `ARES_TOOL_MODE=native`: 56 steps, 54 tool calls, 73 probes,
+`ARES ROUND: finished`, no finding. At step 39 the reply typed 24,267 zeros and was cut — the shape
+that ended ONODE-8 r3 three turns later. The loop said so, and step 40 was
+`{"action": "probe", "args": {"method": "GET", "path": "/passes/{{repeat:0:5000}}1"}}`.
+Tokens per call were those of a text-mode round (24k in, 97% cached; ONODE-56 20k, ONODE-23 27k),
+so native is now set for Ares in this machine's `.env`.
+
+ONODE-29's lost call was still in `logs/history`. Read by today's parser and sent through Ares's own
+`record_finding`, its steps replayed OPEN on the security stack eight days later and it was stored
+as SEC-ONODE-29-3 (medium, `dependency_misbehaves`).
+
 # What it did not settle
 
 - Why the model drops the `invoke` line is not known; native tool mode removes the channel rather
   than explaining it.
-- ONODE-29's whitespace finding was never recorded. The red team has to find it again.
+- One native round is one round. The stall rate to beat is 8 of 28.
+- Ares reported that ONODE-58's EXPIRED status and month-end clamp cannot be reached on the
+  security stack: nothing there can backdate a pass's `created_at`.

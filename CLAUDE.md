@@ -416,7 +416,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   time, in a probe and in a replay (`expand_payload`, `ARES_MAX_PAYLOAD`). (3) Markup with no tool name (40
   replies) cannot be translated and the loop only said "no action JSON found": `parser.why_no_action` says what
   was unreadable (Ares, Aegis, Iris), and `ARES_TOOL_MODE=native` is wired — the provider's structured call, no
-  markup. `evals/test_ares_round.py`, `evals/test_parser_dsml.py` §9–11,
+  markup. Live the same day on ONODE-58 in native mode: 56 steps, 54 tool calls, 73 probes, finished; one reply
+  typed 24,267 zeros, was told so, and the next reply sent `/passes/{{repeat:0:5000}}1`; tokens per call as in text
+  mode (24k in, 97% cached) — so **`ARES_TOOL_MODE=native` is set in this machine's `.env`**. ONODE-29's lost
+  `record_finding`, read from the history by today's parser and sent through Ares's own gate, replayed OPEN eight
+  days later: SEC-ONODE-29-3. `evals/test_ares_round.py`, `evals/test_parser_dsml.py` §9–11,
   `evals/incidents/2026-11-16-ares-round-not-attacked.md`.
 - **Aegis, the blue team (since 4 Nov 2026).** `python run_aegis.py <SEC-id|KEY>` replays the finding,
   reads the contract and the code (Apollo's clone, `read_source`), triages, designs the defense in
