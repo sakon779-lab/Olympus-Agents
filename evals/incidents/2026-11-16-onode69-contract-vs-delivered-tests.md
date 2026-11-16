@@ -67,6 +67,25 @@ diagnosis was right and went nowhere.
   loop ending ONODE-69's round on the gap; the chain's one revision and the second-time stop; the
   next round with the tests declared.
 
+## First live use (the same evening) — the check knew less than the claim
+
+Round 3 used the verb at once. Hephaestus deleted `migrations/`, ran the suite, and named the five
+delivered test files it showed red. The evidence check answered "has not been RED in a test run of
+this round" for three of them: it read the model's copy of the run (`truncate_middle`: head 800 +
+tail 1,500 characters), and only two of the five files were inside that slice. He reported the two
+the check accepted, Prometheus declared exactly those two, and the next developer round stopped on
+the other three — a second gap, which by the one-revision rule is a person's.
+
+- `run_sandbox_command` keeps the last run's FULL output (`_LAST_RUN`); the red files of a failing
+  run are read from it (`_full_run_output`).
+- An accepted gap now names any other delivered test file the round showed red that no gap carries
+  ("report them now — the contract's author declares only the files a gap names").
+- `evals/test_contract_gap.py` §4b runs the real `run_command` on an output long enough to be cut
+  and proves both halves.
+
+The family is "a detector must see more than what it checks": the check and the claim were both
+built from one run, and the check had the smaller copy.
+
 ## Not done
 
 A hard write guard on delivered test files (refuse an edit of an undeclared delivered test) was
