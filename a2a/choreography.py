@@ -484,6 +484,9 @@ def on_design_approved_hephaestus(event):
         task += ("\n\nTHE QA RUN SHOWS THE DEPLOYED APP FAILS THESE ROWS (the rows are right):\n"
                  + "\n".join(f"  - {d}" for d in defects) + "\n" + APP_DEFECT_NOTE)
     res = _run_resuming(run_hephaestus_task, task, "Hephaestus", key)
+    contested = _contested_events(key, res)
+    if contested is not None:
+        return contested
     if not _ok(res):
         # a failed round leaves no honest PR to review — firing gate 3 anyway made Themis judge
         # whatever the workspace happened to diff to (SCRUM-37 round 2) and muddied the verdict log
@@ -507,6 +510,57 @@ def on_design_approved_hephaestus(event):
     if not diff:
         return []  # nothing pushed to review → don't fire the gate on an empty change
     return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
+
+
+MAX_DEFECT_CONTESTS = int(os.getenv("MAX_DEFECT_CONTESTS", "1"))
+_DEFECT_CONTESTS: dict = {}
+
+
+def _contested_events(key: str, res):
+    """The developer CONTESTED app defects against the contract (`DEFECT CONTESTED:` lines from
+    Hephaestus's contest_defect): each row goes to the test designer as a dispute — the door a row
+    disputed by Artemis's run already uses. None = nothing contested, the caller goes on as before.
+
+    ONODE-60 (16 Nov 2026): QA reported a defect that was the contract's own new rule; the
+    developer said so in prose, the Definition of Done refused him three times and the chain
+    stopped with nobody holding the row. A contest that changed no code makes the next round
+    CSV-only (the developer is skipped once the corrected row is approved). When he also fixed
+    other defects, the contested rows wait as disputes and his PR goes on to gate 3 (None).
+    One contest round per card per process: the same row contested twice is two agents
+    disagreeing about the contract, and a person reads that."""
+    from core.amend_scope import contests_as_disputes, disputed_cases, parse_contests, record_disputed
+    contests = parse_contests(res)
+    if not contests:
+        return None
+    disputes = contests_as_disputes(contests, key)
+    n = _DEFECT_CONTESTS.get(key, 0)
+    if n >= MAX_DEFECT_CONTESTS:
+        logger.error(f"⛔ {key}: the developer contests app defects again after {n} contest round(s) — "
+                     f"QA and the developer read the contract differently; a person decides: {contests}")
+        try:
+            from core.tools.jira_ops import add_issue_comment
+            add_issue_comment(key, "⛔ QA reports an app defect and the developer contests it against the contract "
+                                   "for the second time — a person decides which reading is right:\n\n"
+                                   + "\n".join(f"- {c}" for c in contests))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"could not comment on {key}: {e}")
+        return []
+    _DEFECT_CONTESTS[key] = n + 1
+    record_disputed(disputed_cases("\n".join(disputes)))
+    if "DEFECTS CONTESTED — no code change" not in str(res or ""):
+        # he fixed some and contested others: the fix goes to gate 3, the contested rows wait
+        _CSV_DISPUTES[key] = list(dict.fromkeys((_CSV_DISPUTES.get(key) or []) + disputes))
+        _persist_disputes(key, _CSV_DISPUTES[key])
+        logger.warning(f"↩️ {key}: {len(contests)} defect(s) contested, the rest fixed — the PR goes to review, "
+                       f"the contested row(s) wait for the test designer")
+        return None
+    _mark_csv_only(key)     # the corrected row needs no developer round
+    logger.warning(f"↩️ {key}: the developer contests {len(contests)} app defect(s) against the contract — "
+                   f"to the test designer as disputes ({n + 1}/{MAX_DEFECT_CONTESTS})")
+    return [make_event("design.approved", {
+        "issue_key": key, "gaps": disputes,
+        "summary": "the developer contests these app defects: the contract makes the app's behaviour correct",
+        "requested_by": "the developer (contest_defect)", "revision": 0})]
 
 
 def _card_code_merged(key: str) -> bool:
@@ -858,6 +912,9 @@ def on_code_rejected(event):
         f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
         f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "
         f"contract, say so in your summary instead of inventing a test for it.", "Hephaestus", key)
+    contested = _contested_events(key, res)
+    if contested is not None:
+        return contested
     if not _ok(res):
         logger.warning(f"gate3: revision round for {key} did not finish cleanly")
         return []
@@ -1090,6 +1147,13 @@ def on_deploy_done(event):
     # defects ride the developer round that her testcsv.approved starts (_APP_DEFECTS).
     from core.amend_scope import parse_app_defects, parse_disputes as _pd
     defects = parse_app_defects(res)
+    waiting = _CSV_DISPUTES.get(key) or []
+    if defects and waiting:
+        # a row the developer already contested (and whose dispute still waits) is the test
+        # designer's now — reporting it to him again is the loop contest_defect was built to end
+        from core.amend_scope import defect_cases, disputed_cases
+        held = {(c, t) for c, ts in disputed_cases("\n".join(waiting)).items() for t in ts}
+        defects = [d for d in defects if not (set(defect_cases(d)) & held)]
     if defects:
         failed["app_defects"] = defects
         n = _APP_DEFECT_ROUNDS.get(key, 0)
@@ -1110,7 +1174,7 @@ def on_deploy_done(event):
     # A row Artemis's RUN disputes (dispute_test_row) goes back to Athena — through the cross-card
     # revision when there is one (the next Athena round reads _CSV_DISPUTES), else on its own.
     from core.amend_scope import parse_disputes
-    disputes = parse_disputes(res)
+    disputes = list(dict.fromkeys(parse_disputes(res) + (_CSV_DISPUTES.get(key) or [])))
     if disputes:
         _CSV_DISPUTES[key] = disputes
         _persist_disputes(key, disputes)
@@ -1160,7 +1224,12 @@ _APP_DEFECT_ROUNDS: dict = {}
 _APP_DEFECTS: dict = {}   # defects waiting for the developer round Athena's testcsv.approved starts
 APP_DEFECT_NOTE = ("These rows are right and the deployed app fails them on QA. Reproduce each in a test that "
                    "behaves like the real page or service (a hand-made fake DOM element that keeps textContent "
-                   "and innerHTML apart hid ONODE-53's bug), see it red, fix the code, and push.")
+                   "and innerHTML apart hid ONODE-53's bug), see it red, fix the code, and push.\n"
+                   "QA judged each row against the test design. If a rule of THIS card's contract says the app "
+                   "is doing the right thing for a row (the row describes behaviour this card changed on purpose), "
+                   "do not change the code and do not write a test to argue it: call "
+                   "contest_defect(case_id, rule_id, reason) naming that rule's id, then task_complete. The row "
+                   "goes to the test designer. A defect no rule of the contract excuses is yours to fix.")
 
 MAX_DESIGN_MISMATCH_ROUNDS = int(os.getenv("MAX_DESIGN_MISMATCH_ROUNDS", "1"))
 _DESIGN_MISMATCH_ROUNDS: dict = {}

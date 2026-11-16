@@ -336,6 +336,46 @@ def parse_app_defects(text) -> list:
     return [m.group(0).strip() for m in re.finditer(r"APP DEFECT:[^\n]+", str(text or ""))]
 
 
+# A DEFECT THE DEVELOPER CONTESTS. Artemis's `report_app_defect` says "the row is right, the app
+# is wrong"; until 16 Nov 2026 the developer had no way to answer "the app is right: the contract
+# says so". ONODE-60: handed "TC-004 expects the txn_id stored as received" against a contract
+# whose B2 says it is trimmed, Hephaestus changed nothing, wrote the reason in his summary (a
+# sentence the chain cannot read), and the Definition of Done refused his task_complete three
+# times. `contest_defect` records the contest against a NAMED contract obligation; the round ends
+# with these lines and the chain sends each row to the test designer as a dispute.
+def defect_cases(text) -> list:
+    """[(CARD, CaseID)] named by the `APP DEFECT:` lines of a task, in order, no duplicates."""
+    out = []
+    for m in re.finditer(r"APP DEFECT:\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*:\s*(TC-\d+)", str(text or "")):
+        pair = (_norm_key(m.group(1)), m.group(2).upper())
+        if pair not in out:
+            out.append(pair)
+    return out
+
+
+def format_contests(rows) -> str:
+    return "\n".join(f"DEFECT CONTESTED: {r.get('card')}: {r.get('case_id')} — {r.get('rule_id')}: "
+                     f"«{str(r.get('rule') or '').strip()[:240]}» — {str(r.get('reason') or '').strip()[:240]}"
+                     for r in rows or [])
+
+
+def parse_contests(text) -> list:
+    return [m.group(0).strip() for m in re.finditer(r"DEFECT CONTESTED:[^\n]+", str(text or ""))]
+
+
+def contests_as_disputes(lines, contract_card="") -> list:
+    """Each `DEFECT CONTESTED: <CARD>: <TC> — <rule>…` as the `CSV DISPUTE:` line Athena's round
+    reads — the same door a row disputed by Artemis's run goes through."""
+    out = []
+    for line in lines or []:
+        m = re.match(r"DEFECT CONTESTED:\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*:\s*(TC-\d+)\s*[—-]\s*(.*)", line)
+        if m:
+            whose = f" of {contract_card}'s contract" if contract_card else " of the contract"
+            out.append(f"CSV DISPUTE: {_norm_key(m.group(1))}: {m.group(2).upper()} — the developer contests the "
+                       f"app defect reported on this row: rule{whose} {m.group(3).strip()}")
+    return out
+
+
 def parse_design_mismatch(text) -> list:
     """`DESIGN MISMATCH: …` lines from Artemis's summary (core/visual_review.design_mismatch_line)."""
     return [m.group(0).strip() for m in re.finditer(r"DESIGN MISMATCH:[^\n]+", str(text or ""))]

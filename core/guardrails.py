@@ -381,6 +381,13 @@ _REG = [
        "A finding closes only when its replay against the deployed system reports CLOSED.",
        "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
        {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
+    _g("tool.contest_cites_contract", "tool",
+       "A developer may answer an app defect QA reported with a contest instead of a fix only for a "
+       "defect the round was handed and only against an obligation the card's contract really has; "
+       "the row then goes to the test designer as a dispute, once per card.",
+       "ONODE-60 (16 Nov 2026): handed a 'defect' that was the contract's own new rule, Hephaestus "
+       "rightly changed nothing and the Definition of Done refused his task_complete three times",
+       {"Hephaestus": ("agents.hephaestus.agent:contest_defect", ("contest_defect refused", "has no obligation"))}),
     _g("security.round_attacked", "completion",
        "Every red-team round leaves a record of what it did; a round that stalled, halted, was refused "
        "or sent fewer than ARES_MIN_PROBES requests without a finding is NOT read as 'nothing found' — "

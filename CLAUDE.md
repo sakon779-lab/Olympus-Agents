@@ -450,6 +450,26 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   them in `modifies.cards`; ONODE-42's 8 rows across 3 cards would otherwise have read as ENVIRONMENT RED at the run
   (`amend_scope.required_headers` / `rows_missing_header`, `evals/test_cross_card_amend.py` §4d).
 - **A correct row the app fails goes to the developer (9 Nov 2026, ONODE-53).** Artemis's `report_app_defect` (only after a run, a real row of the CURRENT card) ends the round with `APP DEFECT:` lines; `on_deploy_done` sends them as `code.rejected` once per card per process (with disputes, Athena goes first and the defects ride the developer round her approval starts). Before, his only verb was `dispute_test_row` and a right row went to Athena. Same card: rows a run disputed are the round's own work at Athena's amend-scope check (`amend_scope.disputed_cases`), and `artifact.ui_state_rows` also refuses `HTML contains` of a text only an acted state shows. `evals/incidents/2026-11-09-onode53.md`.
+- **A row another card's contract declares is amended before anything follows it, and a developer who is right can
+  say so (16 Nov 2026, ONODE-60).** ONODE-60 trims the gateway txn_id; ONODE-12's delivered TC-004 said "stored as
+  received". Prometheus declared the row in `modifies.cards` and then four places let it through: Athena's
+  delivered-file paragraph (added that morning) read as forbidding the amendment; gate 2 logged the unchanged
+  declared row as "not a gap"; Artemis reported the red as an APP DEFECT of "ONODE-60 TC-004" (the card has a
+  TC-004 of its own) and, in the recovery round, rewrote ONODE-12's test ahead of its row — green suite, merged
+  PR, a spec and a CSV on main saying opposite things; and Hephaestus, handed a "defect" that was the contract's
+  own B2, changed nothing and was refused by the Definition of Done three times. Now: the paragraph speaks of THIS
+  file and lists `modifies.cards` rows as the round's work; `amend_scope.csv_amended_on_main` (a commit of the
+  changing card has touched that card's CSV on origin/main) makes a declared-unchanged row a gap at gate 2
+  (`review.amend_scope`) and refuses a declared test changed ahead of its row (`tool.spec_amend_scope`);
+  `report_app_defect` takes only a row of THIS card the last run shows red (the hook keeps the red by card);
+  and Hephaestus has `contest_defect(case_id, rule_id, reason)` (`tool.contest_cites_contract`: a handed defect,
+  a real obligation of the contract) — the round ends `DEFECTS CONTESTED — no code change`, the chain
+  (`_contested_events`) sends each row to Athena as a `CSV DISPUTE`, marks the round CSV-only so the developer is
+  skipped, and stops for a person on a second contest of the card (`MAX_DEFECT_CONTESTS`). The same day's two
+  wrong gates at Athena's save (a constraint a DELIVERED card declared; a two-step expectation read as its first
+  status) and Hermes's smoke posting an example's wire description (`raw_body` + `content_type`, ONODE-61) are
+  in `evals/incidents/2026-11-16-onode60-two-gates.md`, `…-onode60-declared-row-unamended.md`,
+  `…-onode61-smoke-wire-form.md`. `evals/test_defect_contest.py`, `evals/test_cross_card_amend.py` §7–8.
 - **A rule another card owns is computed by ITS oracle (9 Nov 2026, `contract.delivered_oracles_agree`).** ONODE-23
   re-stated pass pricing as car 500/month in both examples and rules_code; the self-check passed because both copies
   were wrong. `core/oracle_agreement.disagreements` runs every delivered same-endpoint oracle on the contract's

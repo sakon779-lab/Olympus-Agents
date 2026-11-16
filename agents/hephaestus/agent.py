@@ -173,6 +173,7 @@ Guessing argument names gets your action REJECTED and wastes steps. Use these EX
 8. `git_push(branch_name)`
 9. `git_pull(branch_name)`
 10. `create_pr(title, body, base_branch, head_branch)` — args are ONLY `title`, `body`, `base_branch`, `head_branch`. There is NO `description`, NO `source_branch`, NO `target_branch`. Example: {{ "action": "create_pr", "args": {{ "title": "SCRUM-XX: ...", "body": "..." }} }}
+12. `contest_defect(case_id, rule_id, reason)` — ONLY in a round that was handed an `APP DEFECT:` line, and only when a rule of THIS card's contract says the app is right: names the row and that rule's id (e.g. "B2"). The round then ends with no code change.
 11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
 
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
@@ -650,8 +651,75 @@ def extract_code_block(content: str, tool_calls: list, is_markdown_mode: bool = 
     return big, False
 
 
+_ROUND_TASK = {"text": ""}     # the round's task, for contest_defect (set by run_hephaestus_task)
+
+
+def contest_defect(case_id: str, rule_id: str, reason: str) -> str:
+    """This round was handed an APP DEFECT and the app is RIGHT: the card's contract says so.
+
+    ONODE-60 (16 Nov 2026): QA reported "TC-004 expects the txn_id stored exactly as received";
+    the card's own B2 says it is stored trimmed. Hephaestus changed nothing — correctly — said so
+    in his summary, and the Definition of Done refused task_complete three times ("you changed
+    TEST files but NO source files"): a developer who is right had no way to finish. A contest
+    names the defect's row and the contract obligation that makes the app's behaviour correct;
+    the round then ends without a code change and the chain sends the row to the test designer.
+    Only for a defect this round was handed, only against an obligation the contract really has."""
+    from core.amend_scope import defect_cases
+    from core.agent_context import get_issue_key
+    from core.guard_runtime import run_state
+    card = str(get_issue_key() or "").strip().upper()
+    case_id, rule_id = str(case_id or "").strip().upper(), str(rule_id or "").strip().upper()
+    handed = defect_cases(_ROUND_TASK.get("text"))
+    if not handed:
+        return ("❌ contest_defect refused: this round was not handed an app defect (no `APP DEFECT:` line in "
+                "your task). It answers a defect QA reported — nothing else. A reviewer's gap you disagree with "
+                "goes in your task_complete summary.")
+    mine = [(c, t) for c, t in handed if t == case_id]
+    if not mine:
+        return (f"❌ contest_defect refused: {case_id or '(no case_id)'} is not a defect this round was handed. "
+                f"Handed: {', '.join(f'{c} {t}' for c, t in handed)}.")
+    if not str(reason or "").strip():
+        return "❌ contest_defect refused: `reason` is required — what the app does, and why that rule makes it right."
+    try:
+        from core.contract_store import contract_from_git
+        from core.test_obligations import obligations
+        rules = {o.id.upper(): o.text for o in obligations(contract_from_git(card))} if card else {}
+    except Exception:  # noqa: BLE001
+        rules = {}
+    if not rules:
+        return (f"❌ contest_defect refused: no design contract could be read for {card or 'this card'} — a contest "
+                f"rests on a contract obligation. Fix the defect, or end the round saying what is missing.")
+    if rule_id not in rules:
+        return (f"❌ contest_defect refused: {card}'s contract has no obligation {rule_id or '(no rule_id)'}. A "
+                f"contest names the rule that makes the app's behaviour CORRECT — ids: {', '.join(sorted(rules))[:400]}. "
+                f"If no rule of the contract says the app is right, the row stands: fix the app.")
+    rows = run_state("hephaestus.contested").setdefault("rows", [])
+    entry = {"card": mine[0][0], "case_id": case_id, "rule_id": rule_id, "rule": rules[rule_id][:300],
+             "reason": str(reason).strip()[:300]}
+    rows[:] = [r for r in rows if r.get("case_id") != case_id] + [entry]
+    left = [f"{c} {t}" for c, t in handed if t not in {r["case_id"] for r in rows}]
+    return (f"✅ Contest recorded: {entry['card']} {case_id} against {card} {rule_id} — «{rules[rule_id][:200]}». "
+            f"Do NOT change the code for this row and do not write a test to argue it. "
+            + (f"Still yours to fix or contest: {', '.join(left)}. " if left else
+               "Every defect handed to you is now contested: call task_complete — no code change and no PR are "
+               "expected. ")
+            + "The chain sends each contested row to the test designer with the rule you cited.")
+
+
+def _contested_rows() -> list:
+    from core.guard_runtime import run_state
+    return list(run_state("hephaestus.contested").get("rows") or [])
+
+
+def _every_defect_contested(rows: list) -> bool:
+    from core.amend_scope import defect_cases
+    handed = {t for _c, t in defect_cases(_ROUND_TASK.get("text"))}
+    return bool(handed) and handed <= {r.get("case_id") for r in rows}
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
+    "contest_defect": contest_defect,
     "edit_file": edit_file, "replace_function": replace_function,
     "move_functions": move_functions,
     "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
@@ -786,6 +854,12 @@ TOOL_SCHEMAS = {
         "required": ["package_name"],
         "file_path": False,
         "description": "Installs a Python/System package."
+    },
+    "contest_defect": {
+        "required": ["case_id", "rule_id", "reason"],
+        "file_path": False,
+        "description": "Answer an APP DEFECT this round was handed when the card's contract makes the app's "
+                       "behaviour correct: names the row and the contract obligation (e.g. B2). No code change."
     },
     "task_complete": {
         "required": [],
@@ -1441,6 +1515,15 @@ def _turn(st: dict) -> dict:
                     contract_revision = bool(contract_files) and not source_files and has_changes
 
                     # === CASE A: Code Mode ===
+                    # EVERY defect this round was handed is contested (contest_defect) and no source
+                    # changed: the honest finish. The contest lines are the result the chain reads.
+                    _contested = _contested_rows()
+                    if task_mode == "code" and _contested and not source_files \
+                            and _every_defect_contested(_contested):
+                        from core.amend_scope import format_contests
+                        print(f"↩️ {len(_contested)} defect(s) contested against the contract — no code change")
+                        raise _Done("↩️ DEFECTS CONTESTED — no code change\n" + format_contests(_contested)
+                                    + "\n\n" + str(args.get("summary") or "").strip())
                     if task_mode == "code":
                         if not has_changes:
                             # HONEST EXIT, verified by code: the branch adds nothing to origin/main
@@ -1587,6 +1670,9 @@ def _turn(st: dict) -> dict:
                 else:
                     task_finished = True
                     completion_summary = str(args.get('summary') or 'Done')
+                    if _contested_rows():      # some defects fixed, some contested: both are said
+                        from core.amend_scope import format_contests
+                        completion_summary += "\n" + format_contests(_contested_rows())
                     step_outputs.append(f"Task Completed: {args.get('summary', 'Done')}")
                     break
 
@@ -2131,6 +2217,7 @@ def run_hephaestus_task(task: str, job_id: str = None, max_steps: int = 75,
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
 
+    _ROUND_TASK["text"] = str(task or "")
     try:
         print(f"\n==================================================")
         print(f"🔨 Launching Hephaestus (The Builder)...")

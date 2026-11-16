@@ -7,6 +7,7 @@ guardrails:
   - review.amend_scope
   - tool.amend_scope
   - completion.tests_must_pass
+  - tool.contest_cites_contract
 ---
 
 # What happened
@@ -49,9 +50,14 @@ answers; the hook and `report_app_defect` on ONODE-60's run) and `evals/test_ame
 
 # What it did not settle
 
-- A developer handed a "defect" that is the contract's own rule has no verb to say so; his round
-  ends on three refusals of the Definition of Done. With the row disputed instead, the case should
-  not reach him, but the dead end is still there.
+- A developer handed a "defect" that is the contract's own rule had no verb to say so; his round
+  ended on three refusals of the Definition of Done. Closed the same day (the user: "แก้ทางตันของ
+  Hephaestus เลย"): `contest_defect(case_id, rule_id, reason)` — only a defect the round was handed,
+  only against an obligation the contract really has (`tool.contest_cites_contract`). The round
+  then finishes with no code change, its result carries `DEFECT CONTESTED:` lines, and the chain
+  sends each row to the test designer as a dispute and skips the developer once the corrected row
+  is approved; a second contest of the card is a person's. `evals/test_defect_contest.py` drives
+  the real loop on this round's state: refused without the contest, finished with it.
 - The paragraph that misled Athena was written to cure a different loop (re-typing delivered
   files). A first-message paragraph is read as a rule about everything it could be about.
 

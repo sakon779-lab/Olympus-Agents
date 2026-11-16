@@ -30,6 +30,7 @@ tools:
 - replace_function
 - move_functions
 - git_setup_workspace
+- contest_defect
 - git_commit
 - git_push
 - git_pull
@@ -57,6 +58,7 @@ guardrails:
 - runtime.one_action_per_turn
 - loop.no_action_cap
 - loop.write_reject_cap
+- tool.contest_cites_contract
 - loop.intervention_cap
 - loop.repeated_read
 - loop.repeat_call
