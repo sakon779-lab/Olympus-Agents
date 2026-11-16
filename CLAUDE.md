@@ -161,6 +161,17 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   goes to the GPU; everyone else reranks on CPU (seconds). And only ONE owner per machine (10 Nov 2026): the Claude app starts an Apollo server per conversation, so the first takes an OS file lock (`reranker.claim_gpu_slot`, `%TEMP%/olympus_reranker_gpu.lock`, released by the OS when it exits) and later servers rerank on CPU — two of them had held 2.2 GB while another session needed the card. Read `.env` values through `settings`,
   never `os.getenv` (`VLM_API_KEY` fell the same way that morning). `evals/test_reranker.py`.
 
+- **A code sync asks each question once (16 Nov 2026).** A file sync summarised EVERY node of a touched file with
+  an LLM call, and the card matcher asked again about every unlinked node whose path merely ended with the file's
+  basename (ten `agent.py` answered for one) — a "none of these" left no trace. Apollo made 19,721 LLM calls that
+  day (more output tokens than any other agent) and the daemon's code step passed its 1800 s limit six rounds in a
+  row. Now `carry_unchanged` keeps the summary, vector and chunks of a node whose source is the same (line numbers
+  follow); the matcher's question is fingerprinted on the node (`map_asked` = summary + cards offered) and asked
+  again only when one of the two changes; a failed call returns `None` and is never remembered as a "no"; the file
+  filter is the whole path. In `run_kb_sync` a step that times out is a failed STEP (exit 124) — the round goes on
+  and the state names it. A full sync still re-derives everything on purpose. `evals/test_code_sync_asks_once.py`,
+  `evals/incidents/2026-11-16-kb-sync-asks-again.md`.
+
 ## Critical Patterns
 
 ### Content Detachment ("Reference Pattern")

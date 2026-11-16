@@ -1264,6 +1264,75 @@ def _node_id_for(data: dict) -> str:
     return f"{data['file_path']}::{data['name']}"
 
 
+# a summary that is the summarizer's failure, not a summary — never carried forward
+_NOT_A_SUMMARY = ("Failed to generate summary", "Error:")
+
+
+def _same_source(a, b) -> bool:
+    return (a or "").replace("\r\n", "\n") == (b or "").replace("\r\n", "\n")
+
+
+def carry_unchanged(nodes: list) -> int:
+    """A node whose source text the graph already holds keeps its summary and its vectors.
+
+    A file sync summarised EVERY node of the file with an LLM call, re-embedded it and rewrote its
+    chunks — whatever had changed in the file. One edited line in a 300-function agent.py was 300
+    summaries; the daemon syncs every file touched inside its lookback on every round, so the same
+    unchanged functions were summarised again every 30 minutes for as long as the file stayed in
+    the window. On 16 Nov 2026 a day of commits to Olympus's largest files put the code step over
+    the round's 1800 s limit: six rounds failed in a row (no Jira sync, no status sync, no drift
+    check for three hours) and each failure lengthened the next round's lookback.
+
+    The question "what does this code do" has the same answer while the code is the same, so it is
+    asked once: same node id + same snippet + same docstring + same value = the stored summary,
+    its embedding and its chunks stand. Only lineno/end_lineno are refreshed (code above it moved).
+    Returns how many nodes were carried."""
+    if not nodes:
+        return 0
+    by_id = {}
+    driver = GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+    try:
+        with driver.session() as session:
+            ids = [_node_id_for(n) for n in nodes]
+            for i in range(0, len(ids), 200):
+                for r in session.run(
+                        "MATCH (c:CodeNode) WHERE c.node_id IN $ids "
+                        "RETURN c.node_id AS id, c.code_snippet AS code, c.docstring AS doc, "
+                        "c.value AS value, c.type AS type, c.ai_summary AS summary, "
+                        "c.embedding AS embedding, COUNT { (c)-[:HAS_CHUNK]->(:CodeChunk) } AS chunks",
+                        ids=ids[i:i + 200]):
+                    by_id[r["id"]] = r.data()
+    except Exception as e:  # noqa: BLE001 — the graph not answering means "summarise as before"
+        logger.warning(f"⚠️ could not read the stored nodes ({str(e)[:120]}) — nothing carried")
+        return 0
+    finally:
+        driver.close()
+
+    carried = 0
+    for n in nodes:
+        have = by_id.get(_node_id_for(n))
+        if not have or n.get("ai_summary"):
+            continue
+        summary = (have.get("summary") or "").strip()
+        if not summary or summary.startswith(_NOT_A_SUMMARY) or not have.get("embedding"):
+            continue
+        if (have.get("type") or "function") != (n.get("type") or "function"):
+            continue
+        if not _same_source(have.get("code"), n.get("code_snippet")):
+            continue
+        if not _same_source(have.get("doc"), n.get("docstring")):
+            continue
+        if (have.get("value") or None) != (n.get("value") or None):
+            continue
+        n["ai_summary"] = have["summary"]
+        n["_embedding"] = have["embedding"]
+        n["_chunks_kept"] = bool(have.get("chunks")) or not n.get("code_snippet")
+        carried += 1
+    if carried:
+        logger.info(f"♻️ {carried}/{len(nodes)} โหนดไม่เปลี่ยน — ใช้สรุปและเวกเตอร์เดิม (ไม่เรียก LLM)")
+    return carried
+
+
 def _merge_scoped_edge(session, caller_id: str, called_name: str, rel_type: str,
                        callee_filter: str = "") -> None:
     """SCRUM-44: resolve ปลายทาง edge แบบมีขอบเขต — ไฟล์เดียวกันก่อน, ไม่เจอค่อย epic เดียวกัน,
@@ -1355,7 +1424,8 @@ def ingest_code_to_graph(nodes_data: list):
             summary = data.get("ai_summary", "")
             # 🌟 [FIX] ปรับลดเหลือ 2000 เพื่อให้รอดแน่ๆ (โมเดลส่วนใหญ่รับได้สบาย)
             safe_summary = summary[:2000] if summary else ""
-            embedding = get_text_embedding(safe_summary) if safe_summary else []
+            # carry_unchanged: the same summary has the same vector — not embedded again
+            embedding = data.get("_embedding") or (get_text_embedding(safe_summary) if safe_summary else [])
             # embedding ว่าง = embed ล้มเหลว — เก็บ null แทน [] เพื่อไม่ให้ vector search พัง
             if not embedding:
                 logger.warning(f"⚠️ Embedding failed for node {data['name']}, storing null embedding")
@@ -1401,7 +1471,7 @@ def ingest_code_to_graph(nodes_data: list):
             """
             session.run(query_epic, node_id=node_id, epic_key=epic_key)
 
-            if code_snippet:
+            if code_snippet and not data.get("_chunks_kept"):
                 chunks = chunk_code_with_sliding_window(
                     name=data['name'],
                     docstring=data.get('docstring', ''),
@@ -1456,6 +1526,17 @@ def ingest_code_to_graph(nodes_data: list):
 
 
 # ========================= AI AUTO MAPPER FUNCTIONS =========================
+def _file_spellings(path: str) -> list:
+    """Every way the graph may have written this file's path (the ingester stores str(Path))."""
+    raw = str(path or "")
+    native = str(Path(raw)) if raw else ""
+    out = []
+    for one in (native, raw, native.replace(chr(92), "/"), raw.replace("/", chr(92))):
+        if one and one not in out:
+            out.append(one)
+    return out
+
+
 def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> int:
     """SCRUM-43(b): link code to tickets that literally name it, before any LLM is consulted.
 
@@ -1475,10 +1556,12 @@ def run_exact_match_pass(session, epic_key: str, specific_file: str = None) -> i
       AND NOT coalesce(c.type, '') IN ['doc_section', 'module']
     """
     if specific_file:
-        normalized_path = specific_file.replace("\\", "/")
-        node_query += f"  AND c.file_path ENDS WITH '{os.path.basename(normalized_path)}'\n"
+        # THIS file — it was "path ENDS WITH <basename>", so one changed agent.py read every
+        # agent's agent.py (16 Nov 2026)
+        node_query += "  AND c.file_path IN $files\n"
     node_query += " RETURN c.node_id AS node_id, c.name AS name, c.file_path AS file_path"
-    nodes = [r.data() for r in session.run(node_query, epic_key=epic_key)]
+    nodes = [r.data() for r in session.run(node_query, epic_key=epic_key,
+                                           files=_file_spellings(specific_file))]
     if not nodes:
         return 0
     # a name's ambiguity is counted over the WHOLE epic, never over the unlinked/one-file subset
@@ -1540,14 +1623,16 @@ def get_unmapped_code_nodes(session, epic_key: str, specific_file: str = None) -
     """
     
     if specific_file:
-        normalized_path = specific_file.replace("\\", "/")
-        base_query += f"  AND c.file_path ENDS WITH '{os.path.basename(normalized_path)}'\n"
+        # THIS file, not every file with its basename: with "ENDS WITH agent.py" each of seven
+        # changed agent.py files put all 262 unlinked nodes of every agent's agent.py before the
+        # LLM — 1,834 questions a round for those alone (16 Nov 2026)
+        base_query += "  AND c.file_path IN $files\n"
         
     base_query += (" RETURN c.node_id AS node_id, c.name AS name, c.type AS type, c.ai_summary AS summary,"
-                   " c.embedding AS embedding, c.file_path AS file_path")
+                   " c.embedding AS embedding, c.file_path AS file_path, c.map_asked AS map_asked")
 
     from core.tools.neo4j_ops import semantic_linkable
-    result = session.run(base_query, epic_key=epic_key)
+    result = session.run(base_query, epic_key=epic_key, files=_file_spellings(specific_file))
     # plain-word names and imports blocks link only when a card names them as code (12 Nov 2026)
     return [r.data() for r in result if semantic_linkable(r["name"] or "", r["type"] or "")]
 
@@ -1643,18 +1728,38 @@ def ask_llm_to_match(code_name, code_summary, candidates, file_path: str = "") -
 
         if '<!DOCTYPE html>' in raw_text or 'Cloudflare' in raw_text or 'Bad gateway' in raw_text:
             logger.error(f"❌ LLM returned HTML error page instead of JSON for {code_name}")
-            return []
+            return None
+        if raw_text.strip().startswith("Error:"):       # query_qwen's own failure string
+            logger.error(f"❌ the matcher did not answer for {code_name}: {raw_text.strip()[:120]}")
+            return None
 
         match = re.search(r'\{.*\}', raw_text.replace('\n', ' '), re.DOTALL)
         if match:
             parsed = json.loads(match.group(0))
-            return parsed.get("matched_tickets", [])
+            return list(parsed.get("matched_tickets") or [])
         logger.warning(f"⚠️ no JSON object in the matcher's reply for {code_name} "
                        f"({len(raw_text)} chars) — nothing linked")
-        return []
+        return None
     except Exception as e:
         logger.error(f"❌ LLM Parsing Error for {code_name}: {e}")
-        return []
+        return None
+
+
+def question_print(summary: str, candidates: list) -> str:
+    """What the matcher is asked, as one fingerprint: the code's summary and the cards offered.
+
+    The matcher's normal answer is "none of these", and that answer left no trace — so every sync
+    asked it again about every unlinked node (2,700 of Olympus's 3,738) and paid for the same
+    "no". The same summary offered the same cards is the same question: it is asked once. It is
+    asked again when the code changes (a new summary) or when a card it has never been offered
+    comes near (a new candidate) — the two things that can change the answer."""
+    import hashlib
+    cards = ",".join(sorted(str(c.get("ticket_id") or "") for c in candidates or []))
+    return hashlib.sha1(((summary or "").strip() + "\n" + cards).encode("utf-8")).hexdigest()
+
+
+def remember_asked(session, node_id: str, fingerprint: str) -> None:
+    session.run("MATCH (c:CodeNode {node_id: $id}) SET c.map_asked = $fp", id=node_id, fp=fingerprint)
 
 
 def link_code_to_tickets(session, node_id, ticket_ids):
@@ -1739,6 +1844,7 @@ def run_auto_mapper(epic_key: str = "", target_file: str = None):
                 
             logger.info(f"🔍 พบ CodeNode ที่ยังไม่ได้จับคู่ {len(unmapped_nodes)} โหนด")
             success_count = 0
+            skipped = 0
 
             for i, node in enumerate(unmapped_nodes):
                 node_id = node['node_id']
@@ -1756,8 +1862,16 @@ def run_auto_mapper(epic_key: str = "", target_file: str = None):
                     logger.warning(f"⚠️ ไม่พบตั๋วที่ใกล้เคียงสำหรับ {name}")
                     continue
 
+                asked = question_print(summary, candidates)
+                if node.get("map_asked") == asked:
+                    skipped += 1
+                    continue
+
                 matched_tickets = ask_llm_to_match(name, summary, candidates,
                                                    file_path=node.get("file_path", ""))
+                if matched_tickets is None:      # no verdict (the LLM failed) — ask again next time
+                    continue
+                remember_asked(session, node_id, asked)
 
                 if matched_tickets:
                     logger.info(f"✅ AI จับคู่ {name} เข้ากับตั๋ว: {matched_tickets}")
@@ -1765,6 +1879,9 @@ def run_auto_mapper(epic_key: str = "", target_file: str = None):
                     success_count += 1
                 else:
                     logger.info(f"🤷 AI มองว่า {name} ไม่ตรงกับตั๋วใบไหนเลยใน Candidate")
+
+            if skipped:
+                logger.info(f"⏭️ {skipped} โหนดเคยถามด้วยสรุปเดิมและการ์ดชุดเดิมแล้ว — ไม่ถามซ้ำ")
 
             dropped = drop_undiscriminating_links(session, epic_key)
             if dropped:
@@ -1821,6 +1938,7 @@ def run_code_file_sync(file_path: str, epic_key: str = "") -> str:
             return msg
 
         logger.info("\n" + "=" * 40 + "\n🧠 STEP 2: AI Summarization\n" + "=" * 40)
+        carry_unchanged(raw_nodes)          # same source = same summary and vectors, no LLM
         processed_nodes = process_extracted_nodes(raw_nodes)
 
         logger.info("\n" + "=" * 40 + "\n🕸️ STEP 3: Graph Ingestion\n" + "=" * 40)

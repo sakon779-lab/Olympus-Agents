@@ -199,6 +199,32 @@ check("ไม่สั่ง probe ก็ไม่ยิง (รอบปกต�
       "probe" not in rep)
 kb.run_probe = orig_probe
 
+print("== a step that runs out of time is a failed step, not a failed round (16 Nov 2026) ==")
+# the code step hit the 1800 s limit six rounds in a row: the exception left run_round, so the
+# drift checks never ran and no state was written — the watchdog only saw "no round for 3 h"
+_orig_limit = kb.STEP_TIMEOUT_S
+kb.STEP_TIMEOUT_S = 2
+try:
+    rc, out = kb._default_runner(["timeit", "-n", "1", "-r", "1", "import time; time.sleep(30)"])
+finally:
+    kb.STEP_TIMEOUT_S = _orig_limit
+check("the real runner returns a verdict instead of raising", rc == kb.STEP_TIMED_OUT)
+check("…and its text names the step and the limit", "timed out after 2s" in out and "timeit" in out)
+
+
+def runner_code_times_out(args):
+    if args[0] == "tools.sync_registered_code":
+        return kb.STEP_TIMED_OUT, "⏱️ tools.sync_registered_code 2: timed out after 1800s"
+    return runner_clean(args)
+
+
+rep = kb.run_round(runner=runner_code_times_out)
+check("the round finishes: the timed-out step is not ok, the others are",
+      rep["steps"]["code"]["ok"] is False and rep["steps"]["jira"]["ok"] and rep["ok"] is False)
+check("…the drift checks after it still ran", rep["drift"]["board"]["clean"] and rep["drift"]["kb_coverage"]["clean"])
+check("…and the state says which step and why", "timed out" in rep["steps"]["code"]["tail"])
+check("…the scheduler reads a red round (exit 1), not a crash (2)", kb.verdict_code(rep) == 1)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -60,11 +60,26 @@ def _default_runner(args: list) -> tuple:
     # and decoding that output as UTF-8 killed the round — the daemon then sat dead from
     # 26 Aug to 3 Nov 2026 without anyone noticing. errors="replace": a log line is never fatal.
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
-    r = subprocess.run([sys.executable, "-m"] + args, cwd=ROOT, env=env,
-                       capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=1800)
+    try:
+        r = subprocess.run([sys.executable, "-m"] + args, cwd=ROOT, env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=STEP_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        # A step that runs out of time is a FAILED STEP, not a failed round. 16 Nov 2026: the code
+        # step hit this limit six rounds in a row; the exception left run_round, so no drift check
+        # ran, no state was written (the watchdog saw "no round for 3 h") and the reason was one
+        # line in a Jenkins console. The round goes on and the state names the step.
+        def _text(b):
+            return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        out = (_text(e.stdout) + _text(e.stderr)).strip()
+        return STEP_TIMED_OUT, (out[-1600:] + f"\n⏱️ {' '.join(args)}: timed out after {STEP_TIMEOUT_S}s "
+                                              f"and was stopped — the rest of the round went on").strip()
     out = ((r.stdout or "") + (r.stderr or "")).strip()
     return r.returncode, out[-2000:]
+
+
+STEP_TIMEOUT_S = int(os.getenv("KB_SYNC_STEP_TIMEOUT_S", "1800"))
+STEP_TIMED_OUT = 124          # the conventional "timed out" exit code
 
 
 PROBE_EVERY_N = int(os.getenv("KB_PROBE_EVERY_N", "4"))   # 4 รอบ × 30 นาที = ทุก 2 ชม.
