@@ -172,7 +172,7 @@ def _paths(delivered_tests) -> list:
 
 
 def evidence_problems(obligation_ids, delivered_tests, reason, contract_ids, declared, on_main, is_test,
-                      red_files) -> list:
+                      red_files, live: bool = False) -> list:
     """Why a reported gap is not accepted ([] = accepted). Every claim is opened:
     an id is an obligation of the contract · a file is a test on origin/main · a run of this round
     showed it red · the contract does not already let the developer change it."""
@@ -201,7 +201,12 @@ def evidence_problems(obligation_ids, delivered_tests, reason, contract_ids, dec
         if there is False:
             errs.append(f"{p} is not on origin/main — a test this round wrote is your own draft: fix it")
             continue
-        if p not in red:
+        if p not in red and live:
+            errs.append(f"{p} is not RED right now: the whole suite was just run on your working tree as it "
+                        f"stands and that file passed. A delivered test is evidence only while the change the "
+                        f"contract asks for is IN PLACE — make the change, leave it there, and report again"
+                        + (f" (red right now: {', '.join(sorted(red))[:300]})" if red else " (nothing is red right now)"))
+        elif p not in red:
             errs.append(f"{p} has not been RED in a test run of this round. A delivered test is evidence only "
                         f"when a run shows it failing against the change the contract asks for: make the change, "
                         f"run the project's tests, then report the files that run shows red"

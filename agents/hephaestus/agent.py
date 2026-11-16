@@ -174,7 +174,7 @@ Guessing argument names gets your action REJECTED and wastes steps. Use these EX
 9. `git_pull(branch_name)`
 10. `create_pr(title, body, base_branch, head_branch)` — args are ONLY `title`, `body`, `base_branch`, `head_branch`. There is NO `description`, NO `source_branch`, NO `target_branch`. Example: {{ "action": "create_pr", "args": {{ "title": "SCRUM-XX: ...", "body": "..." }} }}
 12. `contest_defect(case_id, rule_id, reason)` — ONLY in a round that was handed an `APP DEFECT:` line, and only when a rule of THIS card's contract says the app is right: names the row and that rule's id (e.g. "B2"). The round then ends with no code change.
-13. `report_contract_gap(obligation_ids, delivered_tests, reason)` — ONLY when an obligation of this card's contract cannot be met without changing a test that is ALREADY on origin/main and the contract does not declare that test in `modifies.unit_tests`. First make the change the contract asks for and run the project's tests; then name the obligation ids (e.g. ["B1", "B4"]), the delivered test files that run showed red, and what each asserts. Never edit a delivered test to get past it. The round then ends with nothing delivered.
+13. `report_contract_gap(obligation_ids, delivered_tests, reason)` — ONLY when an obligation of this card's contract cannot be met without changing a test that is ALREADY on origin/main and the contract does not declare that test in `modifies.unit_tests`. First make the change the contract asks for and LEAVE IT IN PLACE: the tool runs the whole suite itself on your working tree, and the gap must name EVERY delivered test file that run shows red (ids e.g. ["B1", "B4"], the files, what each asserts) — in ONE call, because the contract's author declares exactly the files a gap names. Never edit a delivered test to get past it. The round then ends with nothing delivered (restore the working tree before task_complete).
 11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
 
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
@@ -561,6 +561,46 @@ def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
     return ""
 
 
+def _first_pipe(command: str) -> int:
+    """Index of the first `|` that is a pipe: outside quotes, and not `||`. -1 when there is none."""
+    quote = ""
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "|":
+            if i + 1 < n and command[i + 1] == "|":
+                i += 2
+                continue
+            return i
+        i += 1
+    return -1
+
+
+def _split_test_pipe(command: str, workspace: str):
+    """(test run, filter) when `command` is the stack's test run piped into something else, else
+    None. Only a test run: for any other pipeline the last program's exit code is the answer the
+    agent asked for (`grep … | grep -v …`)."""
+    at = _first_pipe(str(command or ""))
+    if at <= 0:
+        return None
+    left, right = command[:at].strip(), command[at + 1:].strip()
+    if not left or not right:
+        return None
+    try:
+        from core.toolchain import active
+        tc = active(workspace=workspace, agent="Hephaestus")
+    except Exception:  # noqa: BLE001
+        tc = None
+    if tc is None or not tc.is_test_command(left) or "&&" in left or ";" in left:
+        return None
+    return left, right
+
+
 def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> str:
     workspace = settings.AGENT_WORKSPACE
 
@@ -590,38 +630,53 @@ def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> st
                 env["PATH"] = venv_scripts + os.pathsep + env.get("PATH", "")
                 env["VIRTUAL_ENV"] = venv_path
 
-        # รันคำสั่งโดยใช้ target_cwd ที่เราเลือกมา
-        result = subprocess.run(
-            command,
-            shell=True,
-            cwd=target_cwd,  # <--- ใช้ตัวแปรนี้แทน
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-            env=env,
-            input="",
-            timeout=timeout
-        )
+        def _run(cmd, stdin_text=""):
+            return subprocess.run(cmd, shell=True, cwd=target_cwd, capture_output=True, text=True,
+                                  encoding='utf-8', errors='replace', env=env, input=stdin_text,
+                                  timeout=timeout)
 
-        output = result.stdout.strip()
-        error = result.stderr.strip()
+        # A TEST RUN PIPED INTO A FILTER keeps the test run's verdict. `npx vitest run 2>&1 | tail
+        # -60` exits with tail's code, so a red suite read as "✅ Command Success" — and everything
+        # that asks "did the tests fail?" was blind: ONODE-69 r5 (16 Nov 2026) piped every run, the
+        # red-first guard therefore never saw a red and refused his source write twelve times, to
+        # max_steps; the round before, five contract-gap reports were refused as "not red". The run
+        # and the filter are executed separately: the filter decides what is SHOWN, the test run's
+        # exit code is the result, and its whole output is kept for code that reads it.
+        piped = _split_test_pipe(command, target_cwd)
+        note = ""
+        if piped:
+            left, right = piped
+            run = _run(left)
+            full = (run.stdout or "") + ("\n" + run.stderr if run.stderr else "")
+            shown = _run(right, full)
+            output = (shown.stdout or "").strip()
+            error = (shown.stderr or "").strip()
+            returncode = run.returncode or shown.returncode
+            if run.returncode:
+                note = (f"\n(Exit code {run.returncode} is the TEST RUN's own — the `| …` after it only "
+                        f"filters what you see.)")
+        else:
+            result = _run(command)
+            output = result.stdout.strip()
+            error = result.stderr.strip()
+            full = output + "\n" + error
+            returncode = result.returncode
         # The WHOLE output, for code that reads a run (which test files it showed red). What the
         # model gets below is 2,300 characters of it: ONODE-69's run had five delivered test files
         # red, two of them inside that slice — the developer named all five, the evidence check
         # saw two, the designer declared two, and the next round stopped on the other three.
         _LAST_RUN.clear()
-        _LAST_RUN.update(command=command, output=output + "\n" + error, returncode=result.returncode)
+        _LAST_RUN.update(command=command, output=full, returncode=returncode)
 
         # --- แทนที่ในส่วนแสดงผลเดิม ---
         clean_output = truncate_middle(output)
         clean_error = truncate_middle(error)
 
-        if result.returncode == 0:
+        if returncode == 0:
             return f"✅ Command Success:\n{clean_output}"
         else:
             # ในเคสพัง เราต้องแสดงทั้ง output และ error log ที่ตัดแล้ว
-            return f"❌ Command Failed (Exit Code {result.returncode}):\n{clean_output}\nERROR LOG:\n{clean_error}"
+            return f"❌ Command Failed (Exit Code {returncode}):\n{clean_output}\nERROR LOG:\n{clean_error}{note}"
 
     except subprocess.TimeoutExpired:
         return f"⏰ Command Timeout! (Over {timeout}s)."
@@ -738,6 +793,27 @@ def _every_defect_contested(rows: list) -> bool:
     return bool(handed) and handed <= {r.get("case_id") for r in rows}
 
 
+GAP_SUITE_TIMEOUT_S = int(os.getenv("GAP_SUITE_TIMEOUT_S", "900"))
+
+
+def _suite_red_now(workspace: str, tc):
+    """The stack's whole test suite, run here on the working tree as it stands: the test files it
+    shows red. None when it cannot be run (no test command, a timeout, an error) — never []."""
+    cmd = str(getattr(tc, "test", "") or "").strip() if tc is not None else ""
+    if not cmd or not workspace or not os.path.isdir(workspace):
+        return None
+    try:
+        logger.info(f"⚡ contract-gap evidence: running the whole suite here ({cmd})")
+        r = subprocess.run(cmd, shell=True, cwd=workspace, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", input="", timeout=GAP_SUITE_TIMEOUT_S)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"contract-gap evidence: the suite could not be run here ({str(e)[:120]})")
+        return None
+    from core import contract_gap as cg
+    return cg.red_test_files((r.stdout or "") + "\n" + (r.stderr or ""),
+                             lambda p: tc.classify(p) == "test", workspace)
+
+
 def report_contract_gap(obligation_ids, delivered_tests, reason: str = "") -> str:
     """The contract asks for something a DELIVERED test on origin/main pins the opposite of.
 
@@ -768,20 +844,36 @@ def report_contract_gap(obligation_ids, delivered_tests, reason: str = "") -> st
         tc = active(workspace=ws, agent="Hephaestus")
     except Exception:  # noqa: BLE001
         tc = None
-    errs = cg.evidence_problems(
-        obligation_ids, delivered_tests, reason, ids, cg.unit_tests_declared(contract),
-        cg.main_reader(ws), (lambda p: tc.classify(p) == "test") if tc else None,
-        run_state("hephaestus.red_tests").get("files") or [])
+    is_test = (lambda p: tc.classify(p) == "test") if tc else None
+    declared = cg.unit_tests_declared(contract)
+    reader = cg.main_reader(ws)
+    # THE EVIDENCE IS A RUN MADE HERE, NOW: the whole suite on the working tree as it stands. Not the
+    # developer's own runs — they were piped, cut, or of one file at a time: ONODE-69 took five chain
+    # rounds because each gap named the files one run happened to show (2, then 1, then 3), and the
+    # designer declares exactly what a gap names. When the suite cannot be run here, the red files
+    # the round's runs showed stand in.
+    live = _suite_red_now(ws, tc)
+    if live is not None:
+        cg.remember_red(run_state("hephaestus.red_tests"), live)
+    red = live if live is not None else (run_state("hephaestus.red_tests").get("files") or [])
+    errs = cg.evidence_problems(obligation_ids, delivered_tests, reason, ids, declared, reader, is_test, red,
+                                live=live is not None)
+    named = set(cg.entry(obligation_ids, delivered_tests, reason)["tests"]) \
+        | {t for g in _reported_gaps() for t in g.get("tests") or []}
+    others = [f for f in red if f not in named and f not in declared and reader(f) is True]
+    if live is not None and others and not errs:
+        errs.append(
+            f"the suite was run just now on your working tree and {len(others)} MORE delivered test file(s) are "
+            f"red that this gap does not name: {', '.join(others[:15])}. The contract's author declares exactly "
+            f"the files a gap names, so one left out costs a whole design revision. Name EVERY delivered test "
+            f"the change breaks in this one call — or, if one of them is red because of your own code, fix that "
+            f"first and report again.")
     if errs:
         return "❌ report_contract_gap refused:\n" + "\n".join(f"  - {e}" for e in errs)
     gap = cg.entry(obligation_ids, delivered_tests, reason)
     gaps = run_state("hephaestus.contract_gap").setdefault("gaps", [])
     gaps[:] = [g for g in gaps if g.get("tests") != gap["tests"] or g.get("ids") != gap["ids"]] + [gap]
-    # the designer declares exactly the files a gap names — one left out is another round lost
-    named = {t for g in gaps for t in g.get("tests") or []}
-    reader = cg.main_reader(ws)
-    others = [f for f in (run_state("hephaestus.red_tests").get("files") or [])
-              if f not in named and f not in cg.unit_tests_declared(contract) and reader(f) is True]
+    # (no live run: the files the round's own runs showed red and no gap carries are only named)
     more = (f"\n⚠️ {len(others)} other delivered test file(s) were red in this round's runs and are in no gap: "
             f"{', '.join(others[:12])}. If the SAME change breaks them, report them now (the contract's author "
             f"declares only the files a gap names); if your own code broke them, that is yours to fix."

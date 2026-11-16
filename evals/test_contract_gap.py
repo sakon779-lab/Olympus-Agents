@@ -204,6 +204,11 @@ git(ws, "checkout", "-q", "-b", "feature/ZZG-69-hephaestus-x")
 settings.__class__.AGENT_WORKSPACE = property(lambda self: ws)
 
 import agents.hephaestus.agent as ha  # noqa: E402
+
+# the tool runs the stack's whole suite itself; this throwaway repo has no vitest to run. None =
+# "could not be run here", so the red files the round's own runs showed stand in (§4c drives it live)
+_real_suite_red_now = ha._suite_red_now
+ha._suite_red_now = lambda workspace, tc: None
 import core.agent_context as ac  # noqa: E402
 import core.contract_store as cs  # noqa: E402
 import core.guard_runtime as gr  # noqa: E402
@@ -296,7 +301,55 @@ try:
         ha.run_hephaestus_task(TASK, job_id="gap_eval_partial", max_steps=14)
         check("a gap that leaves out a delivered file the same round showed red is told so, by name",
               any("1 other delivered test file(s) were red" in s and MIGR in s for s in seen), [s[:400] for s in seen[-2:]])
+        print("\n== 4c. a test run piped into a filter keeps the TEST RUN's verdict ==")
+        # ONODE-69 r5: every run was `npx vitest run … 2>&1 | tail -N`. The exit code was tail's, so a
+        # red suite read "Command Success": the red-first guard never saw a red and refused his source
+        # write twelve times, to max_steps; the round before, five gap reports were "not red".
+        put(tmp, "tailfilter.py", "import sys\nprint(sys.stdin.read()[-60:])\n")
+        TAILF = os.path.join(tmp, "tailfilter.py").replace("\\", "/")
+        check("the first real pipe is found — not one inside quotes, not `||`",
+              ha._first_pipe('grep "a|b" x || echo none') == -1 and ha._first_pipe("a 2>&1 | tail -5") == 7)
+        check("only a TEST run is split from its filter; any other pipeline keeps the last program's answer",
+              ha._split_test_pipe("npx vitest run 2>&1 | tail -60", ws) == ("npx vitest run 2>&1", "tail -60")
+              and ha._split_test_pipe("grep -rn x src | grep -v y", ws) is None
+              and ha._split_test_pipe("cd mobile && npx vitest run | tail -5", ws) is None)
+        piped_out = ha.run_sandbox_command("%s %s | %s %s" % (PY, FAKE, PY, TAILF))
+        check("a red run piped into a filter is a FAILED command, and says whose exit code that is",
+              piped_out.startswith("❌ Command Failed (Exit Code 1)") and "TEST RUN's own" in piped_out, piped_out[:300])
+        check("…the model sees what the filter let through (the tail), not the whole run",
+              "2 failed | 80 passed" in piped_out and AUDIT not in piped_out, piped_out[:300])
+        check("…and code that reads the run has ALL of it: both red files",
+              cg.red_test_files(ha._LAST_RUN["output"], is_test, ws) == [AUDIT, MIGR], ha._LAST_RUN["output"][:200])
+        import core.toolchain as _tcm  # noqa: E402
+        check("so the loop's own question 'did the tests fail?' is answered yes for a piped run",
+              _tcm.active(workspace=ws, agent="Hephaestus").parser.failed(piped_out))
+
+        print("\n== 4d. the gap's evidence is a suite run made by the TOOL, and it must be complete ==")
+        # Five chain rounds on ONODE-69: each gap named the files one of HIS runs happened to show
+        # (2, then 1, then 3) and the designer declares exactly what a gap names.
+        LIVE = {"red": [AUDIT, MIGR]}
+        ha._suite_red_now = lambda workspace, tc: list(LIVE["red"])
+        gr.reset()
+        out_l = ha.report_contract_gap(["B1"], [AUDIT], REASON)
+        check("a gap that names fewer delivered files than the tool's own run shows red is refused, naming the rest",
+              out_l.startswith("❌ report_contract_gap refused") and "1 MORE delivered test file(s)" in out_l
+              and MIGR in out_l and "in this one call" in out_l and ha._reported_gaps() == [], out_l)
+        out_l = ha.report_contract_gap(["B1", "B4"], [AUDIT, MIGR], REASON)
+        check("…naming every one of them is accepted", out_l.startswith("✅ Contract gap recorded: B1, B4 against 2"), out_l)
+        LIVE["red"] = []
+        gr.reset()
+        out_l = ha.report_contract_gap(["B1", "B4"], [AUDIT, MIGR], REASON)
+        check("a tree put back before reporting has nothing red: refused, told to leave the change in place",
+              out_l.count("is not RED right now") == 2 and "IN PLACE" in out_l and "nothing is red right now" in out_l, out_l)
+        LIVE["red"] = [AUDIT, MIGR, "src/startup.test.ts"]       # his own new test, not on origin/main
+        out_l = ha.report_contract_gap(["B1", "B4"], [AUDIT, MIGR], REASON)
+        check("a red test of his OWN (not on origin/main) is not something the gap must name",
+              out_l.startswith("✅ Contract gap recorded"), out_l)
+        check("the suite is the stack's own test command, run by the tool (no LLM, no agent run needed)",
+              _real_suite_red_now(ws, None) is None and "tc.test" in open(ha.__file__, encoding="utf-8").read()
+              and "LEAVE IT IN PLACE" in ha.SYSTEM_PROMPT)
     finally:
+        ha._suite_red_now = lambda workspace, tc: None
         ha.TOOLS["run_command"] = _fake_tool
         os.remove(os.path.join(tmp, "vitest_fake.py"))
 
