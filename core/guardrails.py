@@ -412,6 +412,25 @@ _REG = [
        "ONODE-60 (16 Nov 2026): handed a 'defect' that was the contract's own new rule, Hephaestus "
        "rightly changed nothing and the Definition of Done refused his task_complete three times",
        {"Hephaestus": ("agents.hephaestus.agent:contest_defect", ("contest_defect refused", "has no obligation"))}),
+    _g("tool.contract_gap_evidence", "tool",
+       "A developer may end a round on a contract gap only with evidence that opens: the ids are "
+       "obligations of the card's contract, and each delivered test named is a test file on "
+       "origin/main that a run of this round showed red and that the contract does not already "
+       "declare in modifies.unit_tests. The gap then goes to the contract's author, once per card.",
+       "ONODE-69 (16 Nov 2026): the card removed code that six delivered test files read; Hephaestus "
+       "kept the old code, said why in his summary, and the Definition of Done refused him three "
+       "times — the summary went nowhere",
+       {"Hephaestus": ("agents.hephaestus.agent:report_contract_gap",
+                       ("report_contract_gap refused", "cg.evidence_problems("))}),
+    _g("contract.unit_tests_on_main", "artifact",
+       "A delivered test of the project repo that a card rewrites is declared in the contract "
+       "(modifies.unit_tests: path → what it asserts after the card), and each declared path is a "
+       "test file that is on origin/main — a typo would let the developer change nothing.",
+       "ONODE-69 (16 Nov 2026): a contract could declare QA rows that change (modifies.cases/cards) "
+       "but had no way to say a delivered unit test changes, so 'delivered tests are the spec' and "
+       "the card's own obligations contradicted each other with nobody able to resolve it",
+       {"Prometheus": ("agents.prometheus.agent:_check_unit_tests_declared",
+                       ("cg.declared_problems(", "cg.unit_tests_declared("))}),
     _g("security.round_attacked", "completion",
        "Every red-team round leaves a record of what it did; a round that stalled, halted, was refused "
        "or sent fewer than ARES_MIN_PROBES requests without a finding is NOT read as 'nothing found' — "

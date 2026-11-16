@@ -571,6 +571,21 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   it is asked. Why: MVPIT-85's "blocked on the payment gateway" sent the reader to the merchant account; the blocker
   was a decision at plan.md:586-590 — a sentence like that is never wrong, so only a pointer can be checked.
   `evals/test_blocked_by.py`.
+- **A developer can say the contract contradicts what ships, and a contract can declare the delivered unit tests it
+  rewrites (16 Nov 2026, ONODE-69, `core/contract_gap.py`).** The card removed `ensureSchema()` and `migrations/`;
+  six delivered test files on origin/main read exactly those and the same contract said every delivered test passes
+  unedited. Hephaestus kept the old code (a delivered test is the spec), wrote the conflict into his summary, and the
+  DoD refused him three times — the round FAILED with the right diagnosis going nowhere. Now a contract declares
+  `"modifies": {"unit_tests": {"<test file>": "<what it asserts after this card>"}}` (`contract.unit_tests_on_main`
+  at Prometheus's save: a test file that is on origin/main; merged path by path in a revision); the developer's
+  first message lists those files as the round's work. And Hephaestus has `report_contract_gap(obligation_ids,
+  delivered_tests, reason)` (`tool.contract_gap_evidence`): real obligation ids, test files on origin/main that a
+  run of THIS round showed red (the loop records every failing run's red files) and that the contract does not
+  already declare. The round ends `↩️ CONTRACT GAP — nothing delivered`; the chain (`_contract_gap_events`) makes
+  it ONE `design.requested` for Prometheus with both ways out, and stops for a person on a second gap
+  (`MAX_DEV_CONTRACT_GAPS`). Same card: gate 2's minimum is `min(MIN_TEST_CASES, acceptance ids)` — a contract with
+  one acceptance id was refused three times for having fewer than three rows. `evals/test_contract_gap.py`,
+  `evals/incidents/2026-11-16-onode69-contract-vs-delivered-tests.md`.
 - **Three ideas taken from outside, 14 Nov 2026 (OLY-47; the user: "find who builds something like Olympus, take
   the three best").** (1) **Mutation check** (Meta's ACH, arXiv 2501.12862; `core/mutation.py`,
   `completion.mutants_killed`): at Hephaestus's DoD a few faults (comparison flipped/loosened, &&↔||, boolean,

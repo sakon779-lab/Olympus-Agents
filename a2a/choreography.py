@@ -484,6 +484,9 @@ def on_design_approved_hephaestus(event):
         task += ("\n\nTHE QA RUN SHOWS THE DEPLOYED APP FAILS THESE ROWS (the rows are right):\n"
                  + "\n".join(f"  - {d}" for d in defects) + "\n" + APP_DEFECT_NOTE)
     res = _run_resuming(run_hephaestus_task, task, "Hephaestus", key)
+    gap = _contract_gap_events(key, res)
+    if gap is not None:
+        return gap
     contested = _contested_events(key, res)
     if contested is not None:
         return contested
@@ -510,6 +513,46 @@ def on_design_approved_hephaestus(event):
     if not diff:
         return []  # nothing pushed to review → don't fire the gate on an empty change
     return [make_event("code.ready", {"issue_key": key, "diff": diff, "mode": mode})]
+
+
+MAX_DEV_CONTRACT_GAPS = int(os.getenv("MAX_DEV_CONTRACT_GAPS", "1"))
+_DEV_CONTRACT_GAPS: dict = {}
+
+
+def _contract_gap_events(key: str, res):
+    """The developer ended his round on a CONTRACT GAP (`CONTRACT GAP:` lines from Hephaestus's
+    report_contract_gap: obligations a delivered test on origin/main pins the opposite of). The
+    contract's author hears it as ONE design revision. None = no gap reported, the caller goes on.
+
+    ONODE-69 (16 Nov 2026): the card removed code six delivered test files read and also said every
+    delivered test passes unedited. The developer kept the old code, wrote the conflict into his
+    summary, was refused by the Definition of Done three times, and the chain stopped with a
+    half-done PR and nobody holding the question. One gap round per card per process: a second
+    one means the revision did not resolve it, and a person reads that."""
+    from core.contract_gap import parse_gaps, revision_request
+    gaps = parse_gaps(res)
+    if not gaps:
+        return None
+    n = _DEV_CONTRACT_GAPS.get(key, 0)
+    if n >= MAX_DEV_CONTRACT_GAPS:
+        logger.error(f"⛔ {key}: the developer reports a contract gap again after {n} revision(s) — "
+                     f"stopping for a person: {gaps}")
+        try:
+            from core.tools.jira_ops import add_issue_comment
+            add_issue_comment(key, "⛔ The developer reports that the design contract contradicts tests already "
+                                   "delivered on main, for the second time after a design revision — a person "
+                                   "decides:\n\n" + "\n".join(
+                                       f"- {', '.join(g['ids'])}: {', '.join(g['tests'])} — {g['reason']}" for g in gaps))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"could not comment on {key}: {e}")
+        return []
+    _DEV_CONTRACT_GAPS[key] = n + 1
+    logger.warning(f"↩️ {key}: the developer reports {len(gaps)} contract gap(s) against delivered tests — "
+                   f"design revision for Prometheus ({n + 1}/{MAX_DEV_CONTRACT_GAPS})")
+    return [make_event("design.requested", {
+        "issue_key": key, "gaps": revision_request(key, gaps),
+        "summary": "the developer is blocked: the contract asks for the opposite of what delivered tests assert",
+        "requested_by": "the developer (report_contract_gap)", "revision": 0})]
 
 
 MAX_DEFECT_CONTESTS = int(os.getenv("MAX_DEFECT_CONTESTS", "1"))
@@ -912,6 +955,9 @@ def on_code_rejected(event):
         f"commit and push to the existing PR. Judge every 'missing case' against the contract's "
         f"own worked_examples: cover the ones it lists, and if a cited value is NOT in the "
         f"contract, say so in your summary instead of inventing a test for it.", "Hephaestus", key)
+    gap = _contract_gap_events(key, res)
+    if gap is not None:
+        return gap
     contested = _contested_events(key, res)
     if contested is not None:
         return contested

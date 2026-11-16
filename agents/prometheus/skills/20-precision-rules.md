@@ -93,6 +93,17 @@
     rows in those cards' CSVs and its Artemis those tests in their specs, in this card's PR, and
     the whole suite is green before anything is published. A revision that reaches you as
     "QA red in other cards' delivered suites" names the cards and CaseIDs to declare.
+    **The same holds for the DEVELOPER's delivered tests** (the unit tests in the project repo). A
+    test that is on origin/main is the spec: the developer will not edit it, and an obligation that
+    asks for the opposite of what it asserts cannot be met (ONODE-69: the card removed a folder six
+    delivered test files read, and also said every delivered test passes unedited — the round
+    failed on that contradiction). When this card removes, moves or changes something delivered
+    tests pin, declare those test files and what each asserts afterwards:
+    `"modifies": {"unit_tests": {"tests/onode-31-audit.test.ts": "reads the constraint from db/changelog/cards/ONODE-31.sql instead of src/server.ts"}}`
+    and do not write an obligation that says "every existing test passes with no expectation
+    edited" — say "every delivered test not named in modifies.unit_tests passes unedited". A
+    revision that reaches you as "CONTRACT GAP reported by the developer" names the obligations
+    and the test files: declare the files, or change the obligation — never leave both standing.
 
 13. **AN AUTH-GATED OR ENV-GATED CARD MUST DECLARE `smoke_expectation`** — the deploy smoke
     calls your happy-path endpoint with NO session cookie and NO special environment. If every

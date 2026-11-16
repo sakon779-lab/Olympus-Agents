@@ -31,6 +31,7 @@ tools:
 - move_functions
 - git_setup_workspace
 - contest_defect
+- report_contract_gap
 - git_commit
 - git_push
 - git_pull
@@ -59,6 +60,7 @@ guardrails:
 - loop.no_action_cap
 - loop.write_reject_cap
 - tool.contest_cites_contract
+- tool.contract_gap_evidence
 - loop.intervention_cap
 - loop.repeated_read
 - loop.repeat_call

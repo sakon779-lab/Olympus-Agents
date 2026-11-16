@@ -1549,6 +1549,26 @@ def _check_schema_versioned(contract: dict) -> list:
     return mg.contract_problems(key, contract, cfg, ws if os.path.isdir(os.path.join(ws, ".git")) else "")
 
 
+def _check_unit_tests_declared(contract: dict) -> list:
+    """contract.unit_tests_on_main — a delivered test the card declares it rewrites
+    (`modifies.unit_tests`) is a test file that is on origin/main of the project repo."""
+    from core import contract_gap as cg
+    if not cg.unit_tests_declared(contract):
+        return []
+    key = str(contract.get("ticket") or "").strip().upper()
+    try:
+        ws = settings.workspace_for("Prometheus", key)
+    except Exception:  # noqa: BLE001
+        ws = ""
+    try:
+        from core.toolchain import active
+        tc = active(workspace=ws, agent="Hephaestus")
+    except Exception:  # noqa: BLE001
+        tc = None
+    return cg.declared_problems(contract, cg.main_reader(ws),
+                                (lambda p: tc.classify(p) == "test") if tc else None)
+
+
 def _policy_gate(gid: str, fn, contract, advisory: list) -> list:
     """Run one registered gate under the project's policy (core/policy): [] when the role does not
     declare it or the project turned it off; its findings as a NOTE (into `advisory`) when the
@@ -1742,6 +1762,13 @@ def save_design_contract(filename: str, content) -> str:
             "This project keeps its database schema as versioned changes (one file per card, each change "
             "with the statement that undoes it). `schema_rollback[i]` undoes `schema_changes[i]`."))
 
+    unit_test_errors = _policy_gate("contract.unit_tests_on_main", _check_unit_tests_declared, contract, advisory)
+    if unit_test_errors:
+        sections.append((
+            "Delivered tests this card declares it rewrites", unit_test_errors,
+            "`modifies.unit_tests` names test files of the project repo that are ALREADY on origin/main and "
+            "whose expectations this card changes: {\"<path>\": \"<what it asserts after this card>\"}."))
+
     header_errors = _policy_gate("contract.delivered_rows_affected", _check_rows_a_header_breaks, contract, advisory)
     if header_errors:
         sections.append((
@@ -1904,6 +1931,15 @@ def _apply_revision(published: dict, changes: dict):
                         else:
                             cards.pop(str(ck), None)
                     mod["cards"] = cards
+                elif mk == "unit_tests" and isinstance(mv, dict) and isinstance(mod.get("unit_tests"), dict):
+                    # path by path, like cards: a declared test stays; "" removes it
+                    tests = dict(mod["unit_tests"])
+                    for tk, tv in mv.items():
+                        if str(tv or "").strip():
+                            tests[str(tk)] = tv
+                        else:
+                            tests.pop(str(tk), None)
+                    mod["unit_tests"] = tests
                 else:
                     mod[mk] = mv
             merged["modifies"] = mod

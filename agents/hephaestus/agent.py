@@ -174,6 +174,7 @@ Guessing argument names gets your action REJECTED and wastes steps. Use these EX
 9. `git_pull(branch_name)`
 10. `create_pr(title, body, base_branch, head_branch)` — args are ONLY `title`, `body`, `base_branch`, `head_branch`. There is NO `description`, NO `source_branch`, NO `target_branch`. Example: {{ "action": "create_pr", "args": {{ "title": "SCRUM-XX: ...", "body": "..." }} }}
 12. `contest_defect(case_id, rule_id, reason)` — ONLY in a round that was handed an `APP DEFECT:` line, and only when a rule of THIS card's contract says the app is right: names the row and that rule's id (e.g. "B2"). The round then ends with no code change.
+13. `report_contract_gap(obligation_ids, delivered_tests, reason)` — ONLY when an obligation of this card's contract cannot be met without changing a test that is ALREADY on origin/main and the contract does not declare that test in `modifies.unit_tests`. First make the change the contract asks for and run the project's tests; then name the obligation ids (e.g. ["B1", "B4"]), the delivered test files that run showed red, and what each asserts. Never edit a delivered test to get past it. The round then ends with nothing delivered.
 11. `task_complete(summary)` — the arg is `summary` (NOT `message`). To END the task you MUST emit {{ "action": "task_complete", "args": {{ "summary": "..." }} }}. Emitting JSON WITHOUT an "action" field does NOT end the task and will loop until max steps.
 
 *** 🛑 FINAL INSTRUCTIONS (CRITICAL OUTPUT FORMAT) 🛑 ***
@@ -450,7 +451,11 @@ def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
            + (f"\n  … and {more} more" if more > 0 else "") +
            "\n👉 Add a test for each (or tag the test that already proves it): put the id in the "
            "test's NAME in brackets, e.g. `[W4] car 6 months → 8100`, `[E2][X6] unknown vehicle "
-           "→ 400`. Then run the tests, git_commit + git_push, and task_complete again.")
+           "→ 400`. Then run the tests, git_commit + git_push, and task_complete again."
+           "\n↩️ If one of these CANNOT be met because a test already on origin/main asserts the opposite "
+           "(a run showed it red against the change) and the contract does not declare that test in "
+           "`modifies.unit_tests`, that is a contract gap, not a missing test: `report_contract_gap` with "
+           "the ids and the delivered test files — the round then ends and the contract's author decides.")
     if mode == "advisory":
         print("⚠️ (advisory) " + msg.splitlines()[0])
         return ""
@@ -717,9 +722,72 @@ def _every_defect_contested(rows: list) -> bool:
     return bool(handed) and handed <= {r.get("case_id") for r in rows}
 
 
+def report_contract_gap(obligation_ids, delivered_tests, reason: str = "") -> str:
+    """The contract asks for something a DELIVERED test on origin/main pins the opposite of.
+
+    ONODE-69 (16 Nov 2026): the card removes ensureSchema() and migrations/; six delivered test
+    files read exactly those, and the same contract said every delivered test passes unedited.
+    Hephaestus kept the old code (delivered tests are the spec), wrote the conflict into his
+    summary, and the Definition of Done refused him three times for the obligations he could not
+    prove. The evidence is opened here, not believed (core/contract_gap): each id is an obligation
+    of the contract, each file is a test on origin/main that a run of THIS round showed red. The
+    round then ends with nothing delivered and the chain hands the gap to the contract's author."""
+    from core import contract_gap as cg
+    from core.agent_context import get_issue_key
+    from core.guard_runtime import run_state
+    card = str(get_issue_key() or "").strip().upper()
+    try:
+        from core.contract_store import contract_from_git
+        from core.test_obligations import obligations
+        contract = contract_from_git(card) if card else None
+        ids = [o.id for o in obligations(contract)] if contract else []
+    except Exception:  # noqa: BLE001
+        contract, ids = None, []
+    if not ids:
+        return (f"❌ report_contract_gap refused: no design contract with obligations could be read for "
+                f"{card or 'this card'} — a gap names the contract's own ids.")
+    ws = settings.AGENT_WORKSPACE
+    try:
+        from core.toolchain import active
+        tc = active(workspace=ws, agent="Hephaestus")
+    except Exception:  # noqa: BLE001
+        tc = None
+    errs = cg.evidence_problems(
+        obligation_ids, delivered_tests, reason, ids, cg.unit_tests_declared(contract),
+        cg.main_reader(ws), (lambda p: tc.classify(p) == "test") if tc else None,
+        run_state("hephaestus.red_tests").get("files") or [])
+    if errs:
+        return "❌ report_contract_gap refused:\n" + "\n".join(f"  - {e}" for e in errs)
+    gap = cg.entry(obligation_ids, delivered_tests, reason)
+    gaps = run_state("hephaestus.contract_gap").setdefault("gaps", [])
+    gaps[:] = [g for g in gaps if g.get("tests") != gap["tests"] or g.get("ids") != gap["ids"]] + [gap]
+    return (f"✅ Contract gap recorded: {', '.join(gap['ids'])} against {len(gap['tests'])} delivered test file(s). "
+            f"Do NOT edit, skip or delete those tests and do not weaken the obligations. Report any other gap the "
+            f"same way, then call task_complete: the round ends with nothing delivered — no PR and no further "
+            f"test are expected. The contract's author decides (declare the tests in `modifies.unit_tests`, or "
+            f"change the obligation) and the card comes back to you with the contract fixed.")
+
+
+def _declared_unit_tests() -> dict:
+    """The delivered tests this card's contract declares it rewrites ({} when none / unreadable)."""
+    try:
+        from core.agent_context import get_issue_key
+        from core.contract_gap import unit_tests_declared
+        from core.contract_store import contract_from_git
+        card = str(get_issue_key() or "").strip().upper()
+        return unit_tests_declared(contract_from_git(card)) if card else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _reported_gaps() -> list:
+    from core.guard_runtime import run_state
+    return list(run_state("hephaestus.contract_gap").get("gaps") or [])
+
+
 TOOLS = {
     "get_jira_issue": get_jira_issue, "ask_apollo": ask_apollo, "list_files": list_files, "read_file": read_file,
-    "contest_defect": contest_defect,
+    "contest_defect": contest_defect, "report_contract_gap": report_contract_gap,
     "edit_file": edit_file, "replace_function": replace_function,
     "move_functions": move_functions,
     "git_setup_workspace": git_setup_workspace, "git_commit": git_commit,
@@ -860,6 +928,13 @@ TOOL_SCHEMAS = {
         "file_path": False,
         "description": "Answer an APP DEFECT this round was handed when the card's contract makes the app's "
                        "behaviour correct: names the row and the contract obligation (e.g. B2). No code change."
+    },
+    "report_contract_gap": {
+        "required": ["obligation_ids", "delivered_tests", "reason"],
+        "file_path": False,
+        "description": "The contract asks for something a DELIVERED test on origin/main pins the opposite of: "
+                       "names the obligation ids you cannot meet and the delivered test files a run showed red. "
+                       "The round ends with nothing delivered; the contract's author decides."
     },
     "task_complete": {
         "required": [],
@@ -1070,6 +1145,16 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
             _obl = _obl_brief(contract_from_git(_km.group(1)), "unit")
         except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
             _obl = ""
+        # delivered tests the contract DECLARES this card rewrites (`modifies.unit_tests`) — without
+        # this the rule "a delivered test is the spec" stops the developer at the first one
+        try:
+            from core.contract_gap import brief as _gap_brief
+            from core.contract_store import contract_from_git as _cfg0
+            _declared_tests = _gap_brief(_cfg0(_km.group(1)))
+            if _declared_tests:
+                _obl = (_obl + "\n\n" if _obl else "") + _declared_tests
+        except Exception:  # noqa: BLE001
+            pass
     # A UI CARD: Iris's screens, ids and states — and the rule that the mockup's stylesheet is the
     # page's stylesheet (7 Nov 2026: until then the coder was never told the ui existed at all; he
     # found the mockup on the branch by luck or built the page from the API alone)
@@ -1517,6 +1602,15 @@ def _turn(st: dict) -> dict:
                     # === CASE A: Code Mode ===
                     # EVERY defect this round was handed is contested (contest_defect) and no source
                     # changed: the honest finish. The contest lines are the result the chain reads.
+                    # A CONTRACT GAP was reported and accepted (report_contract_gap: obligations a
+                    # delivered test on origin/main pins the opposite of, shown red by a run): the
+                    # honest finish. Nothing is delivered; the gap lines are what the chain reads.
+                    _gaps = _reported_gaps()
+                    if task_mode == "code" and _gaps:
+                        from core.contract_gap import NOTHING_DELIVERED, format_gaps
+                        print(f"↩️ {len(_gaps)} contract gap(s) reported — the round ends with nothing delivered")
+                        raise _Done(NOTHING_DELIVERED + "\n" + format_gaps(_gaps)
+                                    + "\n\n" + str(args.get("summary") or "").strip())
                     _contested = _contested_rows()
                     if task_mode == "code" and _contested and not source_files \
                             and _every_defect_contested(_contested):
@@ -2020,6 +2114,14 @@ def _turn(st: dict) -> dict:
                 if _rp.failed(str(result_for_ai)):
                     consecutive_test_failures += 1
                     print(f"⚠️ {_tc.runner} failed! Count: {consecutive_test_failures}")
+                    # which test FILES this run showed red — the evidence report_contract_gap opens
+                    try:
+                        from core import contract_gap as _cg
+                        from core.guard_runtime import run_state as _run_state
+                        _cg.remember_red(_run_state("hephaestus.red_tests"), _cg.red_test_files(
+                            str(result_for_ai), lambda p: _tc.classify(p) == "test", settings.AGENT_WORKSPACE))
+                    except Exception:  # noqa: BLE001 — a record that fails never fails the round
+                        pass
                 else:
                     consecutive_test_failures = 0
 
@@ -2080,12 +2182,24 @@ def _turn(st: dict) -> dict:
                     test_suspect_hint = ""
                     if consecutive_test_failures >= 3:
                         _pinned = _preexisting_failing_tests(result_for_ai, settings.AGENT_WORKSPACE, _rp)
+                        # a delivered test the contract DECLARES this card rewrites is the round's
+                        # work, not a pin (`modifies.unit_tests`, core/contract_gap)
+                        _mine = _declared_unit_tests()
+                        _yours = [p for p in _pinned if p.split("::")[0].replace("\\", "/") in _mine]
+                        _pinned = [p for p in _pinned if p not in _yours]
                         if _pinned:
                             test_suspect_hint = (
                                 "\n🔒 ESCALATION — these failing tests already existed on origin/main "
                                 "BEFORE this round: " + ", ".join(_pinned) + ". They are the "
                                 "specification, not your draft — the SOURCE is wrong. Do NOT edit, "
-                                "weaken, skip or delete them; fix the code until they pass.\n")
+                                "weaken, skip or delete them; fix the code until they pass. (If the "
+                                "contract itself asks for the opposite of what one of them asserts, "
+                                "that is a contract gap: `report_contract_gap`.)\n")
+                        elif _yours:
+                            test_suspect_hint = (
+                                "\n✏️ These failing tests are on origin/main AND the contract declares "
+                                "them in `modifies.unit_tests`: " + ", ".join(_yours) + ". Rewrite their "
+                                "expectations to what the contract now says — they are this round's work.\n")
                         else:
                             test_suspect_hint = (
                                 "\n🔁 ESCALATION — the same failure keeps repeating. STOP editing the "

@@ -60,6 +60,7 @@ guardrails:
 - contract.blocked_by_evidence
 - contract.delivered_rows_affected
 - contract.schema_versioned
+- contract.unit_tests_on_main
 - contract.delivered_oracles_agree
 - revision.declares_stranded_rows
 - revision.declares_changed_rows

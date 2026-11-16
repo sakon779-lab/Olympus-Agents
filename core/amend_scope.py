@@ -72,8 +72,11 @@ def problems(contract, own_key=None) -> list:
         return errs
     if not isinstance(mod, dict):
         return ["'modifies' must be an object: {\"cases\": [...], \"cards\": {\"<KEY>\": [...]}}"]
-    for extra in sorted(set(mod) - {"cases", "cards"}):
-        errs.append(f"'modifies.{extra}' is not a known key (only 'cases' and 'cards')")
+    for extra in sorted(set(mod) - {"cases", "cards", "unit_tests"}):
+        errs.append(f"'modifies.{extra}' is not a known key (only 'cases', 'cards' and 'unit_tests')")
+    # delivered tests of the PROJECT repo this card rewrites (core/contract_gap, 16 Nov 2026)
+    from core.contract_gap import shape_problems as _unit_test_problems
+    errs += _unit_test_problems(contract)
     cases = mod.get("cases")
     if cases is not None and (not isinstance(cases, list)
                               or any(not _CASE_ID.match(str(c).strip()) for c in cases)):
