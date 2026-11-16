@@ -86,6 +86,26 @@ the other three — a second gap, which by the one-revision rule is a person's.
 The family is "a detector must see more than what it checks": the check and the claim were both
 built from one run, and the check had the smaller copy.
 
+## Rounds 4–8 — what each one still found
+
+The card took eight chain rounds. Each stopped on a different thing, and none of them was the
+developer's or the designer's judgement:
+
+| round | stopped on | what changed |
+|---|---|---|
+| r4 | the designer's first patch declared the tests and was refused by an unrelated check; his second carried only that fix and was published without the declaration | `revision.answers_developer_gap`: the gap a revision was requested for is kept (`logs/chain/contract_gaps.json`) and the save is judged against it; a refused patch says NOTHING of it was applied |
+| r4 | the developer pipes his runs (`npx vitest run 2>&1 \| tail -60`): five gap reports refused as "not red" | red files are read off the output's failure lines (marker first, then the file), whatever the exit code |
+| r5 | the same pipes: the red-first guard never saw a red and refused his source write twelve times, to max_steps | `run_sandbox_command` runs a piped TEST run as two steps — the filter decides what is shown, the test run's exit code is the result |
+| r5 | gaps named the files one of his own runs happened to show: 2, then 1, then 3 | `report_contract_gap` runs the stack's whole suite itself and refuses a gap that leaves out a delivered test that run shows red |
+| r6 | the developer's force pushes had erased every contract revision from the branch; main got the first draft | see `2026-11-16-onode69-force-push-erased-revisions.md` |
+| r6 | three re-worded unit rules had new ids and no layer: QA rows were written for rules about the repo's files | `carry_layers`: a rule replaced in place keeps the layer of the rule it replaces |
+| r7 | repairing those layers moved 3 of 4 acceptance ids to unit — `revision.acceptance_kept` refused it five times | a person's call: the gate was set to advisory for that one process (`OLYMPUS_POLICY_REVISION_ACCEPTANCE_KEPT`); the gate itself is unchanged |
+
+r8: design revision → gate 1 → contract PR merged → deploy (Liquibase: functional and perf up to
+date, the fresh security database built from the changelog alone) → QA 375/375 → card Done → red
+team round finished, 35 probes, 0 findings. `src/server.ts` has no schema SQL and `migrations/` is
+gone from main.
+
 ## Not done
 
 A hard write guard on delivered test files (refuse an edit of an undeclared delivered test) was

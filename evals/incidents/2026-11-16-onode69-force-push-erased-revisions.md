@@ -53,8 +53,8 @@ conflicting push fails, leaves origin and the clone as they were; a fresh start 
 
 ## Repair of ONODE-69
 
-The latest published contract (the KB record, 20:28) was restored to `olympus-node-demo` main by an
-infra PR, so git, the KB and the delivered CSV agree again. See the session report.
+The latest published contract (Prometheus's commit `8d1a253`, 20:29) was restored to `olympus-node-demo` main by an
+infra PR (#86, the two files byte-identical to that commit), so git, the KB and the delivered CSV agree again.
 
 ## Not known
 

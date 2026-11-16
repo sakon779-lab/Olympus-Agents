@@ -592,7 +592,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   already declare. The round ends `↩️ CONTRACT GAP — nothing delivered`; the chain (`_contract_gap_events`) makes
   it ONE `design.requested` for Prometheus with both ways out, and stops for a person on a second gap
   (`MAX_DEV_CONTRACT_GAPS`). Same card: gate 2's minimum is `min(MIN_TEST_CASES, acceptance ids)` — a contract with
-  one acceptance id was refused three times for having fewer than three rows. `evals/test_contract_gap.py`,
+  one acceptance id was refused three times for having fewer than three rows. The card took eight chain rounds and
+  each later one added a layer: the gap's evidence is the TOOL's own full-suite run on the working tree (his runs
+  were piped, cut to 2,300 characters, or of one file — gaps named 2, then 1, then 3 files) and a gap that leaves
+  out a delivered test that run shows red is refused; **a test run piped into a filter keeps the test run's exit
+  code** (`run_sandbox_command` runs it as two steps — `… | tail -60` had read as "Command Success" and the
+  red-first guard refused his source write twelve times); the revision a gap asks for must ANSWER it
+  (`revision.answers_developer_gap`, pending gaps in `logs/chain/contract_gaps.json`; a refused patch says nothing of
+  it was applied); and a rule REPLACED in place keeps the layer of the rule it replaces
+  (`test_obligations.carry_layers` — three re-worded unit rules had become acceptance and got QA rows).
+  `evals/test_contract_gap.py`, `evals/test_contract_ids_and_patch.py` §10,
   `evals/incidents/2026-11-16-onode69-contract-vs-delivered-tests.md`.
 - **Three ideas taken from outside, 14 Nov 2026 (OLY-47; the user: "find who builds something like Olympus, take
   the three best").** (1) **Mutation check** (Meta's ACH, arXiv 2501.12862; `core/mutation.py`,
