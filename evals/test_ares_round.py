@@ -36,7 +36,9 @@ TMP = tempfile.mkdtemp(prefix="ares_round_")
 os.environ["LESSONS_DIR"] = TMP
 os.environ["LOOP_CHECKPOINT"] = "0"
 os.environ["RECORD_HISTORY"] = "0"
-os.environ.pop("ARES_TOOL_MODE", None)
+# text mode is what this eval drives unless a section says otherwise — said in the process env,
+# which wins over the machine's .env (where Ares runs native since 16 Nov 2026)
+os.environ["ARES_TOOL_MODE"] = "text"
 
 from core.config import settings  # noqa: E402
 
@@ -198,7 +200,7 @@ try:
               and props["probe"]["headers"] == {"type": "object"}, props["probe"])
         check("…and `steps` is an array of anything", props["record_finding"]["steps"] == {"type": "array", "items": {}})
     finally:
-        os.environ.pop("ARES_TOOL_MODE")
+        os.environ["ARES_TOOL_MODE"] = "text"
     check("the native prompt asks for a tool call and shows no JSON-in-text example",
           "tool-calling interface" in aa._PROTOCOL_NATIVE and '"action"' not in aa._PROTOCOL_NATIVE)
 
