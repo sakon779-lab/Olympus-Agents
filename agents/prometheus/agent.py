@@ -721,6 +721,47 @@ def _undeclared_example_fields(contract) -> list:
 _ENDPOINT_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "SCRIPT")
 
 
+def _example_reaches_qa(contract, index: int) -> bool:
+    """Does worked_examples[index] sit at the acceptance layer (its id is `both`/`acceptance` in
+    `test_layers`)? A contract whose layers cannot be read is judged the old, strict way."""
+    try:
+        from core.test_obligations import id_of, obligations
+        oid = id_of(contract, "worked_examples", index)
+        ob = next((o for o in obligations(contract) if o.id == oid), None)
+        return bool(ob.acceptance) if ob is not None else True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+# the wall clock, read by an oracle: datetime.now() / utcnow() / today(), date.today(), time.time()
+_WALL_CLOCK_RE = re.compile(r"\b(?:datetime|date)\s*\.\s*(?:now|utcnow|today)\s*\(|\btime\s*\.\s*time\s*\(|"
+                            r"\bdatetime\s*\.\s*datetime\s*\.\s*(?:now|utcnow|today)\s*\(")
+
+
+def _check_oracle_clock(contract) -> list:
+    """`rules_code` must not read the wall clock: the time a rule compares against is INPUT.
+
+    An oracle that calls datetime.now() agrees with its examples today and stops agreeing on a
+    date nobody chose — a pass bought on 2026-11-01 for one month is "ACTIVE" at the save and
+    "EXPIRED" when Themis re-runs the same code in December. It is the other half of letting a
+    unit-layer example state its dates (ONODE-58): the date goes in, and so does `now`."""
+    src = contract.get("rules_code") if isinstance(contract, dict) else None
+    if not isinstance(src, str) or not src.strip():
+        return []
+    try:
+        from core.rules_sandbox import _strip_comments_and_strings
+        code = _strip_comments_and_strings(src)
+    except Exception:  # noqa: BLE001
+        code = src
+    m = _WALL_CLOCK_RE.search(code)
+    if not m:
+        return []
+    return [f"rules_code reads the wall clock (`{m.group(0).strip()}…`). The oracle must give the same "
+            f"answer whenever it is run: put the time the rule compares against into EVERY example's "
+            f"`input` as an explicit key (e.g. \"now\": \"2026-03-15T08:30:00Z\") and read it from "
+            f"`payload` — the service injects its clock the same way, so the unit tests can pin it."]
+
+
 def _validate_contract(contract) -> list:
     """ตรวจโครง Design Contract — generic (ไม่รู้ business rule ของ ticket ไหน)
     คืน list ของ error strings (ว่าง = ผ่าน)"""
@@ -858,14 +899,24 @@ def _validate_contract(contract) -> list:
             # rules_code hardcoded "utilization = 75 if date == 2023-10-05" to paper over it). The
             # rules-as-code oracle takes DERIVABLE aggregates (bookings/fees/penalties/…), never a
             # date; the date lives only in setup as NOW() ± INTERVAL and in a test as "today".
+            # …IN AN EXAMPLE THAT REACHES QA (16 Nov 2026). The rule above was written when every
+            # worked example became a QA row. Since the test layers (2 Nov) a worked example is the
+            # UNIT layer by default: the developer's test pins the clock and feeds the date in. So
+            # a rule that IS date arithmetic states its dates. ONODE-58 ("expires_at = created_at +
+            # months calendar months; 31 Jan + 1 month = 28 Feb") was refused three times for the
+            # card's own examples and ended BLOCKED — there is no relative way to say "31 January".
+            # Refused now only where it still breaks: an example the contract puts at acceptance.
             dm = _ABS_DATE_RE.search(blob)
-            if dm:
+            if dm and _example_reaches_qa(contract, i):
                 errors.append(
-                    f"worked_examples[{i}] contains an absolute date ({dm.group(0)}) — it can never "
-                    f"match a NOW()-relative seed, so the check runs against an empty day. A report "
-                    f"example's INPUT is the derivable aggregates (bookings, fees, penalties, "
-                    f"platform_fee_per_txn, …) and its EXPECTED is the computed value (e.g. revenue) "
-                    f"— no date. Seeds use NOW() ± INTERVAL; a test sends 'today' at run time.")
+                    f"worked_examples[{i}] contains an absolute date ({dm.group(0)}) and the contract "
+                    f"puts this example at the ACCEPTANCE layer (`test_layers`) — it can never "
+                    f"match a NOW()-relative seed, so the check runs against an empty day. Either "
+                    f"leave the example at the unit layer (the default for a worked example: the "
+                    f"developer's test pins the clock, and an absolute date is fine there), or make "
+                    f"it derivable without a date: a report example's INPUT is the aggregates "
+                    f"(bookings, fees, penalties, …) and its EXPECTED the computed value. QA seeds "
+                    f"use NOW() ± INTERVAL; a test sends 'today' at run time.")
             m = _SQL_IN_EXAMPLE_RE.search(blob)
             if m:
                 errors.append(
@@ -874,6 +925,8 @@ def _validate_contract(contract) -> list:
                     f"relative offset the rule can compare directly, e.g. "
                     f"\"expires_in_sec\": -120 (already expired) / 180 (still locked), or "
                     f"\"start_to_now_min\": 16. Keep NOW()/INTERVAL for `setup`/`teardown` SQL only.")
+
+    errors += _check_oracle_clock(contract)
 
     for list_key in ("business_rules", "edge_cases", "files_to_touch", "out_of_scope"):
         if list_key in contract and not isinstance(contract[list_key], list):

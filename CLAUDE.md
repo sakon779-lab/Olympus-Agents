@@ -592,6 +592,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   only when the delivered CSV cites every acceptance id (`_delivered_stands`). Of the 32 rounds 18 saved, 5 were cut off, and 9
   handed it back (BLOCKED naming the rows the contract must declare) — the rule working. `evals/test_amend_one_report.py`,
   `evals/incidents/2026-11-16-retyped-delivered-csv.md`.
+- **A rule that is date arithmetic states its dates (16 Nov 2026, ONODE-58).** The first card fired after the
+  lessons work — "expires_at = created_at + months calendar months" — passed gate 0, got both briefs, and ended
+  BLOCKED in two minutes: the structure gate refused every worked example for containing an absolute date (a
+  PLRS-25 rule from when every example became a QA row). Now `_validate_contract` refuses an absolute date only in
+  an example the contract puts at ACCEPTANCE (`_example_reaches_qa`; a worked example is the unit layer by default,
+  where the test pins the clock), and `_check_oracle_clock` refuses a `rules_code` that reads the wall clock
+  (`datetime.now()`, `utcnow()`, `date.today()`, `time.time()`) — `now` is an example input. Prometheus's skill
+  says so, and sends a rule only a fixed calendar date can show (month-end, leap year) to `unit`: Athena's gate
+  still refuses absolute timestamps in a QA row. `evals/test_date_examples.py`,
+  `evals/incidents/2026-11-16-onode58-dates.md`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the

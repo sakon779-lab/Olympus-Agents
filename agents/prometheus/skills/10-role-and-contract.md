@@ -122,6 +122,14 @@ Output ONE JSON object with EXACTLY these keys:
     forever (this broke PLRS-14: 2023 timestamps made every check-in "expired"). Same discipline in
     `worked_examples`: a server-assigned timestamp (e.g. `checkin_at`) must NOT appear as an exact
     `expected` value — it is not derivable from the input (rules-as-code rule C).
+  - **A RULE THAT IS DATE ARITHMETIC** (an expiry computed from a stored date; "31 Jan + 1 month =
+    28 Feb"): its worked examples carry the dates AND the time the rule compares against as explicit
+    inputs (`"created_at": "2026-01-31T10:00:00Z", "now": "2026-03-01T00:00:00Z"`) — `rules_code`
+    never reads the wall clock. Such examples are the UNIT layer (the default for a worked example),
+    where an absolute date is fine: the developer's test pins the clock. The acceptance layer proves
+    the same rule with a seed RELATIVE to NOW(); a rule only a FIXED calendar date can show
+    (month-end, leap year) goes to `unit` in `test_layers` — QA's seeds are relative, so QA cannot
+    induce it.
   - ORDER setup parents-first (drivers/owners → lots → spots → child rows) — a child INSERT before its
     parent FK-fails.
   - 🔒 **Schema is MACHINE-ENFORCED at save time**: `save_design_contract` validates every
