@@ -56,9 +56,10 @@ conflicting push fails, leaves origin and the clone as they were; a fresh start 
 The latest published contract (Prometheus's commit `8d1a253`, 20:29) was restored to `olympus-node-demo` main by an
 infra PR (#86, the two files byte-identical to that commit), so git, the KB and the delivered CSV agree again.
 
-## Not known
+## Did earlier cards lose a revision the same way?
 
-Whether earlier cards lost a revision the same way. The condition is narrow (a design revision
-pushed while the developer's clone already sat on the branch, then a developer push), and the
-contract drift check has read clean on the other delivered cards — but that check compares the KB
-record with the file, and would be clean for a card whose lost revision was never re-published.
+No sign of it. A revision is published to the KB right after its push, so a revision erased from
+the branch leaves the KB record different from the file on main - which is how this one showed
+("differs from the published ONODE-69-DESIGN record"). `python -m tools.check_contract_drift`, run
+after the repair, reads 80 contracts, 0 drift. That rules out a lost revision for the other cards
+unless a KB record was re-published from the file afterwards, which nothing does automatically.
