@@ -720,15 +720,44 @@ def _validate_amend_scope(issue_key: str, contract: dict) -> list:
             continue
         allowed = allowed_cases(key, issue_key, get_design_contract)
         errors += [f"{key}: {p}" for p in check_amend_scope(d, allowed)]
-        for tc in (declared_ids or []):
-            if tc not in d["modified"] and tc not in d["added"] and tc not in d["removed"]:
-                # advisory, not a gap: the amendment may already be on origin/main (ONODE-29 r15 —
-                # ONODE-16's rows were amended and merged in an earlier round, the declaration
-                # stayed, and the unchanged rows refused the round). An unchanged row breaks
-                # nothing; a missing amendment shows up red in the suite, where it belongs.
-                logger.info(f"ℹ️ {key}: {tc} is declared in modifies.cards and unchanged vs origin/main "
-                            f"(already delivered, or a stale declaration) — not a gap")
+        unchanged = [tc for tc in (declared_ids or [])
+                     if tc not in d["modified"] and tc not in d["added"] and tc not in d["removed"]]
+        if unchanged:
+            # Unchanged on this branch is fine when the amendment is ALREADY on origin/main (ONODE-29
+            # r15 — ONODE-16's rows were amended and merged in an earlier round, the declaration
+            # stayed, and the unchanged rows refused the round). It is a gap when nobody ever made
+            # it: ONODE-60 (16 Nov 2026) declared ONODE-12 TC-004, Athena left the row as delivered,
+            # this check said "not a gap", and the missing amendment "showed up red in the suite" —
+            # after the merge, as an APP DEFECT sent to a developer who could only refuse it.
+            # The record decides: has a commit of THIS card touched that file on origin/main?
+            amended = _amended_on_main(ws, key, issue_key)
+            if amended is False:
+                errors.append(
+                    f"{key}: the contract declares {unchanged} in modifies.cards and "
+                    f"test_designs/{key}.csv still has them as delivered — no commit of {issue_key} has "
+                    f"touched that file on origin/main and this branch does not change them. Amend exactly "
+                    f"those rows in test_designs/{key}.csv to what {issue_key}'s contract now makes true "
+                    f"(that save is allowed by modifies.cards), in this same branch.")
+            else:
+                logger.info(f"ℹ️ {key}: {unchanged} declared in modifies.cards and unchanged vs origin/main — "
+                            + ("already amended on origin/main by this card" if amended
+                               else "git could not say whether it was delivered") + "; not a gap")
     return errors
+
+
+def _amended_on_main(ws: str, file_key: str, changing_key: str):
+    """True when a commit whose subject names `changing_key` has touched test_designs/<file_key>.csv
+    on origin/main, False when none has, None when git cannot say (never a refusal by itself)."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", "log", "origin/main", "--format=%s", "--", f"test_designs/{file_key}.csv"],
+                           cwd=ws, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    pat = re.compile(rf"(?<![A-Z0-9]){re.escape(changing_key.upper())}(?![0-9])")
+    return any(pat.search(line.upper()) for line in r.stdout.splitlines())
 
 
 @_logged("tests")

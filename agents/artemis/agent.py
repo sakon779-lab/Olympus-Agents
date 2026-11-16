@@ -1089,6 +1089,21 @@ def report_app_defect(case_id: str, row_expects: str, app_does: str) -> str:
         return f"❌ report_app_defect: no test design CSV for {card}"
     if case_id not in ids:
         return f"❌ report_app_defect: {card}.csv has no row {case_id}"
+    # The defect must be a row of THIS card that the last run shows red. ONODE-60 (16 Nov 2026): the
+    # only red was ONODE-12's TC-004 — a row the card's contract declares in modifies.cards and
+    # nobody had amended. He reported it as "ONODE-60 TC-004" (the card has a TC-004 of its own, so
+    # the id existed), the chain sent the developer a "defect" that was the contract's own new
+    # behaviour, and the developer's round ended refusing it.
+    red = _gs("completion.tests_must_pass").get("red_by_card") or {}
+    mine = {str(x).upper() for x in red.get(card, [])}
+    others = {k: v for k, v in red.items() if k != card and v}
+    if red and case_id not in mine:
+        where = "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(others.items())) or "none this run names"
+        return (f"❌ report_app_defect refused: the last run does not show {card} {case_id} red (red by card — "
+                f"{card}: {', '.join(sorted(mine)) or 'none'}; other cards: {where}). An app defect is a row of "
+                f"THIS card the run shows red. A red test of ANOTHER card is that card's row: if this card's "
+                f"contract changed the behaviour on purpose, the ROW is out of date — "
+                f"dispute_test_row(card=<that card>, case_id=<its row>, …) sends it to the test designer.")
     defects = _rs("artemis.app_defects").setdefault("rows", [])
     entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
              "app_does": str(app_does).strip()[:300]}

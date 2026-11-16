@@ -99,6 +99,7 @@ def tests_must_pass_after(ctx):
         # them into a design revision of this card that declares `modifies.cards` for them
         # (core/amend_scope, 6 Nov 2026). Any failure of its own = fix on fail, as always.
         ctx.state["red_elsewhere"] = {}
+        ctx.state["red_by_card"] = {}
         if not passed:
             try:
                 from core.agent_context import get_issue_key
@@ -118,6 +119,7 @@ def tests_must_pass_after(ctx):
                     declared = cross_cards(get_design_contract(own) or {}) if own else {}
                 except Exception:  # noqa: BLE001
                     declared = {}
+                ctx.state["red_by_card"] = {k: list(v) for k, v in every.items()}   # report_app_defect reads it
                 mine = {k: v for k, v in reds.items() if k in declared}
                 reds = {k: v for k, v in reds.items() if k not in declared}
                 every = {k: v for k, v in every.items() if k not in declared}
@@ -146,7 +148,13 @@ def tests_must_pass_after(ctx):
                                 f"those tests are YOURS to amend in this round, not someone else's: rewrite exactly "
                                 f"{what} in their spec files to the amended CSV rows (tool.spec_amend_scope allows "
                                 f"exactly those CaseIDs and nothing else in those files), then run_project_checks "
-                                f"again. Do not report them as RED ELSEWHERE.")
+                                f"again. Do not report them as RED ELSEWHERE.\n"
+                                f"If such a row's CSV text is STILL the delivered one (nobody amended it — the test "
+                                f"already says what the row says), the row is what is wrong, not the app and not the "
+                                f"test: this card's contract changed that behaviour on purpose. Do NOT call "
+                                f"report_app_defect. Call dispute_test_row(card=<that card>, case_id=<that row>, …) "
+                                f"with what the run shows and the rule of THIS card's contract that makes it so — "
+                                f"the chain sends it to the test designer.")
                 if reds and set(every) == set(reds):
                     return Note(f"⛔ The ONLY red is in other cards' specs that this branch did not "
                                 f"touch — {format_red(reds)}. Those tests encode behaviour this card "

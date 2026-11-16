@@ -1671,9 +1671,21 @@ def _delivered_brief(key: str) -> str:
     except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
         return ""
     span = f"{ids[0]} … {ids[-1]}" if len(ids) > 3 else ", ".join(ids)
-    may = (f"The contract (and any QA dispute) lets this round change: {', '.join(allowed)}."
+    may = (f"In THIS file the contract (and any QA dispute) lets this round change: {', '.join(allowed)}."
            if allowed else
-           "Nothing lets this round change a delivered row (`modifies.cases` names none): you may only ADD rows.")
+           f"In THIS file nothing lets this round change a delivered row (`modifies.cases` names none): "
+           f"in test_designs/{key}.csv you may only ADD rows.")
+    # Everything above is about THIS card's file. ONODE-60 (16 Nov 2026): the contract declared
+    # `modifies.cards: {ONODE-12: [TC-004]}`, the task named that row as this round's work, and this
+    # paragraph — then worded for every delivered row — said "you may only ADD rows … a save that
+    # changes it is refused". She did not try: "the save gate refuses a change to a delivered row".
+    # The row stayed, gate 2 let it pass, and the suite went red on it after the merge.
+    others = _cross_card_rows(key)
+    other_lines = ("\n- OTHER cards' rows are a separate matter and they ARE this round's work: the contract's "
+                   "`modifies.cards` declares " + "; ".join(f"test_designs/{k}.csv: {', '.join(v)}" for k, v in others)
+                   + ". Amend exactly those rows, each in its own file (a save of that file carrying only those "
+                     "rows) — that save is allowed, and leaving such a row as delivered leaves a red test on main."
+                   ) if others else ""
     return (f"\n\n## 📦 {key}'s test design is ALREADY DELIVERED — this round amends it, it does not rewrite it\n"
             f"test_designs/{key}.csv is on origin/main with {len(ids)} rows ({span}). They passed review.\n"
             f"- Read it first (read_file test_designs/{key}.csv). Do NOT retype it: a save that carries "
@@ -1681,10 +1693,20 @@ def _delivered_brief(key: str) -> str:
             f"- {may}\n"
             f"- A delivered row leaves the file only with {{\"CaseID\": \"<id>\", \"retire\": true}}, and only "
             f"when it is one of the rows above.\n"
-            f"- A delivered row that is NOT listed but must change is a contract gap: end the round naming it "
-            f"(Prometheus declares it in `modifies.cases`). A save that changes it is refused.\n"
-            f"- If the delivered rows already cover every acceptance id, there is nothing to save: say so in "
-            f"task_complete.")
+            f"- A delivered row of THIS file that is NOT listed but must change is a contract gap: end the round "
+            f"naming it (Prometheus declares it in `modifies.cases`). A save that changes it is refused.\n"
+            f"- If the delivered rows already cover every acceptance id, there is nothing to save in this file: "
+            f"say so in task_complete."
+            f"{other_lines}")
+
+
+def _cross_card_rows(key: str) -> list:
+    """[(OTHER-KEY, [CaseIDs])] the card's contract declares in `modifies.cards` ([] when none)."""
+    try:
+        from core.amend_scope import cross_cards
+        return sorted((k, [str(x) for x in v]) for k, v in cross_cards(_load_contract(key) or {}).items() if v)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def save_test_design(filename: str, content) -> str:

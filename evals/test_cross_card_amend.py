@@ -1125,6 +1125,120 @@ check("tool.spec_amend_scope is registered for playwright with both hooks and de
       and set(REGISTRY["tool.spec_amend_scope"].hooks) == {"before_tool", "after_tool"}
       and "tool.spec_amend_scope" in load_role("Artemis").guardrails)
 
+print("\n== 7. a declared row nobody amended (ONODE-60, 16 Nov 2026) ==")
+# The contract declared modifies.cards {ONODE-12: [TC-004]}. Athena's first message also carried a
+# paragraph saying a delivered row may not change, so she left the row; gate 2 logged "unchanged —
+# not a gap"; after the merge the suite was red on it, Artemis reported it as an APP DEFECT of
+# "ONODE-60 TC-004", and the developer's round ended refusing a defect that was the contract's own
+# new behaviour. Three places could have stopped it; each does now.
+import subprocess as _sp  # noqa: E402
+
+repo = tempfile.mkdtemp(prefix="olympus_amended_")
+
+
+def _git(*a):
+    return _sp.run(["git", *a], cwd=repo, capture_output=True, text=True)
+
+
+_git("init", "-q")
+_git("config", "user.email", "t@t")
+_git("config", "user.name", "t")
+os.makedirs(os.path.join(repo, "test_designs"))
+for name, subject in (("ZZ-12", "Add test design for ZZ-12"), ("ZZ-16", "Add test design for ZZ-16")):
+    with open(os.path.join(repo, "test_designs", f"{name}.csv"), "w", encoding="utf-8") as f:
+        f.write("CaseID,ExpectedResult\nTC-004,201\n")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", subject)
+with open(os.path.join(repo, "test_designs", "ZZ-16.csv"), "a", encoding="utf-8") as f:
+    f.write("TC-016,200\n")
+_git("add", "-A")
+_git("commit", "-q", "-m", "Add test design for ZZ-60 (#319)")
+_git("update-ref", "refs/remotes/origin/main", "HEAD")
+check("_amended_on_main: a commit of the changing card touched the file on origin/main → True",
+      tm._amended_on_main(repo, "ZZ-16", "ZZ-60") is True)
+check("…no commit of that card ever touched it → False (ZZ-6 is not ZZ-60)",
+      tm._amended_on_main(repo, "ZZ-12", "ZZ-60") is False and tm._amended_on_main(repo, "ZZ-16", "ZZ-6") is False)
+check("…git cannot say → None, never a refusal by itself",
+      tm._amended_on_main(tempfile.mkdtemp(prefix="not_a_repo_"), "ZZ-12", "ZZ-60") is None)
+
+tmp7 = tempfile.mkdtemp(prefix="olympus_cross7_")
+os.makedirs(os.path.join(tmp7, "test_designs"))
+import csv as _csv7  # noqa: E402
+for key7, rows7 in (("ONODE-60", [{"CaseID": "TC-001", "ExpectedResult": "201"}]),
+                    ("ONODE-12", [{"CaseID": "TC-004", "ExpectedResult": "201 txn_id ' txn_1 ' as received"}])):
+    with open(os.path.join(tmp7, "test_designs", f"{key7}.csv"), "w", encoding="utf-8", newline="") as f:
+        w7 = _csv7.DictWriter(f, fieldnames=["CaseID", "ExpectedResult"])
+        w7.writeheader()
+        w7.writerows(rows7)
+C60 = {"modifies": {"cards": {"ONODE-12": ["TC-004"]}}}
+_orig7 = (tm._athena_csv_path, tm.get_design_contract, tm._row_validator_errors, ad.delivered_rows, tm._amended_on_main)
+tm._athena_csv_path = lambda key: os.path.join(tmp7, "test_designs", f"{key}.csv")
+tm.get_design_contract = {"ONODE-60": C60, "ONODE-12": {}}.get
+tm._row_validator_errors = lambda key, rows, c: []
+ad.delivered_rows = lambda ws, rel: (([{"CaseID": "TC-004", "ExpectedResult": "201 txn_id ' txn_1 ' as received"}], True)
+                                     if rel.endswith("ONODE-12.csv") else ([], False))
+try:
+    tm._amended_on_main = lambda ws, fk, ck: False
+    errs = tm._validate_amend_scope("ONODE-60", C60)
+    check("gate 2: declared, unchanged on the branch, never amended on main → a gap that names the row and the file",
+          len(errs) == 1 and errs[0].startswith("ONODE-12:") and "TC-004" in errs[0]
+          and "still has them as delivered" in errs[0] and "test_designs/ONODE-12.csv" in errs[0], errs)
+    tm._amended_on_main = lambda ws, fk, ck: True
+    check("…already amended on origin/main by this card (ONODE-29 r15) → not a gap",
+          tm._validate_amend_scope("ONODE-60", C60) == [])
+    tm._amended_on_main = lambda ws, fk, ck: None
+    check("…git cannot say → not a gap (the suite still decides)", tm._validate_amend_scope("ONODE-60", C60) == [])
+finally:
+    tm._athena_csv_path, tm.get_design_contract, tm._row_validator_errors, ad.delivered_rows, tm._amended_on_main = _orig7
+
+settings.CURRENT_AGENT_NAME = "Artemis"
+import agents.artemis.agent as ar7  # noqa: E402
+import core.guard_runtime as gr7  # noqa: E402
+import core.tools.apollo_client as apc7  # noqa: E402
+_o7 = (gh._branch_changed_files, ac._issue_key, apc7.get_design_contract, ar7.settings)
+ws7 = tempfile.mkdtemp(prefix="olympus_art7_")
+os.makedirs(os.path.join(ws7, "test_designs"))
+with open(os.path.join(ws7, "test_designs", "ONODE-60.csv"), "w", encoding="utf-8") as f:
+    f.write("CaseID,ExpectedResult\nTC-004,201\nTC-005,409\n")
+
+
+class _S7:
+    def __getattr__(self, name):
+        return ws7 if name == "AGENT_WORKSPACE" else getattr(settings, name)
+
+
+gh._branch_changed_files = lambda: ["tests/node_demo/ONODE-60.spec.ts"]
+apc7.get_design_contract = lambda key: C60 if key == "ONODE-60" else {}
+ar7.settings = _S7()
+RED12 = ("Repo gates: FAILED\n- e2e: failed\nFailing tests (1, from the JSON report):\n"
+         "      tests/node_demo/ONODE-12.spec.ts:88:3 › ONODE-12 › TC-004 stores the txn_id as received\n")
+try:
+    ac.set_issue_key("ONODE-60")
+    gr7.reset()
+    st7 = gr7.run_state("completion.tests_must_pass")     # the slot the runtime hands the hook as ctx.state
+    st7["written"] = ["tests/node_demo/ONODE-60.spec.ts"]
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st7, {}, {"output": RED12}))
+    check("the hook: a declared card's red is this round's — and a row still as delivered is DISPUTED, not an app defect",
+          isinstance(out, Note) and "DECLARED in this card's contract" in out.text
+          and "Do NOT call report_app_defect" in out.text and "dispute_test_row(card=<that card>" in out.text, out)
+    check("…the red is remembered by card", st7.get("red_by_card") == {"ONODE-12": ["TC-004"]}, st7.get("red_by_card"))
+    said = ar7.report_app_defect("TC-004", "201 with txn_id ' txn_1 ' as received", "echoes the trimmed txn_id")
+    check("report_app_defect: 'ONODE-60 TC-004' is refused — this card's TC-004 is not red, ONODE-12's is",
+          said.startswith("❌ report_app_defect refused") and "ONODE-12: TC-004" in said
+          and "dispute_test_row" in said, said)
+    st7["red_by_card"] = {"ONODE-60": ["TC-005"]}
+    said = ar7.report_app_defect("TC-005", "409 on the second purchase", "answers 201")
+    check("…a row of THIS card that the run shows red is still recorded", said.startswith("✅ App defect recorded"), said)
+    st7["red_by_card"] = {}
+    said = ar7.report_app_defect("TC-004", "x", "y")
+    check("…a runner whose report names no failing tests is not second-guessed", said.startswith("✅"), said)
+    out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st7, {},
+                                            {"output": "Repo gates: PASSED\n- e2e: passed\n  tests/node_demo/ONODE-60.spec.ts"}))
+    check("a green run forgets the red", st7.get("red_by_card") == {}, st7.get("red_by_card"))
+finally:
+    gh._branch_changed_files, ac._issue_key, apc7.get_design_contract, ar7.settings = _o7
+    gr7.reset()
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} failure(s): {FAILURES}")

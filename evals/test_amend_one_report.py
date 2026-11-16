@@ -90,6 +90,19 @@ try:
     at._load_contract = {KEY: {"ticket": KEY}}.get
     check("a contract that declares nothing: the round may only ADD",
           "you may only ADD rows" in at._delivered_brief(KEY), at._delivered_brief(KEY))
+    # ONODE-60 (16 Nov 2026): "you may only ADD rows" was read as covering ONODE-12's TC-004, which
+    # the contract's modifies.cards had made this round's work. The paragraph is about THIS file.
+    at._load_contract = {KEY: {"ticket": KEY, "modifies": {"cards": {"ZZA-12": ["TC-004"], "ZZA-16": ["TC-016", "TC-017"]}}}}.get
+    b = at._delivered_brief(KEY)
+    check("'only ADD rows' is said of THIS file by name",
+          "In THIS file nothing lets this round change a delivered row" in b
+          and f"in test_designs/{KEY}.csv you may only ADD rows" in b, b)
+    check("…and the other cards' declared rows are named as this round's work, in their own files",
+          "OTHER cards' rows" in b and "ARE this round's work" in b
+          and "test_designs/ZZA-12.csv: TC-004" in b and "test_designs/ZZA-16.csv: TC-016, TC-017" in b
+          and "that save is allowed" in b, b)
+    at._load_contract = {KEY: {"ticket": KEY}}.get
+    check("no modifies.cards: nothing is said about other cards", "OTHER cards" not in at._delivered_brief(KEY))
     at._load_contract = CONTRACTS.get
     check("a card with nothing delivered gets no paragraph", at._delivered_brief("ZZA-2") == "")
     first = at._initial_state(f"Design test cases for {KEY}.", "job-x", 5)["history"][1]["content"]
