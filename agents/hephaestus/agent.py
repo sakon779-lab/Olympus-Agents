@@ -211,6 +211,16 @@ MANDATORY FIRST STEP: Your VERY FIRST output MUST be the JSON for `git_setup_wor
 SYSTEM_PROMPT = build_system_prompt()
 
 
+_LAST_RUN: dict = {}       # the last run_command's full output (run_sandbox_command), for machine readers
+
+
+def _full_run_output(command, shown) -> str:
+    """The full output of the run just made when it is that command's, else what the model was shown."""
+    if _LAST_RUN.get("command") == command and _LAST_RUN.get("output"):
+        return str(_LAST_RUN["output"])
+    return str(shown or "")
+
+
 def truncate_middle(text: str, limit: int = 2500) -> str:
     """ช่วยตัดข้อความตรงกลางออกเพื่อให้เห็นทั้งจุดเริ่มต้นและจุดจบของ Log"""
     if not text or len(text) <= limit:
@@ -596,6 +606,12 @@ def run_sandbox_command(command: str, cwd: str = None, timeout: int = 300) -> st
 
         output = result.stdout.strip()
         error = result.stderr.strip()
+        # The WHOLE output, for code that reads a run (which test files it showed red). What the
+        # model gets below is 2,300 characters of it: ONODE-69's run had five delivered test files
+        # red, two of them inside that slice — the developer named all five, the evidence check
+        # saw two, the designer declared two, and the next round stopped on the other three.
+        _LAST_RUN.clear()
+        _LAST_RUN.update(command=command, output=output + "\n" + error, returncode=result.returncode)
 
         # --- แทนที่ในส่วนแสดงผลเดิม ---
         clean_output = truncate_middle(output)
@@ -761,11 +777,20 @@ def report_contract_gap(obligation_ids, delivered_tests, reason: str = "") -> st
     gap = cg.entry(obligation_ids, delivered_tests, reason)
     gaps = run_state("hephaestus.contract_gap").setdefault("gaps", [])
     gaps[:] = [g for g in gaps if g.get("tests") != gap["tests"] or g.get("ids") != gap["ids"]] + [gap]
+    # the designer declares exactly the files a gap names — one left out is another round lost
+    named = {t for g in gaps for t in g.get("tests") or []}
+    reader = cg.main_reader(ws)
+    others = [f for f in (run_state("hephaestus.red_tests").get("files") or [])
+              if f not in named and f not in cg.unit_tests_declared(contract) and reader(f) is True]
+    more = (f"\n⚠️ {len(others)} other delivered test file(s) were red in this round's runs and are in no gap: "
+            f"{', '.join(others[:12])}. If the SAME change breaks them, report them now (the contract's author "
+            f"declares only the files a gap names); if your own code broke them, that is yours to fix."
+            if others else "")
     return (f"✅ Contract gap recorded: {', '.join(gap['ids'])} against {len(gap['tests'])} delivered test file(s). "
             f"Do NOT edit, skip or delete those tests and do not weaken the obligations. Report any other gap the "
             f"same way, then call task_complete: the round ends with nothing delivered — no PR and no further "
             f"test are expected. The contract's author decides (declare the tests in `modifies.unit_tests`, or "
-            f"change the obligation) and the card comes back to you with the contract fixed.")
+            f"change the obligation) and the card comes back to you with the contract fixed." + more)
 
 
 def _declared_unit_tests() -> dict:
@@ -2118,8 +2143,10 @@ def _turn(st: dict) -> dict:
                     try:
                         from core import contract_gap as _cg
                         from core.guard_runtime import run_state as _run_state
+                        # the WHOLE output: the model's copy is cut to 2,300 characters
                         _cg.remember_red(_run_state("hephaestus.red_tests"), _cg.red_test_files(
-                            str(result_for_ai), lambda p: _tc.classify(p) == "test", settings.AGENT_WORKSPACE))
+                            _full_run_output(args.get("command", ""), result_for_ai),
+                            lambda p: _tc.classify(p) == "test", settings.AGENT_WORKSPACE))
                     except Exception:  # noqa: BLE001 — a record that fails never fails the round
                         pass
                 else:

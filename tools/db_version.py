@@ -24,6 +24,10 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core.utils import force_utf8_output  # noqa: E402
+
+force_utf8_output()      # ✅/❌ and "…" on a cp874/cp1252 console (evals/test_cli_utf8)
+
 
 def build_image(image: str) -> int:
     """`liquibase:5.0` ships no JDBC driver; one `lpm add` bakes Postgres's in."""

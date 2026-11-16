@@ -251,6 +251,45 @@ try:
           any("Contract gap recorded: B1, B4 against 2 delivered test file(s)" in s for s in seen), seen[-2:])
     check("…and his own summary rides along", "delivered tests pin the old code" in str(out))
 
+    print("\n== 4b. the evidence is read from the WHOLE run, not the 2,300 characters the model is shown ==")
+    # The first live round (ONODE-69 r3): five delivered files red, two inside the slice the model
+    # sees. He named all five, the check saw two, the designer declared two, the next round stopped
+    # on the other three. A detector must see more than the text it is checking a claim against.
+    put(tmp, "vitest_fake.py",
+        "import sys\n"
+        "print(' FAIL  " + AUDIT + " > source > [B6] server.ts drops the old outcome constraint')\n"
+        "print('x' * 4000)\n"
+        "print(' FAIL  " + MIGR + " [ " + MIGR + " ]')\n"
+        "print('y' * 4000)\n"
+        "print(' Test Files  2 failed | 80 passed (82)')\n"
+        "sys.exit(1)\n")
+    _fake_tool = ha.TOOLS["run_command"]
+    ha.TOOLS["run_command"] = ha.run_sandbox_command
+    PY = sys.executable.replace("\\", "/")
+    FAKE = os.path.join(tmp, "vitest_fake.py").replace("\\", "/")
+    real_run = '{"action": "run_command", "args": {"command": "%s %s"}}' % (PY, FAKE)
+    try:
+        shown = ha.run_sandbox_command("%s %s" % (PY, FAKE))
+        check("the model's copy of that run does not contain the second red file (it is cut in the middle)",
+              AUDIT in shown and MIGR not in shown and "TRUNCATED" in shown, shown[:300])
+        gr.reset()
+        script[:] = [setup, real_run, report, done, done, done]
+        seen.clear()
+        out_full = ha.run_hephaestus_task(TASK, job_id="gap_eval_full", max_steps=14)
+        check("…and both files are accepted as red all the same: the loop read the whole output",
+              str(out_full).startswith("↩️ CONTRACT GAP — nothing delivered") and MIGR in str(out_full), [s[:300] for s in seen[-3:]])
+        one = ('{"action": "report_contract_gap", "args": {"obligation_ids": ["B1"], "delivered_tests": ["'
+               + AUDIT + '"], "reason": "' + REASON + '"}}')
+        gr.reset()
+        script[:] = [setup, real_run, one, done, done, done]
+        seen.clear()
+        ha.run_hephaestus_task(TASK, job_id="gap_eval_partial", max_steps=14)
+        check("a gap that leaves out a delivered file the same round showed red is told so, by name",
+              any("1 other delivered test file(s) were red" in s and MIGR in s for s in seen), [s[:400] for s in seen[-2:]])
+    finally:
+        ha.TOOLS["run_command"] = _fake_tool
+        os.remove(os.path.join(tmp, "vitest_fake.py"))
+
     print("\n== 5. the chain ==")
     import a2a.choreography as ch  # noqa: E402
     import core.tools.jira_ops as jo  # noqa: E402
