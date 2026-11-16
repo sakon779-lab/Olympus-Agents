@@ -512,7 +512,9 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
         return _result("design", {"verdict": "REJECT", "gaps": [
             f"rules_code is a LOOKUP TABLE, not a computation: it branches on the example input "
             f"value(s) {fake['keys']} and returns answers spelled out verbatim in the source "
-            f"({fake['answers']}). Put the DB state the rule reads into every example's `input` as "
+            f"({fake['answers']}). Seen at: "
+            f"{'; '.join((fake.get('key_lines') or []) + (fake.get('answer_lines') or [])) or 'n/a'}. "
+            f"Put the DB state the rule reads into every example's `input` as "
             f"explicit keys and DERIVE the answer from it."],
             "summary": "fake oracle — rules_code looks its answers up instead of computing them"})
 

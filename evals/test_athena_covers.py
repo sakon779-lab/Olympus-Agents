@@ -94,6 +94,9 @@ print("\n== 3. _validate_covers ==")
 import agents.athena.agent as aa  # noqa: E402
 
 os.environ["OLYMPUS_COVERS"] = "enforce"   # pinned: never ask a real clone what the project declares
+import core.artifact_diff as _ad  # noqa: E402
+_no_clone = lambda ws, rel: ([], False)  # noqa: E731 — …nor what it has delivered: ONODE-4.csv is a
+_ad.delivered_rows = _no_clone           # real file on the QA repo's main, and this eval reads no clone
 try:
     rows = [{"CaseID": k, "Covers": v} for k, v in good.items()]
     check("a layered CSV saves", aa._validate_covers("ONODE-4.csv", rows, CONTRACT) == [])
@@ -105,6 +108,43 @@ try:
           and "unit layer" in joined, joined)
     check("the crowded error is refused, naming its rows", "E2 is proven by 3 rows" in joined, joined)
     check("the uncited row is refused", "no `Covers`: TC-008" in joined, joined)
+    # HOW A ROW LEAVES THE FILE (16 Nov 2026, ONODE-46): the refusal named TC-024, a DELIVERED row
+    # Athena had not sent; "drop this row" meant leaving it out, which keeps it — four identical
+    # refusals. The text now says which kind of row it is and the one way that kind leaves.
+    RETIRE = '{"CaseID": "TC-006", "retire": true}'
+    try:
+        _ad.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-006"}, {"CaseID": "TC-004"}], True)
+        told = [e for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT)]
+        unit = next(e for e in told if e.startswith("[TC-006]"))
+        check("a DELIVERED unit-only row is told it is judged unsent, that leaving it out KEEPS it, and to retire it",
+              "TC-006 is a DELIVERED row" in unit and "KEEPS it" in unit and RETIRE in unit
+              and "re-aim it at an acceptance id" in unit and "BLOCKED: contract gap" in unit, unit)
+        crowd = next(e for e in told if e.startswith("E2 is proven"))
+        check("a crowded error says which of its rows are delivered, and that those leave only by retire",
+              "TC-004 is already delivered" in crowd and '{"CaseID": "TC-004", "retire": true}' in crowd, crowd)
+        check("…the same words for the delivered file and the new one, so an amendment is still judged by its delta",
+              aa._validate_covers("ONODE-4.csv", bad, CONTRACT) == told)
+        _ad.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-001"}], True)
+        unit = next(e for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT) if e.startswith("[TC-006]"))
+        check("a row added this round is dropped by leaving it out — no retire needed",
+              "TC-006 is new in this file" in unit and "leave it out" in unit and RETIRE not in unit, unit)
+        _ad.delivered_rows = lambda ws, rel: ([], False)
+        unit = next(e for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT) if e.startswith("[TC-006]"))
+        check("when no clone can say which it is, both ways are named",
+              "a row you added this round goes by leaving it out" in unit and RETIRE in unit, unit)
+        moved = dict(CONTRACT, test_layers={"B1": "unit"})
+        unit = next(e for e in aa._validate_covers("ONODE-4.csv", [{"CaseID": "TC-024", "Covers": "B1, W1"}], moved)
+                    if e.startswith("[TC-024]"))
+        check("a business rule the contract moved to unit is said to be there by `test_layers`",
+              "B1 sit at the unit layer by this contract's `test_layers`" in unit, unit)
+
+        def _boom(ws, rel):
+            raise RuntimeError("no clone")
+        _ad.delivered_rows = _boom
+        check("a clone that cannot be read changes the wording only, never the verdict",
+              any(e.startswith("[TC-006] Covers only") for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT)))
+    finally:
+        _ad.delivered_rows = _no_clone
     errs = aa._validate_covers("ONODE-4.csv", [{"CaseID": "TC-001", "Covers": "B1"}], CONTRACT)
     check("missing acceptance ids are named with their text",
           any("[E1] vehicle missing" in e and "[B2]" in e for e in errs), errs)

@@ -159,6 +159,118 @@ check("keys: ==, in, dict key, subscript count; <, >, <=, >= do not",
 check("unparsable source falls back to the textual test",
       _lookup_keys({12}, "def expected(payload): if months > 12") == {12})
 
+print("== an allow-list is validation, not a key (the real ONODE-29 / ONODE-31 oracles) ==")
+# Replaying every refused save on record through the detector (16 Nov 2026) left these two still
+# refused: both compare the stored row with the request field by field, and the only "key" was
+# `vehicle not in ("car", "motorcycle")`. ONODE-29's round sent twelve rewrites of its validation.
+REAL29 = '''
+def expected(payload):
+    vehicle = payload.get("vehicle")
+    months = payload.get("months")
+    plate = payload.get("plate")
+    price = payload.get("price")
+    existing = payload.get("existing")
+    if vehicle not in ("car", "motorcycle"):
+        return None
+    if not isinstance(months, int) or isinstance(months, bool) or months < 1 or months > 12:
+        return None
+    if not isinstance(plate, str) or plate.strip() == "" or len(plate.strip()) > 10:
+        return None
+    if existing is None:
+        return {"outcome": "new", "status": 201}
+    trimmed = plate.strip()
+    mismatches = 0
+    if existing.get("vehicle") != vehicle:
+        mismatches += 1
+    if existing.get("months") != months:
+        mismatches += 1
+    if existing.get("plate") != trimmed:
+        mismatches += 1
+    if existing.get("price") != price:
+        mismatches += 1
+    if mismatches == 0:
+        return {"outcome": "idempotent", "status": 200}
+    return {"outcome": "conflict", "status": 409, "detail": "txn_id already used for a different purchase"}
+'''
+_row = {"vehicle": "car", "months": 1, "plate": "V1", "price": 1200}
+real29 = {
+    "ticket": "ONODE-29",
+    "endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "pass"}}],
+    "error_contract": [{"status": 409, "body": {"detail": "txn_id already used for a different purchase"}}],
+    "rules_code": REAL29,
+    "worked_examples": [
+        {"input": dict(_row, existing=dict(_row)), "expected": {"outcome": "idempotent", "status": 200}},
+        {"input": dict(_row, vehicle="motorcycle", existing=dict(_row)),
+         "expected": {"outcome": "conflict", "status": 409, "detail": "txn_id already used for a different purchase"}},
+        {"input": dict(_row, months=12, existing=None), "expected": {"outcome": "new", "status": 201}},
+    ],
+}
+check("ONODE-29's oracle, refused 12 times in one round, is not a lookup table",
+      lookup_table_oracle(real29) is None)
+REAL31 = '''
+def expected(payload):
+    stored = payload.get("stored")
+    if stored is None:
+        return None
+    vehicle = payload.get("vehicle")
+    if vehicle not in ("car", "motorcycle"):
+        return None
+    matches = stored.get("vehicle") == vehicle and stored.get("months") == payload.get("months")
+    if matches:
+        return {"status": 200, "outcome": "SUCCESS", "security_log": False}
+    return {"status": 409, "outcome": "MISMATCH", "security_log": True}
+'''
+real31 = {
+    "ticket": "ONODE-31", "rules_code": REAL31,
+    "error_contract": [{"status": 409, "body": {"detail": "txn_id already used for a different purchase"}}],
+    "worked_examples": [
+        {"input": {"vehicle": "car", "months": 3, "stored": {"vehicle": "car", "months": 3}},
+         "expected": {"status": 200, "outcome": "SUCCESS", "security_log": False}},
+        {"input": {"vehicle": "motorcycle", "months": 3, "stored": {"vehicle": "car", "months": 3}},
+         "expected": {"status": 409, "outcome": "MISMATCH", "security_log": True}},
+    ],
+}
+check("…nor is ONODE-31's (stored row compared with the request)", lookup_table_oracle(real31) is None)
+check("the exemption is the allow-list alone: `not in` two or more values, in a branch that only refuses",
+      _lookup_keys({"car", "motorcycle"}, 'if v not in ("car", "motorcycle"):\n    return None') == set()
+      and _lookup_keys({"car"}, 'if v not in ("car",):\n    return None') == {"car"}
+      and _lookup_keys({"car", "motorcycle"}, 'if v in ("car", "motorcycle"):\n    return 1') == {"car", "motorcycle"}
+      and _lookup_keys({"car", "motorcycle"}, 'if v not in ("car", "motorcycle"):\n    x = 1') == {"car", "motorcycle"})
+check("…and a branch that RETURNS AN ANSWER under the same test is a key again",
+      _lookup_keys({"car", "motorcycle"}, 'if v not in ("car", "motorcycle"):\n    return {"fee": 340}',
+                   answers={340}) == {"car", "motorcycle"})
+# ONODE-40 on the record: an allow-list AND one answer per action. Still a table.
+ACTION = '''
+def expected(payload):
+    action = payload.get("action")
+    if not payload.get("card") or action not in ("retire", "rewrite"):
+        return None
+    if action == "retire":
+        return {"present_in_csv": False, "asserts_checked_type": "none", "asserts_suspicious_type": "none"}
+    return {"present_in_csv": True, "asserts_checked_type": "number", "asserts_suspicious_type": "array"}
+'''
+action = {
+    "ticket": "ONODE-40", "rules_code": ACTION,
+    "worked_examples": [
+        {"input": {"card": "ONODE-32", "action": "retire"},
+         "expected": {"present_in_csv": False, "asserts_checked_type": "none", "asserts_suspicious_type": "none"}},
+        {"input": {"card": "ONODE-32", "action": "rewrite"},
+         "expected": {"present_in_csv": True, "asserts_checked_type": "number", "asserts_suspicious_type": "array"}},
+    ],
+}
+hit40 = lookup_table_oracle(action)
+check("a table behind an allow-list is still a table (ONODE-40: one fixed answer per action)",
+      hit40 is not None and hit40["keys"] == ["retire"])
+check("…and the verdict quotes the lines it rests on: where the key is tested, where the answers are spelled",
+      hit40 is not None and hit40["key_lines"] == ['line 6: if action == "retire":']
+      and any("line 8:" in ln and '"number"' in ln for ln in hit40["answer_lines"]))
+prom_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "agents", "prometheus", "agent.py"), encoding="utf-8").read()
+fake_part = prom_src.split('"Fake oracle",', 1)[1].split("schema_errors =", 1)[0]
+check("Prometheus's refusal shows those lines and says validation is not what it is about",
+      'fake.get("key_lines")' in fake_part and 'fake.get("answer_lines")' in fake_part
+      and "change THOSE lines" in fake_part and "LABEL you made up" in fake_part)
+
 print("== a lookup table is still caught (PLRS-22 shape) ==")
 TABLE = '''
 def expected(payload):

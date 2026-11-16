@@ -622,20 +622,58 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
     happy = ("" if any(o.kind != "E" for o in acc) else
              " This contract has no acceptance-layer business rule, so up to 2 happy-path rows may "
              "cite a worked example ALONE (e.g. \"W1\") — nothing else beside it.")
+    # HOW A ROW LEAVES THE FILE (16 Nov 2026). "Drop this row" has two meanings here and the text
+    # gave neither. ONODE-46: the refusal named TC-024 — a DELIVERED row its revision had moved to
+    # the unit layer, which Athena had not sent and could not see in her own rows. She "dropped"
+    # it four times by leaving it out; a save that leaves a delivered row out keeps it verbatim,
+    # so each save was refused identically until she found {"CaseID": …, "retire": true} herself.
+    # The record of what rounds cost put this rule first on ONODE (61 tries). Say which kind of
+    # row it is, and the one way that kind leaves.
+    delivered = None                    # CaseIDs on origin/main — None when the clone cannot say
+    if r["unit_only"] or r["crowded"]:
+        try:
+            from core.artifact_diff import delivered_rows
+            _prev, _found = delivered_rows(settings.AGENT_WORKSPACE, f"test_designs/{ticket}.csv")
+            if _found:
+                delivered = {_normalize_cell(x.get("CaseID")) for x in _prev if isinstance(x, dict)}
+        except Exception:  # noqa: BLE001 — wording only; the verdict never depends on it
+            delivered = None
+
+    def _to_drop(case: str) -> str:
+        retire = f"{{\"CaseID\": \"{case}\", \"retire\": true}}"
+        if delivered is None:
+            return (f"To drop {case}: a row you added this round goes by leaving it out of the next "
+                    f"save; a row already delivered leaves only with {retire} — leaving a "
+                    f"delivered row out of a save KEEPS it.")
+        if case in delivered:
+            return (f"{case} is a DELIVERED row (on origin/main — it is judged even when you do not "
+                    f"send it, and a save that leaves it out KEEPS it). To drop it send {retire}.")
+        return f"{case} is new in this file: to drop it, leave it out of your next save."
+
+    by_id = {o.id: o for o in obligations(contract)}
     for case, ids in r["unit_only"]:
+        moved = [i for i in ids if i in by_id and by_id[i].kind in ("E", "B")]
+        why = (f" ({', '.join(moved)} sit at the unit layer by this contract's `test_layers`.)"
+               if moved else "")
         errors.append(f"[{case}] Covers only {ids} — the developer's unit layer, already proven "
                       f"id by id in the dev repo. An acceptance row must prove an error (E) or a "
-                      f"business rule (B) over the deployed interface. Drop this row, or re-aim it "
-                      f"at an acceptance id its data really proves — this contract's are: {acc_ids}."
+                      f"business rule (B) over the deployed interface.{why} {_to_drop(case)} Or "
+                      f"keep it and re-aim it at an acceptance id its data really proves — this "
+                      f"contract's are: {acc_ids}."
                       f"{happy} If the deployed service must show this behaviour and the contract "
                       f"puts it only at the unit layer, that is a contract gap: end the round with "
                       f"\"BLOCKED: contract gap — <id> …\" and Prometheus moves its layer. The same "
                       f"row sent again is refused again.")
     for oid, cases in r["crowded"]:
+        kept = [c for c in cases if delivered and c in delivered]
+        how = (f" Of these, {', '.join(kept)} {'is' if len(kept) == 1 else 'are'} already delivered: "
+               f"such a row leaves only with {{\"CaseID\": \"{kept[0]}\", \"retire\": true}} — "
+               f"leaving it out of a save keeps it." if kept else "")
         errors.append(f"{oid} is proven by {len(cases)} rows ({', '.join(cases)}); acceptance "
                       f"proves each error at most {MAX_ROWS_PER_ERROR} times — once, plus one input "
                       f"that exists only at the HTTP boundary (a number sent as a string, a "
-                      f"malformed body). The other variants are unit edge cases; drop those rows.")
+                      f"malformed body). The other variants are unit edge cases; drop those rows."
+                      f"{how}")
     if r["missing"]:
         errors.append("Acceptance ids no row covers: " + "; ".join(
             f"[{o.id}] {o.text[:120]}" for o in r["missing"][:12])

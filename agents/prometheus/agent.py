@@ -1544,10 +1544,20 @@ def save_design_contract(filename: str, content) -> str:
 
     fake = _guarded(lookup_table_oracle, contract)
     if fake:
+        # THE LINES IT RESTS ON (16 Nov 2026). The record of what rounds cost (python -m
+        # core.worked --costly ONODE) put this refusal second: 49 tries, two rounds got past it,
+        # five never did. ONODE-29's round re-wrote its validation twelve times — the refusal named
+        # values ('12', 'car') and never the line, so nothing said which code to change. Half of
+        # those refusals were the detector's own mistake (an allow-list read as a key; fixed in
+        # core/rules_sandbox); the other half is this text.
+        def _quoted(lines):
+            return "".join(f"\n      {ln}" for ln in (lines or []))
         sections.append((
             "Fake oracle",
-            [f"`rules_code` branches on the example input value(s): {fake['keys']}",
-             f"…and returns answers spelled out verbatim in the source: {fake['answers']}"],
+            [f"`rules_code` branches on the example input value(s): {fake['keys']}"
+             + _quoted(fake.get("key_lines")),
+             f"…and returns answers spelled out verbatim in the source: {fake['answers']}"
+             + _quoted(fake.get("answer_lines"))],
             "It LOOKS UP the answer instead of COMPUTING it, so it agrees with your examples by "
             "construction and the executable gate proves nothing. Rewrite `expected(payload)` so "
             "it DERIVES the answer:\n"
@@ -1555,7 +1565,15 @@ def save_design_contract(filename: str, content) -> str:
             "(e.g. {\"plate\": \"KK1234\", \"session_status\": \"ACTIVE\", \"lot_id\": 7}) — do "
             "NOT embed a mock table of rows inside the function;\n"
             "  • return values COMPUTED or ECHOED from that input — never a DB-assigned id and "
-            "never a wall-clock timestamp (rule C)."))
+            "never a wall-clock timestamp (rule C);\n"
+            "  • an answer that is a LABEL you made up to name the case (\"outcome\": \"new\") is "
+            "not what the endpoint returns: return the endpoint's own status and body fields, "
+            "computed from the input. A constant the response spec itself fixes (a currency, a "
+            "status word) stops counting once the endpoint's `success` quotes it.\n"
+            "The lines quoted above are the whole evidence — change THOSE lines. Checking which "
+            "values are allowed (`if vehicle not in (\"car\", \"motorcycle\"): return None`) and "
+            "bounds (`months > 12`) are validation; they are not what this refusal is about, and "
+            "rewriting them changes nothing."))
 
     schema_errors = _guarded(_check_schema, contract)
     if schema_errors:

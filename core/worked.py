@@ -358,22 +358,28 @@ def recovery_note(rec: Optional[dict]) -> str:
 
 def costly(project: str, agent: Optional[str] = None, days: int = 45, now: Optional[float] = None,
            path: Optional[str] = None) -> list:
-    """For people: the rules ranked by the tries they cost — [{agent, action, sig, lost, passed, stuck, median}]."""
+    """For people: the rules ranked by the tries they cost — [{agent, action, sig, lost, passed,
+    stuck, median, last}]. `last` is when the rule last stood in a round's way: a rule that was
+    fixed keeps its old cost in the window (the first ranking's top two had both been repaired days
+    before — one by a detector fix, one by a new message), so read the date before the number, or
+    narrow `days` to after the fix."""
     now = now or time.time()
-    agg = defaultdict(lambda: {"tries": [], "stuck": 0, "stuck_tries": 0})
+    agg = defaultdict(lambda: {"tries": [], "stuck": 0, "stuck_tries": 0, "last": 0.0})
     for r in L._load(path or _path()):
         if r.get("project") != project or float(r.get("ts") or 0) < now - days * 86400:
             continue
         if agent and L.who(r.get("agent")) != L.who(agent):
             continue
         a = agg[(L.who(r.get("agent")), r.get("action"), r.get("sig"))]
+        if r.get("k") in ("pass", "stuck"):
+            a["last"] = max(a["last"], float(r.get("ts") or 0))
         if r.get("k") == "pass":
             a["tries"].append(int(r.get("tries") or 1))
         elif r.get("k") == "stuck":
             a["stuck"] += 1
             a["stuck_tries"] += int(r.get("tries") or 1)
     out = [{"agent": k[0], "action": k[1], "sig": k[2], "lost": sum(v["tries"]) + v["stuck_tries"],
-            "passed": len(v["tries"]), "stuck": v["stuck"],
+            "passed": len(v["tries"]), "stuck": v["stuck"], "last": v["last"],
             "median": int(statistics.median(v["tries"])) if v["tries"] else 0}
            for k, v in agg.items() if k[2] and (v["tries"] or v["stuck"])]
     return sorted(out, key=lambda x: (-x["lost"], -x["stuck"]))
@@ -431,16 +437,18 @@ def main(argv=None) -> int:
     ap.add_argument("--agent", help="the agent whose brief (or costly rules) to show")
     ap.add_argument("--card", help="a card of the project, e.g. ONODE-60")
     ap.add_argument("--costly", metavar="PROJECT", help="rank the rules by the tries they cost on this project")
+    ap.add_argument("--days", type=int, default=45, help="how far back --costly looks (default 45)")
     a = ap.parse_args(argv)
     if a.backfill:
         from core.history_recorder import _history_dir
         print(backfill(_history_dir()))
     if a.costly:
-        rows = costly(a.costly, a.agent)
-        print(f"{'lost':>5} {'passed':>6} {'median':>6} {'stuck':>5}  agent · action · rule")
+        rows = costly(a.costly, a.agent, days=a.days)
+        print(f"{'lost':>5} {'passed':>6} {'median':>6} {'stuck':>5} {'last':>6}  agent · action · rule")
         for r in rows[:25]:
-            print(f"{r['lost']:>5} {r['passed']:>6} {r['median']:>6} {r['stuck']:>5}  "
-                  f"{r['agent']} · {r['action']} · {r['sig'][:110]}")
+            print(f"{r['lost']:>5} {r['passed']:>6} {r['median']:>6} {r['stuck']:>5} "
+                  f"{time.strftime('%d %b', time.localtime(r['last'])):>6}  "
+                  f"{r['agent']} · {r['action']} · {r['sig'][:104]}")
     elif a.agent:
         print(brief(a.agent, a.card or "") or f"(nothing on record yet for {a.agent} on {a.card})")
     return 0

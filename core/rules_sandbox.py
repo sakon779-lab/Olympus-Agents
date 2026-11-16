@@ -124,17 +124,29 @@ def _appears_verbatim(value, src: str) -> bool:
     return _re.search(r"(?<![\w.])%s(?![\w.])" % _re.escape(str(value)), src) is not None
 
 
-def _lookup_keys(values, src: str):
+def _lookup_keys(values, src: str, answers=(), where=None):
     """The subset of `values` the source uses AS A KEY: compared with == / != / in / not in,
     a dict key, a `match` case, or a subscript. A value that only sets a BOUND (`months > 12`,
     `len(plate) <= 10`) is a rule constant, not a key — ONODE-29's oracle validated `1..12`
     and was refused 10 times because one worked example happened to send months=12.
+
+    An ALLOW-LIST is not a key either (16 Nov 2026): `if vehicle not in ("car", "motorcycle"):
+    return None` says which values are legal, not which answer each one gets. Replaying the record
+    of refused saves through the detector showed it still refusing ONODE-29's and ONODE-31's
+    oracles — both compare the stored row with the request field by field — for that one line,
+    twelve times in one round. The exemption is narrow: `not in` against two or more constants, in
+    an `if` whose body leaves at once without naming any of `answers`. One allowed value
+    (`!= "KK1234"`), an `==`, a dict key or a subscript still count, so a table behind a guard is
+    still a table.
+
+    `where` (a dict), when given, receives {key: first line it is used as a key on}.
     Falls back to the textual test when the source does not parse (the sandbox reports that)."""
     import ast
     try:
         tree = ast.parse(src)
     except Exception:
         return {v for v in values if _appears_verbatim(v, src)}
+    answers = set(answers or ())
 
     def const_in(node):
         out = set()
@@ -143,22 +155,56 @@ def _lookup_keys(values, src: str):
                 out.add(n.value)
         return out
 
+    def leaves_without_answer(body):
+        if not body or not isinstance(body[-1], (ast.Return, ast.Raise)):
+            return False
+        return not any(isinstance(c, ast.Constant) and not isinstance(c.value, bool) and c.value in answers
+                       for stmt in body for c in ast.walk(stmt))
+
+    allow_lists = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.If) and leaves_without_answer(n.body):
+            for c in ast.walk(n.test):
+                if (isinstance(c, ast.Compare) and len(c.ops) == 1 and isinstance(c.ops[0], ast.NotIn)
+                        and isinstance(c.comparators[0], (ast.Tuple, ast.List, ast.Set))
+                        and len(c.comparators[0].elts) >= 2):
+                    allow_lists.add(id(c))
+
     keys = set()
+
+    def add(found, node):
+        for k in found:
+            if where is not None and k not in where:
+                where[k] = getattr(node, "lineno", 0)
+        keys.update(found)
+
     for n in ast.walk(tree):
         if isinstance(n, ast.Compare):
+            if id(n) in allow_lists:
+                continue
             sides = [n.left] + list(n.comparators)
             for i, op in enumerate(n.ops):
                 if isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
-                    keys |= const_in(sides[i]) | const_in(sides[i + 1])
+                    add(const_in(sides[i]) | const_in(sides[i + 1]), n)
         elif isinstance(n, ast.Dict):
             for k in n.keys:
                 if k is not None:
-                    keys |= const_in(k)
+                    add(const_in(k), k)
         elif isinstance(n, ast.Subscript):
-            keys |= const_in(n.slice)
+            add(const_in(n.slice), n)
         elif isinstance(n, ast.match_case):
-            keys |= const_in(n.pattern)
+            add(const_in(n.pattern), n.pattern)
     return keys
+
+
+def _source_lines(src: str, by_line: dict, limit: int = 4) -> list:
+    """["line 7: if action == \"retire\":", …] for {value: line number}, one entry per line."""
+    lines = src.splitlines()
+    out = []
+    for no in sorted({n for n in by_line.values() if n}):
+        if 0 < no <= len(lines):
+            out.append(f"line {no}: {lines[no - 1].strip()[:110]}")
+    return out[:limit]
 
 
 def _mandated_literals(contract: dict):
@@ -183,7 +229,10 @@ def _mandated_literals(contract: dict):
 
 
 def lookup_table_oracle(contract: dict):
-    """Return {"keys": [...], "answers": [...]} when rules_code is a lookup table, else None."""
+    """Return {"keys", "answers", "key_lines", "answer_lines"} when rules_code is a lookup table,
+    else None. The two `*_lines` lists quote the source lines the verdict rests on, so the refusal
+    can show WHAT was seen: without them a round re-wrote its validation twelve times while the
+    detector was looking at one other line."""
     src = contract.get("rules_code")
     if not isinstance(src, str) or not src.strip():
         return None
@@ -193,9 +242,6 @@ def lookup_table_oracle(contract: dict):
         return None
 
     inputs = _leaves([w.get("input") for w in successes], [])
-    keys = _lookup_keys(_significant(inputs), src)
-    if not keys:
-        return None
 
     answers = set()
     for w in successes:
@@ -237,6 +283,18 @@ def lookup_table_oracle(contract: dict):
             answers -= _significant(_leaves(anchors, []))
     if len(answers) < 2:                     # too little evidence to call it a table
         return None
+    # the keys are judged LAST, knowing the answers: an allow-list whose branch only refuses the
+    # input is validation, and "refuses" means it names none of them (_lookup_keys)
+    key_at: dict = {}
+    keys = _lookup_keys(_significant(inputs), src, answers=answers, where=key_at)
+    if not keys:
+        return None
     if all(_appears_verbatim(a, src) for a in answers):
-        return {"keys": sorted(map(str, keys))[:4], "answers": sorted(map(str, answers))[:6]}
+        answer_at = {}
+        for no, line in enumerate(src.splitlines(), 1):
+            for a in answers:
+                if a not in answer_at and _appears_verbatim(a, line):
+                    answer_at[a] = no
+        return {"keys": sorted(map(str, keys))[:4], "answers": sorted(map(str, answers))[:6],
+                "key_lines": _source_lines(src, key_at), "answer_lines": _source_lines(src, answer_at)}
     return None

@@ -183,6 +183,9 @@ try:
     check("--costly: the tries a rule cost, passed and stuck together, worst first",
           rank and rank[0]["sig"] == SIG_COVERS and rank[0]["lost"] == 12 and rank[0]["stuck"] == 1
           and rank[0]["passed"] == 2, rank[:2])
+    check("…with the day the rule last stood in the way, and a window that can start after a fix",
+          abs(rank[0]["last"] - (now - 0.1 * 86400)) < 5 and W.costly("ZZW", path=P, now=now + 3 * 86400, days=2) == [],
+          rank[0])
 
     print("\n== 5. through the real loop, named the way agents name themselves ==")
     from core import loop_graph as lg

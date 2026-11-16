@@ -574,6 +574,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   "run the project's tests"; Athena's `read_file`/`list_files` were refused 68× for `path=` — now an alias
   (`ARG_ALIASES`); Hephaestus read `.olympus/gates.json` on 22 of 22 cards — `git_setup_workspace` now names the
   repo's declared checks in its answer. `evals/test_worked.py`.
+  **The two costliest rules, read round by round (16 Nov 2026):** `--costly` prints the day a rule last stood in the
+  way and takes `--days` — a repaired rule keeps its old cost in the window. *Fake oracle* (49 tries): replaying the
+  12 refused saves on record through the detector left 4 refused, 3 of them wrongly — an allow-list
+  (`if vehicle not in ("car", "motorcycle"): return None`) read as a lookup key; ONODE-29 rewrote its validation
+  twelve times. An allow-list is validation now (`_lookup_keys`: `not in` ≥2 constants, a branch that only refuses),
+  and the refusal quotes the source lines it rests on (`key_lines`/`answer_lines`). *Covers only unit ids* (61 tries):
+  "drop this row" said nothing for a DELIVERED row, which is judged even when not sent and stays when left out
+  (ONODE-46, four identical refusals); the text now says which kind of row it is and that a delivered one leaves only
+  with `{"CaseID": …, "retire": true}`. `evals/incidents/2026-11-16-costly-rules.md`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the
