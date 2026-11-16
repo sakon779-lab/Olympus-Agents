@@ -1472,12 +1472,16 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     return errors
 
 
-def _check_amend_scope(filename: str, rows, final_content: str) -> str:
+def _check_amend_scope(filename: str, rows, final_content: str, detail: dict = None) -> str:
     """"" when the save is in scope, or the rejection message naming what it would break.
 
     Fails OPEN whenever the delivered baseline cannot be fetched. A card that cannot reach
     origin/main is not evidence of a violation, and refusing work because git is unreachable
     would be the same mistake as blocking a robot run because a dry-run tool is missing.
+
+    `detail` (a dict), when given, receives what the verdict rests on: the delivered rows, the
+    CaseIDs changed or removed out of scope, and the problem lines — so the save can put those
+    rows back in the draft and report scope and validation in ONE refusal.
     """
     ticket = filename[:-4] if filename.endswith(".csv") else filename
     try:
@@ -1499,7 +1503,13 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
         from core.agent_context import get_issue_key
         from core.amend_scope import allowed_cases
         # (rows a QA run disputed are admitted inside allowed_cases — core/amend_scope.disputed_for)
-        problems = check_amend_scope(d, allowed_cases(ticket, get_issue_key() or ticket, _load_contract))
+        allowed = allowed_cases(ticket, get_issue_key() or ticket, _load_contract)
+        problems = check_amend_scope(d, allowed)
+        if detail is not None:
+            ok = {str(a).strip() for a in (allowed or []) if str(a).strip()}
+            detail.update(ticket=ticket, prev=prev, problems=problems,
+                          out_of_scope=[k for k in list(d.get("modified", [])) + list(d.get("removed", []))
+                                        if k not in ok])
     except Exception as e:  # noqa: BLE001 — a broken check must not block a valid save
         logger.warning(f"amend-scope check unavailable: {e}")
         return ""
@@ -1510,15 +1520,118 @@ def _check_amend_scope(filename: str, rows, final_content: str) -> str:
     return (
         f"❌ This save rewrites test cases that were already DELIVERED for {ticket} "
         f"(they are on origin/main), and the card does not declare them.\n{listed}\n\n"
-        f"Re-read the delivered CSV and reproduce those rows EXACTLY, changing only what this "
-        f"card is about. Adding new cases is always allowed.\n"
-        f"If a delivered case genuinely must change — the card retires the rule it tests, or "
-        f"corrects it — that is a decision for the design contract, not for the test designer: "
-        f"say so in task_complete, naming the cases and why. Prometheus declares them with\n"
-        f'  "modifies": {{"cases": ["TC-003", "TC-007"]}}\n'
-        f"— or, when it is ANOTHER card's behaviour change that makes these rows stale, that "
-        f"card's contract declares them: \"modifies\": {{\"cards\": {{\"{ticket}\": [...]}}}}.\n"
-        f"And then this save goes through.")
+        + (_SCOPE_ADVICE.format(ticket=ticket) if rows is not None else
+           # raw CSV text has no draft to put rows back into: the old advice still holds there
+           "Re-read the delivered CSV and reproduce those rows EXACTLY, changing only what this "
+           "card is about; a row that genuinely must change is declared by the design contract "
+           "(`modifies.cases`), not by the test designer."))
+
+
+# What a refused amendment is told to do (16 Nov 2026). It used to say "re-read the delivered CSV
+# and reproduce those rows EXACTLY": retyping twenty rows byte for byte is how they drift, and the
+# record of what rounds cost shows it — 52 tries on ONODE, the same refusal two and three times
+# in a row (ONODE-12: TC-015/TC-016 twice more after the first). A save has kept unsent delivered
+# rows verbatim since 7 Nov; the advice never said so. Now the save puts those rows back itself
+# (the draft) and says what is left to do.
+_SCOPE_ADVICE = (
+    "Those rows are back AS DELIVERED in your draft, and every other row is kept as you sent it "
+    "— do not retype them and leave them out of your next save. What is left, one of:\n"
+    "  1) you have rows to add, or rows you ARE allowed to change: call save_test_design with "
+    "just those rows (it builds on the draft; a row you leave out stays as it is — one row is "
+    "enough to save the draft);\n"
+    "  2) you have nothing to add or change: the delivered file already stands. Finish with "
+    "task_complete, its summary starting \"NOTHING TO DELIVER: already delivered\";\n"
+    "  3) a delivered row above genuinely must change (the card retires the rule it tests, or "
+    "corrects it): that is a decision for the design contract, not for the test designer. End "
+    "the round naming the cases and why; Prometheus declares them with "
+    "\"modifies\": {{\"cases\": [\"TC-003\", \"TC-007\"]}} — or, when it is ANOTHER card's "
+    "behaviour change that makes them stale, that card's contract declares "
+    "\"modifies\": {{\"cards\": {{\"{ticket}\": [...]}}}} — and then the save goes through.")
+
+
+def _restored_draft(rows: list, detail: dict) -> list:
+    """`rows` with every delivered row the save changed or removed OUT OF SCOPE put back as
+    delivered, in the delivered order; the rows she may change and the rows she added stay hers."""
+    bad = set(detail.get("out_of_scope") or [])
+    prev = [r for r in (detail.get("prev") or []) if isinstance(r, dict)]
+    prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
+    mine = {_normalize_cell(r.get("CaseID")): r for r in rows if isinstance(r, dict)}
+    out = []
+    for cid, row in zip(prev_ids, prev):
+        if cid in bad:
+            out.append({k: v for k, v in row.items() if k in CSV_COLUMNS})
+        elif cid in mine:
+            out.append(mine[cid])           # a delivered row left out on purpose (declared) stays out
+    out += [r for cid, r in mine.items() if cid not in set(prev_ids)]
+    return out
+
+
+def _fetch_main_quietly() -> None:
+    """Bring origin/main up to date in Athena's clone (refs only; never the working tree). The
+    round that most needs to know a file is delivered is the one right after its PR merged."""
+    if str(os.getenv("RECORD_HISTORY", "1")).strip().lower() in ("0", "false", "no", ""):
+        return                      # an eval's round (its conversation is not kept): no network
+    try:
+        import subprocess
+        if os.path.isdir(os.path.join(settings.AGENT_WORKSPACE, ".git")):
+            subprocess.run(["git", "-C", settings.AGENT_WORKSPACE, "fetch", "--quiet", "origin", "main"],
+                           capture_output=True, timeout=20)
+    except Exception:  # noqa: BLE001 — a stale answer is still an answer
+        pass
+
+
+def _delivered_stands(key: str) -> tuple:
+    """(True, "") when the card's CSV on origin/main already cites every acceptance id of its
+    contract; (False, why) otherwise. The machine check behind "nothing to deliver": a round may
+    end without a PR on its own word only when the delivered file is shown to cover the contract."""
+    try:
+        from core.artifact_diff import delivered_rows
+        prev, found = delivered_rows(settings.AGENT_WORKSPACE, f"test_designs/{key}.csv")
+        if not found or not prev:
+            return False, "there is no delivered test design for this card on origin/main"
+        gaps = [e for e in _validate_covers(f"{key}.csv", prev, _contract_for_file(f"{key}.csv"))
+                if e.startswith("Acceptance ids no row covers")]
+        return (not gaps), "; ".join(gaps)[:700]
+    except Exception as e:  # noqa: BLE001 — cannot be shown = not shown
+        return False, f"the delivered file could not be checked ({e})"
+
+
+def _delivered_brief(key: str) -> str:
+    """The first-message paragraph when this card's test design is ALREADY on origin/main ("" when
+    it is not, or no clone can say).
+
+    Why (16 Nov 2026): in 23 of the 32 recorded Athena rounds that met the amend-scope refusal,
+    she had re-typed the delivered file — 14, 16, 21 rows "CHANGED" — after one
+    to six validation refusals on rows she was never allowed to touch. Nothing had told her the
+    file existed until a save was refused for it."""
+    try:
+        from core.artifact_diff import delivered_rows
+        from core.amend_scope import allowed_cases
+        _fetch_main_quietly()
+        prev, found = delivered_rows(settings.AGENT_WORKSPACE, f"test_designs/{key}.csv")
+        ids = [_normalize_cell(r.get("CaseID")) for r in prev if isinstance(r, dict)] if found else []
+        ids = [i for i in ids if i]
+        if not ids:
+            return ""
+        allowed = sorted({str(a).strip() for a in (allowed_cases(key, key, _load_contract) or []) if str(a).strip()}
+                         & set(ids))
+    except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
+        return ""
+    span = f"{ids[0]} … {ids[-1]}" if len(ids) > 3 else ", ".join(ids)
+    may = (f"The contract (and any QA dispute) lets this round change: {', '.join(allowed)}."
+           if allowed else
+           "Nothing lets this round change a delivered row (`modifies.cases` names none): you may only ADD rows.")
+    return (f"\n\n## 📦 {key}'s test design is ALREADY DELIVERED — this round amends it, it does not rewrite it\n"
+            f"test_designs/{key}.csv is on origin/main with {len(ids)} rows ({span}). They passed review.\n"
+            f"- Read it first (read_file test_designs/{key}.csv). Do NOT retype it: a save that carries "
+            f"only SOME rows keeps every other delivered row verbatim, so send only the rows you add or change.\n"
+            f"- {may}\n"
+            f"- A delivered row leaves the file only with {{\"CaseID\": \"<id>\", \"retire\": true}}, and only "
+            f"when it is one of the rows above.\n"
+            f"- A delivered row that is NOT listed but must change is a contract gap: end the round naming it "
+            f"(Prometheus declares it in `modifies.cases`). A save that changes it is refused.\n"
+            f"- If the delivered rows already cover every acceptance id, there is nothing to save: say so in "
+            f"task_complete.")
 
 
 def save_test_design(filename: str, content) -> str:
@@ -1586,12 +1699,36 @@ def save_test_design(filename: str, content) -> str:
             case_count = max(len(lines) - 1, 0)
 
         if validation_errors:
+            # ONE REPORT (16 Nov 2026). The amend-scope check used to run only AFTER validation
+            # passed, so a round that had re-typed the delivered file fixed its validation errors
+            # one refusal at a time — ONODE-12: four, ONODE-23: six — and only then learned it
+            # was never allowed to touch those rows. Scope is judged now, the out-of-scope rows
+            # go back as delivered in the draft, and validation is re-judged on what is left.
+            _scope_part = ""
             if rows is not None:
-                _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
+                _detail = {}
+                _scope_msg = _check_amend_scope(filename, rows, "", detail=_detail)
+                if _scope_msg and _detail.get("out_of_scope"):
+                    rows = _restored_draft(rows, _detail)
+                    validation_errors = delta_errors(
+                        lambda rs: _row_errors(filename, rs, contract),
+                        prev_rows if prev_found and prev_rows else None, rows, always=_declared)
+                    _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
+                    if not validation_errors:
+                        return _scope_msg
+                    _scope_part = (
+                        "── delivered rows this save changed without the card declaring them "
+                        "(they are on origin/main) ──\n"
+                        + "\n".join(f"  - {p}" for p in _detail.get("problems") or []) + "\n"
+                        + _SCOPE_ADVICE.format(ticket=_detail.get("ticket") or "") + "\n")
+                else:
+                    _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
             error_list = "\n".join(f"  - {e}" for e in validation_errors)
             return (
-                f"❌ CSV Validation Failed ({len(validation_errors)} error(s)). "
-                f"Fix ALL issues and call save_test_design again:\n{error_list}\n"
+                f"❌ CSV Validation Failed ({len(validation_errors)} error(s)"
+                + (" in your own rows, and this save also rewrote DELIVERED rows" if _scope_part else "")
+                + f"). Fix ALL issues and call save_test_design again:\n{error_list}\n"
+                + _scope_part +
                 f"(Nothing was saved. Your rows are kept as a draft: a save that carries only the "
                 f"rows you fix builds on this draft, so your other changes stay.)"
             )
@@ -1617,8 +1754,13 @@ def save_test_design(filename: str, content) -> str:
         # AMEND SCOPE (layer 3) — layer 1 above only REPORTS, against whatever is on disk. This
         # blocks, and against what was DELIVERED: the version on origin/main. A card may add
         # freely; to change or drop a case that already merged, its contract has to say so.
-        scope_error = _check_amend_scope(filename, rows, final_content)
+        _scope_detail = {}
+        scope_error = _check_amend_scope(filename, rows, final_content, detail=_scope_detail)
         if scope_error:
+            if rows is not None and _scope_detail.get("out_of_scope"):
+                # what the refusal says is true: those rows are back as delivered in the draft,
+                # and the rows she was allowed to change or add are kept
+                _DRAFTS[_draft_key(filename)] = [dict(r) for r in _restored_draft(rows, _scope_detail)]
             return scope_error
 
         with open(full_path, "w", encoding="utf-8", newline='') as f:
@@ -2009,6 +2151,8 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
             _obl += _amend_brief(_c, _km.group(1), "design")
         except Exception:  # noqa: BLE001 — no brief is a weaker round, never a crash
             _obl = ""
+        # ...and whether this card's own CSV is already on origin/main: then the round AMENDS it
+        _obl += _delivered_brief(_km.group(1))
     history = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task + (f"\n\n{_obl}" if _obl else "")}
@@ -2153,9 +2297,27 @@ def _turn(st: dict) -> dict:
                 # (กล่องแบบเดียวกับที่ไล่ปิดมาทั้งวัน) ⇒ ยอมให้จบได้ ถ้ารายงานตรงกับสิ่งที่
                 # เครื่องมือเพิ่งบอก และติดป้ายให้ chain รู้ว่า "ไม่มีของใหม่" ไม่ใช่ "สำเร็จ"
                 _sum = str(args.get("summary") or args.get("result") or "")
-                if not pr_created and _already_delivered and re.search(
-                        r"already (been )?delivered|duplicate|no changes? (are )?needed"
-                        r"|modifies\.cases", _sum, re.IGNORECASE):
+                _says_nothing = re.search(
+                    r"already (been )?delivered|duplicate|no changes? (are )?needed"
+                    r"|modifies\.cases|nothing to deliver|already stands", _sum, re.IGNORECASE)
+                # …and a round told up front that the file is delivered (the 📦 brief) may reach
+                # the same verdict with NO save refused first — on evidence, not on its word: the
+                # delivered CSV must cite every acceptance id of the contract (16 Nov 2026).
+                if not pr_created and _says_nothing and not _already_delivered:
+                    from core.agent_context import get_issue_key as _key_now
+                    _task_key = re.search(rf"({TICKET_KEY})", str(history[1].get("content") or "")
+                                          if len(history) > 1 else "")
+                    _stands, _why = _delivered_stands(
+                        _key_now() or (_task_key.group(1) if _task_key else ""))
+                    if _stands:
+                        _already_delivered = True
+                    elif _why.startswith("Acceptance ids"):
+                        step_outputs.append(
+                            "❌ REJECTED: the delivered test design does not cover this contract yet, so "
+                            "\"nothing to deliver\" is not true. " + _why + "\nSend those rows with "
+                            "save_test_design (only the new rows — the delivered ones stay as they are).")
+                        continue
+                if not pr_created and _already_delivered and _says_nothing:
                     task_finished = True
                     final_result = ("ℹ️ NOTHING TO DELIVER — " + _sum.strip())
                     step_outputs.append(f"Task Completed: {final_result}")

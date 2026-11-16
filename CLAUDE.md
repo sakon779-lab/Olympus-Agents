@@ -583,6 +583,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   "drop this row" said nothing for a DELIVERED row, which is judged even when not sent and stays when left out
   (ONODE-46, four identical refusals); the text now says which kind of row it is and that a delivered one leaves only
   with `{"CaseID": …, "retire": true}`. `evals/incidents/2026-11-16-costly-rules.md`.
+  *This save rewrites DELIVERED rows* (52 tries; all 32 rounds read): in 23 Athena had re-typed the delivered file
+  (≥5 delivered rows CHANGED), in 27 the scope check came only after validation refusals on rows she could not
+  touch (ONODE-23: six), and "reproduce those rows EXACTLY" made them drift. Now her first message says the card's CSV is
+  on origin/main and what may change (`_delivered_brief`, after a refs-only fetch); a refused save reports scope and
+  validation together and puts the out-of-scope rows back as delivered in the draft (`_restored_draft`), so the next
+  save carries only her own rows; and a round with nothing to add may end "NOTHING TO DELIVER" without a refused save
+  only when the delivered CSV cites every acceptance id (`_delivered_stands`). Of the 32 rounds 18 saved, 5 were cut off, and 9
+  handed it back (BLOCKED naming the rows the contract must declare) — the rule working. `evals/test_amend_one_report.py`,
+  `evals/incidents/2026-11-16-retyped-delivered-csv.md`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the
