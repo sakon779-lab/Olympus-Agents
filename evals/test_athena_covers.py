@@ -136,7 +136,20 @@ try:
         unit = next(e for e in aa._validate_covers("ONODE-4.csv", [{"CaseID": "TC-024", "Covers": "B1, W1"}], moved)
                     if e.startswith("[TC-024]"))
         check("a business rule the contract moved to unit is said to be there by `test_layers`",
-              "B1 sit at the unit layer by this contract's `test_layers`" in unit, unit)
+              "B1: at the unit layer in this contract, by `test_layers`" in unit, unit)
+        import core.lessons as _L
+        old_words = ("[TC-006] Covers only ['W1'] — the developer's unit layer, already proven id by id in the dev "
+                     "repo. An acceptance row must prove an error (E) or a business rule (B) over the deployed "
+                     "interface. Drop this row, or re-aim it")
+        nov9_words = old_words + (" at an acceptance id its data really proves — this contract's are: E1, E2, B1. "
+                                  "If the deployed service must show this behaviour")
+        check("…and the rule keeps ONE signature in the lesson log across all three wordings (an apostrophe "
+              "inside a word is not a quotation mark — it had split the rule's history since 9 Nov)",
+              _L.signature(unit) == _L.signature(old_words) == _L.signature(nov9_words)
+              and "developer's unit layer" in _L.signature(unit),
+              (_L.signature(unit), _L.signature(nov9_words)))
+        check("…while a real quotation still folds", _L.signature("Rejected: the value 'AB1' is not allowed here at all")
+              == "Rejected: the value … is not allowed here at all")
 
         def _boom(ws, rel):
             raise RuntimeError("no clone")

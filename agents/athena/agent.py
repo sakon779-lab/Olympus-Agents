@@ -653,7 +653,9 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
     by_id = {o.id: o for o in obligations(contract)}
     for case, ids in r["unit_only"]:
         moved = [i for i in ids if i in by_id and by_id[i].kind in ("E", "B")]
-        why = (f" ({', '.join(moved)} sit at the unit layer by this contract's `test_layers`.)"
+        # (no apostrophe in this sentence: the lesson log folds quoted text, and "contract's …
+        # 'retire'" read as one quotation — the rule's signature changed and its history split)
+        why = (f" ({', '.join(moved)}: at the unit layer in this contract, by `test_layers`.)"
                if moved else "")
         errors.append(f"[{case}] Covers only {ids} — the developer's unit layer, already proven "
                       f"id by id in the dev repo. An acceptance row must prove an error (E) or a "

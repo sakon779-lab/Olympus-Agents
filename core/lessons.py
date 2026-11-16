@@ -98,7 +98,11 @@ def signature(message: str) -> str:
             head = t
             break
     head = head or (lines[0] if lines else "")
-    s = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'|“[^”]*”", "…", head)
+    # an apostrophe inside a word is not a quotation mark: "the developer's unit layer … this
+    # contract's are: E1" folded everything between the two as one quoted string, so from 9 Nov
+    # the Covers rule was logged under a second signature and its history split in two (found
+    # 16 Nov, on the first live refusal after the lessons reached real rounds)
+    s = re.sub(r"`[^`]*`|\"[^\"]*\"|(?<![A-Za-z0-9])'[^']*'(?![A-Za-z0-9])|“[^”]*”", "…", head)
     s = re.sub(r"\[[^\]]*\]", "[…]", s)
     s = re.sub(r"\{[^}]*\}", "{…}", s)
     s = _KEY.sub(r"\1-#", s)
