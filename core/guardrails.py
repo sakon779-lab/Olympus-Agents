@@ -381,6 +381,21 @@ _REG = [
        "A finding closes only when its replay against the deployed system reports CLOSED.",
        "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
        {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
+    _g("contract.schema_versioned", "artifact",
+       "In a project that versions its database (.olympus/project.json \"migrations\"), every "
+       "schema_changes entry carries the schema_rollback statement that undoes it, and a schema "
+       "change main already carries is never rewritten — a further change is a new card's.",
+       "16 Nov 2026: ONODE's schema came from three places (the app's boot, a migrations/ folder "
+       "nothing ran, the contracts), no database could say which version it was at, and nothing "
+       "could be undone",
+       {"Prometheus": ("agents.prometheus.agent:_check_schema_versioned", ("mg.contract_problems(", "mg.declared("))}),
+    _g("deploy.schema_versioned", "deploy",
+       "A project that versions its database is deployed by bringing each database up to the "
+       "changelog its repo carries, with its own tool; the deploy halts when the card's changeset "
+       "file does not say what the contract says, or when the tool cannot run — never a skip.",
+       "16 Nov 2026: a changelog nobody runs is a second list; a declared tool that quietly does "
+       "nothing is how a database falls behind its code",
+       {"Hermes": ("agents.hermes.agent:run_hermes_deploy", ("_mg.file_problems(", "_mg.update("))}),
     _g("tool.no_shared_schema_change", "tool",
        "No acceptance row and no test changes the schema the parallel suite shares (ALTER / DROP / "
        "TRUNCATE through the database): a fault only a broken database shows is a unit obligation, and "

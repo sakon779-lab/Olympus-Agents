@@ -126,6 +126,11 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
     # stack came up with no UNIQUE index — Ares then "found" the backstop missing.
     if history:
         breaking = list(breaking or []) + [b for b in _breaking_history(issue_key) if b not in (breaking or [])]
+    from core import migrations as _mg
+    try:
+        versioned = _mg.declared(issue_key)
+    except ValueError:
+        versioned = None                # the functional deploy already halted on it
     lines = []
     for kind, e in environments(issue_key).items():
         fresh = ""
@@ -146,7 +151,12 @@ def deploy_all(issue_key: str, workspace: str, compose: str, health_path: str,
             lines.append(f"❌ {kind} ({e['project']}): up, but {e['url']} never became healthy")
             continue
         schema = ""
-        if schema_stmts and e.get("db_url"):
+        if versioned and e.get("db_url"):
+            # the project versions its database: this environment is brought up to the same
+            # changelog, by the same tool — a fresh (empty) one is built from the first card on
+            s_ok, s_rep = _mg.update(issue_key, workspace, uri=e["db_url"], cfg=versioned)
+            schema = f" · schema: {s_rep[:140]}" if s_ok else f" · ❌ schema: {s_rep[:220]}"
+        elif schema_stmts and e.get("db_url"):
             s_ok, s_rep = apply_schema_changes(issue_key, schema_stmts, breaking, uri=e["db_url"])
             schema = f" · schema: {s_rep[:120]}" if s_ok else f" · ❌ schema: {s_rep[:200]}"
         lines.append(f"✅ {kind} ({e['project']}) @ {e['url']}{fresh}{schema}")

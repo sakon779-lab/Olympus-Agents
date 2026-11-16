@@ -171,6 +171,15 @@ Output ONE JSON object with EXACTLY these keys:
     deploy** — never assume `create_all` will add a column to an existing table (it never ALTERs).
   - Declaring a rule that needs a missing column WITHOUT `schema_changes` ships an impossible spec —
     the implementation has nowhere to read the value from.
+- `schema_rollback` — the UNDO of `schema_changes`, one statement per entry, in the same order
+  (`schema_rollback[i]` undoes `schema_changes[i]`). REQUIRED whenever `schema_changes` is not empty
+  in a project that versions its database (the save gate says so when it applies): a release can
+  then be taken back and an older version of the database can be built to test against.
+  `ADD COLUMN x` → `ALTER TABLE t DROP COLUMN IF EXISTS x` · `CREATE TABLE t` → `DROP TABLE IF EXISTS t`
+  · `CREATE INDEX i` → `DROP INDEX IF EXISTS i` · `ADD CONSTRAINT c` → `ALTER TABLE t DROP CONSTRAINT
+  IF EXISTS c` · `DROP CONSTRAINT c` → the `ADD CONSTRAINT` that restores it. The system writes the
+  versioned change file from these two lists when you publish — you never write that file, and a
+  schema change that is already delivered is never edited: a further change is a new card's.
 - `files_to_touch` — hint for Hephaestus: which module/file/handler likely changes (list of strings). Best-effort.
 - `out_of_scope` — REGRESSION GUARD: what must NOT change (list of strings). Name shared handlers/endpoints from OTHER tickets that must keep working. If nothing, use [].
 

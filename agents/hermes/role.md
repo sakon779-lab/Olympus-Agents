@@ -22,6 +22,7 @@ scripts:
 guardrails:
 - deploy.gates
 - deploy.qa_isolation
+- deploy.schema_versioned
 consumes:
 - artifact: pr_merge
   via: code.merged

@@ -1,0 +1,456 @@
+"""A project's schema lives in ONE place, as versioned changes its repo carries (16 Nov 2026).
+
+The user's design, asked for again that day: SQL kept per version next to the code, so a database
+can be told which version it is at, taken back when a release goes wrong, and built at an OLDER
+version to test against. What Olympus had was a ritual without a ledger — a contract declares
+`schema_changes`, Hermes executes them on the QA database, and every extra environment gets the
+whole history replayed (core/environments). Nothing recorded what a database had received, and
+nothing could undo it. ONODE's schema came from three places that day: `ensureSchema()` at the
+app's boot, a `migrations/` folder nothing ran, and the contracts.
+
+The tool is the project's choice, declared like its stack and its CI:
+
+    .olympus/project.json
+      "migrations": {"tool": "liquibase", "changelog": "db/changelog/master.yaml"}
+
+Liquibase (5.x, the user's pick) keeps a `DATABASECHANGELOG` table in each database — the ledger —
+and reads the changes from the repo:
+
+    db/changelog/master.yaml            includes one file per card, each followed by a tag = the card's key
+    db/changelog/cards/<KEY>.sql        formatted SQL: one changeset per statement, each with its --rollback
+
+Three things the trial of that day settled (scratch database, Liquibase 5.0.1):
+  * a tag set with the `tag` COMMAND lives only in that database; a fresh database knows the tags
+    the CHANGELOG carries — so the tag is a changeset in master.yaml, after each card's include;
+  * 5.0 ships no JDBC driver — the image is built once with `lpm add postgresql`
+    (`olympus-liquibase:5.0-pg`, `python -m tools.db_version --build-image`);
+  * a changeset that may meet a database which already has its object (the baseline: tables an
+    app's boot created) carries a precondition with onFail:MARK_RAN, so ONE changelog serves an
+    empty database and a half-built one.
+
+A card's file is GENERATED from its contract (`schema_changes` + `schema_rollback`, statement for
+statement) when the contract is published — no model writes it, so it cannot drift from the
+design; the deploy refuses a file that no longer says what the contract says.
+"""
+import logging
+import os
+import re
+import subprocess
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
+
+logger = logging.getLogger("Migrations")
+
+TOOLS = ("liquibase",)
+DEFAULT_IMAGE = "olympus-liquibase:5.0-pg"
+DEFAULT_CHANGELOG = "db/changelog/master.yaml"
+AUTHOR = "olympus"
+TIMEOUT_S = int(os.getenv("MIGRATIONS_TIMEOUT_S", "180"))
+
+
+# ───────────────────────────────────────────────────────────────────────── the declaration
+def declared(issue_key: str) -> Optional[Dict]:
+    """The card's project `migrations` declaration, normalised — None when the project declares
+    none (the contract's schema_changes are then executed directly, as before). An unknown tool
+    is loud: a typo must not silently fall back to the old path."""
+    try:
+        from core.roles import declared_project
+        raw = (declared_project(issue_key) or {}).get("migrations")
+    except Exception:  # noqa: BLE001
+        raw = None
+    return normalise(raw)
+
+
+def normalise(raw) -> Optional[Dict]:
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError('.olympus/project.json "migrations" must be an object: {"tool": "liquibase", …}')
+    tool = str(raw.get("tool") or "").strip().lower()
+    if tool not in TOOLS:
+        raise ValueError(f'.olympus/project.json "migrations.tool" is {raw.get("tool")!r} — known: {list(TOOLS)}')
+    changelog = str(raw.get("changelog") or DEFAULT_CHANGELOG).strip().replace("\\", "/").lstrip("/")
+    return {"tool": tool, "changelog": changelog,
+            "image": str(raw.get("image") or os.getenv("MIGRATIONS_IMAGE") or DEFAULT_IMAGE).strip()}
+
+
+def changelog_dir(cfg: Dict) -> str:
+    return os.path.dirname(cfg["changelog"]) or "."
+
+
+def card_rel(cfg: Dict, key: str) -> str:
+    """The repo path of a card's own changes."""
+    return f"{changelog_dir(cfg)}/cards/{key.strip().upper()}.sql"
+
+
+# ───────────────────────────────────────────────────────────────────── contract → changeset
+_ADD_CONSTRAINT = re.compile(r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+CONSTRAINT\s+([A-Za-z_]\w*)\b", re.I)
+_DROP_CONSTRAINT = re.compile(r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+DROP\s+CONSTRAINT\s+(?!IF\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
+_CREATE_TABLE = re.compile(r"^\s*CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
+_CREATE_INDEX = re.compile(r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
+_ADD_COLUMN = re.compile(r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
+
+
+def precondition(stmt: str) -> str:
+    """The `--precondition-sql-check` line for a statement that is not idempotent by itself, ""
+    when it is (IF NOT EXISTS / IF EXISTS forms need none). Postgres has no ADD CONSTRAINT IF NOT
+    EXISTS, so a constraint is the usual case; the others cover a hand-written baseline."""
+    m = _ADD_CONSTRAINT.match(stmt)
+    if m:
+        return f"expectedResult:0 SELECT count(*) FROM pg_constraint WHERE conname = '{m.group(2).lower()}'"
+    m = _DROP_CONSTRAINT.match(stmt)
+    if m:
+        return f"expectedResult:1 SELECT count(*) FROM pg_constraint WHERE conname = '{m.group(2).lower()}'"
+    m = _CREATE_TABLE.match(stmt)
+    if m:
+        return ("expectedResult:0 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' "
+                f"AND table_name = '{m.group(1).lower()}'")
+    m = _CREATE_INDEX.match(stmt)
+    if m:
+        return f"expectedResult:0 SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = '{m.group(1).lower()}'"
+    m = _ADD_COLUMN.match(stmt)
+    if m:
+        return ("expectedResult:0 SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
+                f"AND table_name = '{m.group(1).lower()}' AND column_name = '{m.group(2).lower()}'")
+    return ""
+
+
+def _stmt(s) -> str:
+    return " ".join(str(s or "").split()).rstrip(";").strip()
+
+
+def statements(contract: Optional[dict]) -> Tuple[List[str], List[str]]:
+    """(schema_changes, schema_rollback) of a contract as clean one-line statements."""
+    c = contract or {}
+    return ([_stmt(s) for s in (c.get("schema_changes") or []) if _stmt(s)],
+            [_stmt(s) for s in (c.get("schema_rollback") or []) if _stmt(s)])
+
+
+_UNDO_SHAPE = re.compile(
+    r"^\s*(?:DROP\s+(?:TABLE|INDEX|SEQUENCE|VIEW)\b"
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+(?:COLUMN|CONSTRAINT)\b"
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\b)", re.I)   # ADD CONSTRAINT undoes a DROP CONSTRAINT
+
+
+def rollback_problems(contract: Optional[dict]) -> List[str]:
+    """Why a contract's schema cannot be versioned as it stands — [] when it can.
+
+    `schema_rollback[i]` undoes `schema_changes[i]`: same length, in the same order (the changeset
+    file is written pair by pair, and Liquibase runs the undo of the LAST change first)."""
+    changes, undo = statements(contract)
+    if not changes:
+        return ([] if not undo else
+                ["schema_rollback is declared but schema_changes is empty — an undo needs the change it undoes."])
+    if not undo:
+        return [f"schema_changes declares {len(changes)} statement(s) and schema_rollback none. This project "
+                f"versions its database (.olympus/project.json \"migrations\"): every change carries the "
+                f"statement that undoes it, so a release can be taken back and an older version can be built. "
+                f"Add \"schema_rollback\": one statement per schema_changes entry, in the same order — e.g. "
+                f"ADD COLUMN x → \"ALTER TABLE t DROP COLUMN IF EXISTS x\"; CREATE TABLE t → \"DROP TABLE IF "
+                f"EXISTS t\"; CREATE INDEX i → \"DROP INDEX IF EXISTS i\"; ADD CONSTRAINT c → \"ALTER TABLE t "
+                f"DROP CONSTRAINT IF EXISTS c\"; DROP CONSTRAINT c → the ADD CONSTRAINT that restores it."]
+    problems = []
+    if len(undo) != len(changes):
+        problems.append(f"schema_rollback has {len(undo)} statement(s) for {len(changes)} schema_changes — one "
+                        f"undo per change, in the same order (rollback[i] undoes changes[i]).")
+    for i, u in enumerate(undo):
+        if not _UNDO_SHAPE.match(u):
+            problems.append(f"schema_rollback[{i}] is not an undo: `{u[:100]}`. An undo DROPs what its change "
+                            f"added (table / column / index / constraint) or ADDs back the constraint it dropped.")
+        elif i < len(changes) and _stmt(u).lower() == _stmt(changes[i]).lower():
+            problems.append(f"schema_rollback[{i}] repeats its own change — it must undo it.")
+    return problems
+
+
+def changeset_sql(key: str, contract: Optional[dict]) -> str:
+    """The card's changes as a Liquibase formatted-SQL file — "" when the contract changes no
+    schema. Deterministic: the same contract always gives the same bytes (Liquibase checksums
+    every applied changeset, so a file that changed after it ran is refused by the tool itself)."""
+    key = key.strip().upper()
+    changes, undo = statements(contract)
+    if not changes:
+        return ""
+    out = ["--liquibase formatted sql",
+           f"-- {key}: generated from the design contract's schema_changes / schema_rollback",
+           "-- (core/migrations.py). Do not edit: change the contract; a new card adds a new file.", ""]
+    for i, s in enumerate(changes, 1):
+        out.append(f"--changeset {AUTHOR}:{key}-{i}")
+        pre = precondition(s)
+        if pre:
+            out += ["--preconditions onFail:MARK_RAN onError:HALT", f"--precondition-sql-check {pre}"]
+        out.append(s + ";")
+        out.append(f"--rollback {undo[i - 1]};" if i - 1 < len(undo) else "--rollback empty")
+        out.append("")
+    return "\n".join(out)
+
+
+_INCLUDE_RE = re.compile(r"cards/([A-Za-z][A-Za-z0-9]*-\d+)\.sql")
+
+
+def master_keys(master_text: str) -> List[str]:
+    """The cards a master changelog includes, in order."""
+    return [m.group(1).upper() for m in _INCLUDE_RE.finditer(master_text or "")]
+
+
+def master_with(master_text: str, key: str) -> str:
+    """`master_text` with the card's include and its tag appended — unchanged when it is there.
+    Order is history: a card is only ever added at the end."""
+    key = key.strip().upper()
+    text = (master_text or "").rstrip("\n")
+    if not text.strip():
+        text = "databaseChangeLog:"
+    if key in master_keys(text):
+        return text + "\n"
+    return (text + f"\n  - include: {{file: cards/{key}.sql, relativeToChangelogFile: true}}"
+                   f"\n  - changeSet: {{id: tag-{key}, author: {AUTHOR}, changes: [{{tagDatabase: {{tag: {key}}}}}]}}\n")
+
+
+def write_card(repo_dir: str, key: str, contract: Optional[dict], cfg: Optional[Dict]) -> List[str]:
+    """Write the card's changeset file and add it to the master changelog in `repo_dir` (a
+    checkout on the card's branch). Returns the repo-relative paths written — [] when the project
+    declares no migrations or the contract changes no schema."""
+    if not cfg:
+        return []
+    sql = changeset_sql(key, contract)
+    if not sql:
+        return []
+    rel_card, rel_master = card_rel(cfg, key), cfg["changelog"]
+    written = []
+    for rel, text in ((rel_card, sql),):
+        path = os.path.join(repo_dir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
+        if old != text:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            written.append(rel)
+    mpath = os.path.join(repo_dir, rel_master)
+    old = open(mpath, encoding="utf-8").read() if os.path.isfile(mpath) else ""
+    new = master_with(old, key)
+    if new != old:
+        os.makedirs(os.path.dirname(mpath), exist_ok=True)
+        with open(mpath, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new)
+        written.append(rel_master)
+    return written
+
+
+def file_problems(repo_dir: str, key: str, contract: Optional[dict], cfg: Optional[Dict]) -> List[str]:
+    """Does the checkout's changelog say what the contract says? [] when it does (or nothing is
+    declared / changed). The deploy asks this before it runs anything."""
+    if not cfg:
+        return []
+    want = changeset_sql(key, contract)
+    if not want:
+        return []
+    key = key.strip().upper()
+    rel_card, rel_master = card_rel(cfg, key), cfg["changelog"]
+    path = os.path.join(repo_dir, rel_card)
+    if not os.path.isfile(path):
+        return [f"{rel_card} is missing — the contract of {key} declares schema_changes and the project versions "
+                f"its database, but the card's changeset file is not in the deployed code."]
+    have = open(path, encoding="utf-8").read().replace("\r\n", "\n")
+    problems = []
+    if have.strip() != want.strip():
+        problems.append(f"{rel_card} does not say what the contract of {key} says (it was edited by hand, or the "
+                        f"contract was revised after the file was written). The file is generated from "
+                        f"schema_changes / schema_rollback — regenerate it: python -m tools.db_version {key} --write")
+    mpath = os.path.join(repo_dir, rel_master)
+    master = open(mpath, encoding="utf-8").read() if os.path.isfile(mpath) else ""
+    if key not in master_keys(master):
+        problems.append(f"{rel_master} does not include cards/{key}.sql — the change would never run.")
+    elif f"tag: {key}" not in master.replace('"', "").replace("'", ""):
+        problems.append(f"{rel_master} includes cards/{key}.sql but carries no tag {key} after it — a database "
+                        f"could not be built at, or taken back to, this card.")
+    return problems
+
+
+def delivered_card_text(workspace: str, cfg: Optional[Dict], key: str, base: str = "main") -> str:
+    """The card's changeset file as origin/<base> of `workspace` holds it — "" when it is not
+    there (or git cannot say). Read through git: no checkout is touched."""
+    if not cfg:
+        return ""
+    try:
+        r = subprocess.run(["git", "show", f"origin/{base}:{card_rel(cfg, key)}"], cwd=workspace,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                           env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.replace("\r\n", "\n") if r.returncode == 0 else ""
+
+
+def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], workspace: str = "") -> List[str]:
+    """Everything that stops this contract's schema from being versioned: the undo statements
+    (`rollback_problems`), and a change to a file main already carries. A delivered changeset has
+    run on real databases; the tool checksums it and refuses the deploy if it changes — so the
+    design is refused here, where the author can still act: a new card adds a new change."""
+    if not cfg:
+        return []
+    problems = rollback_problems(contract)
+    if problems or not workspace:
+        return problems
+    delivered = delivered_card_text(workspace, cfg, key)
+    want = changeset_sql(key, contract)
+    if delivered.strip() and delivered.strip() != want.strip():
+        problems.append(
+            f"{card_rel(cfg, key)} is already on main and this revision changes schema_changes / "
+            f"schema_rollback. A delivered schema change has run on real databases and cannot be rewritten "
+            f"(the migration tool refuses a changed changeset). Keep both lists exactly as delivered — "
+            + ("this revision now declares none; " if not want.strip() else "")
+            + "a further schema change belongs to a NEW card, which adds its own file.")
+    return problems
+
+
+# ──────────────────────────────────────────────────────────────────────────── running it
+def jdbc_parts(uri: str) -> Dict[str, str]:
+    """A `postgresql://user:pass@host:port/db` URI as what the tool's container needs. A local
+    host becomes host.docker.internal: inside the container, localhost is the container."""
+    u = urlparse(str(uri or ""))
+    if u.scheme not in ("postgresql", "postgres") or not u.hostname or not (u.path or "").strip("/"):
+        raise ValueError("a database URI of the form postgresql://user:password@host:port/dbname is needed")
+    host = "host.docker.internal" if u.hostname in ("localhost", "127.0.0.1", "::1") else u.hostname
+    return {"url": f"jdbc:postgresql://{host}:{u.port or 5432}/{u.path.strip('/')}",
+            "username": unquote(u.username or ""), "password": unquote(u.password or "")}
+
+
+def command(cfg: Dict, workspace: str, uri: str, args: List[str]) -> Tuple[List[str], Dict[str, str]]:
+    """(argv, extra env) for one tool call. Credentials travel in the child's environment and are
+    named, not valued, on the command line (`-e NAME`) — they never reach a log or a process list."""
+    j = jdbc_parts(uri)
+    host_dir = os.path.abspath(os.path.join(workspace, changelog_dir(cfg)))
+    env = {"LIQUIBASE_COMMAND_URL": j["url"], "LIQUIBASE_COMMAND_USERNAME": j["username"],
+           "LIQUIBASE_COMMAND_PASSWORD": j["password"],
+           "LIQUIBASE_COMMAND_CHANGELOG_FILE": os.path.basename(cfg["changelog"])}
+    argv = ["docker", "run", "--rm", "--add-host=host.docker.internal:host-gateway",
+            "-v", f"{host_dir}:/liquibase/changelog"]
+    for name in env:
+        argv += ["-e", name]
+    return argv + [cfg["image"]] + list(args), env
+
+
+def _run(cfg: Dict, workspace: str, uri: str, args: List[str]) -> Tuple[int, str]:
+    argv, extra = command(cfg, workspace, uri, args)
+    env = dict(os.environ, MSYS_NO_PATHCONV="1", **extra)
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=env, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return 127, "docker is not on PATH — the project's migration tool runs in a container"
+    except subprocess.TimeoutExpired:
+        return 124, f"the migration tool did not answer in {TIMEOUT_S}s"
+    out = (r.stdout or "") + (r.stderr or "")
+    pw = extra.get("LIQUIBASE_COMMAND_PASSWORD")
+    return r.returncode, (out.replace(pw, "***") if pw else out)
+
+
+def _reason(out: str) -> str:
+    """The tool's own words for a failure — one line."""
+    for pat in (r"Exception Primary Reason:\s*(.+)", r"Unexpected error running Liquibase:\s*(.+)",
+                r"Unable to find image[^\n]*", r"docker: (.+)"):
+        m = re.search(pat, out or "")
+        if m:
+            return " ".join(m.group(0 if m.lastindex is None else 1).split())[:300]
+    tail = [ln for ln in (out or "").splitlines() if ln.strip()]
+    return (tail[-1] if tail else "no output")[:300]
+
+
+def _counts(out: str) -> Tuple[int, int]:
+    run = re.search(r"^Run:\s+(\d+)", out or "", re.M)
+    prev = re.search(r"^Previously run:\s+(\d+)", out or "", re.M)
+    return (int(run.group(1)) if run else 0), (int(prev.group(1)) if prev else 0)
+
+
+def db_uri(issue_key: str) -> str:
+    from core.config import env_value
+    return env_value(f"SCHEMA_DB_{(issue_key or '').split('-')[0].upper()}") or ""
+
+
+def update(issue_key: str, workspace: str, uri: str = None, cfg: Optional[Dict] = None) -> Tuple[bool, str]:
+    """Bring a database up to the changelog in `workspace`. (ok, one-line report). A declared tool
+    that cannot run is a FAILURE, never a skip: a deploy that quietly applied nothing is how a
+    database falls behind its code."""
+    cfg = cfg or declared(issue_key)
+    if not cfg:
+        return True, "no migrations declared"
+    uri = uri or db_uri(issue_key)
+    if not uri:
+        return False, f"SCHEMA_DB_{(issue_key or '').split('-')[0].upper()} not configured — no database to migrate"
+    if not os.path.isfile(os.path.join(workspace, cfg["changelog"])):
+        return False, f"{cfg['changelog']} is not in the deployed code — the project declares migrations but has no changelog"
+    try:
+        rc, out = _run(cfg, workspace, uri, ["update"])
+    except ValueError as e:
+        return False, str(e)
+    if rc != 0:
+        return False, f"{cfg['tool']} update failed: {_reason(out)}"
+    ran, prev = _counts(out)
+    at = current_tag(issue_key, workspace, uri, cfg)
+    return True, (f"{cfg['tool']} update — {ran} changeset(s) run, {prev} already there"
+                  + (f"; database at {at}" if at else ""))
+
+
+def current_tag(issue_key: str, workspace: str, uri: str = None, cfg: Optional[Dict] = None) -> str:
+    """The newest tag the database's ledger carries ("" when it cannot be read)."""
+    uri = uri or db_uri(issue_key)
+    try:
+        import psycopg2
+        conn = psycopg2.connect(uri, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT tag FROM databasechangelog WHERE tag IS NOT NULL "
+                            "ORDER BY orderexecuted DESC LIMIT 1")
+                row = cur.fetchone()
+                return str(row[0]) if row else ""
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def pending(issue_key: str, workspace: str, uri: str = None, cfg: Optional[Dict] = None) -> Tuple[bool, str]:
+    """(ok, the tool's status): which changesets the database has not received."""
+    cfg = cfg or declared(issue_key)
+    if not cfg:
+        return True, "no migrations declared"
+    rc, out = _run(cfg, workspace, uri or db_uri(issue_key), ["status", "--verbose"])
+    if rc != 0:
+        return False, _reason(out)
+    lines = [ln.strip() for ln in out.splitlines()
+             if "is up to date" in ln or "have not been applied" in ln or "::" in ln]
+    return True, "\n".join(lines) or "status gave no verdict"
+
+
+def rollback_to(issue_key: str, workspace: str, tag: str, uri: str = None, cfg: Optional[Dict] = None,
+                preview: bool = False) -> Tuple[bool, str]:
+    """Take a database back to the state it had at `tag` (a card key). `preview` shows the SQL and
+    runs nothing. The undo of every later changeset runs, newest first — data in what they added
+    goes with it; that is what taking a schema back means."""
+    cfg = cfg or declared(issue_key)
+    if not cfg:
+        return False, "no migrations declared — nothing to roll back with"
+    rc, out = _run(cfg, workspace, uri or db_uri(issue_key),
+                   ["rollback-sql" if preview else "rollback", f"--tag={tag.strip().upper()}"])
+    if rc != 0:
+        return False, f"rollback to {tag} failed: {_reason(out)}"
+    if preview:
+        sql = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith(("--", "#", "Liquibase", "Starting"))
+               and "databasechangelog" not in ln.lower()]
+        return True, "\n".join(sql)
+    done = [d for d in re.findall(r"Rolling Back Changeset:\s*(\S+)", out) if "::tag-" not in d]
+    # Liquibase rolls back to JUST BEFORE the tag's own changeset, so the ledger loses the tag it
+    # was asked to return to (seen in the trial: schema at the card, tag gone). Running forward to
+    # that tag again re-applies nothing but the tag row, and the database says where it is.
+    _run(cfg, workspace, uri or db_uri(issue_key), ["update-to-tag", f"--tag={tag.strip().upper()}"])
+    return True, f"rolled back {len(done)} change(s); database at {tag.strip().upper()}"
+
+
+def build_at(issue_key: str, workspace: str, tag: str, uri: str, cfg: Optional[Dict] = None) -> Tuple[bool, str]:
+    """Bring a database (an EMPTY one, to test an older version) up to `tag` and no further."""
+    cfg = cfg or declared(issue_key)
+    if not cfg:
+        return False, "no migrations declared"
+    rc, out = _run(cfg, workspace, uri, ["update-to-tag", f"--tag={tag.strip().upper()}"])
+    if rc != 0:
+        return False, f"update-to-tag {tag} failed: {_reason(out)}"
+    ran, prev = _counts(out)
+    return True, f"{ran} changeset(s) run, {prev} already there; database at {tag.strip().upper()}"

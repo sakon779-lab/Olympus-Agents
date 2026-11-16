@@ -1532,6 +1532,23 @@ def _oracle_hints(contract: dict) -> str:
     return ("\n" + "\n".join(hints)) if hints else ""
 
 
+def _check_schema_versioned(contract: dict) -> list:
+    """contract.schema_versioned — only in a project that declares `migrations`: every schema
+    change carries its undo, and a change main already carries is not rewritten (core/migrations)."""
+    from core import migrations as mg
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        return []
+    cfg = mg.declared(key)
+    if not cfg:
+        return []
+    try:
+        ws = settings.workspace_for("Prometheus", key)
+    except Exception:  # noqa: BLE001
+        ws = ""
+    return mg.contract_problems(key, contract, cfg, ws if os.path.isdir(os.path.join(ws, ".git")) else "")
+
+
 def _policy_gate(gid: str, fn, contract, advisory: list) -> list:
     """Run one registered gate under the project's policy (core/policy): [] when the role does not
     declare it or the project turned it off; its findings as a NOTE (into `advisory`) when the
@@ -1717,6 +1734,13 @@ def save_design_contract(filename: str, content) -> str:
             "A rule another card already owns (a price, a discount) is that card's: copy what its oracle "
             "computes — get_design_contract(<card>) — into your examples and rules_code. If this card "
             "CHANGES that rule on purpose, declare the card's affected rows in `modifies.cards`."))
+
+    version_errors = _policy_gate("contract.schema_versioned", _check_schema_versioned, contract, advisory)
+    if version_errors:
+        sections.append((
+            "Schema changes this project could not version", version_errors,
+            "This project keeps its database schema as versioned changes (one file per card, each change "
+            "with the statement that undoes it). `schema_rollback[i]` undoes `schema_changes[i]`."))
 
     header_errors = _policy_gate("contract.delivered_rows_affected", _check_rows_a_header_breaks, contract, advisory)
     if header_errors:

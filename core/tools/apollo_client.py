@@ -134,6 +134,21 @@ def _contract_to_publish(issue_key: str) -> tuple:
         md_path = contract_md_path(issue_key)
         if os.path.exists(md_path):
             rels.append(os.path.relpath(md_path, workspace).replace("\\", "/"))
+        # A project that versions its database (.olympus/project.json "migrations") gets the card's
+        # changeset file WRITTEN FROM THE CONTRACT here, on the same branch and in the same commit:
+        # no model writes it, so it cannot say anything the contract does not (core/migrations).
+        try:
+            from core import migrations as _mg
+            for rel in _mg.write_card(workspace, issue_key, contract, _mg.declared(issue_key)):
+                if rel not in rels:
+                    rels.append(rel)
+            _mcfg = _mg.declared(issue_key)
+            if _mcfg and _mg.changeset_sql(issue_key, contract):
+                for rel in (_mg.card_rel(_mcfg, issue_key), _mcfg["changelog"]):
+                    if rel not in rels and os.path.exists(os.path.join(workspace, rel)):
+                        rels.append(rel)
+        except ValueError as e:
+            return None, f"❌ {e}"
         from core.tools.git_ops import commit_and_push_paths
         summary = str(contract.get("summary") or issue_key).strip()[:72]
         note = commit_and_push_paths(workspace, rels, f"Design({issue_key}): {summary}")

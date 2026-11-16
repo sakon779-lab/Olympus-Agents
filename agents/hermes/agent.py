@@ -916,12 +916,31 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
             from core.tools.apollo_client import get_design_contract
             from core.schema_gate import apply_schema_changes
             _contract = get_design_contract(issue_key) or {}
-            mig_ok, mig_report = apply_schema_changes(issue_key,
-                                                      _contract.get("schema_changes"),
-                                                      _contract.get("breaking_changes"))
-            print(f"{'✅' if mig_ok else '❌'} Schema ritual: {mig_report}")
-            if not mig_ok:
-                return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"
+            # A project that VERSIONS its database (.olympus/project.json "migrations", 16 Nov 2026)
+            # is brought up to the changelog its own repo carries, by its own tool — the database
+            # then says which card it is at, and can be taken back (core/migrations). The card's
+            # file must say what the contract says, or nothing runs.
+            from core import migrations as _mg
+            try:
+                _mcfg = _mg.declared(issue_key)
+            except ValueError as _e:
+                return f"❌ Deploy halted — {_e}"
+            if _mcfg:
+                _gaps = _mg.file_problems(ws, issue_key, _contract, _mcfg)
+                if _gaps:
+                    return ("❌ Deploy halted — the database changelog does not say what the contract says:\n"
+                            + "\n".join(f"  - {g}" for g in _gaps))
+                mig_ok, mig_report = _mg.update(issue_key, ws, cfg=_mcfg)
+                print(f"{'✅' if mig_ok else '❌'} Schema version: {mig_report}")
+                if not mig_ok:
+                    return f"❌ Deploy halted — the database could not be brought up to the changelog:\n{mig_report}"
+            else:
+                mig_ok, mig_report = apply_schema_changes(issue_key,
+                                                          _contract.get("schema_changes"),
+                                                          _contract.get("breaking_changes"))
+                print(f"{'✅' if mig_ok else '❌'} Schema ritual: {mig_report}")
+                if not mig_ok:
+                    return f"❌ Deploy halted — schema_changes failed to apply:\n{mig_report}"
 
             # 3.6 ritual's reverse direction: every column the merged ORM expects must now EXIST
             #     in the live QA DB. A column added in models.py that the contract never declared

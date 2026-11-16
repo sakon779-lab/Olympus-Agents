@@ -923,6 +923,40 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   PR itself (`_deliver_contract_branch`). `evals/incidents/2026-11-08-security-stack-data.md`,
   `2026-11-08-onode32-b19.md`.
 
+### A project's database is versioned by a tool its repo declares (16 Nov 2026, `core/migrations.py`)
+
+The user's design, asked for again that day: SQL kept per version next to the code, so a database says which
+version it is at, can be taken back when a release goes wrong, and can be built at an older version to test
+against. What existed was a ritual with no ledger (a contract's `schema_changes` executed at deploy and replayed
+whole on every extra environment), and ONODE's schema came from three places: `ensureSchema()` at the app's boot,
+a `migrations/` folder nothing ran, and the contracts. The user chose **Liquibase 5.x**, ONODE first.
+
+- **Declared, not assumed:** `.olympus/project.json` `"migrations": {"tool": "liquibase", "changelog":
+  "db/changelog/master.yaml"}` (per app in a monorepo). Nothing declared = the old ritual, untouched. An unknown
+  tool is a ValueError, never a silent fallback.
+- **Layout:** `db/changelog/cards/<KEY>.sql` (formatted SQL, one changeset per statement, each with its
+  `--rollback`) and `master.yaml`, which includes each card's file followed by a `tagDatabase` = the card's key.
+  The tag is in the CHANGELOG because a tag set with the `tag` command lives only in that database — an empty
+  one could not be built at an older version (seen in the trial).
+- **The card's file is generated, not written:** a contract carries `schema_rollback` (one undo per
+  `schema_changes` entry, same order); `publish_design_contract` writes the file from the two lists into the
+  same commit (`migrations.write_card`). Gates: `contract.schema_versioned` (Prometheus's save — every change
+  has its undo; a change main already carries is never rewritten, a further change is a new card's) and
+  `deploy.schema_versioned` (Hermes halts when the file does not say what the contract says, or when the tool
+  cannot run — a declared tool that quietly does nothing is not a skip).
+- **Deploy:** Hermes runs `liquibase update` on the functional database and on every declared environment's
+  (`environments.deploy_all`), in a container (`olympus-liquibase:5.0-pg`: 5.0 ships no JDBC driver —
+  `python -m tools.db_version --build-image`), credentials in the child's environment, never on the command
+  line. A statement that is not idempotent by itself (Postgres has no `ADD CONSTRAINT IF NOT EXISTS`) gets a
+  precondition with `onFail:MARK_RAN`, so one changelog serves an empty database and a half-built one.
+- **A person's commands** (`python -m tools.db_version <KEY|PREFIX>`): where the database is and what it lacks ·
+  `--update` · `--rollback <TAG> [--preview]` (drops what later cards added, data included — no agent and no
+  chain step calls it) · `--build <TAG> --db <uri>` (an empty database at an older version) · `--write`.
+- Measured: ~4.5 s per command (JVM start), image 441 MB. ONODE's changelog, written from its real schema and
+  run on an empty database, gave the real schema statement for statement (14 of 14). Licence: Community 5.0 is
+  FSL-1.1-ALv2 (not OSI open source; Apache 2.0 after two years) — read it before another team adopts this.
+  `evals/test_migrations.py` (no Docker).
+
 ## Roadmap (from PLAN.md)
 
 - **Deploy Agent** — GitHub webhook on PR merge → build → deploy QA → signal Artemis
