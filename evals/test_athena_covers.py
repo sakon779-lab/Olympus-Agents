@@ -297,6 +297,50 @@ finally:
 check("Themis gate 2 runs the same rules (acceptance errors, Covers, parallel-safe)",
       "_acceptance_errors(contract" in tsrc and "_validate_covers(" in tsrc and "_validate_parallel_safe(" in tsrc)
 
+print("== gate 2's advisor reads obligations by LAYER and rows with their Covers (16 Nov 2026) ==")
+# Its skill predated test layers and its context was the contract's raw JSON cut at 4,000 chars:
+# on six real (contract, CSV) pairs it raised 29 gaps, one of them true. With the layers and the
+# Covers in front of it: the true one, plus one borderline, and nothing on the four right CSVs.
+import agents.themis.agent as _th  # noqa: E402
+
+CADV = {"ticket": "ZZE-66", "endpoints": [{"method": "GET", "path": "/nope"}],
+        "worked_examples": [{"input": {"path": "/nope"}, "expected": {"status": 404}}],
+        "edge_cases": ["GET /passes/abc/extra is unmatched too"],
+        "error_contract": [{"condition": "no route matches", "status": 404, "body": {"detail": "Not Found"}}],
+        "business_rules": ["a 404 a route handler produces itself keeps its own body " + "x" * 5000,
+                           "the handler holds no state"],
+        "test_layers": {"B2": "unit"}}
+ROWS = [{"CaseID": "TC-001", "Covers": "E1", "Description": "unknown path", "Steps": "GET /nope",
+         "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'Not Found'}"},
+        {"CaseID": "TC-006", "Covers": "B1", "Description": "a route's own 404", "Steps": "GET /passes/999999999",
+         "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'Not Found'}"}]
+ctx = _th._test_review_context(CADV, ROWS, [])
+check("the acceptance obligations are listed with their ids", "- [E1] " in ctx and "- [B1] " in ctx, ctx[:400])
+check("…the unit-layer ids are named as NOT a gap (worked examples, edge cases, a rule moved to unit)",
+      "UNIT-LAYER IDS" in ctx and "never a gap" in ctx
+      and all(i in ctx.split("UNIT-LAYER IDS")[1].split("\n")[0] for i in ("W1", "X1", "B2")), ctx)
+check("…and a unit-layer rule's text is not offered as something a row must prove", "holds no state" not in ctx)
+check("every row carries the ids it cites, with its steps and expectation",
+      "- TC-006 (Covers B1): a route's own 404" in ctx and "Steps: GET /passes/999999999" in ctx
+      and "'detail': 'Not Found'" in ctx.split("TC-006")[1])
+check("a long contract no longer pushes the rows out of what the advisor reads (it was cut at 4,000 chars)",
+      len(ctx) < 3000 and "TEST CASES (2)" in ctx, len(ctx))
+skill = _th._skill("30-test-review.md")
+check("the advisor is asked for contradictions between a row and the obligation it cites — not coverage",
+      "a row that says something the contract" in skill and "never a gap" in skill
+      and "<CaseID> (Covers <id>)" in skill and "worked_example in the contract has no corresponding" not in skill)
+check("gate 2 hands that context to the advisor", "_test_review_context(contract, checked_rows, cases)" in tsrc)
+# measured on every delivered ONODE CSV (26 green suites, 385 rows): the only three flags were
+# ONODE-12's TC-004/018/021 — rows LATER cards re-aimed (their modifies.cards), right by those cards
+_real_amended = _th._amended_by_other_cards
+_th._amended_by_other_cards = lambda key: {"TC-006"}
+try:
+    ctx2 = _th._test_review_context(CADV, ROWS, [])
+finally:
+    _th._amended_by_other_cards = _real_amended
+check("a row a later card amended is not judged against this card's contract",
+      "TC-006" not in ctx2 and "- TC-001 (Covers E1)" in ctx2, ctx2[-400:])
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

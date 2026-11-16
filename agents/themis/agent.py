@@ -146,6 +146,66 @@ def _is_satisfied_note(gap) -> bool:
     return bool(_SATISFIED_RE.search(text)) and not _VIOLATION_RE.search(text)
 
 
+TEST_REVIEW_ROWS = 40
+
+
+def _amended_by_other_cards(issue_key: str) -> set:
+    """CaseIDs of this card's CSV that a DELIVERED card declares it rewrote (`modifies.cards`)."""
+    key = str(issue_key or "").strip().upper()
+    if not key:
+        return set()
+    try:
+        from core.amend_scope import cross_cards
+        from core.contract_store import delivered_contracts
+        out = set()
+        for k, c, _t in delivered_contracts(key):
+            if str(k).upper() != key:
+                out |= {str(i).strip() for i in (cross_cards(c).get(key) or [])}
+        return out
+    except Exception:  # noqa: BLE001 — cannot look = nothing skipped, the advisor reads every row
+        return set()
+
+
+def _test_review_context(contract: dict, rows: list, cases: list) -> str:
+    """What gate 2's advisor reads: the obligations BY LAYER with their ids, and each row with the
+    ids it cites.
+
+    Until 16 Nov 2026 it read the contract's raw JSON cut at 4,000 characters and rows without
+    their Covers, under a skill written before test layers existed ("a worked example with no test
+    case is a gap"). So it reported the developer's unit obligations as missing QA rows on every
+    card (ONODE-69: "B9/B10 has no corresponding test case", "B3 has no negative test case" — all
+    unit layer), and the one true note of the day — ONODE-66's TC-006 expected the catch-all's
+    body on a route that keeps its own 404 — sat in a list of false ones that nobody could act on.
+    A real QA round then found it. The advisor now sees what a row claims to prove and what that
+    obligation says, and is asked for contradictions only."""
+    from core.test_obligations import obligations as _obs
+    obs = _obs(contract)
+    acc = [o for o in obs if o.acceptance]
+    unit_only = [o.id for o in obs if not o.acceptance]
+    lines = ["ACCEPTANCE OBLIGATIONS (what QA rows prove — coverage is already machine-checked):"]
+    lines += [f"- [{o.id}] {o.text[:420]}" for o in acc[:60]] or ["- (none declared)"]
+    if unit_only:
+        lines.append("\nUNIT-LAYER IDS (the developer's unit tests — a missing QA row for these is CORRECT, "
+                     "never a gap): " + ", ".join(unit_only[:80]))
+    eps = [f"{e.get('method', '')} {e.get('path', '')}".strip() for e in (contract.get("endpoints") or [])
+           if isinstance(e, dict)]
+    if eps:
+        lines.append("\nENDPOINTS: " + "; ".join(eps[:20]))
+    # A row a LATER card amended (that card's `modifies.cards`) is right by THAT card's contract,
+    # not this one's: ONODE-12's TC-004/018/021 were re-aimed by ONODE-60/23/31 and read as three
+    # contradictions of ONODE-12 — the only three flags over 385 delivered rows of 26 green suites.
+    amended = _amended_by_other_cards(str(contract.get("ticket") or ""))
+    row_lines = []
+    for r in [r for r in (rows or []) if str(r.get("CaseID") or "").strip() not in amended][:TEST_REVIEW_ROWS]:
+        row_lines.append(f"- {r.get('CaseID')} (Covers {str(r.get('Covers') or '—').strip()}): "
+                         f"{str(r.get('Description', ''))[:140]}\n"
+                         f"    Steps: {str(r.get('Steps', ''))[:420]}\n"
+                         f"    Expected: {str(r.get('ExpectedResult', ''))[:320]}")
+    body = "\n".join(row_lines) if row_lines else \
+        "\n".join(f"- {c['id']}: {c['title']}" for c in cases)
+    return "\n".join(lines) + f"\n\nTEST CASES ({len(rows or cases)}):\n{body}"
+
+
 def _judge(criteria: str, context: str) -> dict:
     """Single-shot LLM verdict guided by `criteria`. Fails closed to REJECT.
     Returns {verdict, gaps, notes, summary}."""
@@ -813,16 +873,7 @@ def review_tests(issue_key: str) -> dict:
     # a flaky judge that false-rejects real coverage is worse than none (same pattern as
     # review_design). It now sees the actual Steps/Expected — titles alone hid PLRS-24's broken
     # query strings from it entirely.
-    row_lines = []
-    for r in checked_rows[:15]:
-        row_lines.append(f"- {r.get('CaseID')}: {r.get('Description', '')[:100]}\n"
-                         f"    Steps: {str(r.get('Steps', ''))[:220]}\n"
-                         f"    Expected: {str(r.get('ExpectedResult', ''))[:180]}")
-    body = "\n".join(row_lines) if row_lines else \
-        "\n".join(f"- {c['id']}: {c['title']}" for c in cases)
-    ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
-           f"TEST CASES ({len(cases)}):\n{body}")
-    advice = _judge(_skill("30-test-review.md"), ctx)
+    advice = _judge(_skill("30-test-review.md"), _test_review_context(contract, checked_rows, cases))
     approved = {"verdict": "APPROVE", "gaps": [],
                 "summary": f"{len(cases)} test cases present & synced" +
                            (f"; advisory: {advice['summary']}" if advice["verdict"] != "APPROVE"
