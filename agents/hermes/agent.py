@@ -361,6 +361,26 @@ def _smoke_body(request_shape, payload) -> tuple:
     return body, unfilled
 
 
+def _raw_request(request_shape, payload):
+    """(body bytes, headers) when the worked example states the request ON THE WIRE — a `raw_body`
+    text with its `content_type` — and the contract's `request` does not declare those as fields;
+    else None.
+
+    A card about how a body is PARSED cannot give its example as a JSON object: the content type
+    and the exact text are the input (ONODE-46: `{"content_type": "application/json", "raw_body":
+    "{bad"}`). ONODE-61 (16 Nov 2026) was the first such card with a HAPPY example —
+    `{"content_type": "application/vnd.api+json", "raw_body": "{\"vehicle\": \"car\", …}"}` — and the
+    smoke posted that dict itself as JSON. The healthy app answered 400 "vehicle is required", the
+    deploy read as failed and the chain stopped with the fix live on QA."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("raw_body"), str):
+        return None
+    if isinstance(request_shape, dict) and ("raw_body" in request_shape or "content_type" in request_shape):
+        return None                      # those are real body fields of this API, not a wire description
+    ctype = payload.get("content_type")
+    return payload["raw_body"].encode("utf-8"), {
+        "Content-Type": ctype if isinstance(ctype, str) and ctype.strip() else "application/json"}
+
+
 def _is_route_missing(response) -> bool:
     """Tell Starlette's "no such route" 404 from a handler's own 404.
 
@@ -587,8 +607,13 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
             kwargs = {"params": params} if params else {}
             if method not in ("GET", "HEAD", "DELETE"):
                 request_shape = ep.get("request", contract.get("request"))
-                body, body_unfilled = _smoke_body(request_shape, payload)
-                unfilled += body_unfilled
+                wire = _raw_request(request_shape, payload)
+                if wire:
+                    kwargs["data"], kwargs["headers"] = wire
+                    body = None
+                else:
+                    body, body_unfilled = _smoke_body(request_shape, payload)
+                    unfilled += body_unfilled
                 if body is not None:
                     # A [WEB] form POST is FORM-ENCODED, not JSON — the handler declares
                     # `field: str = Form(...)`, so a JSON body leaves every field unset and the
