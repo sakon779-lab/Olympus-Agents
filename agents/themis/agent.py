@@ -646,6 +646,7 @@ def _row_validator_errors(issue_key: str, rows: list, contract: dict = None) -> 
         from agents.athena.agent import (_acceptance_errors, _validate_covers,
                                          _validate_error_contract, _validate_error_coverage,
                                          _validate_parallel_safe, _validate_row_schema,
+                                         _validate_no_schema_change,
                                          _validate_rows, _validate_constraint_rows,
                                          _validate_mock_paths)
         errors = list(_validate_rows(rows)) + list(_validate_row_schema(f"{issue_key}.csv", rows))
@@ -653,6 +654,7 @@ def _row_validator_errors(issue_key: str, rows: list, contract: dict = None) -> 
         # the designer no CSV that passes both (ONODE-10)
         errors += list(_validate_covers(f"{issue_key}.csv", rows, contract))
         errors += list(_validate_parallel_safe(rows))
+        errors += list(_validate_no_schema_change(rows))
         errors += list(_validate_constraint_rows(rows, contract))
         errors += list(_validate_mock_paths(f"{issue_key}.csv", rows, contract))
         # The error-path checks were missing here, so the reviewer never saw them: a CSV that

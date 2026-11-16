@@ -650,6 +650,47 @@ def _branch_specs() -> list:
         return []
 
 
+_SPEC_DDL = re.compile(r"\b(?:db|pool|client)\s*\.\s*(?:exec|query)\s*\(\s*[`'\"][^`'\"]*?"
+                       r"\b((?:ALTER|DROP)\s+(?:TABLE|INDEX|SEQUENCE|SCHEMA|VIEW)\b[^`'\";]*|TRUNCATE\b[^`'\";]*)",
+                       re.IGNORECASE)
+
+
+def _spec_schema_problems(path: str) -> list:
+    """Tests this round wrote or changed that alter the SCHEMA through the database fixture — the
+    parallel suite shares it. ONODE-58 TC-009 (16 Nov 2026): the row said "the passes table is
+    unavailable" and the test made it so with `ALTER TABLE passes RENAME TO …`; two more cards
+    did the same that day and another card's test failed on `relation "passes" does not exist`.
+    A delivered test nobody touched is left alone (it is a card's to retire, not this round's)."""
+    import os
+    try:
+        from core.config import settings
+        from core.tools.git_ops import run_git_cmd
+        from agents.artemis.agent import _spec_cases
+        ws = settings.AGENT_WORKSPACE
+        full = path if os.path.isabs(path) else os.path.join(ws, path)
+        if not os.path.isfile(full):
+            return []
+        with open(full, encoding="utf-8") as f:
+            new = _spec_cases(f.read())
+        rel = os.path.relpath(full, ws).replace("\\", "/")
+        delivered = str(run_git_cmd(f"git show origin/main:{rel}", cwd=ws, check=False) or "")
+        old = _spec_cases(delivered) if delivered and "fatal:" not in delivered[:200] else {}
+        norm = lambda t: re.sub(r"\s+", " ", t or "").strip()   # noqa: E731
+        problems = []
+        for tc, body in new.items():
+            m = _SPEC_DDL.search(body)
+            if m and norm(old.get(tc)) != norm(body):
+                problems.append(
+                    f"{os.path.basename(rel)} {tc}: the test changes the SCHEMA the parallel suite shares "
+                    f"(`{' '.join(m.group(1).split())[:80]}`). While it holds, every other test's table is "
+                    f"gone. Do not write it. A row that can only be shown by breaking the database is not "
+                    f"automatable on this stack: leave the test out and end the round naming the row "
+                    f"(`BLOCKED: contract gap — <row> needs a database fault; it belongs to the unit layer`)")
+        return problems
+    except Exception:  # noqa: BLE001 — no evidence, no gate
+        return []
+
+
 def spec_fidelity_after(ctx):
     """A spec just written is compared with its CSV row by row; the agent hears it at once."""
     path = str((ctx.args or {}).get("file_path", ""))
@@ -657,7 +698,7 @@ def spec_fidelity_after(ctx):
         return None
     if path not in ctx.state.setdefault("specs", []):
         ctx.state["specs"].append(path)
-    problems = _spec_problems(path)
+    problems = _spec_schema_problems(path) + _spec_problems(path)
     if problems:
         return Note(f"⚠️ This spec does not automate its CSV rows faithfully ({len(problems)}):\n"
                     + _fidelity_report(problems))
@@ -813,7 +854,7 @@ def spec_fidelity_before(ctx):
     if ctx.action not in _PUBLISH:
         return None
     specs = list(dict.fromkeys(list(ctx.state.get("specs", [])) + _branch_specs()))
-    problems = [p for s in specs for p in _spec_problems(s)]
+    problems = [p for s in specs for p in _spec_schema_problems(s) + _spec_problems(s)]
     if not problems:
         return None
     print(f"⛔ SPEC FIDELITY — blocked {ctx.action} ({len(problems)} problem(s))")

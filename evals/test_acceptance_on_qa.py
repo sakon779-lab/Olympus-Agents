@@ -47,19 +47,112 @@ C = {
 print("== 1. what the contract itself keeps off QA ==")
 check("the variables its qa_isolation names", to.lifted_on_qa(C) == {"PASSES_GET_RATE_LIMIT_MAX"}, to.lifted_on_qa(C))
 bad = to.not_on_qa(C)
-check("an error that needs a lifted variable, and an edge case expecting only that error's status",
-      set(bad) == {"E2", "X1"}, bad)
+check("an error that needs a lifted variable, an edge case expecting only that error's status — and the "
+      "service's own fault (E3, 'the database raises')", set(bad) == {"E2", "X1", "E3"}, bad)
 check("…while a 404 edge case (a status other errors also produce) stays testable", "X2" not in bad)
 
 print("\n== 2. the save gate ==")
 errs = to.acceptance_not_on_qa(C)
-check("E2 (default layer both) and X1 (both) are refused with the fix named",
+check("E2 (default layer both) and X1 (both) are refused with the fix named — E3 is unit by default now",
       len(errs) == 2 and all('"unit"' in e and "QA cannot show it" in e for e in errs), errs)
-fixed = dict(C, test_layers={"X1": "unit", "X2": "both", "B2": "unit", "E2": "unit"})
+fixed = dict(C, test_layers={"X1": "unit", "X2": "both", "B2": "unit", "E2": "unit", "E3": "unit"})
 check("…and pass once test_layers puts them at unit", to.acceptance_not_on_qa(fixed) == [], to.acceptance_not_on_qa(fixed))
 check("a contract without qa_isolation is never judged", to.acceptance_not_on_qa(dict(C, shared_state=[])) == [])
-check("a fault QA cannot induce (E3, 'the database raises') is NOT claimed computable — the dispute route names it",
-      "E3" not in bad)
+check("…unless it puts the service's own fault at the acceptance layer by hand",
+      [e[:2] for e in to.acceptance_not_on_qa(dict(C, shared_state=[], test_layers={"E3": "both"}))] == ["E3"])
+
+print("\n== 2b. a fault inside the service is a unit obligation (ONODE-58/60/61, 16 Nov 2026) ==")
+# Until that day this was left to the designer's skill ("NOT claimed computable — the dispute route
+# names it"). Four delivered contracts followed the skill; three written in one day did not, their
+# rows were automated as `ALTER TABLE passes RENAME TO …`, and another card's test died on
+# `relation "passes" does not exist`. Measured on every delivered ONODE contract, the pattern reads
+# exactly the seven service-fault errors and none of the gateway ones.
+F = {"ticket": "ZZF-1", "error_contract": [
+    {"condition": "a genuine server-side fault inside the route or its dependencies (e.g. the database throws, "
+                  "an unexpected exception is raised)", "status": 500, "body": {"detail": "internal error"}},
+    {"condition": "an unexpected error occurs while handling any endpoint (e.g. the database raises an error) — "
+                  "the raw database message is never echoed", "status": 500, "body": {"detail": "internal error"}},
+    {"condition": "payment gateway responded non-2xx, could not be reached, or its body is not JSON",
+     "status": 502, "body": {"detail": "payment gateway unavailable"}},
+    {"condition": "the circuit breaker is OPEN (5 consecutive gateway failures reached the threshold)",
+     "status": 503, "body": {"detail": "payment gateway temporarily unavailable"}},
+    {"condition": "RECONCILIATION_TOKEN is unset — the endpoint fails closed", "status": 503,
+     "body": {"detail": "reconciliation is not configured"}},
+    {"condition": "the database refuses a duplicate txn_id", "status": 409, "body": {"detail": "duplicate"}}]}
+fo = to.fault_only(F)
+check("the two 500s whose condition is the service's own fault are fault-only", set(fo) == {"E1", "E2"}, fo)
+check("…a dependency QA stubs (502), a breaker (503), a missing variable (503) and a 409 are not",
+      not ({"E3", "E4", "E5", "E6"} & set(fo)))
+layers = {o.id: o.layer for o in to.obligations(F)}
+check("they are UNIT obligations by default — a delivered contract that never said so reads right at once",
+      layers["E1"] == "unit" and layers["E2"] == "unit" and layers["E3"] == "both" and layers["E6"] == "both", layers)
+check("…so nothing is refused, and no acceptance row is demanded for them",
+      not [e for e in to.acceptance_not_on_qa(F) if e.startswith(("E1 ", "E2 "))]
+      and not [o.id for o in to.acceptance_review(F, {"TC-1": "E3", "TC-2": "E4", "TC-3": "E5", "TC-4": "E6"})["missing"]])
+review = to.acceptance_review(F, {"TC-016": "E1"})
+check("…and a row that cites only such an error re-proves the unit layer (the rename rows did)",
+      review["unit_only"] == [("TC-016", ["E1"])], review)
+errs = to.acceptance_not_on_qa(dict(F, test_layers={"E1": "both", "E2": "both"}))
+errs = [e for e in errs if e.startswith(("E1 ", "E2 "))]
+check("put at the acceptance layer BY HAND they are refused, saying a failing fake proves it at unit",
+      len(errs) == 2 and all("failing fake" in e for e in errs), errs)
+
+from agents.athena.agent import _validate_no_schema_change  # noqa: E402
+
+RENAME = {"CaseID": "TC-016", "PreRequisites": "Mock POST /charge to return HTTP 200 with JSON {'status': 'SUCCESS', "
+          "'txn_id': 'txn-fault-<dynamic_id>'}; Execute SQL: ALTER TABLE passes RENAME TO passes_fault_<dynamic_id>",
+          "Steps": "Call POST /passes with JSON {'vehicle': 'car', 'months': 1, 'plate': 'P<dynamic_id>'}",
+          "Teardown": "Execute SQL: ALTER TABLE passes_fault_<dynamic_id> RENAME TO passes"}
+errs = _validate_no_schema_change([RENAME])
+check("Athena: a row that renames the shared table is refused (ONODE-60 TC-016), with the way out",
+      len(errs) == 1 and errs[0].startswith("[TC-016] PreRequisites changes the SCHEMA")
+      and "ALTER TABLE passes RENAME TO" in errs[0] and "BLOCKED: contract gap" in errs[0], errs)
+check("…a dynamic table name does not make it this row's own — DROP and TRUNCATE are refused too",
+      len(_validate_no_schema_change([{"CaseID": "TC-1", "PreRequisites": "Execute SQL: TRUNCATE passes"},
+                                      {"CaseID": "TC-2", "Teardown": "Execute SQL: DROP TABLE tmp_<dynamic_id>"}])) == 2)
+OK_ROWS = [{"CaseID": "TC-015", "Steps": "Call POST /passes/refund-quote with JSON {'vehicle': '\\'; DROP TABLE passes;--'}",
+            "PreRequisites": "Mock: None"},
+           {"CaseID": "TC-005", "PreRequisites": "Execute SQL: INSERT INTO passes (plate, txn_id) VALUES ('P<dynamic_id>', 'txn_<dynamic_id>')",
+            "Teardown": "Execute SQL: DELETE FROM passes WHERE plate = 'P<dynamic_id>';"}]
+check("an injection payload SENT TO THE API (ONODE-4) and ordinary seed/teardown SQL are untouched",
+      _validate_no_schema_change(OK_ROWS) == [], _validate_no_schema_change(OK_ROWS))
+
+import core.guard_hooks as _gh  # noqa: E402
+import core.tools.git_ops as _go  # noqa: E402
+import tempfile as _tf  # noqa: E402
+from core.config import settings as _s2  # noqa: E402
+
+_ws = _tf.mkdtemp(prefix="olympus_ddl_")
+os.makedirs(os.path.join(_ws, "tests", "node_demo"))
+_rel = "tests/node_demo/ZZF-1.spec.ts"
+DELIVERED = """import { test, expect } from "../../resources/playwright/fixtures";
+test.describe("ZZF-1", () => {
+  test("TC-009 the table is unavailable", async ({ api, db, dynamicId }) => {
+    await db.exec(`ALTER TABLE passes RENAME TO passes_unavailable_${dynamicId};`);
+    expect((await api.get("/passes/1")).status()).toBe(500);
+  });
+  test("TC-015 injection string is refused", async ({ api }) => {
+    expect((await api.post("/passes", { data: { vehicle: "'; DROP TABLE passes;--" } })).status()).toBe(400);
+  });
+});
+"""
+_orig2 = (_go.run_git_cmd, type(_s2).AGENT_WORKSPACE)
+type(_s2).AGENT_WORKSPACE = property(lambda self: _ws)
+try:
+    with open(os.path.join(_ws, _rel), "w", encoding="utf-8") as f:
+        f.write(DELIVERED)
+    _go.run_git_cmd = lambda cmd, cwd=None, **kw: "fatal: path does not exist in origin/main"
+    probs = _gh._spec_schema_problems(_rel)
+    check("Artemis: a NEW test that renames the table through the db fixture is refused (ONODE-58 TC-009)",
+          len(probs) == 1 and "ZZF-1.spec.ts TC-009" in probs[0] and "ALTER TABLE passes RENAME TO" in probs[0]
+          and "BLOCKED: contract gap" in probs[0], probs)
+    check("…the injection payload in a request body is not a schema change", not any("TC-015" in p for p in probs))
+    _go.run_git_cmd = lambda cmd, cwd=None, **kw: DELIVERED
+    check("…a DELIVERED test nobody touched is a card's to retire, not this round's to answer for",
+          _gh._spec_schema_problems(_rel) == [])
+finally:
+    _go.run_git_cmd = _orig2[0]
+    type(_s2).AGENT_WORKSPACE = _orig2[1]
 
 print("\n== 2b. what QA lifts is a PROJECT fact (ONODE-31 E13: a 429 that names no variable) ==")
 D29 = {"ticket": "ONODE-29",

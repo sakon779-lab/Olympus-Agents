@@ -84,6 +84,13 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         return []
     overrides = contract.get("test_layers") if isinstance(contract.get("test_layers"), dict) else {}
     idmap = _id_map(contract)
+    # a fault inside the service is a UNIT obligation unless the contract says otherwise (and saying
+    # otherwise is refused at the designer's save): three contracts delivered on 16 Nov 2026 left
+    # such an error at the default layer, and their acceptance rows renamed the shared table
+    try:
+        faults = set(fault_only(contract))
+    except Exception:  # noqa: BLE001
+        faults = set()
     out = []
     for kind, field, default in _KINDS:
         items = contract.get(field)
@@ -93,8 +100,9 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         ids = ids if isinstance(ids, list) and len(ids) == len(items) else None
         for i, item in enumerate(items, 1):
             oid = str(ids[i - 1]) if ids else f"{kind}{i}"
-            layer = str(overrides.get(oid) or default).strip().lower()
-            out.append(Obligation(oid, kind, layer if layer in LAYERS else default, _one_line(item)))
+            base = "unit" if oid in faults else default
+            layer = str(overrides.get(oid) or base).strip().lower()
+            out.append(Obligation(oid, kind, layer if layer in LAYERS else base, _one_line(item)))
     return out
 
 
@@ -389,11 +397,42 @@ def qa_env_gaps(contract: Optional[dict]) -> List[str]:
     return out
 
 
+# A fault INSIDE the service — "the database throws", "an unexpected exception is raised" — that
+# the contract answers with a 5xx. The functional QA stack can only show it by breaking the
+# database every parallel test shares. The designer's skill has said "send it to unit" since
+# ONODE-10; four delivered contracts did, and three written on 16 Nov 2026 did not (ONODE-58 E5,
+# ONODE-60 E17, ONODE-61 E18). Their rows were automated as `ALTER TABLE passes RENAME TO …` and
+# back; with three such tests in one fully-parallel suite, ONODE-58's TC-011 met "relation
+# "passes" does not exist" on both attempts and ONODE-61's QA round ended BLOCKED on it.
+# Measured on every delivered ONODE contract: the seven 5xx errors this reads as a service fault
+# are exactly the seven that are one; no gateway (502/503) error is.
+_SERVICE_FAULT = re.compile(
+    r"\b(database|db|table|repository|sql|query|storage)\b[^.;()]{0,80}"
+    r"\b(throws?|raises?|fails?|failure|unavailable|down|errors?|missing)\b"
+    r"|\b(genuine|unexpected|unhandled)\s+(server[- ]side\s+)?(fault|exception|error)\b", re.IGNORECASE)
+
+
+def fault_only(contract: Optional[dict]) -> Dict[str, str]:
+    """{error id: reason} for every declared 5xx whose condition is a fault of the service's own
+    internals — nothing a request (or a stubbed dependency) can cause."""
+    out = {}
+    for i, e in enumerate((contract or {}).get("error_contract") or []):
+        if not isinstance(e, dict) or not isinstance(e.get("status"), int) or e["status"] < 500:
+            continue
+        if _SERVICE_FAULT.search(str(e.get("condition") or "")):
+            out[id_of(contract, "error_contract", i)] = (
+                "it is a fault inside the service (the database raising, an unexpected exception): QA can "
+                "only cause it by breaking the database every parallel test shares, and no request or "
+                "stubbed dependency does — a unit test with a failing fake proves it")
+    return out
+
+
 def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dict[str, str]:
     """{id: reason} for every obligation the deployed QA stack cannot show: what the contract's
-    qa_isolation lifts (`_lifted_not_on_qa`), and the behaviour of a variable it fails closed
-    without being unset (`required_env` — QA must run with it)."""
-    out = {}
+    qa_isolation lifts (`_lifted_not_on_qa`), the behaviour of a variable it fails closed
+    without being unset (`required_env` — QA must run with it), and a fault inside the service
+    itself (`fault_only`)."""
+    out = dict(fault_only(contract))
     required = set(required_env(contract))
     if required:
         for o in obligations(contract):

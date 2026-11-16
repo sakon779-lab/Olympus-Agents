@@ -381,6 +381,15 @@ _REG = [
        "A finding closes only when its replay against the deployed system reports CLOSED.",
        "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
        {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
+    _g("tool.no_shared_schema_change", "tool",
+       "No acceptance row and no test changes the schema the parallel suite shares (ALTER / DROP / "
+       "TRUNCATE through the database): a fault only a broken database shows is a unit obligation, and "
+       "a declared 5xx whose condition is such a fault is at the unit layer by default.",
+       "16 Nov 2026: ONODE-58, ONODE-60 and ONODE-61 each proved 'the database throws → 500' by "
+       "renaming the passes table; another card's test failed on 'relation passes does not exist' and "
+       "ONODE-61's QA round ended BLOCKED",
+       {"Athena": ("agents.athena.agent:_validate_no_schema_change", ("changes the SCHEMA", "BLOCKED: contract gap")),
+        "Artemis": ("core.guard_hooks:_spec_schema_problems", ("changes the SCHEMA", "_SPEC_DDL"))}),
     _g("tool.contest_cites_contract", "tool",
        "A developer may answer an app defect QA reported with a contest instead of a fix only for a "
        "defect the round was handed and only against an obligation the card's contract really has; "

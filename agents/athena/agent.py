@@ -1241,6 +1241,40 @@ def _constant_seed_ids(pre: str, unique=None) -> list:
     return out
 
 
+# DDL in a row: ALTER / DROP / TRUNCATE / RENAME inside an `Execute SQL:` (never a payload string
+# such as ONODE-4's "'; DROP TABLE passes;--", which is sent to the API, not to the database)
+_ROW_DDL_RE = re.compile(r"Execute SQL\s*:[^|]*?\b((?:ALTER|DROP)\s+(?:TABLE|INDEX|SEQUENCE|SCHEMA|VIEW)\b[^;|]*"
+                         r"|TRUNCATE\b[^;|]*)", re.IGNORECASE)
+
+
+def _validate_no_schema_change(rows: list) -> list:
+    """Deterministic gate: a row never changes the schema the parallel suite shares.
+
+    ONODE-60 TC-016 and ONODE-61 TC-024 (16 Nov 2026) proved "the database throws → 500" with
+    `Execute SQL: ALTER TABLE passes RENAME TO passes_fault_<dynamic_id>` and renamed it back in
+    Teardown. For those milliseconds every other test's `passes` does not exist: ONODE-58's TC-011
+    failed on `relation "passes" does not exist` twice and ONODE-61's QA round ended BLOCKED. A
+    dynamic NAME does not make a rename this row's own — the table is everybody's."""
+    errors = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        for field in ("PreRequisites", "Steps", "Post-Assertions", "Teardown"):
+            m = _ROW_DDL_RE.search(_normalize_cell(row.get(field)) or "")
+            if m:
+                case_id = _normalize_cell(row.get("CaseID")) or f"row {i}"
+                errors.append(
+                    f"[{case_id}] {field} changes the SCHEMA the whole parallel suite shares: "
+                    f"`{' '.join(m.group(1).split())[:90]}`. While it holds, every other test's table is "
+                    f"gone — they fail at random (ONODE-61: three such rows, and another card's test died "
+                    f"on \"relation passes does not exist\"). A fault only a broken database shows cannot be "
+                    f"proven on the deployed QA stack: leave this row out, and if the contract puts that "
+                    f"error at the acceptance layer end the round with \"BLOCKED: contract gap — <id> is a "
+                    f"fault inside the service; it belongs to the unit layer\" so the designer moves it.")
+                break
+    return errors
+
+
 def _validate_parallel_safe(rows: list) -> list:
     """Deterministic gate: a Post-Assertions query must be scoped to what THIS row created.
 
@@ -1505,6 +1539,7 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     errors += _validate_covers(filename, rows, contract)
     # a DB check asks about THIS test's rows, never the whole table
     errors += _validate_parallel_safe(rows)
+    errors += _validate_no_schema_change(rows)
     # a constraint row names a constraint the deploy really applies
     errors += _validate_constraint_rows(rows, contract)
     # a stub is on a path the app is declared to call

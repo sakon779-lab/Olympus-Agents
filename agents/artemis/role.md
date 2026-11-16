@@ -68,6 +68,7 @@ guardrails:
 - tool.robot_dryrun
 - tool.spec_fidelity
 - tool.spec_amend_scope
+- tool.no_shared_schema_change
 - tool.flow_fidelity
 - tool.visual_baseline_immutable
 - tool.visual_review

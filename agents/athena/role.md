@@ -52,6 +52,7 @@ guardrails:
 - tool.no_empty_pr
 - tool.branch_resume
 - tool.amend_scope
+- tool.no_shared_schema_change
 - artifact.test_rows
 - artifact.acceptance_covers
 - artifact.rules_as_code
