@@ -776,6 +776,143 @@ def verify_orm_columns(issue_key: str, workspace: str) -> tuple:
     return True, detail
 
 
+
+# --- code SQL ↔ live DB: the reverse direction for code that has no ORM --------------------------
+# verify_orm_columns reads SQLAlchemy models.py and nothing else. A repo that talks to the database
+# in SQL text (ONODE: `pool.query("SELECT … FROM passes WHERE …")` in TypeScript) was answered
+# "ORM check skipped — no models.py in the deploy workspace" on every deploy since 2 Nov 2026, so a
+# column the merged code reads or writes that neither the app's boot nor the contract's
+# schema_changes created would have deployed green and died on the first query. The SQL the code
+# will send is in the source; it is checked the way the contract's own SQL is (check_sql), against
+# the database as it stands after the deploy and the ritual.
+_CODE_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".py", ".go", ".java", ".kt", ".rb", ".cs", ".php")
+_CODE_SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "out", "coverage", "__pycache__",
+                   "tests", "test", "__tests__", "e2e", "migrations", ".olympus", "tmp", "results"}
+_CODE_TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.(py|go)$)", re.IGNORECASE)
+# a string literal that IS a statement: starts with the verb (after whitespace)
+_SQL_LITERAL = re.compile(r"(`|\"\"\"|\'\'\'|\"|\')\s*((?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[\s\S]*?)\1",
+                          re.IGNORECASE)
+_SEL_COLS = re.compile(r"^\s*SELECT\s+(?:DISTINCT\s+)?(.*?)\s+FROM\s+([A-Za-z_]\w*)\b", re.IGNORECASE | re.DOTALL)
+_RETURNING = re.compile(r"\bRETURNING\s+(.*?)\s*$", re.IGNORECASE | re.DOTALL)
+_UPDATE = re.compile(r"^\s*UPDATE\s+([A-Za-z_]\w*)\s+SET\s+(.*?)(?:\s+WHERE\b|\s+RETURNING\b|$)", re.IGNORECASE | re.DOTALL)
+_INTO = re.compile(r"^\s*INSERT\s+INTO\s+([A-Za-z_]\w*)\s*\(([^)]*)\)", re.IGNORECASE)
+_DELETE = re.compile(r"^\s*DELETE\s+FROM\s+([A-Za-z_]\w*)\b", re.IGNORECASE)
+_PLAIN_COL = re.compile(r"^[A-Za-z_]\w*$")
+_MULTI_TABLE = re.compile(r"\bJOIN\b|\bFROM\s+[A-Za-z_]\w*\s*,|\bUSING\b|\bWITH\b", re.IGNORECASE)
+
+
+def code_sql_statements(workspace: str) -> list:
+    """[(relative path, line, statement)] — every SQL statement written as a string literal in
+    the repo's non-test source. A statement whose table or columns are built at run time
+    (`${table}`, `%s` for an identifier, f-string braces) is left out: there is nothing to read."""
+    import os
+    out = []
+    for root, dirs, files in os.walk(workspace):
+        dirs[:] = [d for d in dirs if d not in _CODE_SKIP_DIRS and not d.startswith(".")]
+        for name in files:
+            if not name.lower().endswith(_CODE_EXTS) or _CODE_TEST_FILE.search(name):
+                continue
+            path = os.path.join(root, name)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            for m in _SQL_LITERAL.finditer(text):
+                stmt = " ".join(m.group(2).split())
+                if "${" in stmt or re.search(r"\{[A-Za-z_]", stmt):
+                    continue
+                out.append((os.path.relpath(path, workspace).replace("\\", "/"),
+                            text.count("\n", 0, m.start()) + 1, stmt))
+    return out
+
+
+def _plain_columns(cell: str) -> list:
+    """The bare column names of a comma list — `id, txn_id` → both; `count(*)`, `a AS b`, `t.x`,
+    `*`, `$1` and anything else that is not a bare name is not a column this can judge."""
+    return [c.strip().strip('"').lower() for c in (cell or "").split(",") if _PLAIN_COL.match(c.strip().strip('"'))]
+
+
+def code_sql_gaps(stmt: str, schema: dict) -> list:
+    """What one statement asks of the schema that the schema does not have: [(table, column|None)]."""
+    gaps = []
+    if _MULTI_TABLE.search(stmt):
+        return gaps                              # more than one table: a column's owner is not readable here
+
+    def need(table, cols):
+        table = table.lower()
+        if table not in schema:
+            gaps.append((table, None))
+            return
+        gaps.extend((table, c) for c in cols if c not in schema[table])
+
+    m = _INTO.match(stmt)
+    if m:
+        need(m.group(1), _plain_columns(m.group(2)))
+        table = m.group(1)
+    else:
+        m = _UPDATE.match(stmt)
+        if m:
+            need(m.group(1), [c for c in (a.split("=")[0].strip().strip('"').lower() for a in m.group(2).split(","))
+                              if _PLAIN_COL.match(c)])
+            table = m.group(1)
+        else:
+            m = _SEL_COLS.match(stmt)
+            if m:
+                need(m.group(2), _plain_columns(m.group(1)))
+                table = m.group(2)
+            else:
+                m = _DELETE.match(stmt) or re.match(r"^\s*INSERT\s+INTO\s+([A-Za-z_]\w*)", stmt, re.IGNORECASE)
+                if not m:
+                    return gaps
+                need(m.group(1), [])             # `INSERT INTO t SELECT …`: the table, nothing more
+                if not _DELETE.match(stmt):
+                    return gaps
+                table = m.group(1)
+    table = table.lower()
+    if table in schema:
+        r = _RETURNING.search(stmt)
+        if r:
+            gaps.extend((table, c) for c in _plain_columns(r.group(1)) if c not in schema[table])
+        outer, _subs = _split_subqueries(stmt)
+        for wm in _WHERE_COL_RE.finditer(outer):
+            if wm.group(1).lower() not in schema[table] and wm.group(1).upper() not in ("NOT", "EXISTS"):
+                gaps.append((table, wm.group(1).lower()))
+    return list(dict.fromkeys(gaps))
+
+
+def verify_code_sql(issue_key: str, workspace: str) -> tuple:
+    """Deploy gate: every table and column the merged code's SQL names must EXIST in the live QA DB.
+
+    Run after the stack is up (the app's own boot DDL has run) and after apply_schema_changes — so
+    what is still missing is something the code expects and nothing creates. Fail-open like the
+    rest of this module: no database, no SQL in the source = skipped, never a block."""
+    live = load_live_schema(issue_key)
+    if not live:
+        return True, "code SQL check skipped — SCHEMA_DB not configured or unreachable"
+    try:
+        found = code_sql_statements(workspace)
+    except Exception as e:  # noqa: BLE001
+        return True, f"code SQL check skipped — could not read the source: {e}"
+    if not found:
+        return True, "code SQL check skipped — no SQL statement written in the source"
+    problems, files = [], set()
+    for rel, line, stmt in found:
+        files.add(rel)
+        for table, col in code_sql_gaps(stmt, live):
+            if col is None:
+                problems.append(f"  - {rel}:{line} uses table '{table}', which the live QA DB does not have "
+                                f"(tables: {sorted(t for t in live if t != '__required__')})")
+            else:
+                problems.append(f"  - {rel}:{line} uses {table}.{col}, which the live QA DB does not have "
+                                f"({table}: {sorted(live[table])})")
+    if problems:
+        problems = list(dict.fromkeys(problems))
+        return False, (f"{len(problems)} place(s) in the merged code name schema the live QA DB does not have:\n"
+                       + "\n".join(problems[:20]))
+    return True, f"{len(found)} SQL statement(s) in {len(files)} source file(s) match the live schema"
+
+
 def check_sql(statements, label: str, schema) -> list:
     """Validate SQL text against `schema`. Returns error strings that NAME the real schema, so the
     model can rewrite its own SQL on the retry (the feedback is the point, not just the rejection)."""

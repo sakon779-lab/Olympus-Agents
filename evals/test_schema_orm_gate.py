@@ -205,6 +205,89 @@ finally:
     else:
         sys.modules["psycopg2"] = _orig_pg
 
+print("== verify_code_sql: the same direction for code with no ORM (ONODE, 16 Nov 2026) ==")
+# A Node repo that talks to the database in SQL text had been answered "ORM check skipped — no
+# models.py in the deploy workspace" on every deploy since 2 Nov. The SQL the code will send is
+# in its source; it is checked against the database as it stands after the deploy.
+code_ws = tempfile.mkdtemp(prefix="code_sql_")
+
+
+def put(rel, text):
+    p = os.path.join(code_ws, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+REPO = '''import type { Pool } from "pg";
+export function repo(pool: Pool) {
+  return {
+    find: (t: string) => pool.query(
+      `SELECT id, plate, txn_id, status, created_at FROM passes WHERE txn_id = $1 ORDER BY id ASC LIMIT 1`, [t]),
+    insert: (r: any) => pool.query(
+      `INSERT INTO passes (vehicle, months, plate, price, txn_id, status)
+       VALUES ($1, $2, $3, $4, $5, 'ACTIVE')
+       RETURNING id, vehicle, months, plate, price, txn_id, status, created_at`, r),
+    count: () => pool.query("SELECT count(*) AS n FROM passes"),
+    dynamic: (table: string) => pool.query(`SELECT id FROM ${table} WHERE id = $1`),
+    joined: () => pool.query(`SELECT p.id, a.nope FROM passes p JOIN payment_attempts a ON a.txn_id = p.txn_id`),
+  };
+}
+'''
+LIVE_NODE = {"passes": {"id", "vehicle", "months", "plate", "price", "txn_id", "status", "created_at"},
+             "payment_attempts": {"id", "reference", "amount", "outcome", "txn_id", "created_at"},
+             "__required__": {}}
+put("src/passes/postgresPassesRepository.ts", REPO)
+put("tests/x.test.ts", "pool.query(`SELECT nope FROM passes`);\n")
+put("node_modules/pg/lib/q.js", "client.query('SELECT nope FROM nowhere');\n")
+put("migrations/0001.sql.ts", "export const up = `UPDATE passes SET nope = 1`;\n")
+put("src/thing.test.ts", "pool.query(`SELECT nope FROM passes`);\n")
+orig_load = sg.load_live_schema
+try:
+    sg.load_live_schema = lambda k: LIVE_NODE
+    found = sg.code_sql_statements(code_ws)
+    check("the statements of the SOURCE are read — not tests, node_modules or migrations, not a run-time table",
+          sorted({rel for rel, _l, _s in found}) == ["src/passes/postgresPassesRepository.ts"] and len(found) == 4)
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("every table and column the code names exists -> pass, counted",
+          ok and "4 SQL statement(s) in 1 source file(s) match" in report)
+    put("src/passes/postgresPassesRepository.ts", REPO.replace("txn_id, status, created_at FROM passes WHERE txn_id",
+                                                              "txn_id, status, expires_at FROM passes WHERE txn_id"))
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("a column the code SELECTs that the DB lacks -> halt, with file:line and the real columns",
+          not ok and "src/passes/postgresPassesRepository.ts:5 uses passes.expires_at" in report
+          and "'created_at'" in report)
+    put("src/passes/postgresPassesRepository.ts", REPO.replace("price, txn_id, status)", "price, txn_id, status, channel)")
+        .replace("status, created_at`, r)", "status, created_at, issued_by`, r)"))
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("…an INSERT column and a RETURNING column too",
+          not ok and "passes.channel" in report and "passes.issued_by" in report)
+    put("src/passes/postgresPassesRepository.ts", REPO.replace("FROM passes WHERE txn_id = $1", "FROM passes WHERE gateway_ref = $1"))
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("…and a WHERE column", not ok and "passes.gateway_ref" in report)
+    put("src/audit.ts", "pool.query(`UPDATE refunds SET state = 'DONE' WHERE id = $1`);\n"
+                        "pool.query(`INSERT INTO passes_quarantine SELECT passes.*, now() FROM passes`);\n")
+    put("src/passes/postgresPassesRepository.ts", REPO)
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("a table the DB does not have -> halt, naming the tables it does have",
+          not ok and "src/audit.ts:1 uses table 'refunds'" in report
+          and "src/audit.ts:2 uses table 'passes_quarantine'" in report and "'payment_attempts'" in report)
+    check("a JOIN is not judged (a column's owner cannot be read from it)", "nope" not in report)
+    os.remove(os.path.join(code_ws, "src", "audit.ts"))
+    sg.load_live_schema = lambda k: None
+    ok, report = sg.verify_code_sql("ONODE-1", code_ws)
+    check("no database to read -> skipped, never a block", ok and "skipped" in report)
+    sg.load_live_schema = lambda k: LIVE_NODE
+    ok, report = sg.verify_code_sql("ONODE-1", tempfile.mkdtemp(prefix="code_sql_empty_"))
+    check("no SQL in the source -> skipped", ok and "no SQL statement" in report)
+finally:
+    sg.load_live_schema = orig_load
+hsrc = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "hermes", "agent.py"),
+            encoding="utf-8").read()
+check("Hermes runs it after the ORM check and halts the deploy on a gap",
+      hsrc.index("verify_orm_columns(issue_key, ws)") < hsrc.index("verify_code_sql(issue_key, ws)")
+      and "the merged code's SQL names schema the live QA DB does not" in hsrc)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

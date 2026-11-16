@@ -918,6 +918,18 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
                         f"ALTER the DB by hand, the sandbox and every future rebuild would fall "
                         f"behind again.")
 
+            # 3.7 the same direction for code that has no ORM: the SQL the merged source will SEND
+            #     (ONODE's TypeScript repositories). Until 16 Nov 2026 a repo without models.py got
+            #     "ORM check skipped" and nothing looked at what its queries name.
+            from core.schema_gate import verify_code_sql
+            sql_ok, sql_report = verify_code_sql(issue_key, ws)
+            print(f"{'✅' if sql_ok else '❌'} Code SQL↔DB: {sql_report.splitlines()[0]}")
+            if not sql_ok:
+                return (f"❌ Deploy halted — the merged code's SQL names schema the live QA DB does not "
+                        f"have:\n{sql_report}\n"
+                        f"   Fix: declare the missing table/column in the design contract's schema_changes "
+                        f"(Prometheus owns the contract) and redeploy — do NOT ALTER the DB by hand.")
+
             # 3.8 does the deployed surface match the contract's? Before the smoke, because a
             #     method mismatch makes the smoke fail for a reason that reads like broken code.
             surface_ok, surface_report = _surface_check(issue_key, cfg)

@@ -635,10 +635,12 @@ _REG = [
        {"Hermes": ("agents.hermes.agent:run_hermes_deploy", ("_qa_isolation_gaps(", "Deploy halted"))}),
     _g("deploy.gates", "deploy",
        "Deploy halts on: failed healthcheck, failed migration, ORM columns the contract never "
-       "declared, missing routes, failed smoke.",
-       "SCRUM-55: models.py columns that no migration created",
+       "declared, SQL in the merged source naming a table or column the live DB lacks, missing "
+       "routes, failed smoke.",
+       "SCRUM-55: models.py columns that no migration created; 16 Nov 2026: a Node repo with no "
+       "models.py had been answered 'ORM check skipped' on every deploy",
        {"Hermes": ("agents.hermes.agent:run_hermes_deploy",
-                   ("_healthcheck", "apply_schema_changes", "verify_orm_columns",
+                   ("_healthcheck", "apply_schema_changes", "verify_orm_columns", "verify_code_sql",
                     "_surface_check", "_smoke_test"))}),
     _g("deploy.gate_before_tests", "deploy",
        "Artemis does not start until Hermes recorded a deploy signal for the card.",
