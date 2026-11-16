@@ -114,6 +114,18 @@ def _chat_native(llm, messages, cfg, model_name, tools):
     if thinking:
         print(thinking)
     out = _as_action_text(content, calls) if calls else content
+    if not calls:
+        # a tool call whose arguments are not JSON (a value cut at the output limit, mostly) lands
+        # in `invalid_tool_calls` and the reply looks EMPTY — say what arrived, so the loop can tell
+        # the model instead of "no action found" (core/parser.why_no_action reads this marker)
+        bad = list(getattr(msg, "invalid_tool_calls", None) or [])
+        if bad:
+            from core.parser import NATIVE_UNREADABLE, shown_unreadable
+            b = bad[0]
+            out = ((content.strip() + "\n") if content and content.strip() else "") + (
+                f"{NATIVE_UNREADABLE} {b.get('name') or '?'} — "
+                f"{str(b.get('error') or 'arguments are not valid JSON')[:160]}; arguments began "
+                f"{shown_unreadable(str(b.get('args') or ''))[:200]!r}]")
     print("🤖 AI: " + out + "\n")
     logger.info(f"🔧 [native] {len(calls)} tool call(s): {[c.get('name') for c in calls]}")
     return out, (getattr(msg, "usage_metadata", None) or {}), took

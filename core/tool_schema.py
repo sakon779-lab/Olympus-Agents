@@ -48,9 +48,15 @@ def _param_schema(p: inspect.Parameter) -> Dict[str, Any]:
     ann = p.annotation
     if ann is inspect.Parameter.empty and p.default not in (inspect.Parameter.empty, None):
         ann = type(p.default)
+    if ann is inspect.Parameter.empty and p.default is None:
+        # `body=None`, `find=None`: the code takes an object, a list, a string or a number there.
+        # Typed "string", a provider that follows the schema sends an object AS TEXT — Ares's
+        # probe would post '{"vehicle": "car"}' as a raw string where the attack was a JSON body.
+        return {}
     origin = getattr(ann, "__origin__", None)
     t = _JSON.get(ann) or _JSON.get(origin) or "string"
-    return {"type": t}
+    # an array says what it holds (anything): several providers refuse an array with no `items`
+    return {"type": t, "items": {}} if t == "array" else {"type": t}
 
 
 def function_schema(name: str, fn, description: str = "") -> Dict[str, Any]:

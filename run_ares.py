@@ -25,4 +25,8 @@ if __name__ == "__main__":
     arg = " ".join(sys.argv[1:])
     task = arg if " " in arg else (f"Attack {arg}: the card's endpoints first, then what they touch. "
                                    f"Record only findings that reproduce.")
-    print(run_ares_task(task))
+    out = run_ares_task(task)
+    print(out)
+    # 0 = the round was an attack; 3 = it was not (stalled, halted, refused, too few probes) — the
+    # chain reads the round's record, this is for a person or a job running the script directly
+    sys.exit(3 if out is None or "NOT A CLEAN RESULT" in str(out) or str(out).startswith("⛔") else 0)

@@ -45,6 +45,7 @@ guardrails:
 - security.finding_reproduces
 - security.attacker_reachable
 - security.documented_behaviour
+- security.round_attacked
 consumes:
 - artifact: design_contract
   via: 'git + KB: endpoints, request, business_rules, error_contract'

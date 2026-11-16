@@ -362,9 +362,9 @@ def _turn(st: dict) -> dict:
             if no_action_turns >= max_no_action:
                 print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the round")
                 raise Done(f"❌ Stalled: {no_action_turns} turns with no action JSON. Last reply:\n{content[:1500]}")
-            history.append({"role": "user", "content": (
-                "No action JSON found. Call exactly one tool, or finish with "
-                '{"action": "task_complete", "args": {"summary": "..."}}.')})
+            # WHAT was unreadable, not "no action found" — the same reply came back otherwise
+            from core.parser import why_no_action
+            history.append({"role": "user", "content": why_no_action(content)})
             raise Next()
         no_action_turns = 0
         call = tool_calls[0]

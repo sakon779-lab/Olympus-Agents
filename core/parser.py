@@ -20,7 +20,12 @@ from typing import List, Dict, Any
 # in JSON format"), so this is not fatal — it just burns a step every time, and PLRS-55's
 # Prometheus ran out of budget doing exactly that. Translating is faithful rather than lenient:
 # the names are already the pipeline's own, so nothing is being guessed.
-_DSML_INVOKE = re.compile(r'<[^>]*DSML[^>]*invoke\s+name="([^"]+)"\s*>(.*?)</[^>]*DSML[^>]*invoke>',
+# The invoke's own closing tag is optional when the BLOCK is closed: Ares dropped `</invoke>` and
+# went straight to `</calls>` in 8 recorded replies (ONODE-32 r2, 8–10 Nov 2026 — the round that
+# stalled after 3 probes), each a complete, named call. A reply that ends with NEITHER close was
+# cut (the output cap) and is never read as a call: its last value is not what the model meant.
+_DSML_INVOKE = re.compile(r'<[^>]*DSML[^>]*invoke\s+name="([^"]+)"\s*>(.*?)'
+                          r'(?:</[^>]*DSML[^>]*invoke>|(?=</[^>]*DSML[^>]*calls>))',
                           re.DOTALL)
 _DSML_PARAM = re.compile(r'<[^>]*DSML[^>]*parameter\s+name="([^"]+)"[^>]*>(.*?)</[^>]*DSML[^>]*parameter>',
                          re.DOTALL)
@@ -289,11 +294,45 @@ def sanitize_json_input(raw_text: str) -> str:
         # (ONODE-26, 6 Nov 2026). The JSON path below is the normal one; keep the detail at DEBUG.
         logging.getLogger("Parser").debug(f"[Sanitize] not a Python literal ({e}); using the JSON path")
 
-    # 4. Fallback: Regex Fix (อาจทำลาย string ที่มี " ซ้อนอยู่ข้างใน — ใช้เฉพาะตอนจำเป็น)
-    clean_text = re.sub(r"(?<=[\{\[\,\:])\s*'(?![s\w])", ' "', clean_text)
-    clean_text = re.sub(r"(?<![s\w])'\s*(?=[\}\]\,\:])", '" ', clean_text)
+    # 4. Fallback: Regex Fix — only OUTSIDE an object that already reads as JSON.
+    return _fix_quotes_outside_json(clean_text)
 
-    return clean_text
+
+def _fix_quotes_outside_json(text: str) -> str:
+    """The single-quote → double-quote repair for a Python-style dict, applied only to the text
+    BETWEEN the objects that already decode as JSON; those are returned byte for byte.
+
+    The repair ran over the whole reply whenever prose (or a tool-call wrapper) stood around the
+    action — nearly always — and it reads `', '` and `':'` as dict punctuation wherever they sit.
+    Inside a valid action they sit in SQL: Ares on ONODE-29 (8 Nov 2026) sent
+        … WHERE plate IN ('W{{run}}', 'V{{run}}') …
+    which left here as `('W{{run}}" , 'V{{run}}')` — a broken string, "no action JSON" — and a
+    finding he had confirmed three times was refused four times, then lost with the round
+    ("the tool calls are being dropped by the harness"). Valid JSON is never repaired."""
+    decoder = json.JSONDecoder()
+    out, pos, gap_from = [], 0, 0
+
+    def repaired(gap: str) -> str:
+        gap = re.sub(r"(?<=[\{\[\,\:])\s*'(?![s\w])", ' "', gap)
+        return re.sub(r"(?<![s\w])'\s*(?=[\}\]\,\:])", '" ', gap)
+
+    while True:
+        at = text.find("{", pos)
+        if at == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, at)
+        except ValueError:
+            pos = at + 1
+            continue
+        if not isinstance(obj, dict) or not obj:
+            pos = at + 1
+            continue
+        out.append(repaired(text[gap_from:at]))
+        out.append(text[at:end])
+        pos = gap_from = end
+    out.append(repaired(text[gap_from:]))
+    return "".join(out)
 
 
 def extract_all_jsons(text: str) -> List[Dict[str, Any]]:
@@ -440,3 +479,59 @@ def is_degenerate_repetition(content: str, min_repeats: int = 3) -> bool:
         if counts[line] >= min_repeats:
             return True
     return False
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────────────
+# WHY a reply held no action — said to the model, so its next reply is not the same one
+# ──────────────────────────────────────────────────────────────────────────────────────────────
+# "No action JSON found. Call exactly one tool" was the whole answer for every kind of unreadable
+# reply, and the model's next reply was the same reply: 8 of Ares's 28 recorded rounds ended
+# "Stalled: 3 turns with no action JSON" (ONODE-58, 16 Nov 2026: one probe, then the same call
+# three times with its `invoke name=…` line missing). Three different things were wrong in those
+# rounds and each has a different way out; the reply itself says which.
+NATIVE_UNREADABLE = "[tool call not readable:"          # written by core/llm_langchain._chat_native
+_LONG_RUN = re.compile(r"(.)\1{199,}", re.DOTALL)
+_DSML_NAMED = re.compile(r'invoke\s+name="(?!args"|action")[^"]+"')
+
+JSON_FORM = '{"action": "<tool name>", "args": {…}}'
+_FOLD_RUN = re.compile(r"(.)\1{79,}", re.DOTALL)
+
+
+def shown_unreadable(content: str) -> str:
+    """An unreadable reply as it is kept in the history: every run of one character folded to its
+    first eight and its length. The model writes its next reply from the history; a 24,000-character
+    run kept three times over is 72,000 characters of the very thing that broke the reply."""
+    return _FOLD_RUN.sub(lambda m: f"{m.group(1) * 8}…[{m.group(1)!r} × {len(m.group(0))}]", str(content or ""))
+
+
+def why_no_action(content: str, long_value_hint: str = "") -> str:
+    """What to tell a model whose reply held no readable action. Never empty.
+
+    `long_value_hint` = how THIS agent sends a long value without typing it (Ares:
+    `{{repeat:A:5000}}`); without one the advice is to shorten the value."""
+    text = str(content or "")
+    tail = f" Reply with ONE action in this exact form and nothing after it: {JSON_FORM}"
+    run = _LONG_RUN.search(text)
+    if run:
+        return (f"Your reply was CUT at the output limit before the action closed: it held one character "
+                f"({run.group(1)!r}) typed {len(run.group(0))}+ times in a row, so nothing ran. Do not "
+                f"type a long value out. " + (long_value_hint or "Send a much shorter value.") + tail)
+    if NATIVE_UNREADABLE in text:
+        return ("Your tool call arrived with arguments that are not valid JSON (often a reply cut at the "
+                "output limit). Nothing ran. Send the call again, shorter"
+                + (f" — {long_value_hint}" if long_value_hint else "") + "." + tail)
+    if "DSML" in text or "<invoke" in text or "<parameter" in text:
+        if not _DSML_NAMED.search(text):
+            return ("Your reply had tool-call markup with arguments but NO tool name — the "
+                    "`invoke name=\"…\"` line was missing, so nothing ran and I cannot tell which tool "
+                    "you meant. Do not use that markup at all." + tail)
+        if not re.search(r"</[^<>]*calls>\s*$", text.strip()):
+            return ("Your tool-call markup was not finished (no closing `calls` tag) — the reply was "
+                    "probably cut at the output limit, so nothing ran. Send a shorter call, not in that "
+                    "markup." + tail)
+        return ("Your tool-call markup could not be read, so nothing ran. Do not use that markup." + tail)
+    if '"action"' in text or "'action'" in text:
+        return ("Your reply had an action but it is not valid JSON (an unescaped quote or newline inside "
+                "a string, or a brace that never closes), so nothing ran." + tail)
+    return ("No action found in your reply — text alone does nothing. Call exactly one tool, or finish "
+            'with {"action": "task_complete", "args": {"summary": "..."}}.')

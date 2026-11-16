@@ -1449,11 +1449,50 @@ def on_tests_passed_ares(event):
         logger.info(f"🔴 {key}: red team is {policy['mode']} for this project — no per-card attack")
         return []
     before = {f.get("id") for f in sp.load_findings()}
-    rc = run_agent_process("run_ares.py", key, ARES_RUN_TOKEN_CAP, f"ares_{key}.log")
+    gap, tries = "", 1 + max(0, ARES_RETRIES)
+    for attempt in range(1, tries + 1):
+        gap = red_team_round(key, key, ARES_RUN_TOKEN_CAP,
+                             f"ares_{key}.log" if attempt == 1 else f"ares_{key}_try{attempt}.log")
+        if not gap:
+            break
+        logger.warning(f"🔴 {key}: the red team did NOT attack (try {attempt}/{tries}) — {gap}")
     new = [f for f in sp.load_findings() if f.get("id") not in before]
-    logger.info(f"🔴 {key}: Ares exited {rc}, {len(new)} new finding(s)")
+    if gap:
+        _say_not_attacked(key, gap, tries)
+    else:
+        logger.info(f"🔴 {key}: red team round complete — {len(new)} new finding(s)")
     return [make_event("security.finding", {"issue_key": key, "finding_id": f["id"],
                                             "severity": f.get("severity")}) for f in new]
+
+
+ARES_RETRIES = int(os.getenv("ARES_RETRIES", "1"))
+
+
+def red_team_round(key: str, arg: str, token_cap: int, log_name: str, run=None) -> str:
+    """One Ares process on `key`; returns "" when the round was an attack, else WHY it was not.
+
+    The exit code and "no new row in the findings file" say nothing about whether anything was
+    attacked: ONODE-58 (16 Nov 2026) stalled after one probe and this function's caller logged
+    "Ares exited 0, 0 new finding(s)". The round's own record decides (security_probe.round_gap);
+    a process that died before writing one is a gap too."""
+    from core import security_probe as sp
+    before = len(sp.rounds())
+    rc = (run or run_agent_process)("run_ares.py", arg, token_cap, log_name)
+    gap = sp.round_gap(sp.last_round(key, after=before))
+    return f"{gap} (exit {rc}, logs/security/{log_name})" if gap else ""
+
+
+def _say_not_attacked(key: str, gap: str, tries: int) -> None:
+    """A card the red team could not attack says so where people look — never a silent "0 findings"."""
+    logger.error(f"🔴 {key}: NOT RED-TEAMED after {tries} tr{'y' if tries == 1 else 'ies'} — {gap}")
+    try:
+        from core.tools.jira_ops import add_issue_comment
+        add_issue_comment(key, (
+            "🔴 The red team did NOT attack this card — this is not a clean security result.\n\n"
+            f"Why: {gap}\n\nNothing was found because nothing (or too little) was tried. "
+            f"Run it again once the cause is fixed: `python run_ares.py {key}`."))
+    except Exception as e:  # noqa: BLE001 — the log line above stands
+        logger.warning(f"could not comment on {key}: {e}")
 
 
 def on_tests_passed_close_findings(event):

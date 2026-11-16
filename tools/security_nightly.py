@@ -13,7 +13,8 @@
    each in its own process with ARES_NIGHTLY_TOKEN_CAP tokens. Every new finding goes to Aegis
    (triage + one fix card). ARES_NIGHTLY=0 on this machine skips the sweep.
 
-Writes logs/security/nightly_<date>.json. Exit 1 when a closed finding reopened, else 0.
+Writes logs/security/nightly_<date>.json. Exit 1 when a closed finding reopened or a project that
+should have been swept was not attacked (the round stalled or died), else 0.
 """
 import json
 import os
@@ -108,9 +109,14 @@ def sweep(sp=None, run=None, reachable=None) -> dict:
         before = {f.get("id") for f in sp.load_findings()}
         task = (f"Nightly sweep of {prefix}: attack every endpoint its delivered contracts declare, "
                 f"starting from {card}. Record only findings that reproduce.")
-        rc = run("run_ares.py", task, NIGHTLY_TOKEN_CAP, f"ares_nightly_{prefix}.log")
+        from a2a.choreography import red_team_round
+        gap = red_team_round(card, task, NIGHTLY_TOKEN_CAP, f"ares_nightly_{prefix}.log", run=run)
         new = [f["id"] for f in sp.load_findings() if f.get("id") not in before]
-        out["projects"][prefix] = f"swept via {card} (exit {rc}, {len(new)} new)"
+        # "0 new" after a round that never attacked is not a clean night (ONODE-58, 16 Nov 2026)
+        out["projects"][prefix] = (f"NOT SWEPT via {card} — {gap}" if gap
+                                   else f"swept via {card} ({len(new)} new)")
+        if gap:
+            out.setdefault("not_swept", []).append(prefix)
         for fid in new:
             run("run_aegis.py", fid, aegis_cap, f"aegis_{fid}.log")
         out["new_findings"] += new
@@ -132,7 +138,10 @@ def main() -> int:
     if "sweep" in report:
         for p, s in report["sweep"]["projects"].items():
             print(f"🔴 {p}: {s}")
-    return 1 if reg["reopened"] else 0
+    not_swept = (report.get("sweep") or {}).get("not_swept") or []
+    if not_swept:
+        print(f"⚠️ NOT SWEPT: {not_swept} — the red team did not attack; tonight is not a clean result for them")
+    return 1 if reg["reopened"] or not_swept else 0
 
 
 if __name__ == "__main__":

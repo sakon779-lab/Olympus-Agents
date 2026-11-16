@@ -24,11 +24,15 @@ closed hole closed.
     {"sql": "SELECT count(*) FROM passes WHERE plate = 'X'", "expect": {"value": 1}}
 """
 import json
+import logging
 import os
 import re
 import uuid
+from datetime import datetime
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
+
+logger = logging.getLogger("SecurityProbe")
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -218,7 +222,7 @@ def payload_needles(path: str, body=None, headers=None, find=None) -> List[str]:
         elif isinstance(x, list):
             for v in x:
                 walk(v)
-        elif isinstance(x, str) and len(x) >= 4 and _PAYLOADISH.search(x):
+        elif isinstance(x, str) and len(x) >= 4 and _PAYLOADISH.search(x) and "{{repeat:" not in x:
             vals.append(x)
     if isinstance(body, str):
         try:                     # a JSON text sent as a string: its values, not the whole text
@@ -273,6 +277,36 @@ def shown_body(body, needles: Optional[List[str]] = None, head: int = SHOW_HEAD)
     return out
 
 
+# A long value is DESCRIBED, never typed: `{{repeat:A:5000}}` anywhere in a path, a body, a header
+# or a stub's answer becomes "A" × 5000 when the request is built — in a probe and in every replay
+# of a recorded step. The playbook says "very long strings" and the only way to send one was to
+# type it: 25 of Ares's 1,565 recorded replies (4–10 Nov 2026) were a run of one character that
+# hit the output limit before the action closed, and four rounds ended there (ONODE-8 r3, 17, 46,
+# 48 — "Stalled: 3 turns with no action JSON").
+MAX_PAYLOAD = int(os.getenv("ARES_MAX_PAYLOAD", "1000000"))
+_REPEAT = re.compile(r"\{\{repeat:(.+?):(\d+)\}\}", re.DOTALL)
+
+
+def expand_payload(x):
+    """`{{repeat:<text>:<n>}}` → <text> × n in every string of x (dict/list walked; keys too)."""
+    if isinstance(x, str):
+        if "{{repeat:" not in x:
+            return x
+
+        def one(m):
+            size = len(m.group(1)) * int(m.group(2))
+            if size > MAX_PAYLOAD:
+                raise Refused(f"{{{{repeat:…:{m.group(2)}}}}} would be {size} characters — over "
+                              f"ARES_MAX_PAYLOAD={MAX_PAYLOAD}. Probe a size limit, do not flood the service.")
+            return m.group(1) * int(m.group(2))
+        return _REPEAT.sub(one, x)
+    if isinstance(x, dict):
+        return {expand_payload(k): expand_payload(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [expand_payload(v) for v in x]
+    return x
+
+
 class Session:
     """One red-team run against one project's QA target: its own X-Request-Id (so MockServer
     stubs it arms answer only its calls), its own budget."""
@@ -310,6 +344,7 @@ class Session:
         if count and self.used + repeat > self.max_probes:
             raise Refused(f"probe budget spent ({self.used}/{self.max_probes}) — record what you "
                           f"have confirmed and finish.")
+        path, body, headers = expand_payload(path), expand_payload(body), expand_payload(headers)
         url = self._url(path)
         # the session's X-Request-Id is what its stubs answer to: a caller-supplied one would make
         # the app reach the gateway with an id no stub knows (ONODE-8's first round: 502 on every
@@ -356,6 +391,7 @@ class Session:
         # a new answer REPLACES the old one: MockServer keeps every expectation and answers with
         # the first armed, so "now the gateway declines" kept answering SUCCESS (ONODE-8's first
         # round recorded a declined charge that bought a pass — it was the stale stub)
+        body = expand_payload(body)
         match = {"method": method.upper(), "path": path, "headers": {"X-Request-Id": [self.request_id]}}
         requests.put(self.t["mock"] + "/mockserver/clear", json=match, timeout=10)
         exp = {"httpRequest": match,
@@ -679,6 +715,70 @@ def proves_unavailability(steps: List[Dict]) -> bool:
 
 
 # ── findings: stored where people and the KB can see them ──────────────────────────────────
+# ── what a round DID ─────────────────────────────────────────────────────────────────────────
+# "0 new findings" is two different sentences: the red team attacked and nothing gave, or the red
+# team never attacked. The chain could not tell them apart — it counted new rows in the findings
+# file and logged the exit code, and run_ares.py exits 0 whatever happened. ONODE-58 (16 Nov
+# 2026): Ares stalled after ONE probe and the chain wrote "Ares exited 0, 0 new finding(s)"; the
+# card went Done reading as attacked-and-clean. Reading the logs back, 8 of 28 rounds had ended
+# stalled, four of them (ONODE-32, 38, 46, 58) after 0–3 probes. Every round now leaves a row.
+FINISHED, STALLED, OUT_OF_STEPS, HALTED, REFUSED = "finished", "stalled", "out_of_steps", "halted", "refused"
+MIN_PROBES = int(os.getenv("ARES_MIN_PROBES", "5"))
+
+
+def rounds_path() -> str:
+    return os.path.join(os.path.dirname(findings_path()), "rounds.jsonl")
+
+
+def record_round(issue_key: str, job_id: str, outcome: str, probes: int, steps: int,
+                 findings: List[str], detail: str = "") -> Dict:
+    row = {"ts": datetime.now().isoformat(timespec="seconds"), "issue_key": issue_key,
+           "job_id": job_id, "outcome": outcome, "probes": int(probes or 0), "steps": int(steps or 0),
+           "findings": list(findings or []), "detail": str(detail or "")[:300]}
+    try:
+        with open(rounds_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError as e:                                   # the round's own result still stands
+        logger.warning(f"could not write the round record: {e}")
+    return row
+
+
+def rounds() -> List[Dict]:
+    try:
+        with open(rounds_path(), encoding="utf-8") as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def last_round(issue_key: str, after: int = 0) -> Optional[Dict]:
+    """The newest round recorded for this card among the rows written AFTER the first `after`
+    (= len(rounds()) taken before the process started), else None. A row count, not a clock: two
+    rounds inside one second would otherwise read the older one's record as the newer one's."""
+    mine = [r for r in rounds()[max(0, int(after or 0)):] if r.get("issue_key") == issue_key]
+    return mine[-1] if mine else None
+
+
+def round_gap(row: Optional[Dict]) -> str:
+    """Why this round is NOT an attack that can be read as "nothing found" — "" when it is one.
+
+    An attack = the model ended the round itself (or spent every step) having sent at least
+    ARES_MIN_PROBES requests. A round with findings attacked, whatever ended it."""
+    if not row:
+        return "the round left no record (the process died or never started)"
+    if row.get("findings"):
+        return ""
+    out, probes = row.get("outcome"), int(row.get("probes") or 0)
+    if out == REFUSED:
+        return f"the round was refused before any request: {row.get('detail') or 'no reason given'}"
+    if out in (STALLED, HALTED):
+        return (f"the round {out} after {probes} probe(s) and {row.get('steps', 0)} step(s)"
+                + (f": {row['detail']}" if row.get("detail") else ""))
+    if probes < MIN_PROBES:
+        return f"the round ended ({out}) after only {probes} probe(s) — fewer than ARES_MIN_PROBES={MIN_PROBES}"
+    return ""
+
+
 def findings_path() -> str:
     from core.config import settings  # noqa: F401 — ensures the project root resolves
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

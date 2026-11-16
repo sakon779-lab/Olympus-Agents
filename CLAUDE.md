@@ -401,6 +401,23 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   is stored (`logs/security/findings.jsonl` + `(SecurityFinding)-[:FOUND_IN]->(Ticket)`) only if
   its steps replay from scratch and show the hole; `python -m tools.replay_finding <id|KEY|--open>`
   replays with no LLM (Aegis's verification, a nightly security regression). `evals/test_ares.py`.
+- **A round that did not attack is never "0 findings" (16 Nov 2026, `security.round_attacked`).** ONODE-58's chain
+  logged "Ares exited 0, 0 new finding(s)" after a round that stalled on its second probe; read back, 8 of 28 rounds
+  had ended stalled (four after 0–3 probes: ONODE-32, 38, 46, 58) and every one read as clean. Every round now
+  leaves a row in `logs/security/rounds.jsonl` (outcome, probes, steps, findings); `security_probe.round_gap` says
+  why a round is not an attack (stalled / halted / refused / under `ARES_MIN_PROBES` 5 with no finding); the chain
+  runs such a round once more (`ARES_RETRIES`), then comments on the card that the red team did NOT attack; the
+  nightly says `NOT SWEPT` and exits 1; `run_ares.py` exits 3. Three causes sat under the stalls. (1) The parser's
+  quote repair ran over valid JSON whenever prose stood around the action and rewrote the quotes of SQL strings —
+  ONODE-29's whitespace-padded-txn_id finding was confirmed three times, refused four and lost (8 Nov); over 9,710
+  recorded replies it had destroyed 81 readable actions (Artemis 63) and changed 3. It now runs only between
+  objects that already decode (`parser._fix_quotes_outside_json`). (2) A long value could only be typed and was
+  cut at the output limit (25 replies): `{{repeat:A:5000}}` in a path / body / header / stub is built at send
+  time, in a probe and in a replay (`expand_payload`, `ARES_MAX_PAYLOAD`). (3) Markup with no tool name (40
+  replies) cannot be translated and the loop only said "no action JSON found": `parser.why_no_action` says what
+  was unreadable (Ares, Aegis, Iris), and `ARES_TOOL_MODE=native` is wired — the provider's structured call, no
+  markup. `evals/test_ares_round.py`, `evals/test_parser_dsml.py` §9–11,
+  `evals/incidents/2026-11-16-ares-round-not-attacked.md`.
 - **Aegis, the blue team (since 4 Nov 2026).** `python run_aegis.py <SEC-id|KEY>` replays the finding,
   reads the contract and the code (Apollo's clone, `read_source`), triages, designs the defense in
   layers (prevent at the boundary · contain: circuit breaker / rate limit / kill switch · detect &

@@ -91,10 +91,16 @@ try:
     FINDINGS[:] = [{"id": "SEC-X-1-1", "issue_key": "X-1", "status": "closed"}]
     CALLS = []
 
+    ROUNDS = []
+    orig["rounds"] = sp.rounds
+    sp.rounds = lambda: list(ROUNDS)
+
     def fake_run(script, arg, cap, log):
         CALLS.append((script, arg, cap))
         if script == "run_ares.py":
             FINDINGS.append({"id": "SEC-X-1-2", "issue_key": "X-1", "severity": "high", "status": "open"})
+            ROUNDS.append({"issue_key": "X-1", "outcome": sp.FINISHED, "probes": 30, "steps": 34,
+                           "findings": ["SEC-X-1-2"]})
         if script == "run_aegis.py":
             for f in FINDINGS:
                 if f["id"] == arg:
@@ -206,6 +212,8 @@ try:
         RUNS.append((script, arg.split(":")[0] if script == "run_ares.py" else arg))
         if script == "run_ares.py":
             FINDINGS.append({"id": "SEC-ONODE-12-1", "issue_key": "ONODE-12"})
+            ROUNDS.append({"issue_key": "ONODE-12", "outcome": sp.OUT_OF_STEPS, "probes": 60, "steps": 60,
+                           "findings": ["SEC-ONODE-12-1"]})
         return 0
     try:
         rep = sn.sweep(fake_sp, sweep_run, reachable=lambda card: True)
@@ -240,6 +248,8 @@ finally:
     roles.declared_project = orig["declared"]
     sp.targets_for, sp.load_findings, sp.update_finding = orig["targets"], orig["load"], orig["update"]
     ch.run_agent_process = orig["run"]
+    if "rounds" in orig:
+        sp.rounds = orig["rounds"]
 
 print()
 if FAILURES:

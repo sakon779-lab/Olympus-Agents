@@ -16,6 +16,7 @@ import core.network_fix  # noqa: F401
 from core.config import settings
 from core.llm_client import LLMQueryError, query_qwen_with_retry
 from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_input
+from core.parser import shown_unreadable, why_no_action
 from core.ticket_key import TICKET_KEY
 from core.tool_result import is_success_output
 from core import security_probe as sp
@@ -300,6 +301,23 @@ _SKILLS = _load_skills()
 from core.roles import prompt_head as _prompt_head  # noqa: E402
 _ROLE_HEAD = _prompt_head("Ares")
 
+# How the model SPEAKS an action. Text = one JSON object the parser digs out of the reply; native
+# (ARES_TOOL_MODE=native, core/tool_schema.py) = the provider's own tool call, which arrives
+# structured — no markup to translate. Ares is where the text channel failed most: 89 of 1,565
+# recorded replies were unreadable (4–16 Nov 2026) and 8 of 28 rounds ended stalled on them.
+from core.tool_schema import tool_mode as _tool_mode  # noqa: E402
+
+_PROTOCOL_TEXT = """*** ⚠️ PROTOCOL ***
+One action per turn, as strict JSON, and wait for its result:
+{ "action": "probe", "args": { "method": "GET", "path": "/passes/1" } }
+"""
+_PROTOCOL_NATIVE = """*** ⚠️ PROTOCOL ***
+One tool call per turn, through the tool-calling interface, and wait for its result. Pass each
+argument as its own JSON value (a `body` that is an object goes as an object, not as a string).
+Never write tool-call markup or an action as text in your reply.
+"""
+_PROTOCOL = _PROTOCOL_NATIVE if _tool_mode("Ares") == "native" else _PROTOCOL_TEXT
+
 SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
 
 *** 🛠️ TOOLS ***
@@ -313,6 +331,9 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    The answer shows the body's first 2000 chars and, however deep in the page, every place your
    payload came back (raw, HTML- or JSON-escaped) with the text around it — or that it did not.
    Payload-looking values are found for you; `find` names any other string to look for.
+   A LONG value is never typed out: write `{{repeat:A:5000}}` where it goes (path, body, header or
+   stub) and it is sent as "A" × 5000 — in the probe and in a recorded step's replay alike. A
+   reply that types a long run is cut at the output limit and nothing runs.
    `read_response(start=0, length=4000, find=None)` — read more of the LAST probe's answer (a page's
    script, a long JSON) with no new request and no probe spent; `find` shows where strings sit.
    Never re-send a request only to read more of what it already answered.
@@ -337,10 +358,7 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    chars). A constant is refused: each replay would add another row.
 7. `task_complete(summary)` — finish: what you attacked, what held, what you recorded.
 
-*** ⚠️ PROTOCOL ***
-One action per turn, as strict JSON, and wait for its result:
-{ "action": "probe", "args": { "method": "GET", "path": "/passes/1" } }
-"""
+""" + _PROTOCOL
 
 
 # ==============================================================================
@@ -350,6 +368,8 @@ from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
 _STATE_KEYS = ("history", "no_action_turns", "max_no_action")
+_LONG_VALUE_HINT = ('Write {{repeat:A:5000}} where the long value goes — it is sent as "A" × 5000 '
+                    "(any text, any count).")
 _EXTRA_KEYS = ()
 
 
@@ -380,20 +400,28 @@ def _turn(st: dict) -> dict:
         from core.history_trim import compact_history
         history = compact_history(history, agent="Ares")
         try:
-            content = query_qwen_with_retry(history, agent="Ares", think=False)
+            from core.tool_schema import native_tools
+            content = query_qwen_with_retry(history, agent="Ares", think=False,
+                                            tools=native_tools("Ares", TOOLS))
         except LLMQueryError as e:
             raise Halt(f"LLM query failed after retries: {e}")
         print(f"🤖 Ares: {content[:120]}...")
         tool_calls = _extract_all_jsons(sanitize_json_input(content))
         if not tool_calls:
-            history.append({"role": "assistant", "content": content})
+            # the reply goes back with its long runs folded: three copies of a 24,000-character
+            # run in the history are what the next reply is written from
+            history.append({"role": "assistant", "content": shown_unreadable(content)})
             no_action_turns += 1
+            why = why_no_action(content, long_value_hint=_LONG_VALUE_HINT)
             if no_action_turns >= max_no_action:
                 print(f"❌ FAILED: {no_action_turns} turns with no action JSON — ending the round")
-                raise Done(f"❌ Stalled: {no_action_turns} turns with no action JSON. Last reply:\n{content[:1500]}")
-            history.append({"role": "user", "content": (
-                "No action JSON found. Call exactly one tool, or finish with "
-                '{"action": "task_complete", "args": {"summary": "..."}}.')})
+                raise Done(f"❌ Stalled: {no_action_turns} turns with no action JSON ({why[:160]}) "
+                           f"Last reply:\n{shown_unreadable(content)[:1500]}")
+            left = max_no_action - no_action_turns
+            history.append({"role": "user", "content": why + (
+                f"\n(Unreadable reply {no_action_turns} in a row — {left} more and the round ends "
+                f"with nothing you confirmed recorded.)" if no_action_turns > 1 else "")})
+            print(f"↩️ {why[:200]}")
             raise Next()
         no_action_turns = 0
         call = tool_calls[0]                       # one action per turn — extras are not run
@@ -438,6 +466,7 @@ def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bo
     try:
         _SESSION = sp.Session(key)
     except sp.Refused as e:
+        sp.record_round(key, job_id or "", sp.REFUSED, 0, 0, [], str(e))
         return f"⛔ Ares refused: {e}"
     _RECORDED.clear()
     # token rows carry the card and a run id: untagged, Ares's first three rounds (1.76M tokens)
@@ -453,10 +482,26 @@ def run_ares_task(task: str, max_steps: int = 60, job_id: str = None, resume: bo
     _SESSION.clear_stubs()
     rec = "\n".join(f"  🔴 {f['id']} [{f['severity']}] {f['title']}" for f in _RECORDED) or "  (none)"
     tail = f"\n\nFindings recorded this round ({len(_RECORDED)}, probes used {_SESSION.used}):\n{rec}"
+    result = str(final.get("result") or "")
+    if "refused" in final:
+        outcome, detail = sp.REFUSED, str(final["refused"])
+    elif final.get("done"):
+        outcome = sp.STALLED if result.startswith("❌ Stalled") else sp.FINISHED
+        detail = result.split(" Last reply:")[0] if outcome == sp.STALLED else ""
+    elif final.get("halted"):
+        outcome, detail = sp.HALTED, str(final.get("halted"))
+    else:
+        outcome, detail = sp.OUT_OF_STEPS, ""
+    # what the round DID, for whoever reads "0 findings" next (the chain, the nightly, a person)
+    row = sp.record_round(key, job_id, outcome, _SESSION.used, int(final.get("step") or 0),
+                          [f["id"] for f in _RECORDED], detail)
+    gap = sp.round_gap(row)
+    tail += f"\nARES ROUND: {outcome} · probes {_SESSION.used} · findings {len(_RECORDED)}" + (
+        f"\n⚠️ NOT A CLEAN RESULT — {gap}" if gap else "")
     if "refused" in final:
         return final["refused"]
     if final.get("done"):
-        return str(final.get("result")) + tail
+        return result + tail
     if final.get("halted"):
         return None
     return "❌ Ares ran out of steps." + tail

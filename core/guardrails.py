@@ -381,6 +381,13 @@ _REG = [
        "A finding closes only when its replay against the deployed system reports CLOSED.",
        "SEC-ONODE-8-1's first replay said CLOSED over a hole still open; only a clean replay counts",
        {"Aegis": ("agents.aegis.agent:close_finding", ("sp.replay(", "NOT CLOSED"))}),
+    _g("security.round_attacked", "completion",
+       "Every red-team round leaves a record of what it did; a round that stalled, halted, was refused "
+       "or sent fewer than ARES_MIN_PROBES requests without a finding is NOT read as 'nothing found' — "
+       "the chain runs it once more, then says so on the card; the nightly reports NOT SWEPT.",
+       "ONODE-58 (16 Nov 2026): Ares stalled after one probe and the chain logged 'exited 0, 0 new "
+       "finding(s)'; 8 of 28 recorded rounds had ended stalled, four after 0-3 probes, all read as clean",
+       {"Ares": ("agents.ares.agent:run_ares_task", ("sp.record_round(", "NOT A CLEAN RESULT"))}),
     _g("artifact.ui_contract", "artifact",
        "The ui section is refused unless every testID is unique kebab-case, every state shows its texts, "
        "and every declared error is shown by a state or declared hidden with a reason.",
