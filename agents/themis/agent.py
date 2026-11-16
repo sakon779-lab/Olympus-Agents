@@ -773,10 +773,19 @@ def review_tests(issue_key: str) -> dict:
     from core.test_obligations import obligations as _obligations
     from core.amend_scope import is_maintenance_card
     maintenance_only = is_maintenance_card(contract)
-    if len(cases) < MIN_TEST_CASES and not maintenance_only:
+    # The minimum is a floor for a contract that says nothing about its layers. A contract with
+    # obligation ids says exactly what QA must prove: when it has ONE acceptance id, one row is the
+    # whole acceptance layer, and Athena's own gate refuses a row that cites anything else.
+    # ONODE-69 (16 Nov 2026: a refactor — the app stops creating its tables — whose only QA-visible
+    # obligation is "the API behaves as before") saved 1 row, then 2; this check answered "need >=
+    # 3" three times with identical gaps and the chain stopped for a person. Coverage of every
+    # acceptance id is judged below (the Covers rules); the count never outranks it.
+    _acc = [o for o in _obligations(contract) if o.acceptance]
+    need = min(MIN_TEST_CASES, len(_acc)) if _acc else MIN_TEST_CASES
+    if len(cases) < need and not maintenance_only:
         return _result("tests", {"verdict": "REJECT",
                                  "gaps": [f"only {len(cases)} test case(s) synced for {issue_key} "
-                                          f"(need >= {MIN_TEST_CASES}) — Athena must design + sync tests first"],
+                                          f"(need >= {need}) — Athena must design + sync tests first"],
                                  "summary": "too few test cases"})
 
     # EVIDENCE PASS (deterministic → allowed to hard-block): re-run Athena's own row validators

@@ -1004,6 +1004,26 @@ try:
     _th5g.get_design_contract = lambda key: {"ticket": key, "business_rules": ["a real rule"]}
     check("…a card with its own acceptance layer still needs its rows",
           _th5g.review_tests("ONODE-40")["verdict"] == "REJECT")
+    # ONODE-69 (16 Nov 2026): ONE acceptance id — one row is the whole acceptance layer. The fixed
+    # "need >= 3" refused it three times with identical gaps and the chain stopped for a person.
+    one_id = {"ticket": "ONODE-69", "business_rules": ["the API behaves as before", "boot sends no DDL", "no migrations/ folder"],
+              "worked_examples": [{"input": {}, "expected": {}}],
+              "test_layers": {"B2": "unit", "B3": "unit"}}
+    _th5g.get_design_contract = lambda key: one_id
+    _th5g._fetch_test_cases = lambda key: [{"id": "TC-001", "title": "regression: POST /passes still 201"}]
+    r = _th5g.review_tests("ONODE-69")
+    check("a contract with ONE acceptance id is not refused for having fewer than 3 rows",
+          r["verdict"] == "APPROVE", r)
+    _th5g._fetch_test_cases = lambda key: []
+    r = _th5g.review_tests("ONODE-69")
+    check("…but none at all is still too few, and the gap names the real number needed",
+          r["verdict"] == "REJECT" and "need >= 1" in r["gaps"][0], r)
+    three = dict(one_id, test_layers={})
+    _th5g.get_design_contract = lambda key: three
+    _th5g._fetch_test_cases = lambda key: [{"id": "TC-001", "title": "x"}, {"id": "TC-002", "title": "y"}]
+    r = _th5g.review_tests("ONODE-69")
+    check("a contract with three or more acceptance ids keeps the floor of 3",
+          r["verdict"] == "REJECT" and "need >= 3" in r["gaps"][0], r)
 finally:
     (_th5g.get_design_contract, _th5g._fetch_test_cases, _th5g._validate_saved_csv,
      _th5g._validate_amend_scope, _th5g._judge) = _o5h
