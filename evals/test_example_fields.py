@@ -81,6 +81,36 @@ check("...the same literal in `notes` satisfies the card gate", _check_card_lite
 ids = [o.id for o in obligations(c)]
 check("...and `notes` creates no test obligation", ids and not any("txn_id" in o.text and o.id.startswith("B") and "fraudulent" in o.text for o in obligations(c)), ids)
 
+print("\n== a JSON body quoted INSIDE a string is not three literals ending in a backslash (ONODE-68, 16 Nov 2026) ==")
+# Every fix card the blue team writes carries its replay evidence as an escaped body:
+#   "body": "{\"error\":\"Bad Request\",\"message\":\"Client Error\",\"statusCode\":400}"
+# The quote pattern read `error\`, `message\`, `statusCode\` — strings no contract can contain — and
+# the designer was refused for them 21 times in a row, to max_steps.
+import agents.prometheus.agent as _pa  # noqa: E402
+
+card68 = ('Replay: `GET /nope` answers the framework body. Evidence step: {"status": 400, "body": '
+          '"{\\"error\\":\\"Bad Request\\",\\"message\\":\\"Client Error\\",\\"statusCode\\":400}"}')
+toks = sorted(set(_pa._card_literal_tokens(card68)))
+check("the escaped quotes are quotes: the literals are the words, with no backslash",
+      "error" in toks and "statusCode" in toks and not any(t.endswith("\\") for t in toks), toks)
+c68 = copy.deepcopy(GOOD)
+c68["notes"] = ["The card quotes the framework default body (keys error, message, statusCode, status, body; "
+                "`Bad` Request / Client `Error`; `/nope`) as evidence only."]
+msg68 = _check_card_literals(c68, card68)
+check("…and a contract that names those words satisfies the gate", msg68 == [], msg68)
+src_pa = open(_pa.__file__, encoding="utf-8").read()
+sig, n = "", 0
+for _ in range(4):
+    sig, n = _pa._count_rejection("❌ REJECTED —  the same\n text", sig, n)
+check("identical rejections are counted in a row (whitespace aside), a different one starts again",
+      n == 4 and _pa._count_rejection("another", sig, n) == ("another", 1))
+check("the card-literal rejection goes through the SAME counter as every other save rejection — it had none",
+      src_pa.count("_count_rejection(") >= 3 and src_pa.count("raise Done(_stopped_on_rejection(") == 2
+      and src_pa.index("card literals missing from the contract") < src_pa.rindex("raise Done(_stopped_on_rejection("))
+check("…and the round is STOPPED at the sixth identical rejection instead of running to max_steps",
+      _pa.MAX_IDENTICAL_REJECTIONS == 6 and _pa._stopped_on_rejection(6, "x").startswith("❌ BLOCKED")
+      and "THE IDENTICAL PROBLEMS" in _pa._rejection_escalation(3))
+
 print("\n== state across requests must say how the parallel QA suite stays independent (ONODE-15) ==")
 from agents.prometheus.agent import _check_shared_state  # noqa: E402
 c = {"summary": "POST /passes: timeout + process-wide circuit breaker on the gateway",

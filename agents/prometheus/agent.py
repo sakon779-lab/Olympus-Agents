@@ -2249,6 +2249,36 @@ SYSTEM_PROMPT = build_system_prompt()
 # ==============================================================================
 _READ_TOOLS = ("get_jira_issue", "get_design_contract", "read_source_file")
 
+# the identical save rejection, counted in ONE place for every way a save can be refused
+MAX_IDENTICAL_REJECTIONS = 6
+
+
+def _count_rejection(text, last: str, count: int):
+    """(signature, how many times in a row) for a save rejection's text."""
+    sig = re.sub(r"\s+", " ", str(text))[:400]
+    return (sig, count + 1) if sig == last else (sig, 1)
+
+
+def _rejection_escalation(n: int) -> str:
+    return (f"⚠️ THIS IS REJECTION #{n} WITH THE IDENTICAL PROBLEMS. "
+            f"You are rewriting the whole contract each turn and putting the same "
+            f"defect back. Do NOT retype it from memory again. Instead:\n"
+            f"  1. Take the contract you just sent, exactly as it was.\n"
+            f"  2. Change ONLY the fields the errors above name — nothing else, not "
+            f"the summary, not the rules, not the examples that were never mentioned.\n"
+            f"  3. Before sending, re-read those specific fields and confirm the "
+            f"error no longer applies to them.\n"
+            f"If an error names a value you cannot find, or you are sure the rule is "
+            f"right and the gate is wrong, call task_complete with a summary saying so "
+            f"and stop — it is accepted now, as a BLOCKED verdict a person reads. A sixth "
+            f"identical attempt costs the round and delivers nothing.")
+
+
+def _stopped_on_rejection(n: int, last: str) -> str:
+    return (f"❌ BLOCKED — the save was rejected with the same problems {n}× in a row; the round was "
+            f"stopped (the gate or the card, not another rewrite, is what has to move). "
+            f"Last rejection: {str(last)[:600]}")
+
 # A literal the CARD puts in quotes: a button caption, an error string, a JSON field, a path.
 # Only tokens WITHOUT whitespace are treated as requirements — a quoted Thai phrase like
 # 'ที่เก็บ subscription' is narrative, while 'ลองดู', 'expect_status' and '/bookings' are things
@@ -2267,6 +2297,12 @@ def _card_literal_tokens(description: str):
     SHAPED like requirements (contain '/' or '_'): the path survives, the verb is dropped,
     and a backticked Thai phrase contributes nothing.
     """
+    # A backslash before a quote ESCAPES the quote; it is never part of the literal. A card that
+    # quotes a JSON body inside a string (`"body": "{\"error\":\"Bad Request\"}"` — every fix card
+    # the blue team writes carries its replay evidence that way) gave the literals `error\`,
+    # `message\`, `statusCode\`: strings no contract can contain. ONODE-68 (16 Nov 2026) was
+    # refused for them 21 times in a row, to max_steps, with the three words in the contract.
+    description = re.sub(r"\\+([\"'])", r"\1", str(description or ""))
     for quoted, ticked in _CARD_LITERAL.findall(description):
         if quoted:
             yield quoted
@@ -2721,26 +2757,13 @@ def _turn(st: dict) -> dict:
         # problems five times and then hit max_steps with nothing saved. The full text was in
         # its history each time — repeating it a sixth time is not what is missing.
         if action in ("save_design_contract", "revise_design_contract") and not res.get("success"):
-            sig = re.sub(r"\s+", " ", str(result_for_ai))[:400]
-            if sig == last_save_rejection:
-                repeated_rejections += 1
-            else:
-                last_save_rejection, repeated_rejections = sig, 1
+            last_save_rejection, repeated_rejections = _count_rejection(
+                result_for_ai, last_save_rejection, repeated_rejections)
+            if repeated_rejections >= MAX_IDENTICAL_REJECTIONS:
+                print(f"⛔ BLOCKED: the same save rejection {repeated_rejections}× — the round is stopped")
+                raise Done(_stopped_on_rejection(repeated_rejections, last_save_rejection))
             if repeated_rejections >= 3:
-                result_for_ai = (
-                    f"{result_for_ai}\n\n"
-                    f"⚠️ THIS IS REJECTION #{repeated_rejections} WITH THE IDENTICAL PROBLEMS. "
-                    f"You are rewriting the whole contract each turn and putting the same "
-                    f"defect back. Do NOT retype it from memory again. Instead:\n"
-                    f"  1. Take the contract you just sent, exactly as it was.\n"
-                    f"  2. Change ONLY the fields the errors above name — nothing else, not "
-                    f"the summary, not the rules, not the examples that were never mentioned.\n"
-                    f"  3. Before sending, re-read those specific fields and confirm the "
-                    f"error no longer applies to them.\n"
-                    f"If an error names a value you cannot find, or you are sure the rule is "
-                    f"right and the gate is wrong, call task_complete with a summary saying so "
-                    f"and stop — it is accepted now, as a BLOCKED verdict a person reads. A sixth "
-                    f"identical attempt costs the round and delivers nothing.")
+                result_for_ai = f"{result_for_ai}\n\n" + _rejection_escalation(repeated_rejections)
                 print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
 
         # Cache read results so a repeat request can be answered with the content itself —
@@ -2783,6 +2806,18 @@ def _turn(st: dict) -> dict:
                                  + "\n".join(literal_problems)
                                  + "\nSave again with those covered.")
                 print("🚫 rejected: card literals missing from the contract")
+                # THE SAME COUNTER AS EVERY OTHER SAVE REJECTION. This one is raised after the save
+                # tool itself succeeded, so the counter above (`not res.get("success")`) never saw
+                # it: ONODE-68 was refused 21 times with identical text — no escalation, no BLOCKED
+                # exit — until max_steps.
+                last_save_rejection, repeated_rejections = _count_rejection(
+                    result_for_ai, last_save_rejection, repeated_rejections)
+                if repeated_rejections >= MAX_IDENTICAL_REJECTIONS:
+                    print(f"⛔ BLOCKED: the same save rejection {repeated_rejections}× — the round is stopped")
+                    raise Done(_stopped_on_rejection(repeated_rejections, last_save_rejection))
+                if repeated_rejections >= 3:
+                    result_for_ai = f"{result_for_ai}\n\n" + _rejection_escalation(repeated_rejections)
+                    print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
                 history.append({"role": "assistant", "content": content})
                 history.append({"role": "user", "content": f"Tool Output ({action}): {result_for_ai}"})
                 raise Next()

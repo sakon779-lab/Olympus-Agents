@@ -119,9 +119,11 @@ _REG = [
        "PLRS-55: 67 identical errors until max_steps, caused by our own extractor",
        {"Athena": _turn("Athena", "consecutive_save_rejects >= max_save_rejects")}),
     _g("loop.same_rejection_escalation", "loop",
-       "The same save rejection three times escalates to 'change only the named fields'.",
-       "PLRS-104: identical four problems five times, then max_steps",
-       {"Prometheus": _turn("Prometheus", "WITH THE IDENTICAL PROBLEMS")}),
+       "The same save rejection three times escalates to 'change only the named fields'; the sixth "
+       "ends the round BLOCKED. Every way a save can be refused goes through the one counter.",
+       "PLRS-104: identical four problems five times, then max_steps. ONODE-68 (16 Nov 2026): the "
+       "card-literal rejection was outside the counter - 21 identical refusals, no escalation",
+       {"Prometheus": _turn("Prometheus", "_rejection_escalation(")}),
     _g("loop.intervention_cap", "loop",
        "HEPHAESTUS_MAX_INTERVENTIONS system interventions end the round as determined.",
        "PLRS-20: 9 interventions in 48 steps and the endpoint still did not exist",
