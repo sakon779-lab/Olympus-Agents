@@ -31,9 +31,12 @@ MAX_RED_FILES = 400
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _PATHISH = re.compile(r"[\w@.\-/\\:]+\.[A-Za-z]{1,6}\b")
-# a line of a test runner's output that reports a FAILURE (pytest FAILED/ERROR, vitest/jest
-# FAIL / ❯ file / × test, go's --- FAIL, a generic "failed")
-_FAIL_LINE = re.compile(r"\b(FAIL|FAILED|ERROR|ERRORS)\b|[×✗✖❯]|\bfailed\b")
+# A line of a test runner's output that reports a FAILED FILE: the failure marker OPENS the line
+# and the file follows it (pytest `FAILED path::name` / `ERROR path`, vitest/jest `FAIL  path > …`,
+# `❯ path (9 tests | 5 failed)`, a trace line `❯ path:41:18`). Anchored, so it can be read off ANY
+# test command's output — a passing line that merely contains the word (`✓ … returns ERROR when`)
+# is not a failure, and a run piped through `tail` or `grep` (exit code 0) still shows its red.
+_FAIL_LINE = re.compile(r"^\s*(?:FAIL|FAILED|ERROR|×|✗|✖|❯)\s+(\S.*)$")
 
 
 def _norm(path) -> str:
@@ -127,15 +130,18 @@ def brief(contract) -> str:
 # ── the developer's side: what a run showed red ─────────────────────────────
 
 def red_test_files(output, is_test, workspace: str = "") -> list:
-    """Test files a FAILING run's output reports as failed (file-level: a file that could not even
-    be imported has no test names). Read off the lines that report a failure, so a file the same
-    run passed is not evidence."""
+    """Test files a run's output reports as FAILED (file-level: a file that could not even be
+    imported has no test names). Read off the lines that open with a failure marker, so a file the
+    same run passed is not evidence — and so the exit code is not needed: the developer's habit is
+    `npx vitest run 2>&1 | tail -60`, whose exit code is tail's (ONODE-69 r4: five reports refused
+    as "not red" after runs that were)."""
     ws = _norm(workspace).lower()
     out = []
     for line in _ANSI.sub("", str(output or "")).splitlines():
-        if not _FAIL_LINE.search(line):
+        hit = _FAIL_LINE.match(line)
+        if not hit:
             continue
-        for m in _PATHISH.findall(line):
+        for m in _PATHISH.findall(hit.group(1).split(" > ")[0])[:1]:
             p = _norm(m.split("::")[0])
             if ws and p.lower().startswith(ws + "/"):
                 p = p[len(ws) + 1:]
@@ -228,6 +234,87 @@ def parse_gaps(text) -> list:
             out.append({"ids": _ids(parts[0]), "tests": _paths(parts[1].replace(", ", "\n")),
                         "reason": parts[2]})
     return out
+
+
+# ── a revision asked for by a gap ANSWERS it ───────────────────────────────
+# ONODE-69 r4 (16 Nov 2026): the designer's patch declared the three test files and re-worded a
+# rule; an unrelated structure check refused it. His second patch fixed the rule and left the
+# declaration out — a refused patch applies nothing, and nothing said so — it passed every gate, was
+# published, and the developer hit the same three files again. The gap a revision was requested for
+# is kept until a developer round ends without one, and the designer's save is judged against it.
+
+def _pending_file() -> str:
+    import os
+    return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "contract_gaps.json")
+
+
+def _read_pending() -> dict:
+    import json
+    import os
+    try:
+        path = _pending_file()
+        data = json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_pending(data: dict) -> None:
+    import json
+    import os
+    try:
+        path = _pending_file()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def set_pending(key: str, gaps, texts: dict = None) -> None:
+    """The gaps a design revision of `key` was requested for; `texts` = {id: obligation text} as
+    the contract stood when the developer reported (what "the obligation changed" is judged by)."""
+    data = _read_pending()
+    data[str(key).upper()] = [dict(g, texts={i: str((texts or {}).get(i, "")) for i in g.get("ids") or []})
+                              for g in gaps or []]
+    _write_pending(data)
+
+
+def pending(key: str) -> list:
+    return list(_read_pending().get(str(key or "").upper()) or [])
+
+
+def clear_pending(key: str) -> None:
+    data = _read_pending()
+    if data.pop(str(key or "").upper(), None) is not None:
+        _write_pending(data)
+
+
+def unanswered(pending_gaps, revised: dict, texts_now: dict) -> list:
+    """Why a revised contract does not answer the developer's gap(s) ([] = it does). A gap is
+    answered when every test file it names is declared in `modifies.unit_tests`, or when every
+    obligation it names was re-worded or retired (`texts_now` = {id: text} of the revised contract)."""
+    declared = unit_tests_declared(revised)
+    errs = []
+    for g in pending_gaps or []:
+        missing = [t for t in g.get("tests") or [] if t not in declared]
+        if not missing:
+            continue
+        was = g.get("texts") or {}
+        same = [i for i in g.get("ids") or []
+                if i in (texts_now or {}) and " ".join(str(texts_now[i]).split()) == " ".join(str(was.get(i, "")).split())]
+        if not same:
+            continue                      # every named obligation changed or is gone
+        errs.append(
+            f"this revision was requested because the developer cannot meet {', '.join(g.get('ids') or [])} while "
+            f"delivered tests on origin/main stand, and it does not answer that: {', '.join(missing)} "
+            f"{'is' if len(missing) == 1 else 'are'} not declared in `modifies.unit_tests`, and "
+            f"{', '.join(same)} still read{'s' if len(same) == 1 else ''} as when he reported. Put it in THIS patch — "
+            f"\"set\": {{\"modifies\": {{\"unit_tests\": {{"
+            + ", ".join(f"\"{t}\": \"<what it asserts after this card>\"" for t in missing)
+            + "}}} — or `replace` / `retire` those obligations. (A patch that was refused applied NOTHING: "
+              "a declaration you sent in a refused patch is not in the contract.)")
+    return errs
 
 
 def revision_request(key: str, gaps) -> list:

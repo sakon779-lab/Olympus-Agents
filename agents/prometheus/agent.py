@@ -1569,6 +1569,18 @@ def _check_unit_tests_declared(contract: dict) -> list:
                                 (lambda p: tc.classify(p) == "test") if tc else None)
 
 
+def _check_answers_developer_gap(contract: dict) -> list:
+    """revision.answers_developer_gap — a revision requested by the developer's contract gap
+    declares the delivered tests the gap names, or changes the obligations it names."""
+    from core import contract_gap as cg
+    key = str(contract.get("ticket") or "").strip().upper()
+    waiting = cg.pending(key) if key else []
+    if not waiting:
+        return []
+    from core.test_obligations import obligations
+    return cg.unanswered(waiting, contract, {o.id: o.text for o in obligations(contract)})
+
+
 def _policy_gate(gid: str, fn, contract, advisory: list) -> list:
     """Run one registered gate under the project's policy (core/policy): [] when the role does not
     declare it or the project turned it off; its findings as a NOTE (into `advisory`) when the
@@ -1768,6 +1780,13 @@ def save_design_contract(filename: str, content) -> str:
             "Delivered tests this card declares it rewrites", unit_test_errors,
             "`modifies.unit_tests` names test files of the project repo that are ALREADY on origin/main and "
             "whose expectations this card changes: {\"<path>\": \"<what it asserts after this card>\"}."))
+
+    gap_errors = _policy_gate("revision.answers_developer_gap", _check_answers_developer_gap, contract, advisory)
+    if gap_errors:
+        sections.append((
+            "The developer's contract gap is still open", gap_errors,
+            "The developer ended his round because an obligation asks for the opposite of what delivered "
+            "tests assert. This revision exists to resolve exactly that."))
 
     header_errors = _policy_gate("contract.delivered_rows_affected", _check_rows_a_header_breaks, contract, advisory)
     if header_errors:
@@ -1972,7 +1991,16 @@ def revise_design_contract(changes) -> str:
         return "❌ revise_design_contract refused:\n" + "\n".join(f"  - {e}" for e in errors)
     touched = {k: (len(v) if isinstance(v, (list, dict)) else 1) for k, v in (changes or {}).items() if k != "ticket"}
     out = save_design_contract(f"{key}.json", merged)
-    return (f"🩹 patch applied to the published {key} ({touched}) → " + out) if out.startswith("✅") else out
+    if out.startswith("✅"):
+        return f"🩹 patch applied to the published {key} ({touched}) → " + out
+    # A refused patch applies NOTHING. ONODE-69 r4: the first patch declared three test files and
+    # re-worded a rule; a structure check refused it; the second patch carried only the fix for
+    # that check, passed, and was published without the declaration the revision existed for.
+    return ("🩹 NOTHING of this patch was applied — the published contract is unchanged. Send the WHOLE patch "
+            "again with revise_design_contract: every set / append / replace / retire you intended "
+            f"({', '.join(touched) or 'none named'}), with the problem below fixed. A patch that carries only "
+            "the fix loses everything else you sent.\n"
+            + out.replace("then call save_design_contract again", "then call revise_design_contract again"))
 
 
 def _persist_contract(contract: dict, filename: str) -> tuple:

@@ -529,10 +529,19 @@ def _contract_gap_events(key: str, res):
     summary, was refused by the Definition of Done three times, and the chain stopped with a
     half-done PR and nobody holding the question. One gap round per card per process: a second
     one means the revision did not resolve it, and a person reads that."""
-    from core.contract_gap import parse_gaps, revision_request
+    from core.contract_gap import clear_pending, parse_gaps, revision_request, set_pending
     gaps = parse_gaps(res)
     if not gaps:
+        clear_pending(key)      # a developer round that ended without a gap: nothing is waiting
         return None
+    # what the designer's revision is judged against (`revision.answers_developer_gap`) — kept even
+    # when this is the second gap and a person takes over: their revision answers it too
+    try:
+        from core.contract_store import contract_from_git
+        from core.test_obligations import obligations
+        set_pending(key, gaps, {o.id: o.text for o in obligations(contract_from_git(key))})
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"could not record {key}'s contract gap for the revision gate: {e}")
     n = _DEV_CONTRACT_GAPS.get(key, 0)
     if n >= MAX_DEV_CONTRACT_GAPS:
         logger.error(f"⛔ {key}: the developer reports a contract gap again after {n} revision(s) — "

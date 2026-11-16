@@ -431,6 +431,14 @@ _REG = [
        "the card's own obligations contradicted each other with nobody able to resolve it",
        {"Prometheus": ("agents.prometheus.agent:_check_unit_tests_declared",
                        ("cg.declared_problems(", "cg.unit_tests_declared("))}),
+    _g("revision.answers_developer_gap", "artifact",
+       "A design revision requested by the developer's contract gap resolves it: every delivered test "
+       "the gap names is declared in modifies.unit_tests, or every obligation it names was re-worded "
+       "or retired. The gap is kept until a developer round ends without one.",
+       "ONODE-69 r4 (16 Nov 2026): the designer's first patch declared the tests and was refused by an "
+       "unrelated check; his second carried only that fix, passed, and was published without the "
+       "declaration — the developer hit the same three files again",
+       {"Prometheus": ("agents.prometheus.agent:_check_answers_developer_gap", ("cg.pending(", "cg.unanswered("))}),
     _g("security.round_attacked", "completion",
        "Every red-team round leaves a record of what it did; a round that stalled, halted, was refused "
        "or sent fewer than ARES_MIN_PROBES requests without a finding is NOT read as 'nothing found' — "

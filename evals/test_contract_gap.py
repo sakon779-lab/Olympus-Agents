@@ -129,6 +129,16 @@ check("pytest's FAILED/ERROR lines read the same way",
       cg.red_test_files(PYTEST, lambda p: p.startswith("tests/"), "") == ["tests/test_boot.py", "tests/test_migrations.py"])
 ABS = " FAIL  D:/ws/app/tests/zzg-31-audit.test.ts > x\n"
 check("an absolute path inside the workspace is the repo's relative path", cg.red_test_files(ABS, is_test, "D:\\ws\\app") == [AUDIT])
+PIPED = ("✅ Command Success:\n"          # `npx vitest run 2>&1 | grep FAIL | head` — the exit code is head's
+         " FAIL  tests/migration.passes-txn-id.test.ts [ tests/migration.passes-txn-id.test.ts ]\n"
+         "Error: ENOENT: no such file or directory, open 'D:\\ws\\app\\migrations\\0002_passes_txn_id_check.sql'\n"
+         " Test Files  4 failed | 39 passed (43)\n")
+check("a run piped through grep/tail (exit code 0) still shows its red: the failure LINES are read, not the code",
+      cg.red_test_files(PIPED, is_test, "") == [MIGR], cg.red_test_files(PIPED, is_test, ""))
+GREEN = ("✅ Command Success:\n ✓ tests/zzg-31-audit.test.ts > audit > returns ERROR when the row FAILED to write\n"
+         " ✓ tests/quote.test.ts (12 tests) 8ms\n Test Files  2 passed (2)\n")
+check("…and a PASSING line that merely contains the word ERROR or FAILED is not a red file",
+      cg.red_test_files(GREEN, is_test, "") == [])
 st = {}
 cg.remember_red(st, red)
 cg.remember_red(st, [AUDIT, "tests/other.test.ts"])
@@ -313,6 +323,56 @@ try:
     check("both developer rounds (the first, the gate-3 revision) read the gap before anything else",
           srcc.count("gap = _contract_gap_events(key, res)") == 2)
     jo.add_issue_comment = _orig_comment
+
+    print("\n== 5b. the revision the gap asked for must ANSWER it ==")
+    # ONODE-69 r4: the designer's first patch declared the test files and re-worded a rule; an
+    # unrelated structure check refused it; his second patch carried only that fix, passed every
+    # gate and was published without the declaration. The developer hit the same files again.
+    waiting = cg.pending("ZZG-69")
+    check("the chain kept the gap the revision was requested for, with the obligations as they read then",
+          len(waiting) == 1 and waiting[0]["tests"] == [AUDIT, MIGR]
+          and waiting[0]["texts"]["B1"].startswith("src/server.ts contains no CREATE TABLE"), waiting)
+    from core.test_obligations import obligations as _obl  # noqa: E402
+
+    def texts(c):
+        return {o.id: o.text for o in _obl(c)}
+    same = dict(CONTRACT, business_rules=CONTRACT["business_rules"][:2] + ["every delivered test still passes"]
+                + CONTRACT["business_rules"][3:])
+    errs = cg.unanswered(waiting, same, texts(same))
+    check("a revision that re-words ANOTHER rule and declares nothing does not answer it — files and ids named",
+          len(errs) == 1 and AUDIT in errs[0] and MIGR in errs[0] and "B1, B4 still read" in errs[0]
+          and '"unit_tests"' in errs[0] and "applied NOTHING" in errs[0], errs)
+    half = dict(CONTRACT, modifies={"unit_tests": {AUDIT: "reads the constraint from the changelog card file"}})
+    errs = cg.unanswered(waiting, half, texts(half))
+    check("declaring SOME of the named files leaves the rest open, by name",
+          len(errs) == 1 and MIGR in errs[0] and AUDIT + '"' not in errs[0], errs)
+    full = dict(CONTRACT, modifies={"unit_tests": {AUDIT: "reads the constraint from the changelog card file",
+                                                   MIGR: "reads db/changelog/cards/ZZG-23.sql instead"}})
+    check("declaring every named file answers it", cg.unanswered(waiting, full, texts(full)) == [])
+    reworded = dict(CONTRACT, business_rules=["server.ts keeps ensureSchema but never calls it"] + CONTRACT["business_rules"][1:3]
+                    + ["the migrations/ folder stays until its tests are re-pointed by a later card"])
+    check("…and so does re-wording every obligation the gap names (the other way out)",
+          cg.unanswered(waiting, reworded, texts(reworded)) == [])
+    import agents.prometheus.agent as pa  # noqa: E402
+    check("the designer's save runs it as a registered gate, under the project's policy",
+          len(pa._check_answers_developer_gap(same)) == 1 and pa._check_answers_developer_gap(full) == []
+          and '_policy_gate("revision.answers_developer_gap"' in open(pa.__file__, encoding="utf-8").read())
+    import core.tools.apollo_client as apc  # noqa: E402
+    _real_gdc, _real_save = apc.get_design_contract, pa.save_design_contract
+    apc.get_design_contract = lambda key: dict(CONTRACT)
+    pa.save_design_contract = lambda filename, content: ("❌ Contract REJECTED — 1 problem(s) across 1 check(s). The contract "
+                                                          "was NOT saved. Fix EVERY section below in ONE rewrite, then call "
+                                                          "save_design_contract again.\n── Contract structure ──\n  - x")
+    try:
+        out_r = pa.revise_design_contract({"ticket": "ZZG-69", "set": {"modifies": {"unit_tests": {AUDIT: "re-pointed at the changelog"}}},
+                                           "replace": {"B3": "every delivered test not named in modifies.unit_tests passes unedited"}})
+    finally:
+        apc.get_design_contract, pa.save_design_contract = _real_gdc, _real_save
+    check("a refused PATCH says nothing of it was applied and to resend ALL of it — with revise, not save",
+          out_r.startswith("🩹 NOTHING of this patch was applied") and "set, replace" in out_r
+          and "then call revise_design_contract again" in out_r and "save_design_contract again" not in out_r, out_r[:500])
+    check("a developer round that ends WITHOUT a gap clears what was waiting",
+          ch._contract_gap_events("ZZG-69", "✅ PR opened") is None and cg.pending("ZZG-69") == [])
 
     print("\n== 6. the next round: the contract declares the tests ==")
     DECLARED = dict(CONTRACT, modifies={"unit_tests": {

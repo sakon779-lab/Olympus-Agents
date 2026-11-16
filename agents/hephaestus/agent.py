@@ -2136,19 +2136,21 @@ def _turn(st: dict) -> dict:
             # (core/toolchain.py) — this used to be `"pytest" in command`, so a failing vitest run
             # was never counted and the round sailed past every failure gate.
             if action == "run_command" and _tc.is_test_command(args.get("command", "")):
+                # which test FILES this run showed red — the evidence report_contract_gap opens.
+                # Read off the output's own failure lines, whatever the exit code: the developer
+                # pipes his runs (`npx vitest run 2>&1 | tail -60`) and the exit code is then
+                # tail's. The WHOLE output: the model's copy is cut to 2,300 characters.
+                try:
+                    from core import contract_gap as _cg
+                    from core.guard_runtime import run_state as _run_state
+                    _cg.remember_red(_run_state("hephaestus.red_tests"), _cg.red_test_files(
+                        _full_run_output(args.get("command", ""), result_for_ai),
+                        lambda p: _tc.classify(p) == "test", settings.AGENT_WORKSPACE))
+                except Exception:  # noqa: BLE001 — a record that fails never fails the round
+                    pass
                 if _rp.failed(str(result_for_ai)):
                     consecutive_test_failures += 1
                     print(f"⚠️ {_tc.runner} failed! Count: {consecutive_test_failures}")
-                    # which test FILES this run showed red — the evidence report_contract_gap opens
-                    try:
-                        from core import contract_gap as _cg
-                        from core.guard_runtime import run_state as _run_state
-                        # the WHOLE output: the model's copy is cut to 2,300 characters
-                        _cg.remember_red(_run_state("hephaestus.red_tests"), _cg.red_test_files(
-                            _full_run_output(args.get("command", ""), result_for_ai),
-                            lambda p: _tc.classify(p) == "test", settings.AGENT_WORKSPACE))
-                    except Exception:  # noqa: BLE001 — a record that fails never fails the round
-                        pass
                 else:
                     consecutive_test_failures = 0
 
