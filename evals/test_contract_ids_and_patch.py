@@ -276,6 +276,44 @@ finally:
     pr.agent_log_path = _o9
     pr._DESIGN_WORKSPACE_KEY = None
 
+print("\n== 10. a rule REPLACED in place keeps its layer (ONODE-69, 16 Nov 2026) ==")
+# three code-structure rules (unit) were re-worded; new text = new ids B11-B13, and test_layers still
+# named the old ids. The new ones fell back to ACCEPTANCE and QA rows were written for rules about
+# the repo's files.
+from core.test_obligations import carry_layers  # noqa: E402
+
+PUB_L = {"ticket": "ZZL-1", "business_rules": ["the API behaves as before", "the migrations folder does not exist in the repo",
+                                               "no file references the old folder", "startup sends no DDL"],
+         "edge_cases": ["grep of the repo for the old path returns nothing"],
+         "test_layers": {"B2": "unit", "B3": "unit", "B4": "unit", "X1": "unit"}}
+PUB_L, _ = assign_ids(PUB_L, None)
+REV_L = dict(PUB_L, business_rules=["the API behaves as before",
+                                    "every delivered test not named in modifies.unit_tests passes unedited and db/changelog is the only schema source",
+                                    "no file references the old folder", "startup sends no DDL",
+                                    "a brand new rule appended by this revision"])
+REV_L, rep_l = assign_ids(REV_L, PUB_L)
+check("the re-worded rule got a new id and the old one is retired (ids travel with their text)",
+      rep_l["retired"] == ["B2"] and len(rep_l["new"]) == 2, rep_l)
+before = {o.id: o.layer for o in obligations(REV_L)}
+REV_L2, notes_l = carry_layers(REV_L, PUB_L)
+after = {o.id: o.layer for o in obligations(REV_L2)}
+new_id = [o.id for o in obligations(REV_L2) if o.kind == "B"][1]
+check("without the carry it falls back to the kind's default (acceptance) - the ONODE-69 state",
+      before[new_id] == "acceptance", before)
+check("the replacement inherits the layer of the item it replaces, and the save says so",
+      after[new_id] == "unit" and notes_l == [f"{new_id} replaces B2 and keeps its layer: unit"], (after, notes_l))
+appended = [o.id for o in obligations(REV_L2) if o.kind == "B"][-1]
+check("a rule that is simply NEW (appended) gets no inherited layer",
+      after[appended] == "acceptance" and len(notes_l) == 1, after)
+REV_L3 = dict(REV_L, test_layers=dict(REV_L["test_layers"], **{new_id: "both"}))
+REV_L3b, notes_3 = carry_layers(REV_L3, PUB_L)
+check("a layer the revision sets itself wins",
+      {o.id: o.layer for o in obligations(REV_L3b)}[new_id] == "both" and notes_3 == [])
+check("a first version (nothing published) is untouched", carry_layers(PUB_L, None) == (PUB_L, []))
+check("the designer's save runs it right after the ids are assigned, and reports it",
+      "carry_layers(contract, _pub" in open(os.path.join(ROOT, "agents", "prometheus", "agent.py"), encoding="utf-8").read()
+      and "layers kept: " in open(os.path.join(ROOT, "agents", "prometheus", "agent.py"), encoding="utf-8").read())
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -275,6 +275,44 @@ def acceptance_review(contract: Optional[dict], covers: Dict[str, str],
     return out
 
 
+def carry_layers(contract: dict, published: Optional[dict]):
+    """An item REPLACED in place keeps the layer of the item it replaces. (contract copy, notes).
+
+    A replacement whose text is new gets a new id (`assign_ids`: ids travel with their text) and
+    the old id is retired — and `test_layers` still names the OLD id. The new one then fell back
+    to its kind's default: ONODE-69 (16 Nov 2026) re-worded three code-structure rules ("the
+    migrations/ folder does not exist", unit); they became B11–B13 at the business-rule default,
+    ACCEPTANCE; the test designer was made to write QA rows for rules about the repo's files, and
+    the QA run failed on them. Same position, old id retired, new id never seen before, the
+    revision said nothing about its layer → it inherits. A layer the revision sets itself wins."""
+    if not isinstance(contract, dict) or not isinstance(published, dict):
+        return contract, []
+    pub_layers = published.get("test_layers") if isinstance(published.get("test_layers"), dict) else {}
+    if not pub_layers:
+        return contract, []
+    layers = dict(contract.get("test_layers") or {}) if isinstance(contract.get("test_layers"), dict) else {}
+    old_by_kind, new_by_kind = {}, {}
+    for o in obligations(published):
+        old_by_kind.setdefault(o.kind, []).append(o.id)
+    for o in obligations(contract):
+        new_by_kind.setdefault(o.kind, []).append(o.id)
+    seen_before = {i for ids in old_by_kind.values() for i in ids} | {str(r) for r in _id_map(published).get("retired") or []}
+    retired = {str(r) for r in _id_map(contract).get("retired") or []}
+    notes = []
+    for kind, _field, _default in _KINDS:
+        old, new = old_by_kind.get(kind, []), new_by_kind.get(kind, [])
+        for was, now in zip(old, new):
+            if was == now or was not in retired or now in seen_before or now in layers or was not in pub_layers:
+                continue
+            layers[now] = pub_layers[was]
+            notes.append(f"{now} replaces {was} and keeps its layer: {pub_layers[was]}")
+    if not notes:
+        return contract, []
+    out = dict(contract)
+    out["test_layers"] = layers
+    return out, notes
+
+
 def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str:
     """The list an agent is handed: its own layer's ids, one per line."""
     obs = [o for o in obligations(contract)

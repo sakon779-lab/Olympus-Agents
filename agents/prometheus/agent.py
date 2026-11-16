@@ -1620,8 +1620,12 @@ def save_design_contract(filename: str, content) -> str:
             _pub = _gdc_ids(str(contract.get("ticket") or filename.rsplit(".", 1)[0]).strip().upper())
         except Exception:  # noqa: BLE001 — a first version, or the KB unreachable: positional ids
             _pub = None
-        from core.test_obligations import assign_ids
+        from core.test_obligations import assign_ids, carry_layers
         contract, id_report = assign_ids(contract, _pub if isinstance(_pub, dict) else None)
+        # an item replaced in place (new text → new id) keeps the layer of the one it replaces
+        contract, _layer_notes = carry_layers(contract, _pub if isinstance(_pub, dict) else None)
+        if _layer_notes:
+            id_report = dict(id_report or {}, layers=_layer_notes)
 
     # ── ALL FOUR GATES RUN, THEN REPORT ONCE ──────────────────────────────────────────────────
     # These used to early-return one at a time, so a contract with a structural slip AND a bad
@@ -1847,7 +1851,9 @@ def save_design_contract(filename: str, content) -> str:
     if id_report:
         ids_line = adv_line + (f"   obligation ids: {id_report.get('carried', 0)} carried from the published version"
                     + (f", new {id_report['new']}" if id_report.get("new") else "")
-                    + (f", retired {id_report['retired']}" if id_report.get("retired") else "") + "\n")
+                    + (f", retired {id_report['retired']}" if id_report.get("retired") else "") + "\n"
+                    + (f"   layers kept: {'; '.join(id_report['layers'])} (set test_layers to change one)\n"
+                       if id_report.get("layers") else ""))
     return (f"✅ Design Contract saved: {json_path} (branch {_current_branch()})\n"
             f"   ({len(contract.get('error_contract', []))} error cases, "
             f"{len(contract.get('worked_examples', []))} worked examples, "
