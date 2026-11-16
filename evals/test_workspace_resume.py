@@ -239,5 +239,66 @@ check("the branch's own work is intact",
 check("main is no longer ahead of the branch",
       git(ws, "rev-list", "--count", "HEAD..origin/main") == "0")
 
+print("\n== 10. the card's branch is SHARED: the designer's commits survive the developer (ONODE-69, 16 Nov 2026) ==")
+# Four contract revisions were pushed to the branch while the developer's clone sat on it. The clone
+# resumed "already on the branch" without them, and its next push — a non-fast-forward — was FORCED:
+# the revisions vanished, the PR merged the contract's first draft over its latest, and gate 2 then
+# refused the delivered CSV for citing obligations "this card's contract does not have".
+from core.tools.git_ops import git_push  # noqa: E402
+
+br = current_branch()
+git(ws, "config", "user.email", "dev@t")
+git(ws, "config", "user.name", "Hephaestus")
+git(seed, "fetch", "-q", "origin")
+git(seed, "checkout", "-q", "-B", br, "origin/" + br)
+commit_file(seed, ".olympus/contracts/RSM-1.json", '{"v": 2}\n', "Design(RSM-1): revision 2", "2026-11-16T10:00:00")
+git(seed, "push", "-q", "origin", br)
+rev2 = git(seed, "rev-parse", "HEAD")
+commit_file(ws, "src/dev.py", "DEV = 1\n", "RSM-1: developer's unpushed work", "2026-11-16T10:05:00")
+r12 = git_setup_workspace("RSM-1", agent_name="hephaestus", job_id="manual_new10")
+check("a resumed clone takes what was pushed to its branch since it last looked",
+      os.path.exists(os.path.join(ws, ".olympus", "contracts", "RSM-1.json"))
+      and git(ws, "merge-base", "--is-ancestor", rev2, "HEAD") == "", r12[-400:])
+check("…and the brief says whose commits came and to read the contract again",
+      "pushed to this branch by someone else" in r12 and "Design(RSM-1): revision 2" in r12
+      and "Read the contract again" in r12, r12[-500:])
+check("…the developer's own unpushed commit is still there", os.path.exists(os.path.join(ws, "src", "dev.py")))
+
+commit_file(seed, ".olympus/contracts/RSM-1.json", '{"v": 3}\n', "Design(RSM-1): revision 3", "2026-11-16T10:10:00")
+git(seed, "push", "-q", "origin", br)
+rev3 = git(seed, "rev-parse", "HEAD")
+commit_file(ws, "src/dev2.py", "DEV = 2\n", "RSM-1: more developer work", "2026-11-16T10:12:00")
+p1 = git_push()
+git(seed, "fetch", "-q", "origin")
+check("a push that origin refuses as non-fast-forward MERGES origin's commits and pushes — never forces",
+      p1.startswith("✅ Push Success") and "after merging 1 commit(s)" in p1 and "Forced" not in p1, p1)
+check("…the designer's revision is still on the branch, under the developer's work",
+      git(seed, "merge-base", "--is-ancestor", rev3, "origin/" + br) == ""
+      and git(seed, "show", "origin/%s:.olympus/contracts/RSM-1.json" % br).strip() == '{"v": 3}'
+      and git(seed, "show", "origin/%s:src/dev2.py" % br).strip() == "DEV = 2")
+check("…and the developer is told what arrived", "Design(RSM-1): revision 3" in p1 and "read the contract again" in p1, p1)
+
+git(seed, "merge", "-q", "--ff-only", "origin/" + br)
+commit_file(seed, "src/dev2.py", "DEV = 'designer'\n", "someone else edits the same file", "2026-11-16T10:20:00")
+git(seed, "push", "-q", "origin", br)
+theirs = git(seed, "rev-parse", "HEAD")
+commit_file(ws, "src/dev2.py", "DEV = 'developer'\n", "RSM-1: conflicting edit", "2026-11-16T10:21:00")
+p2 = git_push()
+git(seed, "fetch", "-q", "origin")
+check("commits that CONFLICT are not overwritten: the push fails and names the files",
+      p2.startswith("❌ Push Failed") and "src/dev2.py" in p2 and "NOTHING was pushed" in p2, p2)
+check("…origin still holds the other side's commit", git(seed, "rev-parse", "origin/" + br) == theirs)
+check("…and the clone is not left in the middle of a merge",
+      not os.path.exists(os.path.join(ws, ".git", "MERGE_HEAD"))
+      and io.open(os.path.join(ws, "src", "dev2.py"), encoding="utf-8").read().strip() == "DEV = 'developer'")
+os.environ["OLYMPUS_FRESH_START"] = "1"
+try:
+    p3 = git_push()
+finally:
+    os.environ.pop("OLYMPUS_FRESH_START", None)
+git(seed, "fetch", "-q", "origin")
+check("only a person's explicit fresh start discards what is on origin",
+      "Forced, fresh start" in p3 and git(seed, "show", "origin/%s:src/dev2.py" % br).strip() == "DEV = 'developer'", p3)
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

@@ -47,6 +47,7 @@ guardrails:
 - completion.pr_required
 - completion.honest_nothing_to_deliver
 - tool.no_push_protected
+- tool.push_never_overwrites
 - tool.commit_names_card
 - tool.no_push_uncommitted
 - tool.no_empty_pr

@@ -156,6 +156,40 @@ def _catch_up_with_base(workspace: str, base_branch: str) -> str:
                 f"any file main has changed.")
 
 
+def _merge_remote_branch(workspace: str, branch: str) -> tuple:
+    """Bring the commits origin/<branch> has and this checkout lacks INTO it, by a merge.
+    → (state, text): "none" (nothing to bring / no such remote branch) · "merged" (text = what came)
+    · "conflict" (the merge was aborted, the branch is as it was; text = the files).
+
+    The card's branch is SHARED: the designer publishes contract revisions onto it while the
+    developer's clone sits on the same branch between rounds. ONODE-69 (16 Nov 2026): four revisions
+    of the contract were pushed there; the developer's clone resumed "already on the branch", never
+    took them, and his next push — a non-fast-forward — was FORCED. Every revision vanished from the
+    branch, the PR merged the first draft of the contract over the latest one, and gate 2 then
+    refused the delivered CSV for citing obligations "this card's contract does not have"."""
+    run_git_cmd(f"git fetch origin {branch}", cwd=workspace, timeout=90, check=False)
+    if not run_git_cmd(f"git rev-parse --verify --quiet origin/{branch}", cwd=workspace, check=False).strip():
+        return "none", ""
+    behind = run_git_cmd(f"git rev-list --count HEAD..origin/{branch}", cwd=workspace, check=False).strip()
+    if not behind.isdigit() or int(behind) == 0:
+        return "none", ""
+    subjects = run_git_cmd(f'git log --format="%an: %s" HEAD..origin/{branch}', cwd=workspace,
+                           check=False).strip().splitlines()
+    files = run_git_cmd(f"git diff --name-only HEAD...origin/{branch}", cwd=workspace,
+                        check=False).strip().replace("\n", ", ")
+    what = "; ".join(s.strip()[:110] for s in subjects[:5]) + (f" (+{len(subjects) - 5} more)" if len(subjects) > 5 else "")
+    try:
+        run_git_cmd(f"git merge --no-edit origin/{branch}", cwd=workspace)
+    except Exception:  # noqa: BLE001
+        conflicts = run_git_cmd("git diff --name-only --diff-filter=U", cwd=workspace,
+                                check=False).strip().replace("\n", ", ")
+        run_git_cmd("git merge --abort", cwd=workspace, check=False)
+        return "conflict", (f"origin/{branch} has {behind} commit(s) this checkout lacks ({what}) and merging "
+                            f"them conflicts in: {conflicts or 'unknown files'}")
+    return "merged", (f"{behind} commit(s) that were pushed to this branch by someone else ({what}) — files "
+                      f"changed: {files[:400] or 'none'}")
+
+
 def _declared_checks_note(workspace: str) -> str:
     """One line naming the checks the repo declares in .olympus/gates.json ("" when it declares
     none or the file cannot be read — run_repo_gates is where a broken file is reported).
@@ -481,6 +515,17 @@ def git_setup_workspace(issue_key: str, base_branch: str = "main", agent_name: s
             logger.info(f"🌿 Creating/Resetting {feature_branch} from {start_point}")
             run_git_cmd(f"git checkout -B {feature_branch} {start_point}", cwd=agent_workspace)
         catch_up = _catch_up_with_base(agent_workspace, base_branch) if resumed else ""
+        # …and with the branch's OWN remote: what was pushed to it since this clone last looked
+        # (the designer's contract revision). Without it the clone works from a stale contract and
+        # its next push is a non-fast-forward.
+        if resumed:
+            state, text = _merge_remote_branch(agent_workspace, feature_branch)
+            if state == "merged":
+                catch_up = (f"🔀 Merged {text}. Read the contract again (.olympus/contracts/) before trusting "
+                            f"what you knew of it last round.\n" + catch_up).strip()
+            elif state == "conflict":
+                catch_up = (f"⚠️ {text}. The branch was left as it was — resolve it (git_pull) BEFORE you "
+                            f"write anything: a push from here would be refused.\n" + catch_up).strip()
         # ---------------------------------------------------------
 
         # =========================================================
@@ -738,12 +783,33 @@ def git_push(branch_name: str = None) -> str:
             if is_protected:
                 return f"❌ Push Failed: Remote is ahead. Please 'git_pull' first. (Force push blocked on {branch_name})"
 
-            logger.warning(f"⚠️ Non-fast-forward detected. Force pushing to {branch_name}...")
+            # NEVER FORCED. This used to `git push -f`: nothing in Olympus rewrites a pushed branch
+            # (catching up with main is a merge), so a non-fast-forward always means origin holds
+            # commits this clone lacks — somebody else's. On ONODE-69 they were the designer's four
+            # contract revisions, and the force push erased them (see _merge_remote_branch). Only a
+            # person's explicit fresh start discards what is on origin.
+            if os.getenv("OLYMPUS_FRESH_START") == "1":
+                logger.warning(f"⚠️ Non-fast-forward and OLYMPUS_FRESH_START=1 — force pushing {branch_name}")
+                try:
+                    run_git_cmd(f"git push -f -u origin {branch_name}", cwd=workspace)
+                    return f"✅ Push Success (Forced, fresh start): {branch_name} updated."
+                except Exception as fe:
+                    return f"❌ Force Push Failed: {fe}"
+            state, text = _merge_remote_branch(workspace, branch_name)
+            if state == "conflict":
+                return (f"❌ Push Failed: {text}. NOTHING was pushed and nothing on origin was overwritten. "
+                        f"Take them in deliberately: git_pull, resolve the conflict in those files, git_commit, "
+                        f"git_push again.")
+            if state == "none":
+                return f"❌ Push Error: origin refused the push as non-fast-forward and no newer commit could be read from origin/{branch_name}: {e}"
             try:
-                run_git_cmd(f"git push -f -u origin {branch_name}", cwd=workspace)
-                return f"✅ Push Success (Forced): {branch_name} updated."
-            except Exception as fe:
-                return f"❌ Force Push Failed: {fe}"
+                run_git_cmd(f"git push -u origin {branch_name}", cwd=workspace)
+            except Exception as pe:  # noqa: BLE001
+                return f"❌ Push Error after merging origin/{branch_name}: {pe}"
+            logger.warning(f"🔀 push of {branch_name}: merged {text}")
+            return (f"✅ Push Success: {branch_name} — after merging {text}. Those files are now in your "
+                    f"workspace as origin had them: read the contract again before you finish, and run the "
+                    f"project's tests once more.")
 
         return f"❌ Push Error: {e}"
     except Exception as e:

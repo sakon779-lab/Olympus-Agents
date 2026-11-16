@@ -38,6 +38,7 @@ INVARIANTS = frozenset({
     "runtime.token_cap",              # spending
     "runtime.role_tools",             # an agent only has the tools its role grants
     "tool.no_push_protected",         # nobody pushes to main
+    "tool.push_never_overwrites",     # nobody forces a push over someone else's commits
     "tool.dangerous_command",         # the machine
     "tool.visual_baseline_immutable", # a changed baseline is a person's call
     "security.close_requires_replay", # a finding closes on evidence

@@ -74,6 +74,7 @@ guardrails:
 - tool.visual_review
 - tool.visual_design_fidelity
 - tool.no_push_protected
+- tool.push_never_overwrites
 - tool.commit_names_card
 - tool.no_push_uncommitted
 - tool.no_empty_pr

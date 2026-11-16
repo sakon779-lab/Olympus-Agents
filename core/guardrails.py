@@ -266,6 +266,15 @@ _REG = [
        "Pushing to main/master/production is refused; work goes through a PR.",
        "PLRS-15: a CSV pushed straight to main skipped review",
        {a: ("core.tools.git_ops:git_push", "direct push to") for a in ("Hephaestus", "Athena", "Artemis")}),
+    _g("tool.push_never_overwrites", "tool",
+       "A push that origin refuses as non-fast-forward merges origin's commits and pushes again; "
+       "commits that conflict fail the push and stay on origin. Nothing is ever forced over "
+       "someone else's commits (only a person's OLYMPUS_FRESH_START=1 discards a branch).",
+       "ONODE-69 (16 Nov 2026): the designer pushed four contract revisions to the card's shared "
+       "branch; the developer's push was a non-fast-forward and was FORCED - every revision vanished "
+       "and the PR merged the contract's first draft over its latest",
+       {a: ("core.tools.git_ops:git_push", ("NOTHING was pushed", "_merge_remote_branch("))
+        for a in ("Hephaestus", "Athena", "Artemis")}),
     _g("tool.contract_read_only", "tool",
        "A commit that changes the design contract (.olympus/contracts/) is refused; the contract is Prometheus's.",
        "ONODE-12: Hephaestus restored the contract to main's copy, deleting the schema_changes the round existed for",

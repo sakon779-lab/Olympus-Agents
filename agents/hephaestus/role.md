@@ -78,6 +78,7 @@ guardrails:
 - tool.template_write
 - tool.infra_files
 - tool.no_push_protected
+- tool.push_never_overwrites
 - tool.contract_read_only
 - tool.commit_names_card
 - tool.no_push_uncommitted
