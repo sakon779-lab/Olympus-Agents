@@ -125,6 +125,14 @@ class FakeCuda:
 
 orig_dev = settings.RERANKER_DEVICE
 orig_owner = os.environ.get("OLYMPUS_RERANKER_OWNER")
+# The device choice is judged on a lock file of this eval's OWN. With the machine's real one, the
+# check "plenty of VRAM -> cuda" depends on whether an Apollo MCP server happens to be running (it
+# holds the lock, and this process is rightly sent to the CPU): on 16 Nov 2026 the eval was red
+# all day on a healthy machine for that reason alone. The lock itself is proven further down.
+import tempfile as _tf0  # noqa: E402
+
+os.environ["RERANKER_GPU_LOCK"] = os.path.join(_tf0.mkdtemp(prefix="rrlock0_"), "gpu.lock")
+rr.release_gpu_slot()
 try:
     settings.RERANKER_DEVICE = "auto"
     # 5 Nov 2026: only the reranker OWNER (the Apollo MCP server) takes the card under `auto`
