@@ -93,7 +93,9 @@ def _run_locally(issue_key: str, all_gates: bool = True) -> str:
         from core.tools.git_ops import _get_auth_url
         os.makedirs(ws, exist_ok=True)
         _run(["git", "clone", "--quiet", _get_auth_url(settings.QA_REPO_URL), ws], timeout=600)
-    _run(["git", "-C", ws, "fetch", "--quiet", "origin", "main"])
+    from core.tools.git_ops import fetch_origin
+    if not fetch_origin(ws, "main"):
+        raise RuntimeError("git fetch origin main: origin did not answer (after retries)")
     _run(["git", "-C", ws, "checkout", "--quiet", "-B", "main", "origin/main"])
     if os.path.isfile(os.path.join(ws, "package.json")):
         _run(["npm", "ci", "--no-audit", "--no-fund"], cwd=ws, timeout=600, shell=os.name == "nt")

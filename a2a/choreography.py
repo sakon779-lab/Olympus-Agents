@@ -1795,8 +1795,8 @@ def _refresh_clone(repo_path: str, key: str) -> None:
         os.makedirs(repo_path, exist_ok=True)
         url = _get_auth_url(settings.repo_url_for(key, "Apollo"))
         subprocess.run(["git", "clone", "--quiet", url, repo_path], capture_output=True, timeout=300)
-    subprocess.run(["git", "-C", repo_path, "fetch", "--quiet", "origin", "main"],
-                   capture_output=True, timeout=120)
+    from core.tools.git_ops import fetch_origin
+    fetch_origin(repo_path, "main")
     subprocess.run(["git", "-C", repo_path, "checkout", "--quiet", "-B", "main", "origin/main"],
                    capture_output=True, timeout=60)
 

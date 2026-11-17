@@ -74,6 +74,15 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
 - **`config.py`** — Pydantic-settings. Thread-safe `CURRENT_AGENT_NAME` via `threading.local`. `get_model_for(agent_name)` resolves per-agent model from env. `TARGET_REPO_URL` auto-selects dev vs QA repo based on agent identity. `AGENT_WORKSPACE` = `~/WorkSpace/{RepoName}_{AgentName}`.
 - **`llm_client.py`** — `query_qwen(messages, model=...)` streams from Ollama `/api/chat` (64k ctx). `get_text_embedding(text)` uses local Ollama for embeddings.
 - **`network_fix.py`** — Import-side-effect module. Patches `requests.Session` globally: forces IPv4, injects Chrome headers for external requests, controls SSL verify via `DISABLE_SSL_VERIFY` env var. **Must be imported before any HTTP call.**
+  **A connection the far end reset is asked again (17 Nov 2026).** For hours about every other connection to
+  Jira's CDN and to github.com was reset: Hermes's `git fetch` died on one and a merged card's deploy "failed", the
+  status sync skipped four projects and said ok, every KB round took 20–30 min and came out UNSTABLE. Now every
+  `requests.Session` retries `https://` GET/HEAD/OPTIONS on a reset (`HTTP_RESET_RETRIES` 3; a POST is never
+  retried, plain-http local stacks are untouched — a reset there is something the red team and QA must see), and
+  `git_ops.run_git_cmd` retries a TRANSPORT failure of a command that talks to the remote (`transport_failure`,
+  `GIT_NET_RETRIES` 3; auth, non-fast-forward and a missing ref are answers, never retried; `check=False` too).
+  `git_ops.fetch_origin` is the one way to refresh refs — nine places had their own `subprocess` fetch.
+  `evals/test_network_retry.py`.
 - **`agent_context.py`** — `threading.local` storage for agent name. Set via `settings.CURRENT_AGENT_NAME = "X"`.
 - **`parser.py`** — `extract_all_jsons(text)` scans LLM output for `{"action": ...}` objects. `sanitize_json_input(raw)` strips markdown fences and fixes Python-dict-style JSON.
 - **`utils.py`** — `DualLogger`: writes stdout to terminal + log file simultaneously.

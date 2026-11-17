@@ -53,7 +53,9 @@ def delivered_suites(qa_repo: str) -> dict:
     """{KEY: {"file": path, "tcs": {TC ids}}} for every suite on the QA repo's origin/main —
     read through git, so the clone's checked-out branch (often an agent's) does not matter."""
     from tools.reconcile_retired_cases import suite_key, suite_tc_ids
-    _git(qa_repo, ["fetch", "--quiet", "origin", "main"])
+    from core.tools.git_ops import fetch_origin
+    if not fetch_origin(qa_repo, "main"):
+        raise RuntimeError("git fetch origin main: origin did not answer (after retries)")
     out = {}
     for path in _git(qa_repo, ["ls-tree", "-r", "--name-only", "origin/main", "tests"]).splitlines():
         key = suite_key(path)

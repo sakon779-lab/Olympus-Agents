@@ -262,6 +262,30 @@ def _run_args(args: list, cwd: str, timeout: int = 60) -> str:
     return r.stdout
 
 
+GIT_NET_RETRIES = int(os.getenv("GIT_NET_RETRIES", "3"))
+GIT_NET_BACKOFF_S = float(os.getenv("GIT_NET_BACKOFF_S", "3"))
+_TRANSPORT = ("connection was reset", "recv failure", "could not resolve host", "failed to connect to",
+              "connection timed out", "operation timed out", "the remote end hung up unexpectedly",
+              "unexpected disconnect", "early eof", "rpc failed", "ssl_error_syscall", "schannel: failed",
+              "gnutls recv error", "openssl ssl_read", "connection refused", "http 502", "http 503", "http 504",
+              "error: 502", "error: 503", "error: 504")
+_REMOTE_VERBS = (" fetch", " pull", " push", " ls-remote", " clone", " remote update", " remote show")
+
+
+def transport_failure(stderr) -> bool:
+    """The network failed, not git: nothing was decided, so the command may be asked again. An
+    auth refusal, a non-fast-forward, a missing ref are ANSWERS and are never retried."""
+    low = str(stderr or "").lower()
+    if "authentication failed" in low or "permission denied" in low or "non-fast-forward" in low:
+        return False
+    return any(sig in low for sig in _TRANSPORT)
+
+
+def _talks_to_remote(command: str) -> bool:
+    cmd = " " + str(command or "").lower()
+    return any(v + " " in cmd + " " for v in _REMOTE_VERBS)
+
+
 def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -> str:
     """รัน Git แบบปิดปาก + ปิดหู (No Input) + มีเวลาตาย (Timeout)
     check=False: return stdout silently even on non-zero exit (best-effort commands)."""
@@ -272,18 +296,35 @@ def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -
         env["GIT_ASKPASS"] = "echo"
         env["SSH_ASKPASS"] = "echo"
 
-        result = subprocess.run(
-            command,
-            shell=True,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-            env=env,
-            input="",
-            timeout=timeout
-        )
+        def _once():
+            return subprocess.run(
+                command,
+                shell=True,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                env=env,
+                input="",
+                timeout=timeout
+            )
+
+        result = _once()
+        # A TRANSPORT failure is asked again; anything git itself says is not. 17 Nov 2026: for
+        # hours about every other connection to github.com was reset. Hermes's `git fetch origin
+        # main` died on one, the deploy "failed" and the card was told main may be broken; the KB
+        # round's coverage check said "could not check". With check=False it is worse: a fetch that
+        # failed returns "" and the caller reads stale refs as the truth. Fetching, pushing the
+        # same refs and listing are safe to repeat.
+        tries = 0
+        while (result.returncode != 0 and tries < GIT_NET_RETRIES
+               and transport_failure(result.stderr) and _talks_to_remote(command)):
+            tries += 1
+            logger.warning(f"🌐 git could not reach the remote ({_redact(result.stderr.strip().splitlines()[-1])[:140]}) "
+                           f"— trying again ({tries}/{GIT_NET_RETRIES})")
+            time.sleep(GIT_NET_BACKOFF_S * tries)
+            result = _once()
 
         if result.stdout.strip():
             logger.info(f"   [Git Output]: {_redact(result.stdout.strip()[:200])}...")
@@ -308,6 +349,17 @@ def run_git_cmd(command: str, cwd: str, timeout: int = 60, check: bool = True) -
         raise e
     except Exception as e:
         raise e
+
+
+def fetch_origin(workspace: str, *refs: str, timeout: int = 120) -> bool:
+    """`git fetch --quiet origin [refs…]` in `workspace`, a transport failure asked again
+    (run_git_cmd). True = origin answered. The ONE way to refresh refs: nine places ran their own
+    `subprocess.run(["git", "fetch", …])` and each read a reset connection as "nothing new"."""
+    try:
+        run_git_cmd(("git fetch --quiet origin " + " ".join(refs)).strip(), cwd=workspace, timeout=timeout)
+        return True
+    except Exception:  # noqa: BLE001 — the caller decides what stale refs mean for it
+        return False
 
 
 def _get_current_branch() -> str:

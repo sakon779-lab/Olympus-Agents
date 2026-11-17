@@ -1699,8 +1699,8 @@ def _fetch_main_quietly() -> None:
     try:
         import subprocess
         if os.path.isdir(os.path.join(settings.AGENT_WORKSPACE, ".git")):
-            subprocess.run(["git", "-C", settings.AGENT_WORKSPACE, "fetch", "--quiet", "origin", "main"],
-                           capture_output=True, timeout=20)
+            from core.tools.git_ops import fetch_origin
+            fetch_origin(settings.AGENT_WORKSPACE, "main", timeout=30)
     except Exception:  # noqa: BLE001 — a stale answer is still an answer
         pass
 

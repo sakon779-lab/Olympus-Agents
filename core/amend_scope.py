@@ -120,7 +120,8 @@ def csv_amended_on_main(ws: str, file_key: str, changing_key: str, fetch: bool =
     import subprocess
     try:
         if fetch:
-            subprocess.run(["git", "fetch", "--quiet", "origin", "main"], cwd=ws, capture_output=True, timeout=45)
+            from core.tools.git_ops import fetch_origin
+            fetch_origin(ws, "main", timeout=45)
         r = subprocess.run(["git", "log", "origin/main", "--format=%s", "--", f"test_designs/{file_key}.csv"],
                            cwd=ws, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):

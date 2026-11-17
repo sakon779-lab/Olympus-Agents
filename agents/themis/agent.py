@@ -1151,7 +1151,8 @@ def _contract_change_keys(issue_key: str):
         from core.contract_store import contract_dir_rel
         ws = settings.workspace_for("Hephaestus", issue_key)
         rel = f"{contract_dir_rel()}/{issue_key}.json"
-        subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=ws, capture_output=True, timeout=60)
+        from core.tools.git_ops import fetch_origin
+        fetch_origin(ws, timeout=60)
         old = subprocess.run(["git", "show", f"origin/main:{rel}"], cwd=ws, capture_output=True,
                              text=True, encoding="utf-8", timeout=30)
         new = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=ws, capture_output=True,
