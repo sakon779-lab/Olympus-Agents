@@ -62,6 +62,7 @@ guardrails:
 - contract.schema_versioned
 - contract.unit_tests_on_main
 - revision.answers_developer_gap
+- contract.fix_covers_replay
 - contract.delivered_oracles_agree
 - revision.declares_stranded_rows
 - revision.declares_changed_rows

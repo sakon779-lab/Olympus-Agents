@@ -495,6 +495,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   worked-example inputs; a value two or more of them agree on that this contract contradicts is refused at save
   (inputs the delivered oracle never reads, and cards declared in `modifies.cards`, are skipped).
   `evals/incidents/2026-11-09-onode23-pricing.md`, `evals/test_cross_card_amend.py` §4e.
+- **A fix card fixes what the replay shows, and is Done when the replay is closed (17 Nov 2026, ONODE-68).** The fix
+  card of SEC-ONODE-66-1 (a malformed Content-Length header rejected before routing) was titled "unmatched routes";
+  the designer parked `content-length` in `notes` as narration and designed for unmatched routes. The chain went green
+  end to end in nine minutes — 385/385, card Done — with the replay as OPEN as before. Now
+  `contract.fix_covers_replay` (`security_probe.fix_coverage_problems`) refuses a fix card's contract while a header or
+  query parameter an EVIDENCE request sends is named by no obligation (notes do not count); the fix card's design
+  task carries the replay's requests and the red team's account; QA green does not move a fix card with an open
+  finding (`on_tests_passed_done`) — the CLOSED replay does (`on_tests_passed_close_findings`); and an OPEN replay
+  after the fix shipped is ONE `design.requested` for the fix card (`MAX_FIX_REPLAY_REVISIONS`), then a person's.
+  Same card, the night before: an escaped quote in a card is a quote (`\"error\"` had been read as the literal
+  `error\` — 21 identical refusals), and every save rejection goes through one counter that stops the round at the
+  sixth. `evals/test_security_choreo.py` §3c, `evals/incidents/2026-11-17-onode68-green-and-still-open.md`.
 - **Red/blue in the choreography (since 4 Nov 2026).** `tests.passed` → `on_tests_passed_ares` →
   one `security.finding` per NEW finding → `on_security_finding` (Aegis) → fix card →
   `design.requested` for it only when `security.auto_fix` admits it (9 Nov 2026: `true` | `false` | a severity =

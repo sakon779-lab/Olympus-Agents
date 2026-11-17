@@ -442,6 +442,16 @@ _REG = [
        "the card's own obligations contradicted each other with nobody able to resolve it",
        {"Prometheus": ("agents.prometheus.agent:_check_unit_tests_declared",
                        ("cg.declared_problems(", "cg.unit_tests_declared("))}),
+    _g("contract.fix_covers_replay", "artifact",
+       "A security fix card's contract names, in an obligation (never only in notes), what the "
+       "finding's evidence requests send - each header and query parameter. The card is done when the "
+       "replay stops showing the hole; a contract that never mentions the replay's request fixes "
+       "something else.",
+       "SEC-ONODE-66-1 / ONODE-68 (17 Nov 2026): the hole was a malformed Content-Length header; the "
+       "designer filed the header under narration and designed for unmatched routes. The chain went "
+       "green end to end - 385/385, card Done - and the replay was as OPEN as before",
+       {"Prometheus": ("agents.prometheus.agent:_check_fix_covers_replay",
+                       ("sp.open_fix_findings(", "sp.fix_coverage_problems("))}),
     _g("revision.answers_developer_gap", "artifact",
        "A design revision requested by the developer's contract gap resolves it: every delivered test "
        "the gap names is declared in modifies.unit_tests, or every obligation it names was re-worded "

@@ -144,6 +144,11 @@ try:
     import core.tools.jira_ops as jo
     _o3b = (sp.replay, sp.Session, sp.update_finding, getattr(jo, "add_issue_comment", None))
     COMMENTS, UPD3 = [], []
+    import agents.themis.agent as _th3b
+    MOVES = []
+    _real_advance, _real_qa_merge = _th3b.advance_card, ch._merge_artemis_qa_pr
+    _th3b.advance_card = lambda key, state: MOVES.append((key, state))
+    ch._merge_artemis_qa_pr = lambda key: None
     jo.add_issue_comment = lambda key, body: COMMENTS.append((key, body))
     sp.update_finding = lambda fid, **kw: UPD3.append((fid, kw))
     sp.Session = lambda key: object()
@@ -165,7 +170,63 @@ try:
         check("a card with no finding of its own = nothing happens",
               ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-1"})) == [] and not UPD3 and not COMMENTS)
         check("it runs on tests.passed", ch.on_tests_passed_close_findings in ch.CHOREOGRAPHY["tests.passed"])
+
+        print("\n== 3c. a fix card is DONE when its finding's replay is closed — and an OPEN replay goes back to the designer ==")
+        # ONODE-68 (17 Nov 2026), the fix card of SEC-ONODE-66-1: design, 10 QA rows, code, gate 3,
+        # 385/385 and the card moved to Done in nine minutes — with the replay exactly as OPEN as
+        # before. The hole was a malformed Content-Length header; the contract was about unmatched routes.
+        check("the CLOSED replay above is what moved the fix card to Done", MOVES == [("X-9", "done")], MOVES)
+        MOVES.clear()
+        ch.on_tests_passed_done(ev("tests.passed", {"issue_key": "X-9"}))
+        check("QA green alone does NOT move a fix card whose finding is still open", MOVES == [], MOVES)
+        ch.on_tests_passed_done(ev("tests.passed", {"issue_key": "X-1"}))
+        check("…an ordinary card moves on QA green as it always did", MOVES == [("X-1", "done")], MOVES)
+        MOVES.clear(), UPD3.clear(), COMMENTS.clear()
+        ch._FIX_REPLAY_REVISIONS.clear()
+        FINDINGS[0].update(title="Malformed Content-Length header leaks the framework body", impact="rejected by the HTTP parser before routing",
+                           steps=[{"request": {"method": "GET", "path": "/nope", "headers": {"content-length": "abc"}},
+                                   "expect": {"status": 400}, "evidence": True}])
+        sp.replay = lambda steps, s: (sp.OPEN, "1. GET /nope [content-length: •••] → 400  ✓ [evidence: still shows the hole]")
+        out = ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-9"}))
+        check("an OPEN replay after the fix shipped → ONE design.requested for the fix card, the replay as its gap",
+              [(e["type"], e["payload"]["issue_key"]) for e in out] == [("design.requested", "X-9")]
+              and "STILL OPEN" in out[0]["payload"]["gaps"][0] and "GET /nope" in out[0]["payload"]["gaps"][0]
+              and "content-length" in out[0]["payload"]["gaps"][0]
+              and "rejected by the HTTP parser" in out[0]["payload"]["gaps"][0], out)
+        check("…the finding is not closed, the card is not moved, and the card is told", UPD3 == [] and MOVES == [] and COMMENTS, (UPD3, MOVES))
+        out = ch.on_tests_passed_close_findings(ev("tests.passed", {"issue_key": "X-9"}))
+        check("…still OPEN after that redesign → no second loop: a person decides", out == [], out)
+
+        f66 = {"id": "SEC-ZZ-66-1", "steps": [
+            {"request": {"method": "GET", "path": "/nope?debug=1", "headers": {"content-length": "abc", "X-Request-Id": "r1"}},
+             "expect": {"status": 400}, "evidence": True},
+            {"request": {"method": "POST", "path": "/passes", "headers": {"x-seed": "1"}}, "expect": {"status": 201}, "setup": True}]}
+        check("what an evidence request sends beyond an ordinary one: its header and query names (setup steps and the probe's own headers aside)",
+              sp.evidence_inputs(f66) == [{"n": 1, "request": "GET /nope", "headers": ["content-length"], "query": ["debug"]}],
+              sp.evidence_inputs(f66))
+        narrated = {"ticket": "X-9", "business_rules": ["every unmatched route answers 404 {detail: Not Found}"],
+                    "error_contract": [{"condition": "no route matches", "status": 404, "body": {"detail": "Not Found"}}],
+                    "notes": ["The card's evidence (content-length: abc, ?debug=1) is narration of the old behaviour."]}
+        probs = sp.fix_coverage_problems(f66, narrated)
+        check("a contract that only NARRATES the replay's request in notes does not address the finding — both inputs named",
+              len(probs) == 2 and "header `content-length`" in probs[0] and "query parameter `debug`" in probs[1]
+              and "`notes` line does not count" in probs[0], probs)
+        aimed = dict(narrated, error_contract=narrated["error_contract"] + [
+            {"condition": "a request whose Content-Length header is not a number, with or without ?debug", "status": 400,
+             "body": {"detail": "Bad Request"}}])
+        check("…naming them in an obligation (an error's condition) answers it", sp.fix_coverage_problems(f66, aimed) == [])
+        check("a finding whose requests send nothing special asks nothing of the contract",
+              sp.fix_coverage_problems({"id": "S", "steps": [{"request": {"method": "GET", "path": "/x"}, "evidence": True}]}, narrated) == [])
+        FINDINGS[0].update(steps=f66["steps"], status="fixing")
+        import agents.prometheus.agent as _pa3c
+        check("the designer's save runs it for a fix card (registered, under the project's policy)",
+              len(_pa3c._check_fix_covers_replay(narrated)) == 2 and _pa3c._check_fix_covers_replay(aimed) == []
+              and _pa3c._check_fix_covers_replay(dict(narrated, ticket="X-1")) == []
+              and '_policy_gate("contract.fix_covers_replay"' in open(_pa3c.__file__, encoding="utf-8").read())
+        check("…and a fix card's design task carries the replay's requests, not only the card's own words",
+              "replay_brief(_f)" in open(ch.__file__, encoding="utf-8").read() and "GET /nope" in sp.replay_brief(f66))
     finally:
+        _th3b.advance_card, ch._merge_artemis_qa_pr = _real_advance, _real_qa_merge
         sp.replay, sp.Session, sp.update_finding = _o3b[0], _o3b[1], _o3b[2]
         if _o3b[3] is not None:
             jo.add_issue_comment = _o3b[3]

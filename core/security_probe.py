@@ -882,3 +882,80 @@ def load_findings() -> List[Dict]:
         return []
     with open(p, encoding="utf-8") as fh:
         return [json.loads(l) for l in fh if l.strip()]
+
+
+# ── a fix card fixes what the replay shows ─────────────────────────────────────────────────────
+# SEC-ONODE-66-1 (16-17 Nov 2026): the red team recorded a malformed Content-Length header being
+# rejected by the HTTP parser before routing, leaking the framework's default body. The blue team's
+# fix card (ONODE-68) was titled "unmatched routes leak the framework default 404 body"; the
+# designer filed the header under "the card's evidence block is narration" (in `notes`) and designed
+# for unmatched routes. Every example of that contract was already true on the deployed app. The
+# chain went green end to end in nine minutes — design, 10 QA rows, code, gate 3, 385/385, card
+# Done — and the replay was as OPEN as before. Nobody had asked whether the contract contains the
+# request that shows the hole.
+_OWN_HEADERS = {"x-request-id", "accept", "user-agent", "host", "connection", "accept-encoding"}
+
+
+def open_fix_findings(card: str, findings: Optional[List[Dict]] = None) -> List[Dict]:
+    """The findings `card` is the fix card of and that are not closed or dismissed."""
+    key = str(card or "").strip().upper()
+    rows = load_findings() if findings is None else findings
+    return [f for f in rows if key and str(f.get("fix_card") or "").upper() == key
+            and f.get("status") not in ("closed", "false_positive")]
+
+
+def evidence_inputs(finding: Dict) -> List[Dict]:
+    """What each EVIDENCE request of a finding sends that an ordinary request does not: its header
+    names and query-parameter names. [{"n": 1, "request": "GET /nope", "headers": [...], "query": [...]}]"""
+    out = []
+    n = 0
+    for st in normalize_steps(finding.get("steps") or []):
+        req = st.get("request") if isinstance(st, dict) else None
+        if not isinstance(req, dict):
+            continue
+        n += 1
+        if st.get("setup"):
+            continue
+        path = str(req.get("path") or "")
+        query = sorted({kv.split("=", 1)[0] for kv in path.split("?", 1)[1].split("&") if kv}) if "?" in path else []
+        headers = sorted({str(h).lower() for h in (req.get("headers") or {}) if str(h).lower() not in _OWN_HEADERS})
+        out.append({"n": n, "request": f"{str(req.get('method') or 'GET').upper()} {path.split('?', 1)[0]}",
+                    "headers": headers, "query": query})
+    return out
+
+
+def fix_coverage_problems(finding: Dict, contract: Dict) -> List[str]:
+    """Why a FIX card's contract does not address its finding ([] = it does). Every header name and
+    query parameter an evidence request sends must be named by an OBLIGATION of the contract (a
+    worked example, an error, an edge case or a business rule). `notes` do not count: a note is
+    where narration goes, and the request that shows the hole is not narration."""
+    if not isinstance(contract, dict) or not isinstance(finding, dict):
+        return []
+    from core.test_obligations import obligations
+    text = "\n".join(o.text for o in obligations(contract)).lower()
+    text += "\n" + json.dumps(contract.get("worked_examples") or [], ensure_ascii=False).lower()
+    problems, seen = [], set()
+    for ev in evidence_inputs(finding):
+        for kind, names in (("header", ev["headers"]), ("query parameter", ev["query"])):
+            for name in names:
+                if (kind, name) in seen or name.lower() in text:
+                    continue
+                seen.add((kind, name))
+                problems.append(
+                    f"{finding.get('id')}: the request that shows the hole sends the {kind} `{name}` (replay step "
+                    f"{ev['n']}: {ev['request']}), and no obligation of this contract mentions it — no worked "
+                    f"example, error, edge case or business rule. This card exists to change what THAT request "
+                    f"answers: state the wanted answer for it as an error_contract entry and a worked example "
+                    f"(input carrying the {kind}). A `notes` line does not count — the replay's request is the "
+                    f"card's subject, not narration.")
+    return problems
+
+
+def replay_brief(finding: Dict) -> str:
+    """The finding's evidence requests in one block, for the fix card's designer."""
+    lines = []
+    for ev in evidence_inputs(finding):
+        extra = "; ".join(x for x in (("headers: " + ", ".join(ev["headers"])) if ev["headers"] else "",
+                                      ("query: " + ", ".join(ev["query"])) if ev["query"] else "") if x)
+        lines.append(f"  {ev['n']}. {ev['request']}" + (f"  [{extra}]" if extra else ""))
+    return "\n".join(lines)

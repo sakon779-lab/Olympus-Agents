@@ -144,6 +144,21 @@ def on_design_requested(event):
                  f"Read the published contract (get_design_contract), then send ONLY the changes with "
                  f"revise_design_contract (set / append / replace / retire — never a rewrite of the whole "
                  f"contract), and publish_design_contract when it saves.")
+    # A FIX CARD is told the requests that show the hole, as the replay sends them — the card's own
+    # words may describe something else (ONODE-68's title said "unmatched routes"; the hole was a
+    # malformed header on any route).
+    try:
+        from core import security_probe as _sp
+        for _f in _sp.open_fix_findings(key):
+            _brief = _sp.replay_brief(_f)
+            if _brief:
+                task += (f"\n\nTHIS IS THE FIX CARD OF {_f.get('id')} — \"{str(_f.get('title') or '')[:200]}\". The card is "
+                         f"done when that finding's replay stops showing the hole. The replay's evidence requests:\n"
+                         f"{_brief}\nYour contract must say what THESE requests answer after the fix (an "
+                         f"error_contract entry and a worked example that carry what they send). Why the hole "
+                         f"exists, in the red team's words: {str(_f.get('impact') or '')[:700]}")
+    except Exception as e:  # noqa: BLE001 — the brief is help, never a reason not to design
+        logger.warning(f"could not read {key}'s finding for the design brief: {e}")
     res = _run_resuming(run_prometheus_task, task, "Prometheus", key)
     if _ok(res):
         # early blast radius (advisory, never a gate): เดินกราฟจาก files_to_touch ของ contract
@@ -1522,7 +1537,18 @@ def on_tests_passed_done(event):
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import advance_card
-    advance_card(key, "done")
+    # A FIX card is done when its finding's replay is CLOSED, not when its own rows are green:
+    # on_tests_passed_close_findings moves it (ONODE-68, 17 Nov 2026: 385/385, card Done, and the
+    # hole it was opened for exactly as open as before).
+    try:
+        from core import security_probe as _sp
+        waits = [f.get("id") for f in _sp.open_fix_findings(key)]
+    except Exception:  # noqa: BLE001 — cannot read the findings: the board follows QA as before
+        waits = []
+    if waits:
+        logger.info(f"📌 {key}: a fix card — Done waits for the replay of {', '.join(map(str, waits))}")
+    else:
+        advance_card(key, "done")
     _merge_artemis_qa_pr(key)
     from core.amend_scope import clear_disputed
     clear_disputed(key)   # green now: its rows are delivered again
@@ -1635,15 +1661,19 @@ def on_tests_passed_close_findings(event):
         return []
     settings.CURRENT_AGENT_NAME = "Aegis"
     from agents.aegis.agent import close_finding
+    still_open, closed = [], 0
     for f in mine:
         try:
             out = close_finding(f["id"], f"fix card {key} passed QA", card_delivered=True)
         except Exception as e:  # noqa: BLE001 — a replay that cannot run decides nothing
             out = f"[ERROR] the replay could not run: {e}"
         if out.startswith("[SUCCESS]"):
+            closed += 1
             logger.info(f"🟢 {f['id']}: closed on a CLOSED replay after {key} passed QA")
             note = f"🟢 {f['id']} ปิดแล้ว / closed — the replay no longer shows the hole after this card passed QA."
         else:
+            if "the replay is OPEN" in out:
+                still_open.append((f, out))
             logger.warning(f"🛡️ {f['id']}: {key} passed QA but the replay is not CLOSED — left for Aegis / a person")
             note = (f"🛡️ {f['id']}: this card passed QA but the finding's replay is NOT CLOSED, so the finding "
                     f"stays open. An OPEN replay means the hole is still there. INCONCLUSIVE means some "
@@ -1654,7 +1684,42 @@ def on_tests_passed_close_findings(event):
             add_issue_comment(key, f"{note}\n\n{out[:1800]}")
         except Exception as e:  # noqa: BLE001
             logger.error(f"🛡️ {f['id']}: the fix card could not be told: {e}")
-    return []
+    if closed == len(mine):
+        # every finding this card exists for is closed on evidence: NOW the card is delivered
+        settings.CURRENT_AGENT_NAME = "Themis"
+        from agents.themis.agent import advance_card
+        advance_card(key, "done")
+        return []
+    if not still_open:
+        return []          # INCONCLUSIVE / could not run: a person reads the comment
+    # OPEN after the fix shipped: the code did what the contract said and the hole is still there —
+    # the CONTRACT aimed at something else. Its author hears it once, with the replay as the gap.
+    n = _FIX_REPLAY_REVISIONS.get(key, 0)
+    if n >= MAX_FIX_REPLAY_REVISIONS:
+        logger.error(f"⛔ {key}: the finding's replay is still OPEN after {n} redesign(s) of the fix — a person decides")
+        return []
+    _FIX_REPLAY_REVISIONS[key] = n + 1
+    from core import security_probe as _sp
+    gaps = []
+    for f, out in still_open:
+        gaps.append(
+            f"{f['id']} is STILL OPEN after this card's code was merged, deployed and passed QA: the replay's "
+            f"evidence requests answer exactly as before the fix.\n{_sp.replay_brief(f)}\n"
+            f"The contract did not aim at these requests. The red team's account of the hole: "
+            f"{str(f.get('impact') or '')[:700]}\nReplay just now:\n{out[:900]}")
+    gaps.append("Revise the contract (revise_design_contract) so that it states what THOSE requests answer after "
+                "the fix — an error_contract entry and a worked example carrying what they send — and where the "
+                "fix lives. What the contract already delivered stays (it shipped); append, do not rewrite.")
+    logger.warning(f"🔁 {key}: fix shipped, replay still OPEN — design revision for Prometheus "
+                   f"({n + 1}/{MAX_FIX_REPLAY_REVISIONS})")
+    return [make_event("design.requested", {
+        "issue_key": key, "gaps": gaps,
+        "summary": "the fix shipped and the finding's replay still shows the hole",
+        "requested_by": "the finding's replay (a2a.choreography)", "revision": 0})]
+
+
+MAX_FIX_REPLAY_REVISIONS = int(os.getenv("MAX_FIX_REPLAY_REVISIONS", "1"))
+_FIX_REPLAY_REVISIONS: dict = {}
 
 
 def on_security_finding(event):

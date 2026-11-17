@@ -1569,6 +1569,17 @@ def _check_unit_tests_declared(contract: dict) -> list:
                                 (lambda p: tc.classify(p) == "test") if tc else None)
 
 
+def _check_fix_covers_replay(contract: dict) -> list:
+    """contract.fix_covers_replay — a FIX card's contract names, in an obligation, what the
+    finding's evidence requests send (core/security_probe.fix_coverage_problems)."""
+    from core import security_probe as sp
+    key = str(contract.get("ticket") or "").strip().upper()
+    out = []
+    for f in (sp.open_fix_findings(key) if key else []):
+        out += sp.fix_coverage_problems(f, contract)
+    return out
+
+
 def _check_answers_developer_gap(contract: dict) -> list:
     """revision.answers_developer_gap — a revision requested by the developer's contract gap
     declares the delivered tests the gap names, or changes the obligations it names."""
@@ -1784,6 +1795,13 @@ def save_design_contract(filename: str, content) -> str:
             "Delivered tests this card declares it rewrites", unit_test_errors,
             "`modifies.unit_tests` names test files of the project repo that are ALREADY on origin/main and "
             "whose expectations this card changes: {\"<path>\": \"<what it asserts after this card>\"}."))
+
+    fix_errors = _policy_gate("contract.fix_covers_replay", _check_fix_covers_replay, contract, advisory)
+    if fix_errors:
+        sections.append((
+            "This fix card does not address its finding", fix_errors,
+            "A security fix card is done when the finding's replay stops showing the hole. The replay sends "
+            "specific requests; a contract that never mentions what they send fixes something else."))
 
     gap_errors = _policy_gate("revision.answers_developer_gap", _check_answers_developer_gap, contract, advisory)
     if gap_errors:
