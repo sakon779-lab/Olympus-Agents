@@ -242,6 +242,9 @@ def add_issue_comment(issue_key: str, text: str) -> bool:
     return status == 201
 
 
+TRANSITION_RETRIES = 2
+
+
 def transition_issue(issue_key: str, to_status) -> dict:
     """Move a card to a status BY NAME — the first of `to_status` (one name, or a list of
     candidates such as ["Won't Do", "Cancelled", "Done"]) the card's workflow can reach from where
@@ -269,6 +272,18 @@ def transition_issue(issue_key: str, to_status) -> dict:
         if not t:
             continue
         code, body = _jira_api("POST", f"{base}/transitions", {"transition": {"id": t["id"]}})
+        # NO RESPONSE (-1) is not a refusal: look where the card is, and ask again only if it has
+        # not moved. A write is never re-sent blind (the network layer retries reads alone), but a
+        # transition can be CHECKED first. ONODE-68 (17 Nov 2026): its finding closed on a real
+        # replay, the move to Done was reset on the wire, and the card sat at In Review.
+        tries = 0
+        while code == -1 and tries < TRANSITION_RETRIES:
+            tries += 1
+            c2, cur2 = _jira_api("GET", f"{base}?fields=status")
+            at = ((cur2.get("fields") or {}).get("status") or {}).get("name", "") if c2 == 200 and isinstance(cur2, dict) else ""
+            if at.lower() == t["to"]["name"].lower():
+                return {"success": True, "from": now, "to": t["to"]["name"]}
+            code, body = _jira_api("POST", f"{base}/transitions", {"transition": {"id": t["id"]}})
         if code == 204:
             return {"success": True, "from": now, "to": t["to"]["name"]}
         return {"success": False, "from": now,

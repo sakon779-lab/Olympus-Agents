@@ -86,6 +86,36 @@ try:
     WORKFLOW = WORKFLOW_ALL
     check("a missing key is refused", not jo.transition_issue("", "Done")["success"])
 
+    # ONODE-68 (17 Nov 2026): the finding closed on a real replay and the move to Done was reset on
+    # the wire (the network layer retries reads, never a write). A transition can be CHECKED first.
+    BOARD.update(status="In Review", posted=[])
+    DROP = {"posts": 1, "applied": False}
+
+    def flaky_api(method, url, payload=None):
+        if method == "POST" and url.endswith("/transitions") and DROP["posts"] > 0:
+            DROP["posts"] -= 1
+            if DROP["applied"]:                      # the server did it; only the answer was lost
+                fake_api(method, url, payload)
+            return -1, "('Connection aborted.', ConnectionResetError(10054, 'forcibly closed'))"
+        return fake_api(method, url, payload)
+    jo._jira_api = flaky_api
+    r = jo.transition_issue("ONODE-9", "Done")
+    check("a transition whose POST got no answer is checked and asked again — the card moves",
+          r == {"success": True, "from": "In Review", "to": "Done"} and BOARD["status"] == "Done"
+          and BOARD["posted"] == ["41"], (r, BOARD))
+    BOARD.update(status="In Review", posted=[])
+    DROP.update(posts=1, applied=True)
+    r = jo.transition_issue("ONODE-9", "Done")
+    check("…and when the server HAD applied it, it is not sent a second time (the status is read first)",
+          r["success"] and r["to"] == "Done" and BOARD["posted"] == ["41"], (r, BOARD))
+    BOARD.update(status="In Review", posted=[])
+    DROP.update(posts=99, applied=False)
+    r = jo.transition_issue("ONODE-9", "Done")
+    check("a Jira that never answers is still an honest failure, after the bounded retries",
+          not r["success"] and "(-1)" in r["error"] and DROP["posts"] == 99 - 1 - jo.TRANSITION_RETRIES, (r, DROP))
+    jo._jira_api = fake_api
+    BOARD.update(status="Done", posted=["41"])
+
     print("\n== 2. advance_card ==")
     import agents.themis.agent as th  # noqa: E402
     import tools.sync_ticket_status as sts  # noqa: E402
