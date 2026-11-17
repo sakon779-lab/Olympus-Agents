@@ -470,7 +470,7 @@ def replay(steps: List[Dict], session: Session) -> tuple:
     # INCONCLUSIVE — but it never decides OPEN vs CLOSED. SEC-ONODE-23-1 (7 Nov 2026): its first
     # purchase (201) and its row count held on the fixed system as they did on the broken one, so
     # the replay could only ever say INCONCLUSIVE over a hole that was closed.
-    lines, results, setup_failed = [], [], []
+    lines, results, setup_failed, unanswered = [], [], [], []
     for i, st in enumerate(steps, 1):
         if "arm" in st:
             a = st["arm"]
@@ -491,6 +491,13 @@ def replay(steps: List[Dict], session: Session) -> tuple:
                               rq.get("headers"), int(rq.get("repeat", 1)), count=False)[-1]
         exp = st.get("expect") or {}
         ok = True
+        # NO ANSWER IS NOT AN ANSWER. A request that got no response (the stack is down, the port
+        # refuses) matches no `want` — and every ✗ on an evidence step reads as "the hole is gone".
+        # 17 Nov 2026: Docker was stopped, and `replay_finding SEC-ONODE-66-1` said VERDICT CLOSED
+        # over three ConnectionErrors; a fix card finishing QA at that moment would have closed its
+        # finding on a dead server.
+        if res.get("status") is None and "status" in exp:
+            unanswered.append(i)
         if "status" in exp:
             ok = ok and res["status"] == int(exp["status"])
         if "body_contains" in exp:
@@ -521,7 +528,11 @@ def replay(steps: List[Dict], session: Session) -> tuple:
     if erased:
         lines.append("   ⚠️ HTTP strips the whitespace around a header value before the app runs (RFC 9110 "
                      "§5.5): " + "; ".join(erased[:3]) + " — the app saw the value WITHOUT it.")
-    if setup_failed:
+    if unanswered:
+        verdict = INCONCLUSIVE           # nothing was observed: a dead target proves nothing either way
+        lines.append(f"   step(s) {unanswered} got NO RESPONSE (the target did not answer — is the stack up?). "
+                     f"A request that was never answered shows neither the hole nor the fix.")
+    elif setup_failed:
         verdict = INCONCLUSIVE           # the scene was not set: the evidence steps prove nothing
         lines.append(f"   setup step(s) {setup_failed} did not hold — the replay could not set the scene")
     elif not results:

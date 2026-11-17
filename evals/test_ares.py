@@ -168,6 +168,20 @@ try:
           sp.replay(mixed, aa._SESSION)[0] == sp.INCONCLUSIVE)
     gone = [{"request": {"method": "GET", "path": "/nope"}, "expect": {"status": 200}}]
     check("none of it holding is CLOSED", sp.replay(gone, aa._SESSION)[0] == sp.CLOSED)
+
+    # 17 Nov 2026: Docker was stopped and `replay_finding SEC-ONODE-66-1` said VERDICT CLOSED over
+    # three ConnectionErrors — a request nobody answered matches no `want`, and ✗ read as "fixed".
+    class _DeadTarget:
+        def clear_stubs(self):
+            return None
+
+        def request(self, method, path, body=None, headers=None, repeat=1, count=True):
+            return [{"status": None, "body": "request error: ConnectionError: Max retries exceeded"}]
+    dead = [{"request": {"method": "GET", "path": "/nope", "headers": {"content-length": "abc"}},
+             "expect": {"status": 400, "body_contains": '"statusCode":400'}, "evidence": True}]
+    vd, td = sp.replay(dead, _DeadTarget())
+    check("a target that does not answer is INCONCLUSIVE — never CLOSED — and the transcript says nothing was observed",
+          vd == sp.INCONCLUSIVE and "NO RESPONSE" in td and "is the stack up" in td, (vd, td))
     check("all of it holding is OPEN", v1 == sp.OPEN and v2 == sp.OPEN, (v1, t1))
     # SEC-ONODE-23-1 (7 Nov 2026): the victim's purchase and a row count hold on the fixed system as
     # on the broken one; marked setup, they set the scene and the evidence step alone decides
