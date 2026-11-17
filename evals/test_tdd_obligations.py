@@ -226,6 +226,37 @@ with tempfile.TemporaryDirectory() as ws:
                 {"condition": "x", "status": 400, "body": {"detail": "plate is required"}}]), "2026-11-06")]
             check("...nor a different detail on the same endpoint",
                   "[E1]" in ha._unit_obligation_gaps(ws, "ONODE-46", nodetc, ["tests/passes.test.ts"]))
+            # ONODE-68 (17 Nov 2026): a card's SECOND round after its first merged. The revision
+            # appended obligations; the developer wrote the new code and new tests, and the DoD
+            # refused him three times for the 18 ids round one had delivered — their tests are on
+            # main, not in this branch's diff, and inheritance only looked at OTHER cards.
+            REV = dict(CONTRACT, edge_cases=list(CONTRACT["edge_cases"]) + ["a malformed Content-Length answers 400 Bad Request"])
+            from core.test_obligations import obligations as ha_obligations
+            new_id = [o.id for o in ha_obligations(REV) if o.kind == "X"][-1]
+            ha._card_contract = lambda ws, key: REV
+            _cs.delivered_contracts = lambda scope, base_branch="main": [("ONODE-2", CONTRACT, "2026-11-17")]
+            with open(os.path.join(ws, "tests", "onode-2-passes.test.ts"), "w", encoding="utf-8") as f:
+                f.write(src + '\nit("[X2] vehicle error wins when both are invalid", ...)\n')   # round one, on main
+            with open(os.path.join(ws, "tests", "passes.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("[%s] malformed Content-Length -> 400", ...)\n' % new_id)           # this round's diff
+            got = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("a later round of the SAME card: ids it already delivered (same text on main, cited by its own "
+                  "unchanged tests) are not demanded again", got == "", got)
+            with open(os.path.join(ws, "tests", "passes.test.ts"), "w", encoding="utf-8") as f:
+                f.write('it("nothing new cited", ...)\n')
+            got = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("…the NEW obligation of this round is still demanded", f"[{new_id}]" in got and "(1 of 7)" in got, got)
+            REWORDED = dict(REV, edge_cases=["vehicle invalid AND months invalid -> MONTHS error first"] + REV["edge_cases"][1:])
+            ha._card_contract = lambda ws, key: REWORDED
+            got = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("…and so is a delivered id whose TEXT this revision changed (the old test proves the old rule)",
+                  "[X1]" in got, got)
+            ha._card_contract = lambda ws, key: REV
+            os.rename(os.path.join(ws, "tests", "onode-2-passes.test.ts"), os.path.join(ws, "tests", "other-card.test.ts"))
+            got = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])
+            check("…a test file that does not name the card proves nothing for it ([W1] is every card's W1)",
+                  "[W1]" in got, got)
+            os.remove(os.path.join(ws, "tests", "other-card.test.ts"))
             ha._card_contract = lambda ws, key: CONTRACT
             _cs.delivered_contracts = lambda scope, base_branch="main": (_ for _ in ()).throw(RuntimeError("no clone"))
             msg = ha._unit_obligation_gaps(ws, "ONODE-2", nodetc, ["tests/passes.test.ts"])

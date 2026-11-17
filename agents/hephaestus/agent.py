@@ -424,6 +424,47 @@ def _inherited_proofs(workspace: str, key: str, tc, missing: list, contract: dic
         return set()
 
 
+def _own_delivered_proofs(workspace: str, key: str, tc, missing: list, changed: list) -> set:
+    """Ids among `missing` that THIS card already delivered: the card's contract on origin/main
+    carries the same id with the same text, and a test file the branch does NOT change — one that
+    names the card — cites it.
+
+    A card's second round after its first one merged (ONODE-68, 17 Nov 2026: the fix shipped, the
+    finding's replay stayed open, the contract was revised with five new obligations) found the
+    developer writing exactly the new code and the new tests — and the Definition of Done refusing
+    him three times for the 18 obligations round one had delivered: their tests are on main, not in
+    this branch's diff, and inheritance looked only at OTHER cards' contracts. Same id + same text
+    + cited in the card's own delivered tests = proven when it shipped."""
+    try:
+        from core.contract_store import delivered_contracts
+        from core.test_obligations import cited_ids, obligations
+        own = next((c for k, c, _at in (delivered_contracts(key) or [])
+                    if str(k).upper() == str(key).upper() and isinstance(c, dict)), None)
+        if not own:
+            return set()
+        shipped = {o.id: _norm_obligation(o.text) for o in obligations(own)}
+        touched = {str(f).replace("\\", "/") for f in changed or []}
+        needle = str(key).lower()
+        cited = set()
+        for root, dirs, files in os.walk(workspace):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", ".venv", "dist", "build", "android", "ios")]
+            for fn in files:
+                rel = os.path.relpath(os.path.join(root, fn), workspace).replace("\\", "/")
+                if rel in touched or tc.classify(rel) != "test":
+                    continue
+                try:
+                    with open(os.path.join(root, fn), encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                if needle in rel.lower() or needle in text.lower():
+                    cited |= cited_ids(text)
+        return {o.id for o in missing if shipped.get(o.id) == _norm_obligation(o.text) and o.id in cited}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"own delivered obligations: could not look ({e}) — nothing counted")
+        return set()
+
+
 def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
     """'' when every unit-layer obligation of the contract (W/E/X ids, core/test_obligations) is
     cited as [id] by a test this branch changes; else the rejection. The repo may relax it:
@@ -443,6 +484,12 @@ def _unit_obligation_gaps(workspace: str, key: str, tc, changed: list) -> str:
         except OSError:
             continue
     cov = unit_coverage(contract, texts)
+    if cov["missing"]:
+        own = _own_delivered_proofs(workspace, key, tc, cov["missing"], changed)
+        if own:
+            print(f"✅ unit obligations: {len(own)} id(s) this card already delivered (same id, same text on "
+                  f"origin/main, cited by the card's own tests there): {sorted(own)}")
+            cov["missing"] = [o for o in cov["missing"] if o.id not in own]
     if cov["missing"]:
         inherited = _inherited_proofs(workspace, key, tc, cov["missing"], contract)
         if inherited:
