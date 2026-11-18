@@ -882,6 +882,11 @@ def review_tests(issue_key: str) -> dict:
     if advice["verdict"] != "APPROVE" and advice.get("gaps"):  # non-blocking coverage notes
         res["advisory"] = advice["gaps"]
         logger.info(f"Themis[tests] advisory (non-blocking): {advice['gaps']}")
+        # review.rows_agree_with_contract: a note that names a ROW of this CSV goes to the test
+        # designer (the chain decides once per card, under the project's policy) — until 18 Nov 2026
+        # it stopped here, in a log, and ONODE-66's TC-006 cost a QA round to find again.
+        from core.advisor_notes import row_notes as _row_notes
+        res["row_notes"] = _row_notes(advice["gaps"], checked_rows)
     return res
 
 

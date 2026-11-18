@@ -2455,6 +2455,22 @@ def _turn(st: dict) -> dict:
                 # (กล่องแบบเดียวกับที่ไล่ปิดมาทั้งวัน) ⇒ ยอมให้จบได้ ถ้ารายงานตรงกับสิ่งที่
                 # เครื่องมือเพิ่งบอก และติดป้ายให้ chain รู้ว่า "ไม่มีของใหม่" ไม่ใช่ "สำเร็จ"
                 _sum = str(args.get("summary") or args.get("result") or "")
+                # GATE 2'S ADVISOR questioned rows of a CSV gate 2 already approved: answering
+                # "the row is right" is a finish with no save and no PR — when the summary answers
+                # EVERY questioned row (core/advisor_notes, 18 Nov 2026). Gate 2 judges the file
+                # again either way, so a wrong note costs a round and never a wrong CSV.
+                from core.advisor_notes import CHECKED as _ADV_CHECKED, checked_exit as _adv_exit
+                _task0 = str(history[1].get("content") or "") if len(history) > 1 else ""
+                _adv_ok, _adv_why = _adv_exit(_task0, _sum)
+                if not pr_created and _adv_ok:
+                    task_finished = True
+                    final_result = "ℹ️ " + _ADV_CHECKED + " — " + _sum.strip()
+                    step_outputs.append(f"Task Completed: {final_result}")
+                    print("ℹ️ Athena answered the advisor's notes: every questioned row kept, with its reason")
+                    break
+                if not pr_created and _adv_why:
+                    step_outputs.append("❌ REJECTED: " + _adv_why)
+                    continue
                 _says_nothing = re.search(
                     r"already (been )?delivered|duplicate|no changes? (are )?needed"
                     r"|modifies\.cases|nothing to deliver|already stands", _sum, re.IGNORECASE)

@@ -313,7 +313,11 @@ def on_design_approved_athena(event):
         _persist_disputes(key, [])
     # A revision carries the reviewer's words, the same way a design revision does — Athena
     # starts from the gaps, on the branch her last round pushed (git_setup_workspace resumes it).
-    if payload.get("gaps"):
+    if payload.get("advisor") and payload.get("gaps"):
+        # gate 2 APPROVED; its advisor questions rows — she fixes them or answers why they stand
+        from core.advisor_notes import task_text as _advisor_task
+        task += _advisor_task(payload["gaps"])
+    elif payload.get("gaps"):
         gaps = "\n".join(f"  - {g}" for g in payload["gaps"])
         task += (f"\n\nTHIS IS A REVISION. {payload.get('requested_by') or 'Themis'} REJECTED the test design: "
                  f"{payload.get('summary', '')}\n{gaps}\n"
@@ -350,6 +354,13 @@ def on_design_approved_athena(event):
     if _ok(res):
         return [make_event("testcsv.ready", {"issue_key": key,
                                              "revision": payload.get("revision", 0)})]
+    if payload.get("advisor"):
+        # An advisor round that did not finish never holds the card: gate 2 had APPROVED the file,
+        # and it judges again whatever is on the branch now (her round may have saved a fix, or
+        # nothing). The notes are not sent a second time.
+        logger.warning(f"🗒️ {key}: the test designer's answer to the advisor did not finish — "
+                       f"back to gate 2 with the file as it is: {str(res or '')[:200]}")
+        return [make_event("testcsv.ready", {"issue_key": key, "revision": payload.get("revision", 0)})]
     return []
 
 
@@ -1036,11 +1047,77 @@ def on_testcsv_ready_review(event):
     from agents.themis.agent import review_tests
     res = review_tests(key)
     if res.get("approved"):
+        notes = _advisor_notes_due(key, res)
+        if notes:
+            return [make_event("design.approved", {
+                "issue_key": key, "advisor": True, "gaps": notes,
+                "summary": "gate 2 passed; its advisor questions these rows",
+                "requested_by": "Themis's advisor (gate 2)",
+                "revision": event.get("payload", {}).get("revision", 0)})]
+        _advisor_settle(key)
         return [make_event("testcsv.approved", {"issue_key": key})]
     return [make_event("testcsv.rejected", {"issue_key": key,
                                             "gaps": res.get("gaps", []),
                                             "summary": res.get("summary", ""),
                                             "revision": event.get("payload", {}).get("revision", 0)})]
+
+
+MAX_ADVISOR_ROUNDS = int(os.getenv("MAX_ADVISOR_ROUNDS", "1"))
+_ADVISOR_ROUNDS: dict = {}
+
+
+def _athena_csv(key: str) -> str:
+    settings.CURRENT_AGENT_NAME = "Athena"
+    path = os.path.join(settings.TEST_DESIGN_DIR, f"{key}.csv")
+    settings.CURRENT_AGENT_NAME = "Themis"
+    return path
+
+
+def _advisor_notes_due(key: str, res: dict) -> list:
+    """The advisor's row notes to send to the test designer NOW ([] = none, or not this time).
+
+    Gate 2 has approved: every machine check passed. Its LLM half reads each row against the
+    obligation it cites; a note that names a row goes to the designer ONCE per card per process
+    (`review.rows_agree_with_contract`; a project sets it advisory to keep the notes in the log
+    only). She fixes the row or keeps it and says why — and whatever her round does, gate 2 judges
+    the file again, so a wrong note can cost one round and never a wrong CSV. Every note is kept
+    with what became of its row (core/advisor_notes): a note that keeps being answered "the row is
+    right" is a defect of the advisor, and that record is where it is read."""
+    notes = [str(n) for n in (res.get("row_notes") or [])]
+    if not notes:
+        return []
+    try:
+        from core.policy import mode_for
+        mode = mode_for("review.rows_agree_with_contract", key)
+    except Exception:  # noqa: BLE001
+        mode = "enforce"
+    if mode != "enforce":
+        logger.info(f"🗒️ {key}: gate 2's advisor questions {len(notes)} row(s) — policy {mode}: logged only")
+        return []
+    n = _ADVISOR_ROUNDS.get(key, 0)
+    if n >= MAX_ADVISOR_ROUNDS:
+        logger.info(f"🗒️ {key}: the advisor still questions {len(notes)} row(s) after the designer's answer — "
+                    f"not sent again; the record keeps both sides: {notes[0][:160]}")
+        return []
+    _ADVISOR_ROUNDS[key] = n + 1
+    try:
+        from core import advisor_notes
+        advisor_notes.record(key, notes, _athena_csv(key))
+    except Exception as e:  # noqa: BLE001 — the record is for people; it never stops the round
+        logger.warning(f"advisor notes of {key} could not be recorded: {e}")
+    logger.warning(f"🗒️ {key}: gate 2 passed and its advisor questions {len(notes)} row(s) — to the test designer, once")
+    return notes
+
+
+def _advisor_settle(key: str) -> None:
+    """The design passed gate 2 with nothing more to send: say what became of each noted row."""
+    try:
+        from core import advisor_notes
+        done = advisor_notes.settle(key, _athena_csv(key))
+        if done:
+            logger.info(f"🗒️ {key}: advisor notes settled — " + ", ".join(f"{c} {o}" for c, o in done))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"advisor notes of {key} could not be settled: {e}")
 
 
 def _merge_athena_csv_pr(key: str) -> str:

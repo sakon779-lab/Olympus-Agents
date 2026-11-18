@@ -680,6 +680,14 @@ _REG = [
        "Gate 2: the saved CSV is re-validated against the contract before any judgement.",
        "a reviewer cannot approve rows the save gate would refuse",
        {"Themis": ("agents.themis.agent:review_tests", "_validate_saved_csv")}),
+    _g("review.rows_agree_with_contract", "review",
+       "Gate 2's advisor reads each row against the obligation it cites; a note that names a row of "
+       "the approved CSV goes to the test designer once per card — she fixes the row or answers, row "
+       "by row, which words of the contract make it right — and gate 2 judges the file again. Every "
+       "note is kept with what became of its row (taken / kept), so a wrong note is found and fixed.",
+       "ONODE-66 (16 Nov 2026): the advisor said TC-006 expected the catch-all's body on a route that "
+       "keeps its own 404; the note stayed in a log and a whole QA round found the same thing",
+       {"Themis": ("agents.themis.agent:review_tests", ("_row_notes(", "row_notes"))}),
     _g("review.amend_scope", "review",
        "Gate 2: every CSV on the test-design branch — the card's own and each card its modifies.cards "
        "names — changed only declared rows, and an amended row of another card passes that card's validators.",

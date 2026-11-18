@@ -381,6 +381,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   and amend-scope ignores it. Policy key `testing.covers` / `OLYMPUS_COVERS`.
   `evals/test_athena_covers.py`. Themis gate 2 re-runs `_validate_covers` on the CSV it reviews
   (`agents/themis/agent.py`, gate 2) — a CSV that passed Athena's save-time check is checked again.
+- **Gate 2's advisor is heard, and every note is scored (18 Nov 2026, `review.rows_agree_with_contract`,
+  `core/advisor_notes.py`).** Gate 2's LLM half reads each row against the obligation its `Covers` cites (the
+  obligations by layer, unit ids named as never a gap, rows a later card amended left out). Its notes were only
+  logged — ONODE-66's TC-006 note then cost a QA round to find again. Now a note that names a row of the APPROVED
+  CSV goes to Athena once per card (`MAX_ADVISOR_ROUNDS`; `design.approved` with `advisor: True`): she fixes the
+  row, or finishes `ADVISOR NOTES CHECKED:` with no PR quoting, for every questioned row, the contract's words that
+  make it right (`checked_exit`). Gate 2 judges the file again either way, and an advisor round that does not
+  finish never holds the card. The user's rule: a note must be right, and a wrong one is fixed where it is — so
+  every note is recorded with its row's fingerprint (`logs/lessons/advisor_notes.jsonl`) and settled as
+  changed / kept / gone; `python -m core.advisor_notes [PROJECT]` counts them and lists every KEPT note to read.
+  Policy advisory = notes stay in the log. `evals/test_advisor_notes.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the
