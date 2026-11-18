@@ -150,6 +150,50 @@ own = [rel for rel in ("core/amend_scope.py", "core/ci.py", "a2a/choreography.py
        if '"fetch", "--quiet"' in src(rel) or "fetch_origin(" not in src(rel)]
 check("the places that ran their own `git fetch` go through fetch_origin", own == [], own)
 
+print("\n== 5. a sweep asks origin once per repo, not once per card (18 Nov 2026) ==")
+# The contract drift check asks contract_from_git for each of 80 contracts and each call fetched that
+# card's branch pattern. On a network resetting more than half of all connections the check passed
+# its 1800 s limit on every KB round and the Jenkins job stayed yellow all night.
+GIT = []
+_real_cmd = go.run_git_cmd
+
+
+def fake_cmd(command, cwd, timeout=60, check=True):
+    GIT.append(command)
+    return ""
+
+
+go.run_git_cmd = fake_cmd
+try:
+    go._SWEPT_REFS.clear()
+    go._resumable_branch(ROOT, "ZZN-1", "hephaestus", "main")
+    check("an agent's lookup asks origin for its card's branches (it must see a branch pushed seconds ago)",
+          sum("git fetch" in c for c in GIT) == 1 and "feature/ZZN-1-hephaestus-*" in GIT[0], GIT)
+    GIT.clear()
+    check("a sweep fetches EVERY feature branch of the clone in one go",
+          go.fetch_feature_refs(ROOT) is True and len(GIT) == 1 and "refs/heads/feature/*" in GIT[0], GIT)
+    GIT.clear()
+    for n in range(1, 41):
+        go._resumable_branch(ROOT, f"ZZN-{n}", "hephaestus", "main")
+    check("…and the 40 per-card lookups after it make no fetch at all", not any("git fetch" in c for c in GIT),
+          [c for c in GIT if "fetch" in c][:3])
+    go._SWEPT_REFS[os.path.normcase(os.path.abspath(ROOT))] -= go.SWEEP_TTL_S + 1
+    GIT.clear()
+    go._resumable_branch(ROOT, "ZZN-1", "hephaestus", "main")
+    check("…until the sweep is stale: then the lookup asks origin again", sum("git fetch" in c for c in GIT) == 1, GIT)
+
+    def refusing(command, cwd, timeout=60, check=True):
+        raise subprocess.CalledProcessError(128, command, stderr=RESET)
+    go.run_git_cmd = refusing
+    go._SWEPT_REFS.clear()
+    check("a sweep origin did not answer marks nothing — the per-card lookups ask as before",
+          go.fetch_feature_refs(ROOT) is False and not go._SWEPT_REFS)
+finally:
+    go.run_git_cmd = _real_cmd
+    go._SWEPT_REFS.clear()
+check("the contract drift check sweeps each project's clone before it reads the cards",
+      "fetch_feature_refs(repo)" in src("tools/check_contract_drift.py"))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed: {FAILURES}")

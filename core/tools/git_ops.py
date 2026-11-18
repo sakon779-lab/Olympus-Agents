@@ -60,6 +60,29 @@ def _pr_states(workspace: str, branch: str):
     return {s.strip().upper() for s in r.stdout.splitlines() if s.strip()}
 
 
+SWEEP_TTL_S = 900
+_SWEPT_REFS: dict = {}     # clone -> when a sweep last fetched ALL its feature branches
+
+
+def fetch_feature_refs(workspace: str) -> bool:
+    """ONE fetch of every feature branch of this clone, for a reader that is about to ask about
+    many cards (the contract drift check, a coverage sweep). For SWEEP_TTL_S the per-card lookups
+    in THIS process read the refs it brought instead of asking origin once per card.
+
+    18 Nov 2026: the contract drift check asks `contract_from_git` for each of 80 contracts, and
+    each call fetched that card's branch pattern — 80 round trips. On a network that reset more
+    than half of all new connections (19 s each, then the retries) the check passed its 1800 s
+    limit on every KB round and the Jenkins job stayed yellow all night. An agent's round never
+    calls this: it must see a branch pushed seconds ago, so its lookup always asks origin."""
+    try:
+        run_git_cmd('git fetch --quiet --prune origin "+refs/heads/feature/*:refs/remotes/origin/feature/*"',
+                    cwd=workspace, timeout=180)
+    except Exception:  # noqa: BLE001 — origin did not answer: the per-card lookups ask as before
+        return False
+    _SWEPT_REFS[os.path.normcase(os.path.abspath(workspace))] = time.time()
+    return True
+
+
 def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_branch: str):
     """The previous round's branch for this card when it still holds work to continue, else None.
 
@@ -82,8 +105,11 @@ def _resumable_branch(workspace: str, issue_key: str, agent_name: str, base_bran
     """
     pattern = f"feature/{issue_key}-{agent_name}-*"
     # --prune is scoped to this refspec: a branch deleted on origin stops being a candidate.
-    run_git_cmd(f'git fetch --quiet --prune origin "+refs/heads/{pattern}:refs/remotes/origin/{pattern}"',
-                cwd=workspace, timeout=120, check=False)
+    # A SWEEP that just fetched every feature branch of this clone (fetch_feature_refs) has them
+    # already: asking origin again per card is 80 round trips for the contract drift check.
+    if time.time() - _SWEPT_REFS.get(os.path.normcase(os.path.abspath(workspace)), 0) > SWEEP_TTL_S:
+        run_git_cmd(f'git fetch --quiet --prune origin "+refs/heads/{pattern}:refs/remotes/origin/{pattern}"',
+                    cwd=workspace, timeout=120, check=False)
     refs = run_git_cmd(f'git for-each-ref --sort=-committerdate --format="%(refname:short)" '
                        f'"refs/remotes/origin/{pattern}"', cwd=workspace, check=False)
     for ref in [r.strip() for r in str(refs).splitlines() if r.strip()]:

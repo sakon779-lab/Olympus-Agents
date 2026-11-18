@@ -52,6 +52,11 @@ def scan(keys=None) -> dict:
         if repo in seen_repo:
             continue
         seen_repo.add(repo)
+        # one fetch of this project's feature branches for the whole sweep — the per-card lookups
+        # below then read local refs instead of asking origin once per contract (18 Nov 2026)
+        if os.path.isdir(os.path.join(repo, ".git")):
+            from core.tools.git_ops import fetch_feature_refs
+            fetch_feature_refs(repo)
         on_file.update(k for k, _c, _t in delivered_contracts(f"{prefix}-0" if prefix else ""))
     if keys:
         targets = [k.strip().upper().replace("-DESIGN", "") for k in keys]
