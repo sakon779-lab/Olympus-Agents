@@ -79,6 +79,11 @@ Output ONE JSON object with EXACTLY these keys:
   "p95_ms": 300, "max_error_rate": 0.01}]`. `endpoint` is one of this contract's endpoints;
   vus 1..200 (one machine, not a farm). A budget nobody asked for is a gate nobody needs — omit it.
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
+  ⚠️ **A LENGTH BOUNDARY IS WRITTEN AS A LENGTH, NEVER TYPED.** "reason longer than 200 characters" is
+  shown by an input field of its own — `"reason_length": 201` (and `"reason_char": "ก"` if the character
+  matters) — and `rules_code` judges the length. Never type the 201 characters out: ONODE-72's contract
+  did, the reply kept typing `ก` until the output limit, and the round ended with nothing saved. The same
+  for any long value (a 5000-byte body, a 300-character plate): its length is the input.
   ⚠️ **STATE KEYS ARE EXPLICIT IN EVERY EXAMPLE — never null-vs-absent.** When the endpoint's
   outcome depends on DB state (a warning already sent? session already closed?), represent that
   state as an EXPLICIT key with a real value in **EVERY** example's input — successes AND errors

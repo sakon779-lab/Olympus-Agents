@@ -105,11 +105,30 @@ for _ in range(4):
 check("identical rejections are counted in a row (whitespace aside), a different one starts again",
       n == 4 and _pa._count_rejection("another", sig, n) == ("another", 1))
 check("the card-literal rejection goes through the SAME counter as every other save rejection — it had none",
-      src_pa.count("_count_rejection(") >= 3 and src_pa.count("raise Done(_stopped_on_rejection(") == 2
+      src_pa.count("_count_rejection(") >= 4 and src_pa.count("raise Done(_stopped_on_rejection(") == 3
       and src_pa.index("card literals missing from the contract") < src_pa.rindex("raise Done(_stopped_on_rejection("))
 check("…and the round is STOPPED at the sixth identical rejection instead of running to max_steps",
       _pa.MAX_IDENTICAL_REJECTIONS == 6 and _pa._stopped_on_rejection(6, "x").startswith("❌ BLOCKED")
       and "THE IDENTICAL PROBLEMS" in _pa._rejection_escalation(3))
+
+print("\n== a reply CUT while typing a long value is named, not 'missing' (ONODE-72) ==")
+cut = ('{"action": "save_design_contract", "args": {"filename": "ONODE-72.json"}}\n\n```json\n'
+       '{"ticket": "ONODE-72", "worked_examples": [{"input": {"reason": "' + "ก" * 3000)
+msg = _pa._cut_reply_message(cut)
+check("a cut reply says CUT at the output limit, names the run, and says to write the length instead",
+      "CUT at the output limit" in msg and "3000" in msg and "reason_length" in msg and "missing" not in msg, msg)
+check("…a reply with no block at all still says the block is missing",
+      "missing below the action" in _pa._cut_reply_message('{"action": "save_design_contract", "args": {}}'))
+check("…the reply kept in history has the run folded (it would ride every later call)",
+      len(_pa._shorten_runs(cut)) < 400, len(_pa._shorten_runs(cut)))
+check("…and the cut-reply path goes through the one rejection counter (it stalled to max_steps, uncounted)",
+      src_pa.index("missing = _cut_reply_message(content)") < src_pa.index("last_save_rejection, repeated_rejections = _count_rejection(\n                    missing"))
+from core.parser import typed_long_value  # noqa: E402
+check("typed_long_value finds the longest one-character run (40+), else None",
+      typed_long_value("ab" + "x" * 50 + "y" * 45) == ("x", 50) and typed_long_value("x" * 39) is None)
+src_at = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "athena",
+                           "agent.py"), encoding="utf-8").read()
+check("Athena's cut-reply message carries the same advice", "typed_long_value(content)" in src_at)
 
 print("\n== state across requests must say how the parallel QA suite stays independent (ONODE-15) ==")
 from agents.prometheus.agent import _check_shared_state  # noqa: E402

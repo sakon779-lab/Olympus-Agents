@@ -504,6 +504,22 @@ def shown_unreadable(content: str) -> str:
     return _FOLD_RUN.sub(lambda m: f"{m.group(1) * 8}…[{m.group(1)!r} × {len(m.group(0))}]", str(content or ""))
 
 
+_TYPED_RUN = re.compile(r"(.)\1{39,}", re.DOTALL)
+
+
+def cut_in_a_block(content: str) -> bool:
+    """An odd number of ``` fences = a block that never closed = a reply cut at the output cap."""
+    return str(content or "").count("```") % 2 == 1
+
+
+def typed_long_value(content: str):
+    """(char, run length) of the longest run of one character (40+) in a reply, else None. A reply
+    cut at the output cap inside such a run was TYPING a long value out (ONODE-72: a 201-character
+    `reason` became 8192 tokens of 'ก', twelve times)."""
+    runs = [(m.group(1), len(m.group(0))) for m in _TYPED_RUN.finditer(str(content or ""))]
+    return max(runs, key=lambda r: r[1]) if runs else None
+
+
 def why_no_action(content: str, long_value_hint: str = "") -> str:
     """What to tell a model whose reply held no readable action. Never empty.
 

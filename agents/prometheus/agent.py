@@ -2292,6 +2292,30 @@ def _rejection_escalation(n: int) -> str:
             f"identical attempt costs the round and delivers nothing.")
 
 
+def _shorten_runs(text: str) -> str:
+    """The reply as kept in history, every long run of one character folded: a cut reply of 8192
+    tokens of 'ก' would otherwise ride every later call (and be copied from)."""
+    from core.parser import shown_unreadable
+    return shown_unreadable(text)
+
+
+def _cut_reply_message(content: str) -> str:
+    """What the designer is told when a save arrives with no readable contract block."""
+    from core.parser import cut_in_a_block, typed_long_value
+    if not cut_in_a_block(content):
+        return "Error: the design contract JSON block was missing below the action."
+    run = typed_long_value(content)
+    why = ""
+    if run:
+        ch, n = run
+        why = (f" It ended inside a run of {n} × {ch!r} — a long value was being TYPED out. Never type a "
+               f"long value: describe it by its length. A length boundary is an input of its own, e.g. "
+               f"`\"reason_length\": 201` (with `\"reason_char\": \"{ch}\"` if the character matters), and "
+               f"rules_code judges `reason_length` — the test builds the string (`'{ch}'.repeat(201)`).")
+    return ("Error: your reply was CUT at the output limit — the ```json block never closed, so nothing "
+            "was saved." + why + " Send the whole contract again, shorter.")
+
+
 def _stopped_on_rejection(n: int, last: str) -> str:
     return (f"❌ BLOCKED — the save was rejected with the same problems {n}× in a row; the round was "
             f"stopped (the gate or the card, not another rewrite, is what has to move). "
@@ -2731,9 +2755,22 @@ def _turn(st: dict) -> dict:
                         print("🔗 injected rules_code from detached ```python block")
                 args["content"] = contract_obj if contract_obj is not None else detached
             elif "content" not in args or len(str(args.get("content", ""))) < 10:
-                history.append({"role": "assistant", "content": content})
-                history.append({"role": "user", "content":
-                    "Error: the design contract JSON block was missing below the action."})
+                # A CUT REPLY IS NOT A MISSING BLOCK. ONODE-72 (19 Nov 2026): a length-boundary example
+                # ("reason" of 201 characters) was TYPED, the model kept typing ก until the 8192-token
+                # output cap, the fence never closed — and the loop said "the block was missing" twelve
+                # times, none counted, until max_steps. Say what happened, name the run that caused it,
+                # and count it with every other save refusal.
+                missing = _cut_reply_message(content)
+                last_save_rejection, repeated_rejections = _count_rejection(
+                    missing, last_save_rejection, repeated_rejections)
+                if repeated_rejections >= MAX_IDENTICAL_REJECTIONS:
+                    print(f"⛔ BLOCKED: the same save rejection {repeated_rejections}× — the round is stopped")
+                    raise Done(_stopped_on_rejection(repeated_rejections, last_save_rejection))
+                if repeated_rejections >= 3:
+                    missing = f"{missing}\n\n" + _rejection_escalation(repeated_rejections)
+                print("⚠️ " + missing.splitlines()[0][:160])
+                history.append({"role": "assistant", "content": _shorten_runs(content)})
+                history.append({"role": "user", "content": missing})
                 raise Next()
 
         if action == "revise_design_contract" and isinstance(args.get("changes"), dict):

@@ -2558,9 +2558,16 @@ def _turn(st: dict) -> dict:
                     # 7 turns of a 28-row CSV cut at 8192 output tokens, nothing counted, nothing said.
                     if _looks_truncated(content):
                         print("⚠️ the reply was cut at the output limit — the JSON block never closed")
+                        from core.parser import typed_long_value
+                        _run = typed_long_value(content)
                         step_outputs.append(
                             "Error: your reply was CUT at the output limit — the ```json block never closed, so "
-                            "no rows reached the tool. Do not resend the same reply. Send FEWER rows: amend "
+                            "no rows reached the tool. Do not resend the same reply. "
+                            + (f"It ended inside a run of {_run[1]} × {_run[0]!r}: a long value was being TYPED "
+                               f"out. Never type it — write it by its length in the row, e.g. "
+                               f"`reason = '{_run[0]}' × 201 characters`; the test script builds the string. "
+                               if _run else "")
+                            + "Send FEWER rows: amend "
                             "only the file you change (another card's CSV needs only that file), and never "
                             "re-emit a CSV that is already delivered on origin/main.")
                     else:
