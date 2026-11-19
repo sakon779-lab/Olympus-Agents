@@ -90,11 +90,31 @@ else:
     r = pb.run(good_p, base, 120)
     check("a budget the server meets → k6 PASSED (exit 0, every threshold ok)",
           r["ok"] and r["rc"] == 0 and r["thresholds"], r)
+    good_run = r
     r = pb.run(tight_p, base, 120)
     check("a budget it cannot meet → k6 FAILED (exit 99), the crossed threshold named",
           not r["ok"] and r["rc"] == 99
           and r["thresholds"].get("http_req_duration{name:post_passes}", {}).get("p(95)<0.001") is False, r)
     srv.shutdown()
+
+    print("\n== 3b. every run is KEPT, with the numbers (19 Nov 2026) ==")
+    os.environ["PERF_RESULTS_DIR"] = tempfile.mkdtemp(prefix="perf_eval_")
+    os.environ["PERF_RESULTS_STORES"] = "0"           # no Postgres / graph writes from an eval
+    import core.perf_results as pr
+    rec = pr.record("ZZP-1", good_p, base, pb.budgets(CONTRACT), good_run, commit="abc1234")
+    b = rec["budgets"][0] if rec["budgets"] else {}
+    check("the record carries the endpoint's measured p95, error rate and request count",
+          b.get("endpoint") == "POST /passes" and isinstance(b.get("p95_ms"), (int, float))
+          and b.get("error_rate") == 0 and (b.get("requests") or 0) > 0 and b.get("held") is True, rec)
+    pr.record("ZZP-1", tight_p, base, pb.budgets(CONTRACT), r, commit="abc1234")
+    kept = pr.runs("ZZP")
+    check("…both runs are in logs/perf/runs.jsonl, the crossed one as not held",
+          len(kept) == 2 and kept[0]["ok"] and not kept[1]["ok"], kept)
+    rep = pr.report("ZZP")
+    check("…and the report lists them per endpoint", "POST /passes" in rep and "CROSSED" in rep and "held" in rep, rep)
+    src_a = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "artemis",
+                              "agent.py"), encoding="utf-8").read()
+    check("run_k6 records every run it makes", "pr.record(key, full, base, pb.budgets(contract), res)" in src_a)
 
 print("\n== 4. the publish gate (completion.perf_budget) ==")
 import core.guard_hooks as gh  # noqa: E402

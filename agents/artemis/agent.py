@@ -672,8 +672,15 @@ def run_k6(script_path: str) -> str:
         if not held:
             return "❌ k6 NOT RUN — another exclusive run held the machine for 30 minutes"
         res = pb.run(full, base)
+    # EVERY run is kept — the measured numbers, not only the verdict (core/perf_results): before,
+    # the summary lived in a temp folder and a trend could never be read (19 Nov 2026)
+    from core import perf_results as pr
+    rec = pr.record(key, full, base, pb.budgets(contract), res)
     lines = [f"  {'✅' if ok else '❌'} {metric}: {expr}"
              for metric, t in res["thresholds"].items() for expr, ok in t.items()]
+    lines += [f"  📈 {b['endpoint']}: p95 {b.get('p95_ms')} ms (budget {b.get('p95_budget_ms')}), "
+              f"error rate {b.get('error_rate')}, {b.get('requests')} requests" for b in rec["budgets"]]
+    lines.append(f"  🗂️ kept as {rec['id']} (logs/perf/runs.jsonl · Postgres perf_runs · KB PerfRun)")
     head = "⚡ k6 PASSED — every budget held" if res["ok"] else "⚡ k6 FAILED"
     return f"{head} (exit {res.get('rc')}, target {base})\n" + "\n".join(lines) + \
         ("" if res["ok"] else f"\n--- k6 output (tail) ---\n{res['output'][-1500:]}")

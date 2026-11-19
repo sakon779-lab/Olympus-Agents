@@ -602,6 +602,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   running if a budget is missing or loosened (`script_problems`); k6's own threshold verdict
   decides (exit 99 = crossed). `completion.perf_budget` blocks publishing until a run passed this
   round; rewriting the script re-arms it. k6 v2.3.0 at `D:\Tools\k6\k6.exe` (`K6_BIN`).
+  **Every run is kept (19 Nov 2026, `core/perf_results.py`):** the summary used to live in a temp folder and
+  reach nobody. Now each `run_k6` writes one record — per budget: endpoint, VUs, duration, budget, measured
+  p95/avg/max, error rate, requests, held — to `logs/perf/runs.jsonl`, Postgres `perf_runs` and the KB
+  `(:PerfRun)-[:MEASURED]->(:Ticket)`, with the deployed commit. `python -m core.perf_results [KEY|PROJECT]`
+  prints the trend per endpoint. Until then no ONODE contract had ever declared `performance`, so k6 had never
+  run on a card (the perf stack was deployed every card and measured nothing).
   `evals/test_perf_budget.py` runs real k6 against a throwaway local server.
 - **A card that waits on something points at it (13 Nov 2026, `core/blocked_by.py`).** A contract MAY declare
   `"blocked_by": [{"reason", "evidence"}]`; every evidence item is OPENED, no LLM — a file[:lines] in the project repo

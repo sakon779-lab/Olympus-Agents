@@ -130,7 +130,7 @@ def run(script_path: str, base_url: str, timeout_s: int = 900) -> Dict:
         return {"ok": False, "thresholds": {}, "output": f"k6 not found at {K6_BIN} (set K6_BIN)"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "thresholds": {}, "output": f"k6 did not finish in {timeout_s}s"}
-    th = {}
+    th, metrics = {}, {}
     try:
         with open(summary, encoding="utf-8") as f:
             data = json.load(f)
@@ -138,9 +138,14 @@ def run(script_path: str, base_url: str, timeout_s: int = 900) -> Dict:
             if isinstance(m, dict) and m.get("thresholds"):
                 # summary-export: {"p(95)<300": false} where the value is "threshold CROSSED"
                 th[metric] = {expr: not crossed for expr, crossed in m["thresholds"].items()}
+            if isinstance(m, dict):
+                # the measured numbers themselves (p(95), avg, rate, count …) — what a trend is made of
+                nums = {k: v for k, v in m.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+                if nums:
+                    metrics[metric] = nums
     except (OSError, ValueError):
         pass
     out = ((r.stdout or "") + (r.stderr or "")).strip()
     # k6 exits 99 when a threshold fails; any other non-zero is a script/setup error
     ok = r.returncode == 0 and bool(th) and all(v for t in th.values() for v in t.values())
-    return {"ok": ok, "rc": r.returncode, "thresholds": th, "output": out[-3000:]}
+    return {"ok": ok, "rc": r.returncode, "thresholds": th, "metrics": metrics, "output": out[-3000:]}
