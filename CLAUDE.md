@@ -1027,6 +1027,14 @@ a `migrations/` folder nothing ran, and the contracts. The user chose **Liquibas
 - **A person's commands** (`python -m tools.db_version <KEY|PREFIX>`): where the database is and what it lacks ·
   `--update` · `--rollback <TAG> [--preview]` (drops what later cards added, data included — no agent and no
   chain step calls it) · `--build <TAG> --db <uri>` (an empty database at an older version) · `--write`.
+- **First live card, ONODE-72 (19 Nov 2026):** `pass_cancellations` generated from the contract, `liquibase update`
+  on functional / security (fresh, 17 changesets) / perf, smoke + QA 409/409 + red team 67 probes. It also showed
+  what no gate saw: the new `REFERENCES passes(id)` (no ON DELETE) breaks the ONODE-17 quarantine script's
+  `DELETE FROM passes` once a legacy pass is cancelled — the contract itself said the script must keep working.
+  `contract.fk_vs_parent_deletes` (`core/fk_deletes.py`, Prometheus's save): a foreign key a contract adds meets
+  every DELETE of its parent in CODE on origin/main (docs, contracts, tests, comments are not code) — an ON DELETE
+  clause, or an obligation naming the deleting file and the child table. `evals/test_fk_deletes.py`,
+  `evals/incidents/2026-11-19-onode72-fk-blocks-quarantine.md`.
 - Measured: ~4.5 s per command (JVM start), image 441 MB. ONODE's changelog, written from its real schema and
   run on an empty database, gave the real schema statement for statement (14 of 14). Licence: Community 5.0 is
   FSL-1.1-ALv2 (not OSI open source; Apache 2.0 after two years) — read it before another team adopts this.

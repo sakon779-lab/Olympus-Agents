@@ -60,6 +60,7 @@ guardrails:
 - contract.blocked_by_evidence
 - contract.delivered_rows_affected
 - contract.schema_versioned
+- contract.fk_vs_parent_deletes
 - contract.unit_tests_on_main
 - revision.answers_developer_gap
 - contract.fix_covers_replay

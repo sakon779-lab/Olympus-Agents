@@ -1569,6 +1569,20 @@ def _check_unit_tests_declared(contract: dict) -> list:
                                 (lambda p: tc.classify(p) == "test") if tc else None)
 
 
+def _check_fk_vs_deletes(contract: dict) -> list:
+    """contract.fk_vs_parent_deletes — a foreign key this contract adds meets every DELETE of the
+    parent table in the project's source on origin/main (core/fk_deletes)."""
+    from core import fk_deletes as fk
+    if not fk.new_foreign_keys(contract.get("schema_changes")):
+        return []
+    key = str(contract.get("ticket") or "").strip().upper()
+    try:
+        ws = settings.workspace_for("Prometheus", key)
+    except Exception:  # noqa: BLE001
+        ws = ""
+    return fk.problems(contract, lambda t: fk.parent_deletes(ws, t))
+
+
 def _check_fix_covers_replay(contract: dict) -> list:
     """contract.fix_covers_replay — a FIX card's contract names, in an obligation, what the
     finding's evidence requests send (core/security_probe.fix_coverage_problems)."""
@@ -1788,6 +1802,13 @@ def save_design_contract(filename: str, content) -> str:
             "Schema changes this project could not version", version_errors,
             "This project keeps its database schema as versioned changes (one file per card, each change "
             "with the statement that undoes it). `schema_rollback[i]` undoes `schema_changes[i]`."))
+
+    fk_errors = _policy_gate("contract.fk_vs_parent_deletes", _check_fk_vs_deletes, contract, advisory)
+    if fk_errors:
+        sections.append((
+            "A foreign key this card adds blocks a delete the project already does", fk_errors,
+            "A new foreign key makes every existing DELETE of its parent table fail once a child row exists. "
+            "Decide what happens to the child row at each such place, and write it down."))
 
     unit_test_errors = _policy_gate("contract.unit_tests_on_main", _check_unit_tests_declared, contract, advisory)
     if unit_test_errors:

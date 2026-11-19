@@ -442,6 +442,15 @@ _REG = [
        "the card's own obligations contradicted each other with nobody able to resolve it",
        {"Prometheus": ("agents.prometheus.agent:_check_unit_tests_declared",
                        ("cg.declared_problems(", "cg.unit_tests_declared("))}),
+    _g("contract.fk_vs_parent_deletes", "artifact",
+       "A foreign key a card adds meets every DELETE of its parent table in the project's source on "
+       "origin/main: the contract gives it an ON DELETE clause, or an obligation names the deleting "
+       "file and the child table and says what happens to the child row.",
+       "ONODE-72 (19 Nov 2026): pass_cancellations REFERENCES passes(id) with no ON DELETE, while the "
+       "contract itself said the ONODE-17 quarantine script (DELETE FROM passes) must keep working; "
+       "every gate was green and the first cancelled legacy pass would have broken the script",
+       {"Prometheus": ("agents.prometheus.agent:_check_fk_vs_deletes",
+                       ("fk.problems(", "fk.parent_deletes("))}),
     _g("contract.fix_covers_replay", "artifact",
        "A security fix card's contract names, in an obligation (never only in notes), what the "
        "finding's evidence requests send - each header and query parameter. The card is done when the "
