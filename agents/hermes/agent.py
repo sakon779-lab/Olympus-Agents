@@ -543,6 +543,24 @@ def _is_happy_example(w) -> bool:
     return True
 
 
+def _fill_path_params(path: str, example) -> str:
+    """A templated path with each `{name}` filled from the example's input when it carries a plain
+    value for that name (or its last word: `{pass_id}` ← `pass_id`, `id`), else 1 — the seed
+    convention. Query strings are left to the caller."""
+    inp = example.get("input") if isinstance(example, dict) else None
+    inp = inp if isinstance(inp, dict) else {}
+
+    def one(m):
+        name = m.group(1).strip()
+        for k in (name, name.split("_")[-1]):
+            v = inp.get(k)
+            if isinstance(v, (int, str)) and not isinstance(v, bool) and str(v).strip() \
+                    and re.fullmatch(r"[\w.-]+", str(v).strip()):
+                return str(v).strip()
+        return "1"
+    return re.sub(r"\{([^}]+)\}", one, str(path or "/"))
+
+
 def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     """Angle 2 — deploy SANITY smoke (NOT functional testing). SEED the contract's `setup` SQL (FK
     prerequisites), hit each HAPPY-path worked_example once and assert only a 2xx (deployed + routed +
@@ -563,7 +581,11 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # A templated path ({id}, {booking_id}, …) resolves to 1 — the contract's setup convention
     # seeds exactly ONE row per entity on a fresh QA db, so the target's id is deterministic.
     # Without this the smoke POSTs the literal "{id}" → FastAPI 422 → a correct deploy fails.
-    path = re.sub(r"\{[^}]+\}", "1", ep.get("path", "/"))
+    # …unless the happy example NAMES the value: ONODE-72's setup seeded pass 7 (the card's own example
+    # says "pass id 7") and its example input carries `"id": "7"` — the smoke POSTed /passes/1/cancel,
+    # got the 404 the contract promises for a missing pass, and failed a correct deploy (19 Nov 2026).
+    path = _fill_path_params(ep.get("path", "/"),
+                             next((w for w in examples if _is_happy_example(w)), None))
     # REPORT endpoints declare their query params in the path (`/lots/{id}/utilization?from=&to=`).
     # A worked_example's `input` for such a card describes DB STATE, not the query string, so sending
     # it as a body leaves from/to empty and the handler correctly 400s — a green deploy would fail the

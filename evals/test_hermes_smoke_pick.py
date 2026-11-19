@@ -106,6 +106,17 @@ try:
 finally:
     _apc.get_design_contract, ha.make_session = _orig_gdc, _orig_ms
 
+print("\n== a templated path takes the value the happy example names (ONODE-72) ==")
+ex = {"input": {"id": "7", "plate": "กข 1234", "reason": "ขายรถแล้ว"}, "expected": {"id": 7, "status": "CANCELLED"}}
+check("{id} ← the example's id (setup seeded pass 7; /passes/1/cancel got the promised 404)",
+      ha._fill_path_params("/passes/{id}/cancel", ex) == "/passes/7/cancel")
+check("…{pass_id} ← pass_id, else its last word id",
+      ha._fill_path_params("/passes/{pass_id}", {"input": {"id": 3}}) == "/passes/3")
+check("…no value, or a value that is not a plain path segment → 1, the seed convention",
+      ha._fill_path_params("/lots/{id}", {"input": {"plate": "x"}}) == "/lots/1"
+      and ha._fill_path_params("/lots/{id}", {"input": {"id": "a/b"}}) == "/lots/1"
+      and ha._fill_path_params("/lots/{id}", None) == "/lots/1")
+
 src = open(os.path.join(ROOT, "agents", "hermes", "agent.py"), encoding="utf-8").read()
 check("the smoke asks before it builds a JSON body",
       src.index("wire = _raw_request(request_shape, payload)") < src.index("body, body_unfilled = _smoke_body(request_shape, payload)"))
