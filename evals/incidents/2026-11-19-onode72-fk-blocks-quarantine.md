@@ -20,6 +20,6 @@ contract's `schema_changes` adds without ON DELETE, `git grep` origin/main for `
 ON DELETE clause is given or an obligation names the file and the child table. The first draft read the repo's
 markdown and contracts too and named 16 places for ONODE-72; code-only, it names exactly the one above.
 
-**The defect itself** goes back through the chain as a fix card (ONODE-73).
+**The defect itself** goes back through the chain as a fix card (ONODE-74).
 
 **Eval:** `evals/test_fk_deletes.py`.
