@@ -1247,7 +1247,13 @@ def _check_changed_vs_delivered(contract: dict) -> list:
 
 
 _NOT_A_BEHAVIOUR = re.compile(
-    r"^\s*(?:(UNCHANGED|AMENDMENT)\b|NEW\s*\(\s*(runbook|docs?|documentation)\b)", re.I)
+    # the label before the document kind is free: "NEW (runbook):", "D2 (runbook):" (ONODE-78), "Runbook:"
+    r"^\s*(?:(UNCHANGED|AMENDMENT)\b|(?:NEW|[A-Za-z]{0,4}\d{0,3})\s*\(\s*(runbook|docs?|documentation)\b"
+    r"|(runbook|documentation)\s*:)", re.I)
+# Not checked here: a rule that restates ANOTHER card's delivered obligation (ONODE-78 B6, "the existing
+# audit line (ONODE-35 B9) already records…"). Measured on ONODE's 35 delivered contracts (20 Nov 2026),
+# every wording test either named real new rules that cite the card they build on, or missed — fixed at
+# its source instead (agents/aegis/skills/10-defense-playbook.md).
 
 
 def _check_rules_are_behaviours(contract: dict) -> list:
@@ -1263,7 +1269,7 @@ def _check_rules_are_behaviours(contract: dict) -> list:
         m = _NOT_A_BEHAVIOUR.match(str(r))
         if not m:
             continue
-        kind = (m.group(1) or m.group(2) or "").upper()
+        kind = (m.group(1) or m.group(2) or m.group(3) or "").upper()
         where = {"UNCHANGED": "out_of_scope (a regression guard — the delivered tests of the card that owns it already pin it)",
                  "AMENDMENT": "notes (what this revision does is not a behaviour to test)"}.get(kind, "files_to_touch (a document is a deliverable, not a behaviour)")
         out.append(f"business_rules[{i}] '{str(r)[:90]}…' is not a behaviour a test can prove — move it to {where}")

@@ -23,9 +23,16 @@
      client, a kill switch that disables the feature without a deploy, a DB user without rights it
      does not need.
    - **Detect & recover** — notice and undo: an audit record of every state change with its
-     evidence (txn_id, amount), a reconciliation that finds passes without a matching charge,
-     a runbook step (who does what, in what order).
+     evidence (txn_id, amount), a reconciliation that finds passes without a matching charge.
    Not every finding needs every layer — say which ones and why the others do not apply.
+   A layer that ALREADY exists (another card's audit line, rate limit, breaker) is named under
+   Out of scope with its card + id ("ONODE-35 B9 already records the 429") — it is not a new rule:
+   the card that owns it has its tests. A **runbook step** (who does what, in what order) is a
+   document, not a behaviour: put it under Out of scope as a note for the team, or ask for the
+   document by its path (`docs/runbooks/<topic>.md`) — never as a rule a test must prove
+   (ONODE-78, 20 Nov 2026: "D1: the existing audit line (ONODE-35 B9) already records…" and
+   "D2 (runbook): if a spike of 414 is seen…" became two business rules, and the developer's
+   Definition of Done refused him three times for not testing them).
 5. **Open ONE fix card** (`open_fix_card`) — the team's normal chain builds it. Write it the way the
    project's cards are written (same language), with these sections:
    - **ปัญหา / Problem** — the finding, the root cause, the replay that proves it
