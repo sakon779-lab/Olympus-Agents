@@ -126,12 +126,14 @@ try:
               aa._validate_covers("ONODE-4.csv", bad, CONTRACT) == told)
         _ad.delivered_rows = lambda ws, rel: ([{"CaseID": "TC-001"}], True)
         unit = next(e for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT) if e.startswith("[TC-006]"))
-        check("a row added this round is dropped by leaving it out — no retire needed",
-              "TC-006 is new in this file" in unit and "leave it out" in unit and RETIRE not in unit, unit)
+        # ONODE-78 (20 Nov 2026): "leave it out" was true only without a refused draft — a smaller save
+        # builds on the draft and keeps what it leaves out. retire is the ONE way, for every row.
+        check("a row added this round is dropped with retire too — leaving it out keeps it",
+              RETIRE in unit and "leaving it out KEEPS it" in unit and "leave it out of your next save" not in unit, unit)
         _ad.delivered_rows = lambda ws, rel: ([], False)
         unit = next(e for e in aa._validate_covers("ONODE-4.csv", bad, CONTRACT) if e.startswith("[TC-006]"))
-        check("when no clone can say which it is, both ways are named",
-              "a row you added this round goes by leaving it out" in unit and RETIRE in unit, unit)
+        check("when no clone can say which it is, the same one way is named",
+              RETIRE in unit and "leaving it out KEEPS it" in unit, unit)
         moved = dict(CONTRACT, test_layers={"B1": "unit"})
         unit = next(e for e in aa._validate_covers("ONODE-4.csv", [{"CaseID": "TC-024", "Covers": "B1, W1"}], moved)
                     if e.startswith("[TC-024]"))
@@ -340,6 +342,32 @@ finally:
     _th._amended_by_other_cards = _real_amended
 check("a row a later card amended is not judged against this card's contract",
       "TC-006" not in ctx2 and "- TC-001 (Covers E1)" in ctx2, ctx2[-400:])
+
+print("\n== a row she added leaves her refused draft by retire (ONODE-78, 20 Nov 2026) ==")
+from core.agent_context import set_issue_key as _sik  # noqa: E402
+_odr = _ad.delivered_rows
+_ad.delivered_rows = lambda ws, rel: ([], False)          # a new card: nothing on origin/main
+_sik("ONODE-78")
+try:
+    aa._DRAFTS.clear()
+    aa._DRAFTS[aa._draft_key("ONODE-78.csv")] = [{"CaseID": f"TC-00{i}", "Covers": "E1"} for i in range(1, 9)]
+    keep = [{"CaseID": f"TC-00{i}", "Covers": "E1", "Description": "fixed"} for i in range(1, 5)]
+    merged, note = aa._merge_partial_amendment("ONODE-78.csv", keep)
+    check("leaving rows out of a save onto a draft keeps them (the ONODE-50 rule stands)",
+          [r["CaseID"] for r in merged] == [f"TC-00{i}" for i in range(1, 9)], merged)
+    gone = keep + [{"CaseID": f"TC-00{i}", "retire": True} for i in range(5, 9)]
+    merged, note = aa._merge_partial_amendment("ONODE-78.csv", gone)
+    check("…and retiring them drops them from the draft — four rows left, the fixed ones",
+          [r["CaseID"] for r in merged] == ["TC-001", "TC-002", "TC-003", "TC-004"]
+          and all(r.get("Description") == "fixed" for r in merged), merged)
+    check("…and the note says they were retired", "retired" in note, note)
+    merged, _ = aa._merge_partial_amendment("ONODE-78.csv", [{"CaseID": "TC-008", "retire": True}])
+    check("a save that only retires one draft row keeps the other seven",
+          len(merged) == 7 and "TC-008" not in [r["CaseID"] for r in merged], merged)
+finally:
+    aa._DRAFTS.clear()
+    _ad.delivered_rows = _odr
+    _sik(None)
 
 print()
 if FAILURES:

@@ -641,14 +641,13 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
 
     def _to_drop(case: str) -> str:
         retire = f"{{\"CaseID\": \"{case}\", \"retire\": true}}"
-        if delivered is None:
-            return (f"To drop {case}: a row you added this round goes by leaving it out of the next "
-                    f"save; a row already delivered leaves only with {retire} — leaving a "
-                    f"delivered row out of a save KEEPS it.")
-        if case in delivered:
+        # ONE way for every kind of row (20 Nov 2026): "leave it out" was true only when no refused
+        # draft existed — a smaller save merges onto the draft and KEEPS what it leaves out (ONODE-78)
+        if delivered is not None and case in delivered:
             return (f"{case} is a DELIVERED row (on origin/main — it is judged even when you do not "
                     f"send it, and a save that leaves it out KEEPS it). To drop it send {retire}.")
-        return f"{case} is new in this file: to drop it, leave it out of your next save."
+        return (f"To drop {case} send {retire} in your next save — leaving it out KEEPS it (a save "
+                f"with fewer rows builds on your refused save's rows).")
 
     by_id = {o.id: o for o in obligations(contract)}
     for case, ids in r["unit_only"]:
@@ -674,7 +673,8 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
         errors.append(f"{oid} is proven by {len(cases)} rows ({', '.join(cases)}); acceptance "
                       f"proves each error at most {MAX_ROWS_PER_ERROR} times — once, plus one input "
                       f"that exists only at the HTTP boundary (a number sent as a string, a "
-                      f"malformed body). The other variants are unit edge cases; drop those rows."
+                      f"malformed body). The other variants are unit edge cases; drop those rows, each "
+                      f"with {{\"CaseID\": …, \"retire\": true}} (leaving a row out of a save keeps it)."
                       f"{how}")
     if r["missing"]:
         errors.append("Acceptance ids no row covers: " + "; ".join(
@@ -1530,15 +1530,21 @@ def _merge_partial_amendment(filename: str, rows):
         return rows, ""
     draft = _DRAFTS.get(_draft_key(filename))
     if draft:
+        # a retired row leaves the DRAFT too. ONODE-78 (20 Nov 2026): four rows her first save added
+        # were refused; leaving them out kept them (this merge), and `retire` was applied only to
+        # delivered rows — no way at all to drop a row she had added, so the round ended BLOCKED.
+        draft = [r for r in draft if _normalize_cell(r.get("CaseID")) not in retire]
         draft_ids = [_normalize_cell(r.get("CaseID")) for r in draft]
         given = {_normalize_cell(r.get("CaseID")): r for r in rows}
-        if given and len(given) < len(draft_ids):
+        if (given or retire) and (len(given) < len(draft_ids) or retire):
             merged = [given.get(cid, dict(r)) for cid, r in zip(draft_ids, draft)]
             merged += [given[cid] for cid in given if cid not in set(draft_ids)]
             merged = [{k: v for k, v in r.items() if k in CSV_COLUMNS} for r in merged]
+            gone = f"; {sorted(retire)} retired" if retire else ""
             return merged, (f"ℹ️ partial save onto your REFUSED save's rows (your draft): "
-                            f"{sorted(c for c in given if c in set(draft_ids))} replaced there; every other "
-                            f"row as you last sent it — not reset to origin/main")
+                            f"{sorted(c for c in given if c in set(draft_ids))} replaced there{gone}; every "
+                            f"other row as you last sent it — not reset to origin/main. A row leaves only "
+                            f"with {{\"CaseID\": …, \"retire\": true}}")
     if not found or not prev:
         return rows, ""
     prev_ids = [_normalize_cell(r.get("CaseID")) for r in prev]
