@@ -39,6 +39,30 @@ def budgets(contract: Optional[dict]) -> List[Dict]:
     return out
 
 
+def is_measurement_card(contract: Optional[dict]) -> bool:
+    """A card that only MEASURES what other cards delivered (20 Nov 2026): it declares performance
+    budgets and nothing to build — no file to touch, no schema change, no acceptance obligation of
+    its own, no other card's tests to amend. Its whole deliverable is a k6 script and a passing run.
+
+    Before, such a card had no path through the chain: no acceptance id meant "no QA work", so the
+    deploy step ran the regression and k6 never ran; the developer was asked to implement a card
+    with nothing to implement. ONE definition for the chain and Artemis's no-CSV guard."""
+    if not isinstance(contract, dict) or not budgets(contract):
+        return False
+    if any(str(f).strip() for f in contract.get("files_to_touch") or []):
+        return False
+    if contract.get("schema_changes"):
+        return False
+    try:
+        from core.amend_scope import cross_cards
+        from core.test_obligations import obligations
+        if cross_cards(contract) or any(o.acceptance for o in obligations(contract)):
+            return False
+    except Exception:  # noqa: BLE001 — unknown = not this kind of card; the normal path runs
+        return False
+    return True
+
+
 def validate(contract: Optional[dict]) -> List[str]:
     """Save-time check of the `performance` section (Prometheus)."""
     rows = (contract or {}).get("performance")
@@ -94,7 +118,9 @@ def brief(contract: Optional[dict], key: str, service: str) -> str:
             f"not delivered until k6 proves them on the deployed QA stack:\n" + "\n".join(lines) +
             f"\nWrite ONE k6 script: tests/{service}/perf/{key}.k6.js (ES module, `import http from "
             f"'k6/http'`). Read the target from `__ENV.BASE_URL`; tag every request with "
-            f"`{{ tags: {{ name: '<tag above>' }} }}`; put EXACTLY the thresholds above in "
+            f"`{{ tags: {{ name: '<tag above>' }} }}` (requests that only prepare data, in `setup()`, carry no "
+            f"such tag and count for no budget); the stack's MockServer is `__ENV.MOCK_URL` when a seed "
+            f"needs a dependency stubbed; put EXACTLY the thresholds above in "
             f"`export const options = {{ scenarios / thresholds }}` (one scenario per budget with "
             f"its vus and duration). Seed and clean up like any test (unique plates, keyed on "
             f"__VU/__ITER). Then call run_k6(script_path). k6's threshold verdict is the result — "
@@ -118,12 +144,13 @@ def script_problems(script_text: str, contract: Optional[dict]) -> List[str]:
     return problems
 
 
-def run(script_path: str, base_url: str, timeout_s: int = 900) -> Dict:
+def run(script_path: str, base_url: str, timeout_s: int = 900, mock_url: Optional[str] = None) -> Dict:
     """Run k6; return {"ok", "thresholds": {metric: {expr: ok}}, "output"}. ok = k6's verdict."""
     summary = os.path.join(tempfile.mkdtemp(prefix="k6_"), "summary.json")
     try:
         r = subprocess.run([K6_BIN, "run", "--quiet", "--summary-export", summary,
-                            "-e", f"BASE_URL={base_url.rstrip('/')}", script_path],
+                            "-e", f"BASE_URL={base_url.rstrip('/')}"]
+                           + (["-e", f"MOCK_URL={mock_url.rstrip('/')}"] if mock_url else []) + [script_path],
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout_s)
     except FileNotFoundError:

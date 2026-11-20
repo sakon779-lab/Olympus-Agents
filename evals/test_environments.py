@@ -159,7 +159,10 @@ try:
     from core.agent_context import set_issue_key  # noqa: E402
     seen = {}
     orig_run, orig_contract = pb.run, art._load_contract_for
-    pb.run = lambda path, base, timeout_s=900: seen.setdefault("base", base) and {"ok": True, "rc": 0, "thresholds": {}, "output": ""}
+    def _fake_run(path, base, timeout_s=900, mock_url=None):
+        seen.update(base=base, mock=mock_url)
+        return {"ok": True, "rc": 0, "thresholds": {}, "output": ""}
+    pb.run = _fake_run
     art._load_contract_for = lambda key: {}
     set_issue_key("ONODE-1")
     try:

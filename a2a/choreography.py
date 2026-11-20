@@ -264,10 +264,10 @@ def _acceptance_ids(key: str):
     return [o.id for o in obligations(contract) if o.acceptance]
 
 
-def _no_qa_work(key: str) -> bool:
-    """Nothing for the test designer or the QA automator: no acceptance obligation of its own AND no
-    other card's delivered tests to amend. A test-maintenance card (8 Nov 2026: make the txn_id the
-    mocks of ONODE-8/ONODE-12 hand out each test's own) has no acceptance id of its own — its whole
+def _no_test_design(key: str) -> bool:
+    """Nothing for the test designer: no acceptance obligation of its own AND no other card's
+    delivered tests to amend. A test-maintenance card (8 Nov 2026: make the txn_id the mocks of
+    ONODE-8/ONODE-12 hand out each test's own) has no acceptance id of its own — its whole
     deliverable is `modifies.cards` — and the old shortcut skipped Athena and Artemis for it."""
     if _acceptance_ids(key) != []:
         return False
@@ -276,6 +276,32 @@ def _no_qa_work(key: str) -> bool:
         from core.amend_scope import cross_cards
         return not cross_cards(get_design_contract(key) or {})
     except Exception:  # noqa: BLE001 — unknown = the normal path runs
+        return False
+
+
+def _has_perf_budgets(key: str) -> bool:
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.perf_budget import budgets
+        return bool(budgets(get_design_contract(key) or {}))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _no_qa_work(key: str) -> bool:
+    """Nothing for the QA automator either: no test design AND no performance budget. A budget is
+    QA work with no CSV row — k6 on the perf stack (20 Nov 2026: a measure-only card had no
+    acceptance id, so the deploy step ran the regression and k6 never ran)."""
+    return _no_test_design(key) and not _has_perf_budgets(key)
+
+
+def _measurement_only(key: str) -> bool:
+    """A card that only measures delivered endpoints (core/perf_budget.is_measurement_card)."""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.perf_budget import is_measurement_card
+        return is_measurement_card(get_design_contract(key))
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -301,7 +327,7 @@ def on_design_approved_athena(event):
     # (ONODE-17: an operational script a person runs from a runbook). Athena was asked anyway,
     # every row shape was refused — correctly — and the round died after 8 rejections with no way
     # to finish. The contract decides: no acceptance obligation → no test design round.
-    if not payload.get("gaps") and _no_qa_work(key):
+    if not payload.get("gaps") and _no_test_design(key):
         logger.info(f"🧪 {key}: the contract has no acceptance obligations — no test design round")
         return [make_event("testcsv.approved", {"issue_key": key, "no_acceptance": True})]
     settings.CURRENT_AGENT_NAME = "Athena"
@@ -459,23 +485,31 @@ def _maintenance_only(key: str) -> bool:
     return is_maintenance_card(c)
 
 
-def _deliver_contract_branch(key: str):
+def _deliver_contract_branch(key: str, kind: str = "maintenance"):
     """No LLM: put the card's branch (the contract Prometheus pushed) up as a PR and hand it to gate 3.
     ONODE-38 (8 Nov 2026): a test-maintenance card was given to Hephaestus as "Implement ONODE-38";
     with every obligation at the unit layer his DoD made him write a 234-line app-repo test that
     re-implements the contract's oracle and tests it against itself. Nothing in the app changes;
-    the only deliverable on the app side is the contract file reaching main."""
+    the only deliverable on the app side is the contract file reaching main. A measure-only card
+    (`kind="measurement"`, 20 Nov 2026) is the same on the app side: its deliverable is a k6 run."""
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from core.tools.git_ops import create_pr, git_setup_workspace
     out = str(git_setup_workspace(key, agent_name="hephaestus", job_id="design"))
     if out.startswith("❌"):
-        logger.error(f"📄 {key}: maintenance card — the contract branch could not be checked out: {out[:200]}")
+        logger.error(f"📄 {key}: {kind} card — the contract branch could not be checked out: {out[:200]}")
         return []
-    pr = str(create_pr(f"{key}: design contract (test-maintenance card — no application change)",
-                       f"{key} amends other cards' delivered tests (`modifies.cards`); the application "
-                       f"does not change. This PR carries the card's design contract so it reaches main "
-                       f"with the cards it amends. Opened by the chain, no agent round."))
-    logger.info(f"📄 {key}: maintenance card — contract PR, no Hephaestus round: {pr[:160]}")
+    if kind == "measurement":
+        title = f"{key}: design contract (measure-only card — no application change)"
+        body = (f"{key} measures endpoints other cards delivered (the contract's `performance` budgets); "
+                f"the application does not change. This PR carries the card's design contract; the QA "
+                f"side writes and runs the k6 script on the perf stack. Opened by the chain, no agent round.")
+    else:
+        title = f"{key}: design contract (test-maintenance card — no application change)"
+        body = (f"{key} amends other cards' delivered tests (`modifies.cards`); the application "
+                f"does not change. This PR carries the card's design contract so it reaches main "
+                f"with the cards it amends. Opened by the chain, no agent round.")
+    pr = str(create_pr(title, body))
+    logger.info(f"📄 {key}: {kind} card — contract PR, no Hephaestus round: {pr[:160]}")
     mode = settings.gate3_mode_for(key)
     diff = _hephaestus_diff(key)
     if mode not in ("advisory", "blocking", "auto") or not diff:
@@ -487,6 +521,8 @@ def on_design_approved_hephaestus(event):
     key = _key(event)
     if _maintenance_only(key):
         return _deliver_contract_branch(key)
+    if _measurement_only(key):
+        return _deliver_contract_branch(key, kind="measurement")
     # A round that only corrected disputed CSV rows changes no code. ONODE-53 (9 Nov 2026): every
     # dispute-only Athena round still started a full Hephaestus LLM round. It re-read the card,
     # re-ran the tests, found nothing to change and ended with "nothing new to review". When the
@@ -967,7 +1003,7 @@ def on_code_rejected(event):
     # A test-maintenance card's PR carries only its contract (no developer round wrote it): a
     # gate-3 gap is a gap in the CONTRACT, and the designer revises it — never Hephaestus, who
     # would have no code to write (ONODE-38, 8 Nov 2026).
-    if _maintenance_only(key):
+    if _maintenance_only(key) or _measurement_only(key):
         n = _MAINT_GATE3_ROUNDS.get(key, 0)
         if n >= GATE3_MAX_REVISIONS:
             logger.info(f"gate3: maintenance card {key} rejected {n} time(s) — over to a human")

@@ -608,7 +608,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `(:PerfRun)-[:MEASURED]->(:Ticket)`, with the deployed commit. `python -m core.perf_results [KEY|PROJECT]`
   prints the trend per endpoint. Until then no ONODE contract had ever declared `performance`, so k6 had never
   run on a card (the perf stack was deployed every card and measured nothing).
-  `evals/test_perf_budget.py` runs real k6 against a throwaway local server.
+  **A card that only MEASURES has a path (20 Nov 2026, `perf_budget.is_measurement_card`):** budgets,
+  `files_to_touch: []`, no `schema_changes`, no acceptance id, no `modifies.cards`. Before, no acceptance id
+  meant "no QA work" — the deploy step ran the regression and k6 never ran — and the developer was asked to
+  implement nothing. Now Athena and Hephaestus are skipped (the chain opens the contract PR itself, as for a
+  test-maintenance card), Artemis gets the card (his missing CSV is expected), and k6 gets `__ENV.MOCK_URL`
+  (the perf stack's MockServer) for a `setup()` seed that needs a dependency stubbed.
+  `evals/test_perf_budget.py` runs real k6 against a throwaway local server; `evals/test_measurement_card.py`.
 - **A card that waits on something points at it (13 Nov 2026, `core/blocked_by.py`).** A contract MAY declare
   `"blocked_by": [{"reason", "evidence"}]`; every evidence item is OPENED, no LLM — a file[:lines] in the project repo
   (origin/main, else the card's branch), a card key (KB, else Jira), a commit (`git cat-file`), a URL (< 400). No evidence

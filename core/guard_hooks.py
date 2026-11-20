@@ -223,6 +223,15 @@ def no_csv_after(ctx):
                            f"(modifies.cards — {listed}). Read those cards' CSVs (their rows were amended), "
                            f"rewrite exactly those tests in their spec files by CaseID, run the suite, "
                            f"publish. Nothing else.")
+        # A measure-only card (20 Nov 2026) has no CSV either: its deliverable is the k6 script its
+        # first message's PERFORMANCE BUDGETS describe
+        from core.perf_budget import is_measurement_card
+        if key and fp.endswith(f"{key}.csv") and is_measurement_card(contract):
+            return Rewrite(f"ℹ️ {key} has no test design CSV of its own, and none is expected: it is a "
+                           f"measure-only card. Its work is the k6 script named in the PERFORMANCE BUDGETS "
+                           f"of your first message: write it with those thresholds verbatim, run_k6 it, "
+                           f"run the project's checks (the regression must stay green), publish. No "
+                           f"functional spec of its own.")
     except Exception:  # noqa: BLE001 — the normal guard below decides
         pass
     logger.warning("⛔ NO-CSV GUARD tripped — instructing Artemis to STOP (no improvising).")

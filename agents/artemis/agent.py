@@ -671,7 +671,8 @@ def run_k6(script_path: str) -> str:
     with envs.exclusive("perf") as held:
         if not held:
             return "❌ k6 NOT RUN — another exclusive run held the machine for 30 minutes"
-        res = pb.run(full, base)
+        mock = (perf or {}).get("mock_url") or (deploy.get("mock_url") if isinstance(deploy, dict) else None)
+        res = pb.run(full, base, mock_url=mock)
     # EVERY run is kept — the measured numbers, not only the verdict (core/perf_results): before,
     # the summary lived in a temp folder and a trend could never be read (19 Nov 2026)
     from core import perf_results as pr
