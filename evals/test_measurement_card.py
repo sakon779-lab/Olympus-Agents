@@ -97,6 +97,22 @@ finally:
     ac.get_design_contract, fo.read_file, go.run_git_cmd = _o
     set_issue_key(None)
 
+print("\n== 3b. the deploy smoke does not send a measurement as a request (ONODE-76) ==")
+settings.CURRENT_AGENT_NAME = "Hermes"
+import agents.hermes.agent as he  # noqa: E402
+ONODE76 = dict(MEASURE, worked_examples=[
+    {"input": {"endpoint": "POST /passes/quote", "p95_ms": 210, "error_rate": 0.0, "budget_p95_ms": 300,
+               "budget_error_rate": 0.01}, "expected": {"outcome": "PASSED", "exit_code": 0}}] * 3)
+_o = ac.get_design_contract
+ac.get_design_contract = lambda key: ONODE76
+try:
+    ok, rep = he._smoke_test("ONODE-76", {"url": "http://127.0.0.1:9"}, ".")
+    check("a measure-only card's smoke is skipped with the reason, never POSTed (port 9 would refuse)",
+          ok and "measure-only" in rep, rep)
+finally:
+    ac.get_design_contract = _o
+settings.CURRENT_AGENT_NAME = "Themis"
+
 print("\n== 4. the brief names the mock and the unmeasured setup ==")
 b = pb.brief(MEASURE, "ONODE-99", "node_demo")
 check("the brief says setup() requests count for no budget and names __ENV.MOCK_URL",

@@ -576,6 +576,16 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
         return True, ("contract has no HTTP endpoint/worked_examples — smoke test skipped"
                       if not (contract.get("endpoints") and not endpoints)
                       else "the card's surface is not HTTP (e.g. an operator SCRIPT) — smoke test skipped")
+    # A measure-only card (core/perf_budget) names endpoints OTHER cards delivered, and its worked
+    # examples are measurements ({"p95_ms": 210, …} → PASSED), not requests. ONODE-76 (20 Nov 2026):
+    # the smoke POSTed that measurement to /passes/quote, got the 400 the endpoint rightly gives, and
+    # failed a deploy that changed no code. The contract-surface check (each endpoint answers by its
+    # method) and the regression cover what those endpoints do; k6 measures them.
+    from core.perf_budget import is_measurement_card
+    if is_measurement_card(contract):
+        return True, ("measure-only card — its examples are measurements, not requests; the endpoints "
+                      "are other cards' (contract surface + regression cover them), k6 measures them — "
+                      "smoke test skipped")
 
     ep = endpoints[0]
     # A templated path ({id}, {booking_id}, …) resolves to 1 — the contract's setup convention

@@ -80,8 +80,9 @@ Output ONE JSON object with EXACTLY these keys:
   vus 1..200 (one machine, not a farm). A budget nobody asked for is a gate nobody needs — omit it.
   **A card that only MEASURES endpoints other cards delivered** (no behaviour change): `endpoints` =
   the delivered ones it measures, `performance` = its budgets, `files_to_touch: []`, no
-  `schema_changes`, and every worked example / rule restates delivered behaviour, so put each id at
-  `unit` in `test_layers` (a budget is not a QA row — k6 proves it). The chain then skips the
+  `schema_changes`, and every id at `unit` in `test_layers` (a budget is not a QA row — k6 proves
+  it). Its worked examples may be the budget verdict (measured p95 / error rate → PASSED / CROSSED);
+  the deploy smoke knows such a card and does not send them as requests. The chain then skips the
   developer and the test designer, and QA writes and runs only the k6 script.
 - `worked_examples` — list of `{ "input": <request body>, "expected": <expected response body, MINUS any runtime/DB-generated field> }`. AT LEAST 3. These are the GROUND-TRUTH anchors — Hephaestus's code and Athena's tests are both correct only if they reproduce these. Cover a normal case, a boundary, and an error case. ⚠️ `expected` must contain ONLY values DERIVABLE from the input (echoed fields + computed/rule results + fixed defaults) — NEVER an auto-increment `id`, a timestamp, or any DB/server-assigned value (see rules-as-code rule C). Those can't be reproduced by `expected(payload)` and will loop the save forever.
   ⚠️ **A LENGTH BOUNDARY IS WRITTEN AS A LENGTH, NEVER TYPED.** "reason longer than 200 characters" is
