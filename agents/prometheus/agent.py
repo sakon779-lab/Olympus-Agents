@@ -1489,6 +1489,12 @@ def _parse_error_hint(raw: str, err: Exception) -> str:
             "nullable shape as a STRING instead: "
             "\"session\": \"object {id, lot_id, spot_id, driver, start, end, checkin_at} — null "
             "when there is no active session\".")
+    if re.search(r"[\"']\s*\+\s*[\"'\w(]|\.repeat\s*\(|\.join\s*\(|\*\s*\d+\s*[,}\]]", text):
+        hints.append(
+            "💡 JSON has no expressions — `\"/passes/\" + \"1\".repeat(200)` (or `\"x\" * 200`) is "
+            "code, not a value. A long value is described by its LENGTH as an input field of its own "
+            "(`\"id_length\": 200`, `\"id_char\": \"1\"`) next to the templated path "
+            "(`\"path\": \"/passes/{id}\"`); never build or type the value itself.")
     if re.search(r"^\s*(//|#)", text, re.MULTILINE):
         hints.append("💡 JSON has no comments — delete every `//` and `#` line from the block.")
     if re.search(r",\s*[}\]]", text):
@@ -2294,7 +2300,9 @@ MAX_IDENTICAL_REJECTIONS = 6
 
 def _count_rejection(text, last: str, count: int):
     """(signature, how many times in a row) for a save rejection's text."""
-    sig = re.sub(r"\s+", " ", str(text))[:400]
+    # a memory address (`<ast.Constant object at 0x…>`) differs on every call: ONODE-78's identical
+    # parse refusal never counted as identical and ran 22 times to max_steps (20 Nov 2026)
+    sig = re.sub(r"\s+", " ", re.sub(r"0x[0-9a-fA-F]+", "0x…", str(text)))[:400]
     return (sig, count + 1) if sig == last else (sig, 1)
 
 
@@ -2442,11 +2450,16 @@ def _parse_contract_arg(content):
         return content, None
     try:
         return json.loads(content), None
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as je:
         try:
             return ast.literal_eval(content), None
-        except (ValueError, SyntaxError) as e:
-            return None, str(e)
+        except (ValueError, SyntaxError):
+            # JSON's own error names the line and column; literal_eval's is "malformed node or
+            # string … <ast.Constant object at 0x…>", which names nothing. ONODE-78 (20 Nov 2026)
+            # got that 22 times for `"path": "/passes/" + "1".repeat(200)` and never found it.
+            lines = content.splitlines()
+            at = lines[je.lineno - 1].strip()[:200] if 0 < je.lineno <= len(lines) else ""
+            return None, f"{je.msg} at line {je.lineno} column {je.colno}" + (f": `{at}`" if at else "")
 
 
 def _card_request_fields(description: str) -> set:

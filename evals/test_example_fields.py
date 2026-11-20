@@ -142,6 +142,17 @@ check("...an entry with no qa_isolation is still refused", bool(_check_shared_st
 check("a card with no cross-request state is untouched",
       _check_shared_state({"summary": "quote a pass price", "business_rules": ["price = rate * months"]}) == [])
 
+print("\n== an expression in the JSON block is named, and its refusal counts (ONODE-78, 20 Nov 2026) ==")
+_bad = '{\n  "worked_examples": [\n    {"input": {"path": "/passes/" + "1".repeat(200), "id_length": 200}}\n  ]\n}'
+_r = _pa.save_design_contract("ONODE-78.json", _bad)
+check("the refusal names JSON's line and column and quotes the line, not an ast node",
+      "line 3 column" in _r and '"1".repeat(200)' in _r and "ast." not in _r, _r)
+check("…and says JSON has no expressions: give the length as its own field",
+      "no expressions" in _r and '"id_length": 200' in _r, _r)
+_s1, _ = _pa._count_rejection("x <ast.Constant object at 0x000001E1CD1F9D50>", "", 0)
+_, _n = _pa._count_rejection("x <ast.Constant object at 0x000001E1CD1F9570>", _s1, 1)
+check("two refusals that differ only by a memory address count as identical", _n == 2)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
