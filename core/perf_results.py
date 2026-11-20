@@ -167,7 +167,12 @@ def runs(scope: str = "") -> List[Dict]:
 
 
 def _fmt(v, unit=""):
-    return "—" if v is None else (f"{v:.1f}{unit}" if isinstance(v, float) else f"{v}{unit}")
+    # a rate (0.01) is not a latency: one decimal place printed the 1% budget as "0.0"
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        return f"{v:.1f}{unit}" if abs(v) >= 1 else f"{v:g}{unit}"
+    return f"{v}{unit}"
 
 
 def report(scope: str = "") -> str:
