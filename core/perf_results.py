@@ -21,13 +21,15 @@ The Postgres and graph copies are best-effort and loud; the jsonl line is always
 import json
 import os
 import subprocess
-import time
 import uuid
 from typing import Dict, List, Optional
 
 
 def _path() -> str:
-    d = os.getenv("PERF_RESULTS_DIR") or os.path.join("logs", "perf")
+    # anchored to the Olympus checkout, never the caller's cwd: a run started from another folder (a
+    # Jenkins workspace, a worktree) wrote a second ledger nobody read (21 Nov 2026)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    d = os.getenv("PERF_RESULTS_DIR") or os.path.join(root, "logs", "perf")
     return os.path.join(d, "runs.jsonl")
 
 
@@ -57,9 +59,18 @@ def per_budget(budgets: List[Dict], res: Dict) -> List[Dict]:
             "requests": reqs.get("count") if reqs.get("count") is not None else (
                 int(failed.get("passes", 0) + failed.get("fails", 0)) if ("passes" in failed or "fails" in failed)
                 else None),
-            "held": bool(held) and all(held.values()),
         })
+        n = rows[-1]["requests"]
+        # a threshold over NO samples passes in k6 — ONODE-76's second run sent 0 GETs (its setup made
+        # no pass) and "held" its GET budget (21 Nov 2026). A budget that measured nothing is not held.
+        rows[-1]["measured_nothing"] = not n
+        rows[-1]["held"] = bool(held) and all(held.values()) and bool(n)
     return rows
+
+
+def unmeasured(rec: Dict) -> List[str]:
+    """The endpoints of a kept run whose budget saw no request at all."""
+    return [b["endpoint"] for b in rec.get("budgets") or [] if b.get("measured_nothing")]
 
 
 def app_commit(key: str) -> str:
@@ -75,14 +86,21 @@ def app_commit(key: str) -> str:
 
 
 def record(key: str, script: str, target: str, budgets: List[Dict], res: Dict,
-           commit: Optional[str] = None) -> Dict:
-    """Keep one k6 run. Returns the record (with its id)."""
+           commit: Optional[str] = None, source: str = "artemis") -> Dict:
+    """Keep one k6 run. Returns the record (with its id). `source` says who ran it: "artemis" (the
+    card's own round) or the CI run that re-measured every script (`jenkins-perf-<build>`)."""
     key = str(key or "").upper()
-    rec = {"id": f"perf-{uuid.uuid4().hex[:10]}", "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    # the offset rides along: a naive local time went into TIMESTAMPTZ as UTC, 7 h in the future on a
+    # Bangkok machine (21 Nov 2026) — every Grafana panel would have drawn the run in the wrong place
+    from datetime import datetime
+    rec = {"id": f"perf-{uuid.uuid4().hex[:10]}", "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+           "source": str(source or "artemis"),
            "issue_key": key, "project": key.split("-")[0] if key else "", "target": target,
            "script": os.path.basename(str(script or "")), "commit": app_commit(key) if commit is None else commit,
-           "ok": bool(res.get("ok")), "rc": res.get("rc"), "budgets": per_budget(budgets, res),
+           "rc": res.get("rc"), "budgets": per_budget(budgets, res),
            "thresholds": res.get("thresholds") or {}}
+    # the run is ok when k6 says so AND every budget saw requests (a threshold over none "passes")
+    rec["ok"] = bool(res.get("ok")) and not unmeasured(rec)
     try:
         p = _path()
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
@@ -101,7 +119,9 @@ _PG_DDL = """CREATE TABLE IF NOT EXISTS perf_runs (
     target VARCHAR, commit VARCHAR, vus INTEGER, duration VARCHAR, p95_budget_ms DOUBLE PRECISION,
     max_error_rate DOUBLE PRECISION, p95_ms DOUBLE PRECISION, avg_ms DOUBLE PRECISION,
     max_ms DOUBLE PRECISION, error_rate DOUBLE PRECISION, requests BIGINT, held BOOLEAN, run_ok BOOLEAN,
-    PRIMARY KEY (run_id, endpoint))"""
+    source VARCHAR, PRIMARY KEY (run_id, endpoint))"""
+# the table predates `source` (21 Nov 2026): CREATE IF NOT EXISTS never adds a column to it
+_PG_MIGRATE = "ALTER TABLE perf_runs ADD COLUMN IF NOT EXISTS source VARCHAR"
 
 
 def _to_postgres(rec: Dict) -> None:
@@ -111,18 +131,20 @@ def _to_postgres(rec: Dict) -> None:
         eng = create_engine(settings.DATABASE_URI)
         with eng.begin() as c:
             c.execute(text(_PG_DDL))
+            c.execute(text(_PG_MIGRATE))
             for b in rec["budgets"]:
                 c.execute(text("""INSERT INTO perf_runs (run_id, endpoint, issue_key, project, ran_at, target,
                         commit, vus, duration, p95_budget_ms, max_error_rate, p95_ms, avg_ms, max_ms, error_rate,
-                        requests, held, run_ok)
-                    VALUES (:id, :ep, :k, :p, :ts, :tg, :c, :vus, :dur, :bud, :mer, :p95, :avg, :mx, :er, :n, :held, :ok)
+                        requests, held, run_ok, source)
+                    VALUES (:id, :ep, :k, :p, :ts, :tg, :c, :vus, :dur, :bud, :mer, :p95, :avg, :mx, :er, :n, :held, :ok,
+                            :src)
                     ON CONFLICT (run_id, endpoint) DO NOTHING"""),
                           {"id": rec["id"], "ep": b["endpoint"], "k": rec["issue_key"], "p": rec["project"],
                            "ts": rec["ts"], "tg": rec["target"], "c": rec["commit"], "vus": b.get("vus"),
                            "dur": b.get("duration"), "bud": b.get("p95_budget_ms"), "mer": b.get("max_error_rate"),
                            "p95": b.get("p95_ms"), "avg": b.get("avg_ms"), "mx": b.get("max_ms"),
                            "er": b.get("error_rate"), "n": b.get("requests"), "held": b.get("held"),
-                           "ok": rec["ok"]})
+                           "ok": rec["ok"], "src": rec.get("source")})
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ perf run {rec['id']}: Postgres copy failed: {str(e)[:160]}")
 
@@ -135,11 +157,11 @@ def _to_graph(rec: Dict) -> None:
             with d.session() as s:
                 s.run("""MERGE (r:PerfRun {id: $id})
                          SET r.ran_at = $ts, r.ok = $ok, r.target = $target, r.commit = $commit,
-                             r.script = $script, r.issue_key = $key, r.budgets = $budgets
+                             r.script = $script, r.issue_key = $key, r.budgets = $budgets, r.source = $source
                          WITH r OPTIONAL MATCH (t:Ticket {id: $key})
                          FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END | MERGE (r)-[:MEASURED]->(t))""",
                       id=rec["id"], ts=rec["ts"], ok=rec["ok"], target=rec["target"], commit=rec["commit"],
-                      script=rec["script"], key=rec["issue_key"],
+                      script=rec["script"], key=rec["issue_key"], source=rec.get("source"),
                       budgets=json.dumps(rec["budgets"], ensure_ascii=False))
         finally:
             d.close()
@@ -188,6 +210,7 @@ def report(scope: str = "") -> str:
         lines.append(f"\n{ep}")
         for r, b in items:
             lines.append(f"  {r['ts']}  {r['issue_key']:<10} {r.get('commit') or '?':<9} "
+                         f"{str(r.get('source') or 'artemis')[:20]:<20} "
                          f"{'held  ' if b.get('held') else 'CROSSED'} p95 {_fmt(b.get('p95_ms'), 'ms')} "
                          f"(budget {_fmt(b.get('p95_budget_ms'), 'ms')}) · errors {_fmt(b.get('error_rate'))} "
                          f"(max {_fmt(b.get('max_error_rate'))}) · {b.get('vus')} VUs {b.get('duration')} · "

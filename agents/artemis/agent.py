@@ -682,6 +682,14 @@ def run_k6(script_path: str) -> str:
     lines += [f"  📈 {b['endpoint']}: p95 {b.get('p95_ms')} ms (budget {b.get('p95_budget_ms')}), "
               f"error rate {b.get('error_rate')}, {b.get('requests')} requests" for b in rec["budgets"]]
     lines.append(f"  🗂️ kept as {rec['id']} (logs/perf/runs.jsonl · Postgres perf_runs · KB PerfRun)")
+    empty = pr.unmeasured(rec)
+    if empty:
+        # k6 passes a threshold that saw no request (ONODE-76, 21 Nov 2026): green, measuring nothing
+        res = dict(res, ok=False)
+        lines.append(f"  ❌ measured NOTHING for {', '.join(empty)}: 0 requests carried its tag — its scenario "
+                     f"never sent one (a setup() that seeded nothing, a scenario that returns early). k6 calls "
+                     f"that held; it is not. Make the seed unique per run and fail() when there is nothing "
+                     f"to measure.")
     head = "⚡ k6 PASSED — every budget held" if res["ok"] else "⚡ k6 FAILED"
     return f"{head} (exit {res.get('rc')}, target {base})\n" + "\n".join(lines) + \
         ("" if res["ok"] else f"\n--- k6 output (tail) ---\n{res['output'][-1500:]}")

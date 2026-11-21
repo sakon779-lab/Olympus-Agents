@@ -123,7 +123,11 @@ def brief(contract: Optional[dict], key: str, service: str) -> str:
             f"needs a dependency stubbed; put EXACTLY the thresholds above in "
             f"`export const options = {{ scenarios / thresholds }}` (one scenario per budget with "
             f"its vus and duration). Seed and clean up like any test (unique plates, keyed on "
-            f"__VU/__ITER). Then call run_k6(script_path). k6's threshold verdict is the result — "
+            f"__VU/__ITER, AND unique per RUN — the script is re-run nightly against the same database, so "
+            f"a txn_id or plate fixed per VU is taken the second time: build them from a run stamp made "
+            f"in setup(), e.g. `const run = Date.now().toString(36)`). There is no DELETE endpoint to "
+            f"clean up with. A scenario that has nothing to measure must `fail()` (import from 'k6'), "
+            f"never return quietly: a budget that saw 0 requests is NOT held. Then call run_k6(script_path). k6's threshold verdict is the result — "
             f"never loosen a threshold to make it pass; a budget the system cannot meet is a "
             f"finding to report.")
 

@@ -158,6 +158,10 @@ try:
     import tempfile  # noqa: E402
     from core.agent_context import set_issue_key  # noqa: E402
     seen = {}
+    # run_k6 keeps every run (core/perf_results): this fake one must reach no real ledger — until 21
+    # Nov 2026 each eval run wrote an ONODE-1 "X.k6.js" row into Postgres perf_runs and the KB
+    os.environ["PERF_RESULTS_DIR"] = tempfile.mkdtemp(prefix="perf_env_eval_")
+    os.environ["PERF_RESULTS_STORES"] = "0"
     orig_run, orig_contract = pb.run, art._load_contract_for
     def _fake_run(path, base, timeout_s=900, mock_url=None):
         seen.update(base=base, mock=mock_url)

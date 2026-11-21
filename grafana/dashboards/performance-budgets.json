@@ -1,0 +1,124 @@
+{
+  "uid": "olympus-perf-budgets",
+  "title": "Performance Budgets",
+  "description": "Every k6 run kept by core/perf_results (Postgres perf_runs): Artemis's run in a card's round and the nightly Olympus-<P>-Perf job. A budget that measured nothing (0 requests) is shown as not held.",
+  "tags": ["olympus", "perf", "k6"],
+  "timezone": "Asia/Bangkok",
+  "schemaVersion": 38,
+  "version": 1,
+  "id": null,
+  "time": {"from": "now-30d", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Project",
+        "type": "query",
+        "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+        "definition": "SELECT DISTINCT project FROM perf_runs ORDER BY 1",
+        "query": {"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "editorMode": "code", "format": "table",
+                  "rawSql": "SELECT DISTINCT project FROM perf_runs ORDER BY 1", "refId": "tempvar"},
+        "refresh": 1, "sort": 1, "includeAll": false, "multi": false,
+        "current": {"selected": true, "text": "ONODE", "value": "ONODE"}, "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Budgets crossed in range",
+      "description": "Runs × endpoints that did not hold: p95 or error rate over budget, or nothing measured.",
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 0},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"},
+                                   "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}},
+                      "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value"},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT count(*) AS crossed FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) AND NOT COALESCE(held, false)"}]
+    },
+    {
+      "type": "stat",
+      "title": "Runs in range",
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 0},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "none", "graphMode": "none", "textMode": "value"},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT count(DISTINCT run_id) AS runs FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at)"}]
+    },
+    {
+      "type": "stat",
+      "title": "Closest to its budget (latest run)",
+      "description": "The endpoint whose latest p95 uses the largest share of its budget.",
+      "gridPos": {"h": 5, "w": 12, "x": 12, "y": 0},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "color": {"mode": "thresholds"},
+                                   "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 70}, {"color": "red", "value": 100}]}},
+                      "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^share$/", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name"},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "WITH latest AS (SELECT DISTINCT ON (endpoint) endpoint, p95_ms, p95_budget_ms FROM perf_runs WHERE project = '$project' ORDER BY endpoint, ran_at DESC) SELECT endpoint AS name, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS share FROM latest ORDER BY share DESC NULLS LAST LIMIT 1"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 as a share of its budget (%)",
+      "description": "100% = the budget. Every endpoint on one scale, whatever its budget is.",
+      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 5},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "color": {"mode": "palette-classic"},
+                                   "custom": {"drawStyle": "line", "lineWidth": 2, "pointSize": 6, "showPoints": "always", "spanNulls": true,
+                                              "thresholdsStyle": {"mode": "line+area"}},
+                                   "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "red", "value": 100}]}},
+                      "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 (ms)",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 14},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "ms", "min": 0, "color": {"mode": "palette-classic"},
+                                   "custom": {"drawStyle": "line", "lineWidth": 2, "pointSize": 6, "showPoints": "always", "spanNulls": true}},
+                      "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, p95_ms AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Error rate",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 14},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "color": {"mode": "palette-classic"},
+                                   "custom": {"drawStyle": "line", "lineWidth": 2, "pointSize": 6, "showPoints": "always", "spanNulls": true}},
+                      "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, error_rate AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+    },
+    {
+      "type": "table",
+      "title": "Latest run per endpoint",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 22},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"custom": {"align": "auto"}},
+                      "overrides": [
+                        {"matcher": {"id": "byName", "options": "p95 ms"}, "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}]},
+                        {"matcher": {"id": "byName", "options": "budget ms"}, "properties": [{"id": "unit", "value": "ms"}]},
+                        {"matcher": {"id": "byName", "options": "% of budget"}, "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1},
+                          {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                          {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 70}, {"color": "red", "value": 100}]}}]},
+                        {"matcher": {"id": "byName", "options": "error rate"}, "properties": [{"id": "unit", "value": "percentunit"}]},
+                        {"matcher": {"id": "byName", "options": "max error"}, "properties": [{"id": "unit", "value": "percentunit"}]},
+                        {"matcher": {"id": "byName", "options": "held"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                          {"id": "mappings", "value": [{"type": "value", "options": {"true": {"text": "held", "color": "green"}, "false": {"text": "CROSSED", "color": "red"}}}]}]}
+                      ]},
+      "options": {"showHeader": true},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT DISTINCT ON (endpoint) endpoint, issue_key AS card, p95_ms AS \"p95 ms\", p95_budget_ms AS \"budget ms\", 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS \"% of budget\", error_rate AS \"error rate\", max_error_rate AS \"max error\", requests, vus AS \"VUs\", duration, held, COALESCE(source, 'artemis') AS source, \"commit\", ran_at AS \"ran at\" FROM perf_runs WHERE project = '$project' ORDER BY endpoint, ran_at DESC"}]
+    }
+  ]
+}

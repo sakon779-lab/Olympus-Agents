@@ -614,6 +614,23 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   implement nothing. Now Athena and Hephaestus are skipped (the chain opens the contract PR itself, as for a
   test-maintenance card), Artemis gets the card (his missing CSV is expected), and k6 gets `__ENV.MOCK_URL`
   (the perf stack's MockServer) for a `setup()` seed that needs a dependency stubbed.
+  **The perf regression = a Jenkins job (21 Nov 2026, `tools/run_perf.py`).** Artemis runs a card's script
+  once; a later card that slowed an endpoint and declared no budget was never measured. QA repo
+  `jenkins/jobs.groovy` → `Olympus-ONODE-Perf` (H 3, `jenkins/perf.Jenkinsfile`) runs on the HOST node
+  (`olympus-host`: a load test through Docker's network measures the network; it must hold the same
+  `environments.exclusive("perf")` lock run_k6 holds) and calls `python -m tools.run_perf <P> --qa-dir
+  <checkout> --service <folder> --junit … --source jenkins-perf-<n>`: every `tests/<svc>/perf/<KEY>.k6.js` on
+  main, held to ITS card's contract budgets (a loosened script is an error, never run), the same ledger tagged
+  with `source`, JUnit one case per threshold (exit 0 held · 3 crossed = UNSTABLE · 2 could not measure).
+  Grafana **Performance Budgets** (`grafana/dashboards/performance-budgets.json`) reads `perf_runs`: p95 as a
+  share of its budget, p95, error rate, latest run per endpoint. Found while building it: **k6 passes a
+  threshold over zero samples** — ONODE-76's second run sent 0 GETs (its setup seeded nothing: a txn_id fixed
+  per VU is taken on a re-run, and there is no DELETE to clean up with) and "held" the GET budget; a budget
+  with 0 requests is now not held everywhere (`perf_results.unmeasured`, run_k6, run_perf), and the brief says
+  seeds are unique per RUN and an empty scenario must `fail()`. Also: the ledger path is anchored to the
+  checkout (a run from a worktree wrote a second ledger), `ts` carries its UTC offset (a naive Bangkok time
+  went into TIMESTAMPTZ 7 h in the future), and `test_environments` no longer writes a fake run into the real
+  stores. `evals/test_run_perf.py`, `evals/test_perf_budget.py` §3c.
   `evals/test_perf_budget.py` runs real k6 against a throwaway local server; `evals/test_measurement_card.py`.
 - **A card that waits on something points at it (13 Nov 2026, `core/blocked_by.py`).** A contract MAY declare
   `"blocked_by": [{"reason", "evidence"}]`; every evidence item is OPENED, no LLM — a file[:lines] in the project repo

@@ -112,6 +112,24 @@ else:
           len(kept) == 2 and kept[0]["ok"] and not kept[1]["ok"], kept)
     rep = pr.report("ZZP")
     check("…and the report lists them per endpoint", "POST /passes" in rep and "CROSSED" in rep and "held" in rep, rep)
+    print("\n== 3c. a budget that measured NOTHING is not held (ONODE-76, 21 Nov 2026) ==")
+    srv2 = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv2.serve_forever, daemon=True).start()
+    base2 = f"http://127.0.0.1:{srv2.server_address[1]}"
+    empty_p = os.path.join(d, "empty.k6.js")
+    # the threshold is there, the tagged request never goes out — ONODE-76's GET scenario after a setup
+    # that seeded nothing
+    open(empty_p, "w", encoding="utf-8").write(GOOD.replace(
+        "http.post(`${__ENV.BASE_URL}/passes`, '{}', { tags: { name: 'post_passes' } });", "return;"))
+    r0 = pb.run(empty_p, base2, 120)
+    srv2.shutdown()
+    check("k6 itself calls a threshold over zero samples passed (why the platform must not trust it)",
+          r0["rc"] == 0, r0)
+    rec0 = pr.record("ZZP-2", empty_p, base2, pb.budgets(CONTRACT), r0, commit="abc1234")
+    b0 = rec0["budgets"][0]
+    check("…the kept record says measured_nothing, not held, and the run is not ok",
+          b0.get("measured_nothing") is True and b0.get("held") is False and rec0["ok"] is False, rec0)
+    check("…and unmeasured() names the endpoint", pr.unmeasured(rec0) == ["POST /passes"], pr.unmeasured(rec0))
     src_a = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "artemis",
                               "agent.py"), encoding="utf-8").read()
     check("run_k6 records every run it makes", "pr.record(key, full, base, pb.budgets(contract), res)" in src_a)
