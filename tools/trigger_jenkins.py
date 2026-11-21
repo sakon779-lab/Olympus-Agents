@@ -23,6 +23,8 @@ BASE = "http://localhost:8080"
 # job can live in .env as JENKINS_TRIGGER_TOKEN_<PREFIX> instead of here.
 JOBS = {
     "ONODE": ("Olympus-ONODE-Regression", "onode-trigger-4c1e"),   # qa repo jenkins/jobs.groovy
+    # every card's k6 budgets on the perf stack, on the host node (jenkins/perf.Jenkinsfile, 21 Nov 2026)
+    "ONODE-PERF": ("Olympus-ONODE-Perf", "onode-perf-trigger-7d2a"),
 }
 # PLRS left on 15 Nov 2026 (no longer developed, QA stack shut down, job removed from jobs.groovy)
 JOB, TRIGGER_TOKEN = JOBS["ONODE"]
@@ -85,7 +87,7 @@ def main():
         print(f"unknown job '{args.job}' — known: {', '.join(JOBS)}")
         return 2
     JOB, TRIGGER_TOKEN = JOBS[prefix]
-    TRIGGER_TOKEN = os.getenv(f"JENKINS_TRIGGER_TOKEN_{prefix}") or TRIGGER_TOKEN
+    TRIGGER_TOKEN = os.getenv(f"JENKINS_TRIGGER_TOKEN_{prefix.replace('-', '_')}") or TRIGGER_TOKEN
     if not args.status and not TRIGGER_TOKEN:
         print(f"{JOB}: no trigger token — set JENKINS_TRIGGER_TOKEN_{prefix} in .env (the job's "
               f"'Trigger builds remotely' token), or press Build in Jenkins")
