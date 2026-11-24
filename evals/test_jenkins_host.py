@@ -8,6 +8,7 @@ they must point at this machine's checkout through OLYMPUS_HOME, never at a hard
 container's copy (the drift the move exists to end). The watchdog keeps the AGENT alive and only
 alarms when rounds stop arriving. No Jenkins, no network.
 """
+import io
 import os
 import sys
 import tempfile
@@ -114,7 +115,8 @@ check("daemon mode watches the loop daemon only", list(wd.watched("daemon")) == 
 w = wd.watched("jenkins")
 check("jenkins mode watches the agent and the rounds", set(w) == {"jenkins_agent", "kb_sync"}
       and w["kb_sync"].get("external") and not w["jenkins_agent"].get("external"))
-_d, _inc, _holder = wd.DAEMONS, wd.INCIDENTS, wd.holder
+_d, _inc, _holder, _cs = wd.DAEMONS, wd.INCIDENTS, wd.holder, wd.controller_state
+wd.controller_state = lambda: "up"
 wd.INCIDENTS = os.path.join(TMP, "incidents.jsonl")
 state = os.path.join(TMP, "state.json")
 open(state, "w").write("{}")
@@ -125,7 +127,7 @@ try:
     wd.holder = lambda n: None                                    # agent down, nobody holds kb_sync
     t = os.path.getmtime(state)
     out = wd.check(now=t + 60, starter=lambda n: started.append(n) or 4242, killer=lambda p: None,
-                   notifier=lambda a, b: told.append(a))
+                   notifier=lambda a, b: told.append(a), controller=lambda notifier: (True, []))
     check("agent down → started", started == ["jenkins_agent"], started)
     check("a fresh round and no lock holder → kb_sync is fine (between builds)",
           wd.inspect("kb_sync", t + 60)["state"] == "up")
@@ -133,15 +135,15 @@ try:
     started.clear()
     wd.holder = lambda n: 1 if n == "jenkins_agent" else None
     out = wd.check(now=late, starter=lambda n: started.append(n), killer=lambda p: None,
-                   notifier=lambda a, b: told.append(a))
+                   notifier=lambda a, b: told.append(a), controller=lambda notifier: (True, []))
     check("rounds stopped → alarm, and NOTHING started (Jenkins owns the rounds)",
           not started and any("no kb_sync round" in m for m in out), (started, out))
     out2 = wd.check(now=late + 900, starter=lambda n: started.append(n), killer=lambda p: None,
-                    notifier=lambda a, b: told.append(a))
+                    notifier=lambda a, b: told.append(a), controller=lambda notifier: (True, []))
     check("…said once per outage, not every 15 minutes", out2 == [], out2)
     check("…and the session hook says who runs the rounds", "Olympus-KB-Sync" in wd.brief(), wd.brief())
 finally:
-    wd.DAEMONS, wd.INCIDENTS, wd.holder = _d, _inc, _holder
+    wd.DAEMONS, wd.INCIDENTS, wd.holder, wd.controller_state = _d, _inc, _holder, _cs
 
 print("\n== the agent has its own scheduled task; the watchdog starts THAT, not a child of itself ==")
 ps = ja.install_script(r"C:\py\pythonw.exe")
@@ -171,6 +173,167 @@ finally:
     sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
 check("a second copy finding the node held exits 0 (restart-on-failure must not loop)", rc == 0, rc)
 check("…and says so in the task's log", "already running" in open(os.path.join(TMP, "agent.out"), encoding="utf-8").read())
+
+print("\n== Jenkins down is Jenkins down: the agent waits, the watchdog names it and starts Docker (23 Nov 2026) ==")
+import urllib.error as _ue  # noqa: E402
+
+
+class _Opener:
+    def __init__(self, exc=None, status=200):
+        self.exc, self.status, self.urls = exc, status, []
+
+    def open(self, req, timeout=None):
+        self.urls.append(getattr(req, "full_url", req))
+        if getattr(self, "order", None) is not None:
+            self.order.append("download")
+        if self.exc:
+            raise self.exc
+        o = self
+
+        class _R:
+            status = o.status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return _R()
+
+
+check("nothing listens (ConnectionRefused) → unreachable",
+      ja.controller_state(_Opener(_ue.URLError(ConnectionRefusedError(10061, "refused")))) == "unreachable")
+check("Jenkins loading (503) → starting",
+      ja.controller_state(_Opener(_ue.HTTPError("u", 503, "x", {}, io.BytesIO(b"")))) == "starting")
+check("403 → up (a wrong token fails loudly later, it is never waited on)",
+      ja.controller_state(_Opener(_ue.HTTPError("u", 403, "x", {}, io.BytesIO(b"")))) == "up")
+check("200 → up", ja.controller_state(_Opener()) == "up")
+
+seq, slept, t = ["unreachable", "unreachable", "starting", "up"], [], [0.0]
+buf = io.StringIO()
+_so = sys.stdout
+sys.stdout = buf
+try:
+    ok = ja.wait_for_controller(probe=lambda: seq.pop(0), sleep=lambda s: (slept.append(s), t.__setitem__(0, t[0] + s)),
+                                clock=lambda: t[0])
+finally:
+    sys.stdout = _so
+said = buf.getvalue()
+check("waits until it answers, asking every WAIT_EVERY_S", ok and slept == [ja.WAIT_EVERY_S] * 3, (ok, slept))
+check("…one line when it starts waiting, not one per try, and one when Jenkins is back",
+      said.count("waiting") == 1 and "answers again" in said, said)
+t[0] = 0.0
+sys.stdout = io.StringIO()
+try:
+    gave_up = ja.wait_for_controller(probe=lambda: "unreachable", sleep=lambda s: t.__setitem__(0, t[0] + s),
+                                     clock=lambda: t[0], max_wait_s=90)
+finally:
+    sys.stdout = _so
+check("a max_wait_s is honoured (False)", gave_up is False)
+
+order = []
+_acq, _rel, _op, _wfc = dl.acquire, dl.release, ja._opener, ja.wait_for_controller
+
+
+class _Stop(Exception):
+    pass
+
+
+fake = _Opener(_Stop())
+fake.order = order
+dl.acquire, dl.release = (lambda n: True), (lambda n: order.append("release"))
+ja._opener = lambda: fake
+ja.wait_for_controller = lambda opener=None, **kw: order.append("wait")
+_jd = ja.settings.JENKINS_AGENT_DIR
+ja.settings.JENKINS_AGENT_DIR = os.path.join(TMP, "agentdir")
+try:
+    try:
+        ja.run(os.path.join(TMP, "agent2.out"))
+    except _Stop:
+        pass
+finally:
+    dl.acquire, dl.release, ja._opener, ja.wait_for_controller = _acq, _rel, _op, _wfc
+    ja.settings.JENKINS_AGENT_DIR = _jd
+    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+check("a start waits for the controller BEFORE the agent.jar download (where 7 starts died on 23 Nov)",
+      order[:2] == ["wait", "download"] and fake.urls and "/jnlpJars/agent.jar" in fake.urls[0], (order, fake.urls))
+check("…and holds the lock while it waits (released only when run ends)", order[-1] == "release", order)
+
+_d, _inc, _holder = wd.DAEMONS, wd.INCIDENTS, wd.holder
+wd.INCIDENTS = os.path.join(TMP, "incidents_ctl.jsonl")
+state2 = os.path.join(TMP, "state2.json")
+open(state2, "w").write("{}")
+wd.DAEMONS = {"jenkins_agent": dict(wd.ALL["jenkins_agent"]),
+              "kb_sync": dict(wd.ALL["kb_sync"], state=state2, external=True)}
+docker_starts, told = [], []
+probe_says, docker_says = ["unreachable"], ["stopped"]
+
+
+def _ctl(notifier):
+    return wd.controller_pass(probe=lambda: probe_says[0], docker=lambda: docker_says[0],
+                              docker_starter=lambda: docker_starts.append(1) or 777, notifier=notifier)
+
+
+try:
+    wd.holder = lambda n: None                                   # agent not running either
+    late = os.path.getmtime(state2) + wd.STALL_ROUNDS * 1800 + 60  # and rounds are late — same outage
+    started = []
+    out = wd.check(now=late, starter=lambda n: started.append(n) or 4242, killer=lambda p: None,
+                   notifier=lambda a, b: told.append(a), controller=_ctl)
+    rows = wd.incidents()
+    check("controller down + Docker not running → Docker Desktop started", docker_starts == [1], docker_starts)
+    check("…ONE incident, named for the controller, saying Docker was stopped",
+          len(rows) == 1 and rows[0]["daemon"] == wd.CONTROLLER and rows[0]["docker"] == "stopped"
+          and rows[0]["action"].startswith("started Docker Desktop"), rows)
+    check("…no 'jenkins_agent DOWN' and no late-round alarm on top of it",
+          not any(r["daemon"] in ("jenkins_agent", "kb_sync") for r in rows) and len(out) == 1, out)
+    check("…the agent is still started if it is not even waiting (silently)", started == ["jenkins_agent"], started)
+    check("…a notification that names Jenkins", told == ["Olympus: Jenkins is down"], told)
+    out = wd.check(now=late + 900, starter=lambda n: started.append(n), killer=lambda p: None,
+                   notifier=lambda a, b: told.append(a), controller=_ctl)
+    rows = wd.incidents()
+    check("15 min later still down: Docker started again, no second incident, no second notification",
+          len(docker_starts) == 2 and len(rows) == 1 and rows[0].get("docker_starts") == 1 and out == []
+          and len(told) == 1, (docker_starts, rows, out, told))
+    docker_says[0] = "starting"
+    wd.check(now=late + 1800, starter=lambda n: None, killer=lambda p: None,
+             notifier=lambda a, b: told.append(a), controller=_ctl)
+    check("Docker Desktop already running (engine coming up) → not started again", len(docker_starts) == 2)
+    _cs, _ds = wd.controller_state, wd.docker_state
+    wd.controller_state, wd.docker_state = (lambda: "unreachable"), (lambda: "starting")
+    try:
+        b = wd.brief()
+    finally:
+        wd.controller_state, wd.docker_state = _cs, _ds
+    check("the session hook says Jenkins is down now and what the watchdog did",
+          "Jenkins does not answer now" in b and "Jenkins controller was unreachable" in b
+          and "not back yet" in b, b)
+    probe_says[0] = "up"
+    wd.holder = lambda n: 1
+    out = wd.check(now=late + 2700, starter=lambda n: None, killer=lambda p: None,
+                   notifier=lambda a, b: told.append(a), controller=_ctl)
+    rows = wd.incidents()
+    check("Jenkins back → the incident gets `recovered` and how long it was down, and a notification",
+          rows[0].get("recovered") and rows[0].get("down_s") is not None and any("answers again" in m for m in out)
+          and told[-1] == "Olympus: Jenkins is back", (rows, out, told))
+    check("…and no late-round alarm right after it: Jenkins' next scheduled round has not come round yet",
+          len(rows) == 1 and not any("no kb_sync round" in m for m in out), (rows, out))
+    wd.controller_state = lambda: "up"
+    try:
+        b = wd.brief()
+    finally:
+        wd.controller_state = _cs
+    check("…and the hook says it is back", "back at" in b, b)
+    open(wd.INCIDENTS, "w").close()
+    probe_says[0], docker_says[0] = "unreachable", "engine"
+    docker_starts.clear()
+    out = wd.check(now=late, starter=lambda n: None, killer=lambda p: None,
+                   notifier=lambda a, b: None, controller=_ctl)
+    check("Docker up but Jenkins not → nothing started (a container a person stopped stays stopped), "
+          "and the message says to look at the container",
+          not docker_starts and out and "docker ps -a" in out[0], (docker_starts, out))
+finally:
+    wd.DAEMONS, wd.INCIDENTS, wd.holder = _d, _inc, _holder
 
 print()
 if FAILURES:

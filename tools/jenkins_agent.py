@@ -204,6 +204,46 @@ def agent_env(base: dict = None) -> dict:
 
 TASK_NAME = "Olympus-Jenkins-Agent"
 LOG_PATH = os.path.join(ROOT, "logs", "jenkins_agent.out")
+WAIT_EVERY_S = 30          # how often a start re-asks a controller that does not answer
+WAIT_SAY_EVERY_S = 600     # …and how often it says it is still waiting
+
+
+def controller_state(opener=None, timeout: int = 10) -> str:
+    """'up' | 'starting' (Jenkins answers 503 while it loads) | 'unreachable' (nothing listens: the
+    container or Docker itself is down). Any other answer — 401/403 included — is 'up': the controller
+    is there, and a wrong token must fail loudly at the next call, never be waited on."""
+    req = urllib.request.Request(_url("/login"), method="GET")
+    try:
+        with (opener or _opener()).open(req, timeout=timeout) as r:
+            return "up" if r.status < 500 else "starting"
+    except urllib.error.HTTPError as e:
+        return "starting" if e.code in (502, 503, 504) else "up"
+    except (urllib.error.URLError, OSError):
+        return "unreachable"
+
+
+def wait_for_controller(opener=None, probe=controller_state, sleep=time.sleep, clock=time.time,
+                        max_wait_s: float = None) -> bool:
+    """Block until the controller answers (23 Nov 2026). The laptop slept; after it woke Docker
+    Desktop — and the Jenkins container in it — stayed down for an hour, and every start the
+    watchdog made died in a traceback on the agent.jar download (ConnectionRefused), seven times.
+    A start now holds its lock and waits, one line when it begins, one every WAIT_SAY_EVERY_S and
+    one when Jenkins is back. True = up; False only when max_wait_s passed."""
+    t0 = clock()
+    said = None
+    while True:
+        st = probe(opener) if opener is not None else probe()
+        if st == "up":
+            if said is not None:
+                print(f"✅ Jenkins {settings.JENKINS_URL} answers again after {clock() - t0:.0f}s", flush=True)
+            return True
+        if said is None or clock() - said >= WAIT_SAY_EVERY_S:
+            print(f"⏳ Jenkins {settings.JENKINS_URL} is {st} — waiting (asking every {WAIT_EVERY_S}s; "
+                  "the watchdog starts Docker Desktop when it is not running)", flush=True)
+            said = clock()
+        if max_wait_s is not None and clock() - t0 >= max_wait_s:
+            return False
+        sleep(WAIT_EVERY_S)
 
 
 def run(log_path: str = None) -> int:
@@ -224,6 +264,7 @@ def run(log_path: str = None) -> int:
         d = agent_dir()
         os.makedirs(d, exist_ok=True)
         opener = _opener()
+        wait_for_controller(opener)
         jar = os.path.join(d, "agent.jar")
         # the controller's own agent.jar every start: an upgraded Jenkins never meets an old agent
         with opener.open(_url("/jnlpJars/agent.jar"), timeout=60) as r, open(jar + ".part", "wb") as f:

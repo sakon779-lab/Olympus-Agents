@@ -16,6 +16,9 @@ runs this file every WATCHDOG_EVERY_MIN minutes.
 Down = no live process holds the daemon's pid lock (core.daemon_lock).
 Stalled = alive, but its state file has not been written for WATCHDOG_STALL_ROUNDS rounds (a hung
 git or network call inside a round): its process tree is killed and it is started again.
+In jenkins mode the Jenkins controller is asked first (23 Nov 2026): when it does not answer, that is
+one incident of its own, Docker Desktop is started if it is not running, and the agent is not
+reported "down" for it (the agent waits for the controller by itself).
 Every incident goes to logs/daemon_incidents.jsonl and a Windows notification (WATCHDOG_TOAST=0
 turns that off); the next Claude session is told through --brief until someone runs --ack.
 The KB sync daemon catches up by itself once back (run_kb_sync.lookback_for).
@@ -230,16 +233,161 @@ def _human(s):
     return f"{h / 24:.1f} days" if h >= 48 else (f"{h:.1f} h" if h >= 1 else f"{s / 60:.0f} min")
 
 
-def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify) -> list:
-    """One watchdog pass: every daemon down or stalled is (re)started and the incident recorded."""
+# ---------------------------------------------------------------- the Jenkins controller and Docker
+# 23 Nov 2026: the laptop slept (battery on 21 Nov, an app's request on 22 Nov). After it woke,
+# Docker Desktop — and the Jenkins container in it — did not run for an hour. This watchdog saw
+# only "jenkins_agent DOWN, last round never", restarted the agent seven times, and each start died
+# on the agent.jar download. The agent was never the broken part. So in jenkins mode the
+# controller is asked FIRST: when it does not answer, that is ONE incident named for what is down,
+# Docker Desktop is started when it is not running (the user allowed it, 24 Nov 2026), and no
+# agent restart or late-round alarm is recorded on top of it — both are the same outage.
+CONTROLLER = "jenkins_controller"
+DOCKER_EXE = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Docker", "Docker",
+                          "Docker Desktop.exe")
+DOCKER_PROC = "Docker Desktop.exe"
+
+
+def controller_state() -> str:
+    """'up' | 'starting' | 'unreachable' (tools.jenkins_agent.controller_state); never raises."""
+    try:
+        from tools.jenkins_agent import controller_state as probe
+        return probe()
+    except Exception:                                           # noqa: BLE001
+        return "unreachable"
+
+
+def _docker_cli():
+    import shutil
+    return shutil.which("docker") or os.path.join(os.path.dirname(DOCKER_EXE), "resources", "bin", "docker.exe")
+
+
+def docker_state() -> str:
+    """'engine' (the daemon answers) | 'starting' (Docker Desktop runs, its engine does not answer
+    yet) | 'stopped' (no Docker Desktop process) | 'absent' (not installed here)."""
+    try:
+        r = subprocess.run([_docker_cli(), "info", "--format", "{{.ServerVersion}}"],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode == 0 and r.stdout.strip():
+            return "engine"
+    except Exception:                                           # noqa: BLE001
+        pass
+    try:
+        import psutil
+        if any((p.info.get("name") or "").lower() == DOCKER_PROC.lower()
+               for p in psutil.process_iter(["name"])):
+            return "starting"
+    except Exception:                                           # noqa: BLE001
+        pass
+    return "stopped" if os.path.exists(DOCKER_EXE) else "absent"
+
+
+def start_docker():
+    """Start Docker Desktop detached (its containers come back by their restart policy). pid or None."""
+    if not os.path.exists(DOCKER_EXE):
+        return None
+    flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    try:
+        return subprocess.Popen([DOCKER_EXE], cwd=os.path.dirname(DOCKER_EXE), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=flags).pid
+    except OSError:
+        return None
+
+
+def _open_outage():
+    """The unacknowledged controller incident not yet recovered, if any."""
+    rows = [r for r in incidents() if r["daemon"] == CONTROLLER and not r.get("recovered")]
+    return rows[-1] if rows else None
+
+
+def _recovered_within(seconds: float) -> bool:
+    """A controller outage that ended less than `seconds` ago (acknowledged or not)."""
+    now = datetime.now()
+    for r in incidents(unacked_only=False):
+        if r.get("daemon") == CONTROLLER and r.get("recovered"):
+            try:
+                if (now - datetime.fromisoformat(r["recovered"])).total_seconds() < seconds:
+                    return True
+            except ValueError:
+                pass
+    return False
+
+
+def _rewrite(update):
+    rows = incidents(unacked_only=False)
+    with open(INCIDENTS, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(update(r), ensure_ascii=False) + "\n")
+
+
+def controller_pass(probe=controller_state, docker=docker_state, docker_starter=start_docker,
+                    notifier=notify) -> tuple:
+    """(controller is up, messages). Down: Docker Desktop started if it is not running, one incident
+    per outage (later passes only start Docker again if it is still not running). Back: the open
+    incident gets `recovered` and the outage's length."""
+    st = probe()
+    now = datetime.now()
+    open_inc = _open_outage()
+    if st == "up":
+        if not open_inc:
+            return True, []
+        began = datetime.fromisoformat(open_inc["at"])
+        down_s = int((now - began).total_seconds())
+        stamp = now.isoformat(timespec="seconds")
+        _rewrite(lambda r: dict(r, recovered=stamp, down_s=down_s)
+                 if r["daemon"] == CONTROLLER and r["at"] == open_inc["at"] and not r.get("recovered") else r)
+        msg = f"Jenkins answers again ({_human(down_s)} after the watchdog first saw it down)."
+        notifier("Olympus: Jenkins is back", msg)
+        return True, [msg]
+    ds = docker()
+    action = "waited"
+    if ds == "stopped":
+        pid = docker_starter()
+        action = f"started Docker Desktop (pid {pid})" if pid else "could not start Docker Desktop"
+    if open_inc:
+        if action.startswith("started") or action.startswith("could not"):
+            _rewrite(lambda r: dict(r, docker_starts=r.get("docker_starts", 0) + 1)
+                     if r["daemon"] == CONTROLLER and r["at"] == open_inc["at"] else r)
+        return False, []
+    hint = {"engine": "Docker answers but Jenkins does not — its container is stopped or failing: "
+                      "`docker ps -a` (the watchdog starts Docker, never a container a person stopped)",
+            "starting": "Docker Desktop is running but its engine is not up yet — it usually is within minutes",
+            "stopped": "Docker Desktop was not running",
+            "absent": "Docker Desktop is not installed here — the controller lives elsewhere"}[ds]
+    _record({"at": now.isoformat(timespec="seconds"), "daemon": CONTROLLER, "what": st, "docker": ds,
+             "action": action, "recovered": None, "acked": None})
+    msg = (f"Jenkins ({st}) does not answer. {hint}. Action: {action}. The agent waits for it and "
+           "connects by itself; nothing else is restarted for this outage.")
+    notifier("Olympus: Jenkins is down", msg)
+    return False, [msg]
+
+
+def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify,
+          controller=controller_pass) -> list:
+    """One watchdog pass: every daemon down or stalled is (re)started and the incident recorded.
+    In jenkins mode the controller goes first: while it is down, that outage is the one incident."""
     out = []
+    controller_up = True
+    if "jenkins_agent" in DAEMONS:
+        controller_up, msgs = controller(notifier=notifier)
+        out += msgs
     for name in DAEMONS:
+        if not controller_up:
+            # the agent waits for the controller (tools.jenkins_agent.wait_for_controller); start it
+            # if it is not even waiting, without an incident — the controller's is the outage
+            if name == "jenkins_agent" and inspect(name, now)["state"] == "down":
+                starter(name)
+            continue
         s = inspect(name, now)
         if s["state"] == "up":
             continue
         if s["state"] == "late":
             # a scheduler owns these rounds: say so once per outage, start nothing
             if any(r["daemon"] == name and r["what"] == "late" for r in incidents()):
+                continue
+            if _recovered_within(2 * (DAEMONS[name].get("interval_s") or 1800)):
+                # Jenkins just came back: its next scheduled round has not come round yet, and the
+                # rounds it missed are the controller's outage, already recorded
                 continue
             _record({"at": datetime.now().isoformat(timespec="seconds"), "daemon": name, "what": "late",
                      "last_round": s["last_round"], "quiet_s": s["quiet_s"], "action": "alerted",
@@ -268,6 +416,11 @@ def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify) 
 def brief() -> str:
     """For the SessionStart hook: nothing when all is well, else what a person must hear."""
     lines = []
+    if "jenkins_agent" in DAEMONS:
+        st = controller_state()
+        if st != "up":
+            lines.append(f"⚠️ Jenkins does not answer now ({st}; Docker: {docker_state()}). The agent waits "
+                         "for it; `python -m tools.daemon_watchdog` starts Docker Desktop when it is not running.")
     for name in DAEMONS:
         s = inspect(name)
         if s["state"] == "late":
@@ -279,6 +432,12 @@ def brief() -> str:
                          f"{s['last_round'] or 'never'} ({_human(s['quiet_s'])} ago). "
                          f"`python -m tools.daemon_watchdog` restarts it.")
     for r in incidents():
+        if r["daemon"] == CONTROLLER:
+            back = (f"back at {r['recovered']} after {_human(r.get('down_s'))}" if r.get("recovered")
+                    else "not back yet")
+            lines.append(f"⚠️ {r['at']}: the Jenkins controller was {r['what']} (Docker: {r.get('docker')}); "
+                         f"{r.get('action')}; {back}.")
+            continue
         did = ("nothing was started — the Jenkins job Olympus-KB-Sync owns the rounds"
                if r.get("action") == "alerted" else "the watchdog restarted it")
         lines.append(f"⚠️ {r['at']}: {r['daemon']} had been {r['what']} for {_human(r.get('quiet_s'))} "
@@ -330,6 +489,8 @@ def main(argv=None) -> int:
         print(install())
         return 0
     if "--status" in argv:
+        if "jenkins_agent" in DAEMONS:
+            print(f"{CONTROLLER}: {controller_state()} · docker: {docker_state()}")
         for name in DAEMONS:
             s = inspect(name)
             print(f"{name}: {s['state']} pid={s['pid']} last round {s['last_round']} "

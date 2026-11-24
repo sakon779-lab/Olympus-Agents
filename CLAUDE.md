@@ -797,6 +797,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   runs it once): at logon + every 5 min (ignored while running), restart on failure, no time limit; the watchdog
   starts that task instead of a child of itself — as its child the agent sat in a job object and a Claude app
   restart killed it (11 Nov 2026, 17:15). `evals/test_jenkins_host.py`.
+  **Jenkins down is not "agent down" (24 Nov 2026).** The laptop slept (low battery 21 Nov, an app's request 22
+  Nov); after it woke, Docker Desktop — and the Jenkins container in it — stayed down an hour, and the watchdog
+  logged "jenkins_agent DOWN, last round never" seven times while every start died on the agent.jar download.
+  Now a start waits for the controller (`jenkins_agent.wait_for_controller`, every 30 s, holding its lock); the
+  watchdog asks the controller FIRST and an outage is ONE `jenkins_controller` incident (Docker state, what it
+  did, `recovered` + `down_s` when back) with no agent restart or late-round alarm on top (none for an hour after
+  it recovers either); Docker Desktop is started when it is not running (the user allowed it) — never a container
+  a person stopped.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
