@@ -89,6 +89,7 @@ guardrails:
 - completion.ui_testids
 - completion.ui_tokens
 - completion.mutants_killed
+- completion.no_new_vulnerable_deps
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB) + .olympus/contracts/ on the branch

@@ -608,6 +608,36 @@ def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
     return ""
 
 
+def _vuln_gaps(workspace: str, key: str, changed_files) -> str:
+    """completion.no_new_vulnerable_deps (OLY-48, 27 Nov 2026): a branch may not ADD a dependency
+    version with a published hole that has a fixed release (malicious, in CISA's KEV, or at/above
+    VULN_BLOCK_SEVERITY in a dependency that ships — core/vuln_kb.stops_branch). Only versions the
+    branch brings in that origin/main does not ship are judged; a hole main already ships is the
+    vulnerability KB's to turn into a fix card, never this round's. Fail-open: OSV not answering
+    never blocks. Runs only when the branch touches a lockfile."""
+    try:
+        from core import vuln_kb
+        if not any(vuln_kb.is_lockfile((f or "").strip()) for f in changed_files or []):
+            return ""
+        found = vuln_kb.introduced(workspace)
+    except Exception as e:  # noqa: BLE001 — a check that cannot run never blocks
+        print(f"⚠️ dependency check could not run: {type(e).__name__}: {str(e)[:160]}")
+        return ""
+    stop, tell = vuln_kb.gate_text(found)
+    for t in tell:
+        print(f"ℹ️ known hole in a version this branch adds, not blocking: {t}")
+    if found["errors"]:
+        print(f"⚠️ dependency check partly unread (fail-open): {found['errors'][:3]}")
+    stop = _dod_policed("completion.no_new_vulnerable_deps", key, stop)
+    if not stop:
+        return ""
+    return (f"❌ REJECTED (completion.no_new_vulnerable_deps): your branch adds {len(stop)} dependency "
+            "version(s) with a PUBLISHED hole that a fixed release closes:" + "".join("\n- " + x for x in stop[:12])
+            + "\nMove each to a fixed release (the lockfile must change too: install, do not hand-edit it), "
+              "run the tests again, commit + push, then task_complete again. If no fixed release works "
+              "with this code, say so in the PR and the card: that is a person's call, not a reason to ship the hole.")
+
+
 def _first_pipe(command: str) -> int:
     """Index of the first `|` that is a pipe: outside quotes, and not `||`. -1 when there is none."""
     quote = ""
@@ -1845,6 +1875,10 @@ def _turn(st: dict) -> dict:
                             if not gate_res["ok"]:
                                 validation_error = ("❌ REJECTED: the repo's own gates fail on your branch.\n"
                                                     + format_gate_report(gate_res))
+                        if not validation_error and has_changes:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _vuln_gaps(
+                                workspace, _km.group(1) if _km else "", changed_files) or None
                         if not validation_error and has_changes and source_files:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _unit_obligation_gaps(

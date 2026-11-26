@@ -12,6 +12,10 @@ What is held here:
   7. OSV's index and the advisory write `modified` at different precision — no re-open on that
   8. KEV marks an exposure whose alias is in the catalog; the catalog is fetched once a day
   9. the daemon's round runs it as a step and reads its exit code
+ 11. a branch may not ADD a version with a published hole (Hephaestus's DoD,
+     completion.no_new_vulnerable_deps): only what main does not ship is judged, the KB's own
+     answers are reused, malicious / KEV / HIGH+ with a fixed release stops it, a dev tool or a
+     hole nobody fixed is only told, OSV down never blocks, a branch with no lockfile asks nothing
 """
 import json
 import os
@@ -230,6 +234,84 @@ def main():
         check("tools.vuln_watch" in seen and v.get("ok") and v.get("new"), f"vuln step: exit 3 = ok + new ({v})")
         rep = ks.run_round(runner=lambda a: (1, "x") if a[0] == "tools.vuln_watch" else (0, ""))
         check(rep["steps"]["vuln"]["ok"] is False, "exit 1 = the step failed")
+
+        print("11. a branch may not bring a hole in")
+        git(repo, "checkout", "-qb", "feature/APP-7-hephaestus-x")
+        lock = json.loads(subprocess.run(["git", "-C", repo, "show", "origin/main:package-lock.json"],
+                                         capture_output=True, text=True, check=True).stdout)   # what main ships now
+        P = lock["packages"]
+        P[""]["dependencies"].update({"lodash": "^4", "evil": "1", "nofix": "1", "kevpkg": "1", "mild": "1"})
+        P["node_modules/lodash"] = {"version": "4.17.20"}
+        P["node_modules/evil"] = {"version": "1.0.0", "dev": True}
+        P["node_modules/nofix"] = {"version": "1.0.0"}
+        P["node_modules/kevpkg"] = {"version": "2.0.0"}
+        P["node_modules/mild"] = {"version": "1.0.0"}
+        P["node_modules/devtool"] = {"version": "1.0.0", "dev": True}
+        with open(os.path.join(repo, "package-lock.json"), "w") as f:
+            json.dump(lock, f)
+        git(repo, "commit", "-qam", "deps")                       # origin/main stays where it was
+        net.calls.clear()
+        net.index.update({
+            "npm|lodash|4.17.20": [("GHSA-l1", "m")], "npm|evil|1.0.0": [("MAL-e1", "m")],
+            "npm|nofix|1.0.0": [("GHSA-n1", "m")], "npm|kevpkg|2.0.0": [("GHSA-k1", "m")],
+            "npm|mild|1.0.0": [("GHSA-m1", "m")], "npm|devtool|1.0.0": [("GHSA-d1", "m")]})
+        nf = adv("GHSA-n1", "npm", "nofix", "x", "2026-11-27T00:00:00")
+        nf["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]
+        net.advs.update({
+            "GHSA-l1": adv("GHSA-l1", "npm", "lodash", "4.17.21", "2026-11-27T00:00:00"),
+            "MAL-e1": adv("MAL-e1", "npm", "evil", "9", "2026-11-27T00:00:00", sev=None),
+            "GHSA-n1": nf,
+            "GHSA-k1": adv("GHSA-k1", "npm", "kevpkg", "2.0.1", "2026-11-27T00:00:00", sev="MODERATE",
+                           aliases=["CVE-2026-1"]),
+            "GHSA-m1": adv("GHSA-m1", "npm", "mild", "1.0.1", "2026-11-27T00:00:00", sev="MODERATE"),
+            "GHSA-d1": adv("GHSA-d1", "npm", "devtool", "1.0.1", "2026-11-27T00:00:00", sev="CRITICAL")})
+        found = vk.introduced(repo, net=net)
+        got = sorted(d["name"] for d in found["new"])
+        check(got == ["devtool", "evil", "kevpkg", "lodash", "mild", "nofix"], f"only versions main does not ship ({got})")
+        q = [c for c in net.calls if c.startswith("POST")]
+        check(len(q) == 1 and found["asked"] == 6, f"one batch, the new versions only ({found['asked']})")
+        stop, tell = vk.gate_text(found)
+        joined = " | ".join(stop)
+        check(any("lodash@4.17.20" in x and "npm install lodash@" in x and "4.17.21" in x for x in stop),
+              "a HIGH hole in a direct dependency stops it, with the release that closes it")
+        check(any("evil@1.0.0" in x and "malicious" in x for x in stop), "a malicious package stops it, dev or not")
+        check(any("kevpkg@2.0.0" in x and "KEV" in x for x in stop), "a MEDIUM hole in CISA's KEV stops it")
+        check("mild@" not in joined and any("mild@" in x and "below the block severity" in x for x in tell),
+              "a MEDIUM hole outside KEV is only told")
+        check(any("devtool@" in x and "a dev tool" in x for x in tell), "a dev tool's CRITICAL is only told")
+        check(any("nofix@" in x and "no fixed version yet" in x for x in tell), "a hole nobody fixed is only told")
+        os.environ["VULN_BLOCK_SEVERITY"] = "CRITICAL"
+        stop2, _ = vk.gate_text(found)
+        check(not any("lodash@" in x for x in stop2) and any("kevpkg@" in x for x in stop2),
+              "VULN_BLOCK_SEVERITY=CRITICAL lets HIGH through, KEV still stops")
+        os.environ.pop("VULN_BLOCK_SEVERITY")
+        net.calls.clear()
+        again = vk.introduced(repo, net=net, state={"asked": {"npm|lodash|4.17.20": [{"id": "GHSA-l1"}]},
+                                                    "advisories": {"GHSA-l1": vk.brief(net.advs["GHSA-l1"])}})
+        q = [c for c in net.calls if c.startswith("POST")]
+        check(found["asked"] == 6 and again["asked"] == 5 and not any("GHSA-l1" in c for c in net.calls),
+              "the KB's own answer is reused, not asked again")
+
+        print("11b. the developer's Definition of Done")
+        from core.config import settings
+        settings.CURRENT_AGENT_NAME = "Hephaestus"
+        from agents.hephaestus import agent as heph
+        real_net = vk.Net
+        vk.Net = lambda: net
+        try:
+            net.calls.clear()
+            check(heph._vuln_gaps(repo, "APP-7", ["src/app.ts"]) == "" and not net.calls,
+                  "no lockfile on the branch = nothing asked")
+            txt = heph._vuln_gaps(repo, "APP-7", ["package-lock.json", "src/app.ts"])
+            check(txt.startswith("❌ REJECTED (completion.no_new_vulnerable_deps)") and "lodash@4.17.20" in txt
+                  and "mild@" not in txt, "the DoD refuses, naming only what stops the branch")
+            os.environ["OLYMPUS_POLICY_COMPLETION_NO_NEW_VULNERABLE_DEPS"] = "advisory"
+            check(heph._vuln_gaps(repo, "APP-7", ["package-lock.json"]) == "", "advisory under the project's policy")
+            os.environ.pop("OLYMPUS_POLICY_COMPLETION_NO_NEW_VULNERABLE_DEPS")
+            net.post_json = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("OSV down"))
+            check(heph._vuln_gaps(repo, "APP-7", ["package-lock.json"]) == "", "OSV not answering never blocks")
+        finally:
+            vk.Net = real_net
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

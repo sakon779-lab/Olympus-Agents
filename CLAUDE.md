@@ -201,9 +201,13 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   `logs/security/vuln_state.json` (cursors, OSV's answers, exposures), `vuln_exposures.jsonl` (baseline / new /
   gone, once each). A feed that cannot be read keeps its cursor; a repo that cannot be read keeps its exposures
   (unknown is not fixed). `python -m tools.vuln_watch [--full | --show [REPO]]` (exit 0 nothing new · 3 new · 1
-  could not read); `run_kb_sync` runs it as step `vuln`. Scope (user, 26 Nov): OUR projects → phase 2, Ares proves
-  a match on the QA stack and Aegis follows the usual flow; someone else's URL → phase 3, passive only, no attack
-  unless necessary, Aegis writes a report; MVPIT is another session's — report only. `evals/test_vuln_watch.py`.
+  could not read); `run_kb_sync` runs it as step `vuln`. Scope (user, 27 Nov): OUR development cycle only — checking
+  someone else's URL was dropped (who owns a site cannot be shown); MVPIT is another session's — report only.
+  **A branch may not bring a hole in** (27 Nov, `completion.no_new_vulnerable_deps`, Hephaestus's DoD): when the
+  branch touches a lockfile, `vuln_kb.introduced` takes only the versions origin/main does not ship (the KB's own
+  answers reused, the rest one querybatch) and `stops_branch` refuses a malicious package, a KEV entry, or
+  ≥ `VULN_BLOCK_SEVERITY` (HIGH) in a dependency that ships — only when a fixed release exists; a dev tool's hole
+  and one nobody fixed are printed, never blocking; OSV down never blocks. `evals/test_vuln_watch.py` §11.
 
 ## Critical Patterns
 

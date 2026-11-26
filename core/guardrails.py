@@ -555,6 +555,12 @@ _REG = [
        "completion once per round, named, then ride the PR as a comment.",
        "green is not evidence (PLRS-73) — a test can name a rule and still pass against the bug; after Meta's ACH (14 Nov 2026)",
        {"Hephaestus": _turn("Hephaestus", ("_mutation_gaps(", "source_files and not is_main"))}),
+    _g("completion.no_new_vulnerable_deps", "completion",
+       "The DoD refuses while the branch ADDS a dependency version with a published hole a fixed release "
+       "closes (malicious, in CISA's KEV, or at/above VULN_BLOCK_SEVERITY in a dependency that ships).",
+       "the vulnerability KB found 131 holes Olympus already shipped (starlette in KEV); the next one is stopped "
+       "at the branch that brings it in, not found after it ships (OLY-48, 27 Nov 2026)",
+       {"Hephaestus": _turn("Hephaestus", ("_vuln_gaps(", "changed_files) or None"))}),
     _g("security.dismiss_not_reachable", "completion",
        "A finding the attacker's own steps reproduce cannot be dismissed as a false positive.",
        "SEC-ONODE-15-1 needed a stubbed dependency; a hole an outsider can cause is fixed, not dismissed",

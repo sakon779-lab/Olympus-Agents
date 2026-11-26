@@ -22,8 +22,9 @@ keeps them, synced by DELTA, with no LLM:
 Stored: the KB (`(:Advisory)-[:AFFECTS]->(:Dependency)-[:USED_BY {file}]->(:Repo)`, the repo
 `-[:BELONGS_TO]->` its project's epic), `logs/security/vuln_state.json` (cursors + what was
 asked + the exposures), `logs/security/vuln_exposures.jsonl` (every exposure that appeared or
-went away, once). Phase 2 (Ares proves a match on OUR QA stack, Aegis fixes) and phase 3
-(someone else's URL: passive only, Aegis writes a report) read from here — OLY-48.
+went away, once). Phase 2 is OUR development cycle (user, 27 Nov 2026; someone else's URL
+was dropped): a branch may not ADD a version with a published hole (`introduced`, Hephaestus's
+DoD) and a hole found in what already ships becomes a fix card — OLY-48.
 """
 from __future__ import annotations
 
@@ -562,3 +563,120 @@ def line(e: Dict) -> str:
     fix = f" → fixed in {', '.join(e['fixed'][:3])}" if e.get("fixed") else " → no fixed version yet"
     return (f"{e['repo']:<6} {e['package']}@{e['version']} [{' · '.join(tags)}] {e['id']}"
             f" — {(e.get('summary') or '').strip()[:90]}{fix}  ({e['file']})")
+
+
+# ── phase 2: the development cycle (OLY-48, 27 Nov 2026) ─────────────────────
+# The user narrowed phase 2 to OUR development cycle (27 Nov 2026; checking someone else's URL is
+# dropped — ownership could not be shown). Two doors: a branch may not ADD a version with a known
+# hole (here), and a hole found in what already ships becomes a fix card (choreography).
+
+def block_severities() -> List[str]:
+    """Severities that stop a branch: VULN_BLOCK_SEVERITY (default HIGH) and everything above it.
+    MALICIOUS always (it runs at install), and an advisory in CISA's KEV always."""
+    floor = (os.getenv("VULN_BLOCK_SEVERITY") or "HIGH").upper()
+    rank = _RANK.get(floor, 2)
+    return [s for s, r in _RANK.items() if r <= rank and s != "UNKNOWN"] or ["MALICIOUS"]
+
+
+def introduced(repo: str, head: str = "HEAD", base: Optional[str] = None, net: Optional[Net] = None,
+               state: Optional[Dict] = None) -> Dict:
+    """What the branch at `head` ships that `base` (origin's default branch) does not, and which of
+    those versions OSV knows a hole in. The KB's own answers are used where it has them (a version
+    main already ships was asked); only a version new to us is asked. Read-only: the daemon owns
+    the state file. Returns {new: [dep], exposures: [exposure], asked: n, errors: [..]}."""
+    st = _load() if state is None else state
+    out = {"new": [], "exposures": [], "asked": 0, "errors": []}
+    base = base or default_ref(repo)
+    head_deps, _ = deps_of(repo, head)
+    base_deps, _ = deps_of(repo, base)
+    had = {dep_key(d["eco"], d["name"], d["version"]) for d in base_deps}
+    seen = set()
+    for d in head_deps:
+        k = dep_key(d["eco"], d["name"], d["version"])
+        if k not in had and k not in seen:
+            seen.add(k)
+            out["new"].append(d)
+    if not out["new"]:
+        return out
+    asked = dict(st.get("asked") or {})
+    advisories = dict(st.get("advisories") or {})
+    to_ask = [d for d in out["new"] if dep_key(d["eco"], d["name"], d["version"]) not in asked]
+    net = net or (Net() if to_ask else None)
+    if to_ask:
+        try:
+            asked.update(query(net, to_ask))
+            out["asked"] = len(to_ask)
+        except Exception as e:                   # noqa: BLE001 — the caller decides what unknown means
+            out["errors"].append(f"OSV querybatch: {str(e)[:160]}")
+    kev = set((st.get("kev") or {}).get("cves") or [])
+    for d in out["new"]:
+        k = dep_key(d["eco"], d["name"], d["version"])
+        for v in asked.get(k, []):
+            if v["id"] not in advisories:
+                try:
+                    advisories[v["id"]] = brief((net or Net()).get_json(f"{OSV_API}/vulns/{v['id']}"))
+                except Exception as e:           # noqa: BLE001
+                    out["errors"].append(f"{v['id']}: {str(e)[:120]}")
+        for v in same_hole(asked.get(k, []), advisories):
+            adv = advisories.get(v["id"]) or {"id": v["id"], "severity": "UNKNOWN", "aliases": []}
+            out["exposures"].append({
+                "eco": d["eco"], "package": d["name"], "version": d["version"], "file": d["file"],
+                "direct": d["direct"], "dev": d["dev"], "id": v["id"], "severity": adv.get("severity"),
+                "summary": adv.get("summary", ""),
+                "kev": bool(kev & _names(v["id"], asked.get(k, []), advisories)),
+                "fixed": fixed_in({"affected": adv.get("raw_affected") or []}, d["eco"], d["name"]),
+                "url": f"https://osv.dev/vulnerability/{v['id']}"})
+    return out
+
+
+def stops_branch(e: Dict) -> bool:
+    """A hole a branch must not bring in: malicious, or in KEV, or at/above the block severity in a
+    dependency that ships (a dev tool's hole is named, never blocking) — and only when there is a
+    version to move to (a hole nobody has fixed is a person's call)."""
+    sev = (e.get("severity") or "UNKNOWN").upper()
+    if sev == "MALICIOUS":
+        return True
+    if e.get("dev"):
+        return False
+    return bool(e.get("fixed")) and (bool(e.get("kev")) or sev in block_severities())
+
+
+def how_to_move(e: Dict) -> str:
+    fix = ", ".join((e.get("fixed") or [])[:3]) or "?"
+    if (e.get("severity") or "").upper() == "MALICIOUS":
+        return f"remove {e['package']} (a malicious package: never install it; find what pulled it in)"
+    if e["eco"] == "npm":
+        if e.get("direct"):
+            return f"`npm install {e['package']}@<a fixed release>` (fixed in {fix})"
+        return (f"move the dependency that pulls {e['package']} in to a release that takes a fixed one "
+                f"(`npm ls {e['package']}`), or `npm update {e['package']}`; failing that an `overrides` entry "
+                f"in package.json (fixed in {fix})")
+    return f"pin `{e['package']}==<a fixed release>` in {e['file']} (fixed in {fix})"
+
+
+def gate_text(found: Dict) -> Tuple[List[str], List[str]]:
+    """(lines that refuse, lines that are only told) for a branch's `introduced` answer — ONE line
+    per package version, every hole and every fixed release on it: told one advisory at a time,
+    a developer moves to the first fix and is refused again for the next."""
+    stop: Dict[str, List[Dict]] = {}
+    tell: List[str] = []
+    for e in order([dict(x, repo="branch") for x in found.get("exposures") or []]):
+        where = f"{e['package']}@{e['version']} ({e['file']}{', dev' if e.get('dev') else ''}" \
+                f"{'' if e.get('direct') else ', transitive'})"
+        if stops_branch(e):
+            stop.setdefault(where, []).append(e)
+        else:
+            why = "no fixed version yet" if not e.get("fixed") else ("a dev tool" if e.get("dev")
+                                                                     else "below the block severity")
+            tell.append(f"{where} — {e['id']} [{e.get('severity')}] {(e.get('summary') or '').strip()[:100]} ({why})")
+    lines = []
+    for where, es in stop.items():
+        fixed = sorted({f for e in es for f in e.get("fixed") or []})
+        holes = "; ".join(f"{e['id']} [{e.get('severity')}{' · KEV' if e.get('kev') else ''}] "
+                          f"{(e.get('summary') or '').strip()[:70]}" for e in es[:4])
+        more = f" (+{len(es) - 4} more)" if len(es) > 4 else ""
+        lines.append(f"{where} — {len(es)} hole(s): {holes}{more} → "
+                     f"{how_to_move(dict(es[0], fixed=fixed))}"
+                     f"{'' if (es[0].get('severity') or '').upper() == 'MALICIOUS' else '; a release past EVERY one of them'}"
+                     f"  {es[0]['url']}")
+    return lines, tell
