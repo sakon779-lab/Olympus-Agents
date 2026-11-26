@@ -314,6 +314,7 @@ class Session:
     def __init__(self, issue_key: str, targets: Optional[Dict] = None):
         self.issue_key = issue_key
         self.t = targets or targets_for(issue_key)
+        self._real = targets is None
         if targets is None:          # a real session: never attack while a load test is measuring
             from core.environments import wait_for_exclusive
             note = wait_for_exclusive()
@@ -323,6 +324,13 @@ class Session:
         self.max_probes = int(os.getenv("ARES_MAX_PROBES", "150"))
         self.max_burst = int(os.getenv("ARES_MAX_BURST", "20"))
         self.used = 0
+
+    def _use(self):
+        if not self._real:
+            import contextlib
+            return contextlib.nullcontext("")
+        from core.environments import machine_use
+        return machine_use(f"red team {self.issue_key}")
 
     # ── requests ──────────────────────────────────────────────────────────────────────────
     def _url(self, path: str) -> str:
@@ -368,7 +376,10 @@ class Session:
                             k.lower() == "content-type" for k in h):
                         kw["headers"] = {**h, "Content-Type": "application/json"}
             try:
-                r = requests.request(method.upper(), url, **kw)
+                # each probe is a SHARED use of the machine: never beside a load test's measurement,
+                # and a load test waits for a probe in flight (core/environments.machine_use)
+                with self._use():
+                    r = requests.request(method.upper(), url, **kw)
                 # the WHOLE body is kept (capped by ARES_BODY_KEEP): a replay's body_contains and
                 # the shown view both judge it. It was cut at 2000 chars — ONODE-53 (10 Nov 2026):
                 # /web/buy's CSS alone fills that, Ares could not see where his payload landed and

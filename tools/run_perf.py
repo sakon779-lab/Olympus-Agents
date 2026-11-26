@@ -62,7 +62,7 @@ def measure(key: str, script: str, source: str) -> Dict:
     from core import environments as envs
     with envs.exclusive("perf") as held:
         if not held:
-            out["error"] = f"{key}: another exclusive run held the machine for 30 minutes — not measured"
+            out["error"] = f"{key}: {held.why} — not measured"
             return out
         res = pb.run(script, base, mock_url=mock)
     if res.get("rc") not in (0, 99):

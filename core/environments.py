@@ -21,7 +21,8 @@ Hermes deploys the same merged code to every declared environment (same compose 
 compose project and ports — `env` is handed to `docker compose` as variables), applies the card's
 schema_changes to each environment's database, and health-checks it. Ares attacks `security`, k6
 measures `perf`. An `exclusive` environment holds a machine-wide lock while its run is in progress;
-the functional gates and the red team wait for it (its numbers are only worth something alone).
+the functional gates and the red team wait for it, and it waits for every gate and probe already
+running to finish (`machine_use`) — its numbers are only worth something alone.
 
 `"fresh": true` = the environment starts from an EMPTY database on every deploy (`docker compose
 down -v` first; the schema history is replayed onto it). The functional suite cleans up after
@@ -203,18 +204,137 @@ def _breaking_history(issue_key: str) -> list:
     return out
 
 
+USERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "env_users")
+USE_MAX_AGE_S = int(os.getenv("MACHINE_USE_MAX_AGE_S", "10800"))   # a registration older than this is a leak
+
+
+class Hold:
+    """What `exclusive()` yields: truthy when the machine is this run's alone. `why` says what it
+    waited for, or why it could not have it."""
+
+    def __init__(self, held: bool, why: str = "", waited_s: int = 0):
+        self.held, self.why, self.waited_s = held, why, waited_s
+
+    def __bool__(self):
+        return self.held
+
+
+def _alive(pid: int) -> bool:
+    try:
+        import psutil
+        return psutil.pid_exists(pid)
+    except Exception:  # noqa: BLE001 — cannot tell = assume alive (never measure beside a guess)
+        return True
+
+
+def machine_users(exclude_pid: Optional[int] = None) -> List[Dict]:
+    """Every shared use of the machine in progress right now (a functional gate, a red-team probe),
+    from any process. A registration whose process is gone, or older than USE_MAX_AGE_S, is a leak
+    and is swept."""
+    import json
+    out = []
+    try:
+        names = os.listdir(USERS_DIR)
+    except OSError:
+        return out
+    for n in names:
+        path = os.path.join(USERS_DIR, n)
+        try:
+            with open(path, encoding="utf-8") as f:
+                row = json.load(f)
+            pid = int(row["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not _alive(pid) or time.time() - float(row.get("since") or 0) > USE_MAX_AGE_S:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            continue
+        if pid != exclude_pid:
+            out.append(row)
+    return out
+
+
+def _register(who: str) -> str:
+    import json
+    import uuid
+    os.makedirs(USERS_DIR, exist_ok=True)
+    path = os.path.join(USERS_DIR, f"{os.getpid()}-{uuid.uuid4().hex[:8]}.use")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"pid": os.getpid(), "who": who, "since": time.time()}, f)
+    return path
+
+
+def _unregister(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 @contextmanager
-def exclusive(kind: str, wait_s: int = 1800):
-    """Hold the machine for an exclusive environment's run (a load test). Waits for another
-    exclusive run to finish first; yields True when held, False when it could not be had."""
+def machine_use(who: str, wait_s: int = 1800, poll_s: float = 5.0):
+    """A SHARED use of the machine — a functional gate's run, one red-team probe. Many may run at
+    once; none runs beside an exclusive (performance) run.
+
+    It registers FIRST and only then looks for an exclusive holder; seeing one, it steps back
+    (unregisters) and waits. `exclusive()` takes its lock first and then waits for every
+    registration to leave. Whichever order the two meet in, one of them sees the other — so a
+    measurement never starts while a gate is still running (Jenkins perf #1, 23 Nov 2026, began
+    while Artemis's ONODE-78 gates were finishing: the old lock only kept NEW gates from starting).
+    Yields '' or a note saying what it waited for."""
+    from core.daemon_lock import holder
+    t0, note = time.time(), ""
+    while True:
+        path = _register(who)
+        h = holder(EXCLUSIVE_LOCK)
+        if h is None or h == os.getpid():
+            break
+        _unregister(path)
+        if time.time() - t0 >= wait_s:
+            note = f"⚠️ an exclusive run still holds the machine after {wait_s}s — running anyway"
+            path = _register(who)
+            break
+        time.sleep(poll_s)
+    if not note and time.time() - t0 >= poll_s:
+        note = f"⏳ waited {int(time.time() - t0)}s for an exclusive (performance) run to finish"
+    try:
+        yield note
+    finally:
+        _unregister(path)
+
+
+@contextmanager
+def exclusive(kind: str, wait_s: int = 1800, poll_s: float = 10.0):
+    """Hold the machine for an exclusive environment's run (a load test): first the lock (no new
+    shared use starts), then every shared use already running is waited out. Yields a `Hold` —
+    truthy when the machine is this run's alone; falsy, with `why`, when it could not be had in
+    `wait_s` (a measurement beside a running suite measures the suite)."""
     from core.daemon_lock import acquire, release
-    deadline = time.time() + wait_s
+    t0 = time.time()
+    deadline = t0 + wait_s
     held = acquire(EXCLUSIVE_LOCK)
     while not held and time.time() < deadline:
-        time.sleep(10)
+        time.sleep(poll_s)
         held = acquire(EXCLUSIVE_LOCK)
+    if not held:
+        hold = Hold(False, f"another exclusive run held the machine for {wait_s}s")
+    else:
+        users = machine_users(exclude_pid=os.getpid())
+        while users and time.time() < deadline:
+            time.sleep(poll_s)
+            users = machine_users(exclude_pid=os.getpid())
+        waited = int(time.time() - t0)
+        if users:
+            release(EXCLUSIVE_LOCK)
+            held = False
+            hold = Hold(False, f"still in use after {wait_s}s by " + ", ".join(
+                sorted({str(u.get('who')) for u in users})), waited)
+        else:
+            hold = Hold(True, f"waited {waited}s for the machine" if waited else "", waited)
     try:
-        yield held
+        yield hold
     finally:
         if held:
             release(EXCLUSIVE_LOCK)

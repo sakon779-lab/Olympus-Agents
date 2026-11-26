@@ -181,6 +181,79 @@ try:
 finally:
     roles.declared_project = orig_declared
 
+
+print("\n== 4b. a measurement never starts beside a gate already running (Jenkins perf #1, 23 Nov 2026) ==")
+import subprocess as _sp  # noqa: E402
+import tempfile as _tf  # noqa: E402
+import time as _t  # noqa: E402
+import core.daemon_lock as _dl  # noqa: E402
+
+_tmp = _tf.mkdtemp(prefix="olympus_lock_")
+_users, _lockdir = os.path.join(_tmp, "users"), os.path.join(_tmp, "locks")
+_saved = (envs.USERS_DIR, _dl._LOCK_DIR)
+envs.USERS_DIR, _dl._LOCK_DIR = _users, _lockdir
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PRE = (f"import sys,time; sys.path.insert(0, {_ROOT!r}); import core.environments as e, core.daemon_lock as d; "
+        f"e.USERS_DIR, d._LOCK_DIR = {_users!r}, {_lockdir!r}; ")
+
+
+def _child(body):
+    return _sp.Popen([sys.executable, "-c", _PRE + body], stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
+                     encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+
+
+try:
+    # a gate in another process is running (registered) for ~3 s
+    gate = _child("cm = e.machine_use('gate playwright (qa_Artemis)'); cm.__enter__(); "
+                  "print('in', flush=True); time.sleep(3); cm.__exit__(None, None, None)")
+    gate.stdout.readline()
+    check("the running gate is visible to every process", [u["who"] for u in envs.machine_users()]
+          == ["gate playwright (qa_Artemis)"], envs.machine_users())
+    t0 = _t.time()
+    with envs.exclusive("perf", wait_s=20, poll_s=0.2) as held:
+        waited = _t.time() - t0
+        gate_done = gate.poll() is not None or not envs.machine_users()
+    gate.wait(10)
+    check("k6 waits for the gate already running, and only then has the machine",
+          held and waited >= 1.5 and gate_done, (bool(held), round(waited, 1), gate_done))
+    check("…and says what it waited for", "waited" in held.why, held.why)
+
+    # the other way round: k6 holds the machine, a gate in another process waits for it
+    with envs.exclusive("perf", wait_s=5, poll_s=0.2) as held:
+        late = _child("t0=time.time(); cm = e.machine_use('gate late', poll_s=0.2); n = cm.__enter__(); "
+                      "print(round(time.time()-t0, 1), '|', n, flush=True); cm.__exit__(None, None, None)")
+        _t.sleep(2)
+        check("a gate that starts during the measurement does not run beside it",
+              held and late.poll() is None and not envs.machine_users(), (late.poll(), envs.machine_users()))
+    out = late.communicate(timeout=20)[0].strip()
+    check("…it runs once the measurement ends, and says it waited",
+          float(out.split("|")[0]) >= 1.5 and "waited" in out, out)
+
+    # a gate that never ends: k6 does not measure beside it, and names it
+    stuck = _child("cm = e.machine_use('gate stuck'); cm.__enter__(); print('in', flush=True); time.sleep(30)")
+    stuck.stdout.readline()
+    with envs.exclusive("perf", wait_s=1, poll_s=0.2) as held:
+        check("a gate still running after wait_s → not held, the gate named", not held and "gate stuck" in held.why,
+              held.why)
+    check("…and the lock is given back (the next gate is not kept waiting)", _dl.holder(envs.EXCLUSIVE_LOCK) is None)
+    import psutil as _ps  # the venv's python.exe is a launcher: the interpreter is its CHILD
+    for _c in _ps.Process(stuck.pid).children(recursive=True):
+        _c.kill()
+    stuck.kill()
+    stuck.wait(10)
+    _end = _t.time() + 5               # the OS takes a moment to let a killed process go
+    while envs.machine_users() and _t.time() < _end:
+        _t.sleep(0.2)
+    check("a registration whose process died is swept, never waited on", envs.machine_users() == [],
+          envs.machine_users())
+
+    # one process: a gate inside the process that holds the machine is not a deadlock
+    with envs.exclusive("perf", wait_s=1, poll_s=0.2) as held:
+        with envs.machine_use("own", wait_s=1, poll_s=0.2) as note:
+            check("a shared use inside the exclusive holder's own process runs at once", held and note == "", note)
+finally:
+    envs.USERS_DIR, _dl._LOCK_DIR = _saved
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -670,7 +670,7 @@ def run_k6(script_path: str) -> str:
                 f".olympus/project.json; there is no QA stack to measure.")
     with envs.exclusive("perf") as held:
         if not held:
-            return "❌ k6 NOT RUN — another exclusive run held the machine for 30 minutes"
+            return f"❌ k6 NOT RUN — {held.why}"
         mock = (perf or {}).get("mock_url") or (deploy.get("mock_url") if isinstance(deploy, dict) else None)
         res = pb.run(full, base, mock_url=mock)
     # EVERY run is kept — the measured numbers, not only the verdict (core/perf_results): before,

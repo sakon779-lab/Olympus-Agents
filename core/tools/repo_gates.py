@@ -79,6 +79,17 @@ def _covers(scope: str, always_under) -> bool:
     return False
 
 
+def _machine_use(who: str):
+    """core.environments.machine_use, or nothing when the lock cannot be read — a lock that cannot
+    be read never blocks a gate."""
+    try:
+        from core.environments import machine_use
+        return machine_use(who)
+    except Exception:  # noqa: BLE001
+        import contextlib
+        return contextlib.nullcontext("")
+
+
 def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False,
                    always_under=()) -> dict:
     """Run every declared gate in `workspace`. Returns
@@ -131,8 +142,11 @@ def run_repo_gates(workspace: str, timeout: int = 300, all_gates: bool = False,
         # flat 300 s on every attempt, and a timeout reads as a red suite
         g_timeout = max(int(g.get("timeout_s") or 0), timeout)
         try:
-            r = subprocess.run(g["run"], shell=True, cwd=workspace, env=env, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=g_timeout)
+            # registered as a SHARED use while it runs: a load test that wants the machine waits
+            # for it to finish, and it waits for a load test already measuring (core/environments)
+            with _machine_use(f"gate {name} ({os.path.basename(workspace.rstrip(os.sep))})"):
+                r = subprocess.run(g["run"], shell=True, cwd=workspace, env=env, capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=g_timeout)
             out = ((r.stdout or "") + (r.stderr or "")).strip()
             status = "passed" if r.returncode == 0 else "failed"
         except subprocess.TimeoutExpired:
