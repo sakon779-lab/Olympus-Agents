@@ -61,6 +61,14 @@ def per_budget(budgets: List[Dict], res: Dict) -> List[Dict]:
                 else None),
         })
         n = rows[-1]["requests"]
+        try:
+            from core.perf_profiles import seconds
+            secs = seconds(b.get("duration") or "30s")
+        except ValueError:
+            secs = 0
+        # throughput: closed-loop VUs send fewer requests when the app slows, so the p95 can hold while
+        # the req/s falls — jenkins-perf-1 quoted at 6,432 req/s against 9,070 the day before (26 Nov 2026)
+        rows[-1]["rps"] = round(n / secs, 1) if n and secs else None
         # a threshold over NO samples passes in k6 — ONODE-76's second run sent 0 GETs (its setup made
         # no pass) and "held" its GET budget (21 Nov 2026). A budget that measured nothing is not held.
         rows[-1]["measured_nothing"] = not n
@@ -101,6 +109,39 @@ def record(key: str, script: str, target: str, budgets: List[Dict], res: Dict,
            "thresholds": res.get("thresholds") or {}}
     # the run is ok when k6 says so AND every budget saw requests (a threshold over none "passes")
     rec["ok"] = bool(res.get("ok")) and not unmeasured(rec)
+    return _keep(rec)
+
+
+def record_profile(key: str, script: str, target: str, budget: Dict, profile: str, result: Dict,
+                   verdict: Dict, baseline_rps=None, source: str = "manual", commit: Optional[str] = None) -> Dict:
+    """Keep one load-profile run (core.perf_profiles) of one endpoint: the phase it is judged on, the
+    rate it ran at, the capacity a stress search found, the verdict and every phase/step behind it."""
+    key = str(key or "").upper()
+    from datetime import datetime
+    judged = {"load": "load", "endurance": "late", "spike": "after"}.get(profile)
+    phases = result.get("phases") or {}
+    if profile == "stress":
+        held = [s for s in result.get("steps") or [] if s.get("held")]
+        row = max(held, key=lambda s: s["rate"]) if held else {}
+    else:
+        row = phases.get(judged) or {}
+    b = {"endpoint": budget["endpoint"], "vus": None, "duration": f"{row.get('seconds')}s" if row else None,
+         "p95_budget_ms": budget.get("p95_ms"), "max_error_rate": budget.get("max_error_rate"),
+         "p95_ms": row.get("p95_ms"), "avg_ms": row.get("avg_ms"), "max_ms": row.get("max_ms"),
+         "error_rate": row.get("error_rate"), "requests": row.get("requests"), "rps": row.get("rps"),
+         "rate_rps": row.get("rate"), "capacity_rps": result.get("capacity_rps"), "baseline_rps": baseline_rps,
+         "target_rps": budget.get("target_rps"), "status": verdict.get("status"), "why": verdict.get("why"),
+         "held": verdict.get("status") == "passed", "measured_nothing": not row.get("requests"),
+         "drift": result.get("drift"), "phases": phases or None, "steps": result.get("steps")}
+    rec = {"id": f"perf-{uuid.uuid4().hex[:10]}", "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+           "source": str(source or "manual"), "profile": profile, "issue_key": key,
+           "project": key.split("-")[0] if key else "", "target": target, "script": os.path.basename(str(script or "")),
+           "commit": app_commit(key) if commit is None else commit, "rc": result.get("rc"), "budgets": [b],
+           "thresholds": {}, "ok": b["held"]}
+    return _keep(rec)
+
+
+def _keep(rec: Dict) -> Dict:
     try:
         p = _path()
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
@@ -121,7 +162,10 @@ _PG_DDL = """CREATE TABLE IF NOT EXISTS perf_runs (
     max_ms DOUBLE PRECISION, error_rate DOUBLE PRECISION, requests BIGINT, held BOOLEAN, run_ok BOOLEAN,
     source VARCHAR, PRIMARY KEY (run_id, endpoint))"""
 # the table predates `source` (21 Nov 2026): CREATE IF NOT EXISTS never adds a column to it
-_PG_MIGRATE = "ALTER TABLE perf_runs ADD COLUMN IF NOT EXISTS source VARCHAR"
+_PG_MIGRATE = ("ALTER TABLE perf_runs ADD COLUMN IF NOT EXISTS source VARCHAR, "
+               "ADD COLUMN IF NOT EXISTS profile VARCHAR, ADD COLUMN IF NOT EXISTS rps DOUBLE PRECISION, "
+               "ADD COLUMN IF NOT EXISTS rate_rps DOUBLE PRECISION, ADD COLUMN IF NOT EXISTS capacity_rps DOUBLE PRECISION, "
+               "ADD COLUMN IF NOT EXISTS baseline_rps DOUBLE PRECISION, ADD COLUMN IF NOT EXISTS status VARCHAR")
 
 
 def _to_postgres(rec: Dict) -> None:
@@ -135,16 +179,18 @@ def _to_postgres(rec: Dict) -> None:
             for b in rec["budgets"]:
                 c.execute(text("""INSERT INTO perf_runs (run_id, endpoint, issue_key, project, ran_at, target,
                         commit, vus, duration, p95_budget_ms, max_error_rate, p95_ms, avg_ms, max_ms, error_rate,
-                        requests, held, run_ok, source)
+                        requests, held, run_ok, source, profile, rps, rate_rps, capacity_rps, baseline_rps, status)
                     VALUES (:id, :ep, :k, :p, :ts, :tg, :c, :vus, :dur, :bud, :mer, :p95, :avg, :mx, :er, :n, :held, :ok,
-                            :src)
+                            :src, :prof, :rps, :rate, :cap, :base, :st)
                     ON CONFLICT (run_id, endpoint) DO NOTHING"""),
                           {"id": rec["id"], "ep": b["endpoint"], "k": rec["issue_key"], "p": rec["project"],
                            "ts": rec["ts"], "tg": rec["target"], "c": rec["commit"], "vus": b.get("vus"),
                            "dur": b.get("duration"), "bud": b.get("p95_budget_ms"), "mer": b.get("max_error_rate"),
                            "p95": b.get("p95_ms"), "avg": b.get("avg_ms"), "mx": b.get("max_ms"),
                            "er": b.get("error_rate"), "n": b.get("requests"), "held": b.get("held"),
-                           "ok": rec["ok"], "src": rec.get("source")})
+                           "ok": rec["ok"], "src": rec.get("source"), "prof": rec.get("profile") or "budget",
+                           "rps": b.get("rps"), "rate": b.get("rate_rps"), "cap": b.get("capacity_rps"),
+                           "base": b.get("baseline_rps"), "st": b.get("status") or ("passed" if b.get("held") else "failed")})
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ perf run {rec['id']}: Postgres copy failed: {str(e)[:160]}")
 
@@ -157,11 +203,12 @@ def _to_graph(rec: Dict) -> None:
             with d.session() as s:
                 s.run("""MERGE (r:PerfRun {id: $id})
                          SET r.ran_at = $ts, r.ok = $ok, r.target = $target, r.commit = $commit,
-                             r.script = $script, r.issue_key = $key, r.budgets = $budgets, r.source = $source
+                             r.script = $script, r.issue_key = $key, r.budgets = $budgets, r.source = $source,
+                             r.profile = $profile
                          WITH r OPTIONAL MATCH (t:Ticket {id: $key})
                          FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END | MERGE (r)-[:MEASURED]->(t))""",
                       id=rec["id"], ts=rec["ts"], ok=rec["ok"], target=rec["target"], commit=rec["commit"],
-                      script=rec["script"], key=rec["issue_key"], source=rec.get("source"),
+                      script=rec["script"], key=rec["issue_key"], source=rec.get("source"), profile=rec.get("profile") or "budget",
                       budgets=json.dumps(rec["budgets"], ensure_ascii=False))
         finally:
             d.close()
@@ -209,12 +256,19 @@ def report(scope: str = "") -> str:
     for ep, items in by_ep.items():
         lines.append(f"\n{ep}")
         for r, b in items:
+            prof = r.get("profile") or "budget"
+            st = b.get("status") or ("held" if b.get("held") else "CROSSED")
+            extra = ""
+            if prof == "stress":
+                extra = f" · capacity {_fmt(b.get('capacity_rps'))} req/s (baseline {_fmt(b.get('baseline_rps'))})"
+            elif prof != "budget":
+                extra = f" · at {_fmt(b.get('rate_rps'))} req/s"
             lines.append(f"  {r['ts']}  {r['issue_key']:<10} {r.get('commit') or '?':<9} "
-                         f"{str(r.get('source') or 'artemis')[:20]:<20} "
-                         f"{'held  ' if b.get('held') else 'CROSSED'} p95 {_fmt(b.get('p95_ms'), 'ms')} "
+                         f"{str(r.get('source') or 'artemis')[:20]:<20} {prof:<9} "
+                         f"{st:<14} p95 {_fmt(b.get('p95_ms'), 'ms')} "
                          f"(budget {_fmt(b.get('p95_budget_ms'), 'ms')}) · errors {_fmt(b.get('error_rate'))} "
                          f"(max {_fmt(b.get('max_error_rate'))}) · {b.get('vus')} VUs {b.get('duration')} · "
-                         f"{_fmt(b.get('requests'))} req")
+                         f"{_fmt(b.get('requests'))} req · {_fmt(b.get('rps'))} req/s{extra}")
     return "\n".join(lines)
 
 

@@ -631,6 +631,28 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   checkout (a run from a worktree wrote a second ledger), `ts` carries its UTC offset (a naive Bangkok time
   went into TIMESTAMPTZ 7 h in the future), and `test_environments` no longer writes a fake run into the real
   stores. `evals/test_run_perf.py`, `evals/test_perf_budget.py` §3c.
+  **Throughput, capacity and load profiles (26 Nov 2026, `core/perf_profiles.py`, user's design).** A budget run is
+  closed-loop (N VUs back to back): when the app slows, VUs send fewer requests and the p95 still holds —
+  jenkins-perf-1 quoted at 6,432 req/s against 9,070 the day before, every budget "held". Now every budget row
+  carries `rps`, and `run_perf --profile` drives the card's OWN scenario OPEN-loop (k6 `constant-arrival-rate`)
+  through a generated wrapper that imports the script and takes the scenario NAMED by the budget's tag (its
+  `exec`, `setup`, `teardown`; Artemis's brief says so): **stress** steps the rate ×2 then bisects until the budget
+  breaks (p95/errors over, iterations dropped, < 95% of the rate sent) — the last rate that held is the CAPACITY,
+  judged against a BASELINE a person approved (`python -m tools.perf_baseline <KEY> --approve <run|latest>`,
+  `logs/perf/baselines.jsonl`; never an agent or a scheduled run — a baseline that follows a regression down shows
+  none); more than `stress_drop` (20%) below it is red, no baseline = needs-approval. **load** = 0.8 × baseline,
+  **endurance** = 0.5 × baseline in three windows (budget in each + p95 drift ≤ 1.5×), **spike** = 1.5 × baseline,
+  judged on recovery after `recover_s`. All from the BASELINE, never tonight's stress (80% of a halved capacity
+  passes on a regression). Policy `.olympus/project.json` `"perf": {…}` (keys in `DEFAULTS`, unknown = loud);
+  a budget may carry `target_rps`. After a step that broke, the next waits `stress_cooldown_s` (the first live
+  run read 600 and 500 req/s as broken straight after an 800 overload; fresh, both held). Jobs: `Olympus-ONODE-Perf`
+  `PROFILE=nightly` (budget,stress,load), `Olympus-ONODE-Perf-Weekly` (endurance,spike, Sunday 00:xx). Grafana:
+  budget panels filter `profile='budget'`; new Throughput, Capacity-vs-baseline and profile-verdict panels. k6 and
+  the app share this laptop: a capacity is for trends, never a production promise. **The machine lock is
+  two-sided now** (`environments.machine_use`): every gate's run and every real red-team probe registers as a
+  shared use, and `exclusive()` waits for those already running (Jenkins perf #1 began while ONODE-78's gates were
+  finishing). `evals/test_perf_profiles.py` (real k6 on a capacity-limited local server + a fake k6 for the
+  rules), `evals/test_environments.py` §4b (real processes).
   `evals/test_perf_budget.py` runs real k6 against a throwaway local server; `evals/test_measurement_card.py`.
 - **A card that waits on something points at it (13 Nov 2026, `core/blocked_by.py`).** A contract MAY declare
   `"blocked_by": [{"reason", "evidence"}]`; every evidence item is OPENED, no LLM — a file[:lines] in the project repo

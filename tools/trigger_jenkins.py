@@ -25,6 +25,8 @@ JOBS = {
     "ONODE": ("Olympus-ONODE-Regression", "onode-trigger-4c1e"),   # qa repo jenkins/jobs.groovy
     # every card's k6 budgets on the perf stack, on the host node (jenkins/perf.Jenkinsfile, 21 Nov 2026)
     "ONODE-PERF": ("Olympus-ONODE-Perf", "onode-perf-trigger-7d2a"),
+    # endurance + spike from the approved capacity, Sunday 00:xx (core/perf_profiles, 26 Nov 2026)
+    "ONODE-PERF-WEEKLY": ("Olympus-ONODE-Perf-Weekly", "onode-perf-weekly-trigger-3b9e"),
 }
 # PLRS left on 15 Nov 2026 (no longer developed, QA stack shut down, job removed from jobs.groovy)
 JOB, TRIGGER_TOKEN = JOBS["ONODE"]

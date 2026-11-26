@@ -35,7 +35,7 @@
                       "overrides": []},
       "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value"},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "SELECT count(*) AS crossed FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) AND NOT COALESCE(held, false)"}]
+                   "rawSql": "SELECT count(*) AS crossed FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' AND $__timeFilter(ran_at) AND NOT COALESCE(held, false)"}]
     },
     {
       "type": "stat",
@@ -58,7 +58,7 @@
                       "overrides": []},
       "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^share$/", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name"},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "WITH latest AS (SELECT DISTINCT ON (endpoint) endpoint, p95_ms, p95_budget_ms FROM perf_runs WHERE project = '$project' ORDER BY endpoint, ran_at DESC) SELECT endpoint AS name, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS share FROM latest ORDER BY share DESC NULLS LAST LIMIT 1"}]
+                   "rawSql": "WITH latest AS (SELECT DISTINCT ON (endpoint) endpoint, p95_ms, p95_budget_ms FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' ORDER BY endpoint, ran_at DESC) SELECT endpoint AS name, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS share FROM latest ORDER BY share DESC NULLS LAST LIMIT 1"}]
     },
     {
       "type": "timeseries",
@@ -73,7 +73,7 @@
                       "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS value FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' AND $__timeFilter(ran_at) ORDER BY 1"}]
     },
     {
       "type": "timeseries",
@@ -85,7 +85,7 @@
                       "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, p95_ms AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, p95_ms AS value FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' AND $__timeFilter(ran_at) ORDER BY 1"}]
     },
     {
       "type": "timeseries",
@@ -97,7 +97,7 @@
                       "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, error_rate AS value FROM perf_runs WHERE project = '$project' AND $__timeFilter(ran_at) ORDER BY 1"}]
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, error_rate AS value FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' AND $__timeFilter(ran_at) ORDER BY 1"}]
     },
     {
       "type": "table",
@@ -118,7 +118,52 @@
                       ]},
       "options": {"showHeader": true},
       "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
-                   "rawSql": "SELECT DISTINCT ON (endpoint) endpoint, issue_key AS card, p95_ms AS \"p95 ms\", p95_budget_ms AS \"budget ms\", 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS \"% of budget\", error_rate AS \"error rate\", max_error_rate AS \"max error\", requests, vus AS \"VUs\", duration, held, COALESCE(source, 'artemis') AS source, \"commit\", ran_at AS \"ran at\" FROM perf_runs WHERE project = '$project' ORDER BY endpoint, ran_at DESC"}]
+                   "rawSql": "SELECT DISTINCT ON (endpoint) endpoint, issue_key AS card, p95_ms AS \"p95 ms\", p95_budget_ms AS \"budget ms\", 100.0 * p95_ms / NULLIF(p95_budget_ms, 0) AS \"% of budget\", error_rate AS \"error rate\", max_error_rate AS \"max error\", requests, vus AS \"VUs\", duration, held, COALESCE(source, 'artemis') AS source, \"commit\", ran_at AS \"ran at\" FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' ORDER BY endpoint, ran_at DESC"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Throughput (req/s) at the budget's VUs",
+      "description": "Requests per second the budget run sent. Closed-loop VUs send fewer when the app slows, so this can fall while the p95 still holds (jenkins-perf-1: quote 6,432 req/s against 9,070 the day before).",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 30},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "reqps", "min": 0, "color": {"mode": "palette-classic"},
+                                   "custom": {"drawStyle": "line", "lineWidth": 2, "pointSize": 6, "showPoints": "always", "spanNulls": true}},
+                      "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, rps AS value FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') = 'budget' AND rps IS NOT NULL AND $__timeFilter(ran_at) ORDER BY 1"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Capacity (req/s) — stress, and the approved baseline",
+      "description": "The highest arrival rate at which the budget held (core/perf_profiles stress). The baseline is the capacity a person approved; more than stress_drop (20%) below it is a regression. The laptop runs k6 and the app together: a trend, not a production number.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 30},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"unit": "reqps", "min": 0, "color": {"mode": "palette-classic"},
+                                   "custom": {"drawStyle": "line", "lineWidth": 2, "pointSize": 6, "showPoints": "always", "spanNulls": true}},
+                      "overrides": [{"matcher": {"id": "byRegexp", "options": ".*baseline.*"},
+                                     "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 6]}}, {"id": "custom.showPoints", "value": "never"}]}]},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "time_series", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT ran_at AS time, endpoint AS metric, capacity_rps AS value FROM perf_runs WHERE project = '$project' AND profile = 'stress' AND $__timeFilter(ran_at) UNION ALL SELECT ran_at AS time, endpoint || ' baseline' AS metric, baseline_rps AS value FROM perf_runs WHERE project = '$project' AND profile = 'stress' AND baseline_rps IS NOT NULL AND $__timeFilter(ran_at) ORDER BY 1"}]
+    },
+    {
+      "type": "table",
+      "title": "Load profiles — latest verdict per endpoint",
+      "description": "stress = capacity against the approved baseline · load = 80% of it · endurance = 50% for 30 min, judged on drift · spike = 150%, judged on recovery.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 38},
+      "datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"},
+      "fieldConfig": {"defaults": {"custom": {"align": "auto"}},
+                      "overrides": [
+                        {"matcher": {"id": "byName", "options": "p95 ms"}, "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}]},
+                        {"matcher": {"id": "byName", "options": "error rate"}, "properties": [{"id": "unit", "value": "percentunit"}]},
+                        {"matcher": {"id": "byRegexp", "options": ".*req/s"}, "properties": [{"id": "unit", "value": "reqps"}, {"id": "decimals", "value": 0}]},
+                        {"matcher": {"id": "byName", "options": "status"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                          {"id": "mappings", "value": [{"type": "value", "options": {"passed": {"color": "green"}, "failed": {"color": "red"}, "needs-approval": {"color": "orange"}, "error": {"color": "red"}}}]}]}
+                      ]},
+      "options": {"showHeader": true},
+      "targets": [{"datasource": {"type": "postgres", "uid": "dffvuiku4xk3kc"}, "format": "table", "rawQuery": true, "editorMode": "code", "refId": "A",
+                   "rawSql": "SELECT DISTINCT ON (endpoint, profile) endpoint, profile, status, rate_rps AS \"rate req/s\", rps AS \"sent req/s\", capacity_rps AS \"capacity req/s\", baseline_rps AS \"baseline req/s\", p95_ms AS \"p95 ms\", p95_budget_ms AS \"budget ms\", error_rate AS \"error rate\", issue_key AS card, COALESCE(source, 'manual') AS source, ran_at AS \"ran at\" FROM perf_runs WHERE project = '$project' AND COALESCE(profile, 'budget') <> 'budget' ORDER BY endpoint, profile, ran_at DESC"}]
     }
   ]
 }

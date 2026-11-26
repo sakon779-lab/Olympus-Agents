@@ -96,6 +96,10 @@ def validate(contract: Optional[dict]) -> List[str]:
                           f"machine, not a load-test farm.")
         if not _DURATION_RE.match(str(r.get("duration", "30s"))):
             errors.append(f"{where}.duration must look like '30s', '2m' or '500ms'.")
+        tr = r.get("target_rps")
+        if tr is not None and (not isinstance(tr, (int, float)) or isinstance(tr, bool) or tr <= 0):
+            errors.append(f"{where}.target_rps (optional) must be a positive number of requests per second — "
+                          f"the traffic the business expects this endpoint to carry.")
     return errors
 
 
@@ -122,7 +126,10 @@ def brief(contract: Optional[dict], key: str, service: str) -> str:
             f"such tag and count for no budget); the stack's MockServer is `__ENV.MOCK_URL` when a seed "
             f"needs a dependency stubbed; put EXACTLY the thresholds above in "
             f"`export const options = {{ scenarios / thresholds }}` (one scenario per budget with "
-            f"its vus and duration). Seed and clean up like any test (unique plates, keyed on "
+            f"its vus and duration, NAMED by the budget's tag above and running its request through `exec` — "
+            f"the nightly load profiles (stress/load/endurance/spike, core/perf_profiles) drive that scenario's "
+            f"exec function at a fixed rate, so the request must live in a named exported function, not in "
+            f"`default`). Seed and clean up like any test (unique plates, keyed on "
             f"__VU/__ITER, AND unique per RUN — the script is re-run nightly against the same database, so "
             f"a txn_id or plate fixed per VU is taken the second time: build them from a run stamp made "
             f"in setup(), e.g. `const run = Date.now().toString(36)`). There is no DELETE endpoint to "
