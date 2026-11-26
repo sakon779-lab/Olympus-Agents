@@ -299,6 +299,33 @@ def brief(adv: Dict) -> Dict:
             "url": f"https://osv.dev/vulnerability/{adv['id']}"}
 
 
+def _names(vid: str, vulns: List[Dict], advisories: Dict[str, Dict]) -> set:
+    """Every name of a hole, its twins' aliases included (KEV lists CVE ids)."""
+    names = set((advisories.get(vid) or {}).get("aliases") or []) | {vid}
+    for w in vulns:
+        wa = set((advisories.get(w["id"]) or {}).get("aliases") or []) | {w["id"]}
+        if wa & names:
+            names |= wa
+    return names
+
+
+def same_hole(vulns: List[Dict], advisories: Dict[str, Dict]) -> List[Dict]:
+    """One exposure per hole: PyPI's PYSEC-… and GitHub's GHSA-… often describe the same one and
+    name each other in `aliases` (OLY's first round counted 106 UNKNOWN beside their GHSA twins).
+    The copy that carries a severity is kept."""
+    keep = []
+    for v in vulns:
+        a = advisories.get(v["id"]) or {}
+        names = set(a.get("aliases") or []) | {v["id"]}
+        twin = next((w for w in vulns if w["id"] != v["id"]
+                     and (w["id"] in names or v["id"] in set((advisories.get(w["id"]) or {}).get("aliases") or []))
+                     and (advisories.get(w["id"]) or {}).get("severity", "UNKNOWN") != "UNKNOWN"), None)
+        if twin and (a.get("severity", "UNKNOWN") == "UNKNOWN" or twin["id"] < v["id"]):
+            continue
+        keep.append(v)
+    return keep
+
+
 # ── the round ────────────────────────────────────────────────────────────────
 
 def _load() -> Dict:
@@ -428,7 +455,7 @@ def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Opti
     # exposures now
     now: Dict[str, Dict] = {}
     for k, users in shipped.items():
-        for v in st["asked"].get(k, []):
+        for v in same_hole(st["asked"].get(k, []), st["advisories"]):
             adv = st["advisories"].get(v["id"]) or {"id": v["id"], "severity": "UNKNOWN", "aliases": []}
             eco, name, ver = k.split("|", 2)
             for u in users:
@@ -438,7 +465,7 @@ def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Opti
                 now[ek] = {"repo": u["repo"], "epic": u.get("epic"), "eco": eco, "package": name, "version": ver,
                            "file": u["file"], "direct": u["direct"], "dev": u["dev"], "id": v["id"],
                            "severity": adv.get("severity"), "summary": adv.get("summary", ""),
-                           "kev": bool(kev & set((adv.get("aliases") or []) + [v["id"]])),
+                           "kev": bool(kev & _names(v["id"], st["asked"].get(k, []), st["advisories"])),
                            "fixed": fixed_in({"affected": adv.get("raw_affected") or []}, eco, name),
                            "url": f"https://osv.dev/vulnerability/{v['id']}"}
     # a repo we could not read this round keeps its exposures — unknown is not "fixed"

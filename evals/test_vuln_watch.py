@@ -207,6 +207,14 @@ def main():
               "an unreadable repo keeps its exposures (unknown is not fixed)")
         net.broken = set()
 
+        print("10. one exposure per hole")
+        A = {"GHSA-x": {"severity": "HIGH", "aliases": ["CVE-1", "PYSEC-9"]},
+             "PYSEC-9": {"severity": "UNKNOWN", "aliases": ["CVE-1", "GHSA-x"]},
+             "GHSA-y": {"severity": "LOW", "aliases": []}}
+        kept = [v["id"] for v in vk.same_hole([{"id": "PYSEC-9"}, {"id": "GHSA-x"}, {"id": "GHSA-y"}], A)]
+        check(kept == ["GHSA-x", "GHSA-y"], f"the PYSEC twin of a GHSA is folded ({kept})")
+        check("CVE-1" in vk._names("GHSA-x", [{"id": "PYSEC-9"}, {"id": "GHSA-x"}], A), "a twin's aliases count for KEV")
+
         print("9. the daemon's round")
         import run_kb_sync as ks
         ks.STATE_PATH = os.path.join(base, "kb_sync_state.json")      # never the daemon's own file
