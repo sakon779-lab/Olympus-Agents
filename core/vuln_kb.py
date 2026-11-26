@@ -1,0 +1,537 @@
+# -*- coding: utf-8 -*-
+"""The vulnerability KB — published advisories matched to the dependencies our projects ship.
+
+A model knows the advisories of its training data and nothing after; downloading the world's
+advisories every round to make up for it is out of the question (user, 26 Nov 2026). So the KB
+keeps them, synced by DELTA, with no LLM:
+
+1. **What we ship** — every lockfile on origin/main of every registered project (Apollo's own
+   clone, read with `git show`, no working tree touched) plus the QA repo: package-lock.json
+   (npm, every resolved package, direct or transitive) and requirements*.txt (PyPI, pinned
+   lines; an unpinned line has no version to judge and is counted, never guessed).
+2. **What changed in the world** — OSV publishes `<ecosystem>/modified_id.csv`, newest first.
+   A round reads from the top until the cursor it left last time (a few KB: npm changed 44
+   advisories and PyPI 9 in the 24 h measured on 26 Nov 2026) and opens only the advisories
+   that changed. One that touches no package we ship is dropped right there.
+3. **Who is exposed** — OSV's own matcher decides (`/v1/querybatch` with the exact versions),
+   never a version-range reader of ours: it is asked only for a package/version that is NEW
+   to us or a package an advisory just changed. A round where neither happened asks nothing.
+4. **Is it exploited** — CISA's Known Exploited Vulnerabilities catalog, fetched again only
+   when its catalogVersion moved.
+
+Stored: the KB (`(:Advisory)-[:AFFECTS]->(:Dependency)-[:USED_BY {file}]->(:Repo)`, the repo
+`-[:BELONGS_TO]->` its project's epic), `logs/security/vuln_state.json` (cursors + what was
+asked + the exposures), `logs/security/vuln_exposures.jsonl` (every exposure that appeared or
+went away, once). Phase 2 (Ares proves a match on OUR QA stack, Aegis fixes) and phase 3
+(someone else's URL: passive only, Aegis writes a report) read from here — OLY-48.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from datetime import datetime, timezone
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OSV_API = os.getenv("OSV_API", "https://api.osv.dev/v1")
+OSV_FEED = os.getenv("OSV_FEED", "https://storage.googleapis.com/osv-vulnerabilities")
+KEV_URL = os.getenv("KEV_URL", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json")
+BATCH = 500                     # OSV's querybatch takes up to 1000 queries per call
+MAX_DELTA = int(os.getenv("VULN_MAX_DELTA", "5000"))   # more changed ids than this = ask everything again
+
+
+def _dir() -> str:
+    return os.getenv("VULN_DIR") or os.path.join(ROOT, "logs", "security")
+
+
+def state_path() -> str:
+    return os.path.join(_dir(), "vuln_state.json")
+
+
+def ledger_path() -> str:
+    return os.path.join(_dir(), "vuln_exposures.jsonl")
+
+
+# ── 1. what we ship ──────────────────────────────────────────────────────────
+
+def dep_key(eco: str, name: str, version: str) -> str:
+    return f"{eco}|{name}|{version}"
+
+
+def parse_package_lock(text: str, file: str = "package-lock.json") -> List[Dict]:
+    """Every resolved package of an npm lockfile (v2/v3 `packages`, v1 `dependencies`)."""
+    try:
+        lock = json.loads(text)
+    except ValueError:
+        return []
+    out, seen = [], set()
+    pkgs = lock.get("packages")
+    if isinstance(pkgs, dict):
+        root = pkgs.get("") or {}
+        direct = set(root.get("dependencies") or {}) | set(root.get("devDependencies") or {}) \
+            | set(root.get("optionalDependencies") or {})
+        for path, meta in pkgs.items():
+            if not path or not isinstance(meta, dict) or meta.get("link") or "node_modules/" not in path:
+                continue
+            name = meta.get("name") or path.rsplit("node_modules/", 1)[1]
+            ver = meta.get("version")
+            if not ver or (name, ver) in seen:
+                continue
+            seen.add((name, ver))
+            out.append({"eco": "npm", "name": name, "version": ver, "file": file,
+                        "direct": path == f"node_modules/{name}" and name in direct,
+                        "dev": bool(meta.get("dev"))})
+        return out
+
+    def walk(deps, top):
+        for name, meta in (deps or {}).items():
+            if not isinstance(meta, dict):
+                continue
+            ver = meta.get("version")
+            if ver and (name, ver) not in seen and not str(ver).startswith(("file:", "link:")):
+                seen.add((name, ver))
+                out.append({"eco": "npm", "name": name, "version": ver, "file": file,
+                            "direct": top, "dev": bool(meta.get("dev"))})
+            walk(meta.get("dependencies"), False)
+    walk(lock.get("dependencies"), True)
+    return out
+
+
+_REQ = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.*+!_-]+)")
+
+
+def parse_requirements(text: str, file: str = "requirements.txt") -> Tuple[List[Dict], List[str]]:
+    """Pinned lines of a pip requirements file → deps; the names of unpinned lines."""
+    out, unpinned = [], []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith(("-", "git+", "http:", "https:")):
+            continue
+        m = _REQ.match(line.split(";", 1)[0])
+        if m and "*" not in m.group(2):
+            out.append({"eco": "PyPI", "name": m.group(1).lower().replace("_", "-"),
+                        "version": m.group(2), "file": file, "direct": True, "dev": False})
+        else:
+            name = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+            if name:
+                unpinned.append(name.group(1))
+    return out, unpinned
+
+
+def is_lockfile(path: str) -> Optional[str]:
+    base = path.replace("\\", "/").rsplit("/", 1)[-1]
+    if "node_modules/" in path:
+        return None
+    if base == "package-lock.json":
+        return "npm"
+    if re.fullmatch(r"requirements[\w.-]*\.txt", base):
+        return "PyPI"
+    return None
+
+
+def _git(repo: str, *args: str) -> str:
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip()
+                           else f"git {' '.join(args)} failed")
+    return r.stdout
+
+
+def default_ref(repo: str) -> str:
+    """origin's default branch (MVPIT's is master) — what the repo ships."""
+    try:
+        head = _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD").strip()
+        if head.startswith("refs/remotes/"):
+            return head[len("refs/remotes/"):]
+    except RuntimeError:
+        pass
+    for ref in ("origin/main", "origin/master"):
+        try:
+            _git(repo, "rev-parse", "--verify", "-q", ref)
+            return ref
+        except RuntimeError:
+            continue
+    raise RuntimeError("no origin/main, origin/master or origin/HEAD")
+
+
+def deps_of(repo: str, ref: Optional[str] = None) -> Tuple[List[Dict], Dict]:
+    """Every dependency the repo ships at `ref` (origin's default branch), read with git (no
+    checkout, no fetch)."""
+    ref = ref or default_ref(repo)
+    files = [p for p in _git(repo, "ls-tree", "-r", "--name-only", ref).splitlines() if is_lockfile(p)]
+    deps, notes = [], {"files": files, "unpinned": {}}
+    for f in files:
+        text = _git(repo, "show", f"{ref}:{f}")
+        if is_lockfile(f) == "npm":
+            deps += parse_package_lock(text, f)
+        else:
+            d, un = parse_requirements(text, f)
+            deps += d
+            if un:
+                notes["unpinned"][f] = un
+    return deps, notes
+
+
+def our_repos() -> List[Tuple[str, str, Optional[str]]]:
+    """(name, path, epic) — every registered project's Apollo clone, plus the QA repo.
+    The legacy pilots and retired projects are left out (their clones are an agent's or gone)."""
+    out = []
+    try:
+        from a2a.choreography import _CODESYNC_LEGACY, _codesync_target
+        from core.contract_store import project_prefixes
+        for p in project_prefixes():
+            if not p or p in _CODESYNC_LEGACY:
+                continue
+            t = _codesync_target(f"{p}-1")
+            if t and os.path.isdir(t[0]):
+                out.append((p, t[0], t[1]))
+    except Exception as e:                                   # noqa: BLE001
+        print(f"⚠️ vuln KB: registered projects unreadable: {str(e)[:160]}")
+    qa = os.getenv("KB_SYNC_QA_REPO", r"D:\WorkSpace\qa-automation-repo_Artemis")
+    if os.path.isdir(qa):
+        out.append(("QA", qa, None))
+    return out
+
+
+# ── 2–4. the world ───────────────────────────────────────────────────────────
+
+class Net:
+    """The four calls the KB makes — a test passes its own."""
+
+    def __init__(self):
+        import requests
+        self.r = requests
+        self.calls: List[str] = []
+
+    def lines(self, url: str) -> Iterable[str]:
+        self.calls.append(f"GET {url}")
+        resp = self.r.get(url, stream=True, timeout=60)
+        resp.raise_for_status()
+        try:
+            for line in resp.iter_lines():
+                if line:
+                    yield line.decode("utf-8", "replace")
+        finally:
+            resp.close()
+
+    def get_json(self, url: str) -> Dict:
+        self.calls.append(f"GET {url}")
+        resp = self.r.get(url, timeout=60)
+        resp.raise_for_status()
+        return resp.json()
+
+    def post_json(self, url: str, payload: Dict) -> Dict:
+        self.calls.append(f"POST {url}")
+        resp = self.r.post(url, json=payload, timeout=120)
+        resp.raise_for_status()
+        return resp.json()
+
+
+def changed_since(net: Net, eco: str, cursor: Optional[str]) -> Tuple[List[str], Optional[str], bool]:
+    """(ids changed after `cursor`, the newest timestamp, overflow). No cursor = only the newest
+    timestamp is taken (the first round asks for every dependency anyway)."""
+    ids, newest = [], None
+    for line in net.lines(f"{OSV_FEED}/{eco}/modified_id.csv"):
+        ts, _, vid = line.partition(",")
+        newest = newest or ts
+        if not cursor or ts <= cursor:
+            break
+        ids.append(vid.strip())
+        if len(ids) > MAX_DELTA:
+            return ids, newest, True
+    return ids, newest, False
+
+
+def query(net: Net, deps: List[Dict]) -> Dict[str, List[Dict]]:
+    """dep_key → [{id, modified}] from OSV's own matcher."""
+    out: Dict[str, List[Dict]] = {}
+    for i in range(0, len(deps), BATCH):
+        chunk = deps[i:i + BATCH]
+        res = net.post_json(f"{OSV_API}/querybatch", {"queries": [
+            {"package": {"ecosystem": d["eco"], "name": d["name"]}, "version": d["version"]} for d in chunk]})
+        for d, r in zip(chunk, res.get("results") or []):
+            vulns = list(r.get("vulns") or [])
+            token = r.get("next_page_token")
+            while token:                                       # rare: a package with hundreds of advisories
+                more = net.post_json(f"{OSV_API}/query", {"package": {"ecosystem": d["eco"], "name": d["name"]},
+                                                          "version": d["version"], "page_token": token})
+                vulns += more.get("vulns") or []
+                token = more.get("next_page_token")
+            out[dep_key(d["eco"], d["name"], d["version"])] = [{"id": v["id"], "modified": v.get("modified")}
+                                                               for v in vulns]
+    return out
+
+
+def severity(adv: Dict) -> str:
+    if str(adv.get("id", "")).startswith("MAL-"):
+        return "MALICIOUS"
+    s = (adv.get("database_specific") or {}).get("severity")
+    for a in adv.get("affected") or []:
+        s = s or (a.get("database_specific") or {}).get("severity")
+    return str(s or "UNKNOWN").upper().replace("MODERATE", "MEDIUM")
+
+
+def fixed_in(adv: Dict, eco: str, name: str) -> List[str]:
+    out = []
+    for a in adv.get("affected") or []:
+        p = a.get("package") or {}
+        if p.get("ecosystem") != eco or str(p.get("name", "")).lower() != name.lower():
+            continue
+        for r in a.get("ranges") or []:
+            out += [e["fixed"] for e in r.get("events") or [] if e.get("fixed")]
+    return sorted(set(out))
+
+
+def affected_packages(adv: Dict) -> List[Tuple[str, str]]:
+    return [((a.get("package") or {}).get("ecosystem"), str((a.get("package") or {}).get("name", "")).lower())
+            for a in adv.get("affected") or []]
+
+
+def brief(adv: Dict) -> Dict:
+    """What the KB keeps of an advisory (the full text stays at osv.dev)."""
+    return {"id": adv["id"], "summary": (adv.get("summary") or "")[:300],
+            "details": (adv.get("details") or "")[:4000], "aliases": adv.get("aliases") or [],
+            "published": adv.get("published"), "modified": adv.get("modified"),
+            "severity": severity(adv), "affected": affected_packages(adv), "raw_affected": adv.get("affected") or [],
+            "url": f"https://osv.dev/vulnerability/{adv['id']}"}
+
+
+# ── the round ────────────────────────────────────────────────────────────────
+
+def _load() -> Dict:
+    try:
+        with open(state_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(st: Dict) -> None:
+    os.makedirs(_dir(), exist_ok=True)
+    tmp = state_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, state_path())
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Optional[Net] = None,
+         full: bool = False, store: Optional[Callable[[Dict], None]] = None, say=print) -> Dict:
+    """One round. Returns {new, gone, exposures, asked, fetched, deps, errors, ...}."""
+    net = net or Net()
+    repos = our_repos() if repos is None else repos
+    st = {} if full else _load()
+    st.setdefault("cursor", {})
+    st.setdefault("asked", {})          # dep_key → [{id, modified}] (OSV's answer when last asked)
+    st.setdefault("advisories", {})     # id → brief
+    st.setdefault("exposures", {})      # "<repo>|<dep_key>|<id>" → exposure
+    report = {"at": _now(), "errors": [], "asked": 0, "fetched": 0, "delta": {}, "new": [], "gone": []}
+
+    # 1. what we ship
+    shipped: Dict[str, List[Dict]] = {}          # dep_key → [dep with repo]
+    for name, path, epic in repos:
+        try:
+            deps, notes = deps_of(path)
+        except Exception as e:                   # noqa: BLE001 — one repo must not hide the others
+            report["errors"].append(f"{name}: {str(e)[:160]}")
+            continue
+        for d in deps:
+            shipped.setdefault(dep_key(d["eco"], d["name"], d["version"]), []).append({**d, "repo": name, "epic": epic})
+        if notes["unpinned"]:
+            report.setdefault("unpinned", {})[name] = notes["unpinned"]
+    report["deps"] = len(shipped)
+    names = {(k.split("|")[0], k.split("|")[1].lower()) for k in shipped}
+    # the ecosystems we have EVER shipped: a repo unreadable this round must not stop the feed
+    ecos = sorted({e for e, _ in names} | {k.split("|")[0] for k in st["asked"]})
+
+    # 2. what changed in the world → which packages must be asked again
+    requery = set(k for k in shipped if k not in st["asked"])
+    fresh: set = set()
+    for eco in ecos:
+        try:
+            ids, newest, overflow = changed_since(net, eco, st["cursor"].get(eco))
+        except Exception as e:                   # noqa: BLE001
+            report["errors"].append(f"OSV feed {eco}: {str(e)[:160]}")
+            continue
+        report["delta"][eco] = len(ids)
+        missed = 0
+        if overflow:
+            requery |= {k for k in shipped if k.startswith(eco + "|")}
+        else:
+            for vid in ids:
+                try:
+                    adv = net.get_json(f"{OSV_API}/vulns/{vid}")
+                    report["fetched"] += 1
+                except Exception as e:           # noqa: BLE001
+                    report["errors"].append(f"{vid}: {str(e)[:120]}")
+                    missed += 1
+                    continue
+                hit = {(e2, n) for e2, n in affected_packages(adv)} & names
+                if hit:
+                    st["advisories"][vid] = brief(adv)
+                    fresh.add(vid)
+                    requery |= {k for k in shipped if (k.split("|")[0], k.split("|")[1].lower()) in hit}
+        # the cursor moves only past what was read: an advisory that could not be opened is
+        # read again next round (the window starts at the old cursor)
+        if newest and not missed:
+            st["cursor"][eco] = newest
+
+    # 3. who is exposed (OSV's matcher)
+    to_ask = [shipped[k][0] for k in sorted(requery)]
+    if to_ask:
+        try:
+            answers = query(net, to_ask)
+            report["asked"] = len(to_ask)
+            st["asked"].update(answers)
+        except Exception as e:                   # noqa: BLE001
+            report["errors"].append(f"OSV querybatch: {str(e)[:160]}")
+    # an advisory is opened again only when OSV's index says it changed; the index and the
+    # advisory itself write `modified` at different precision (micro- vs nanoseconds), so the
+    # KB keeps the index's value it was opened for and compares that
+    want: Dict[str, Optional[str]] = {}
+    for k in shipped:
+        for v in st["asked"].get(k, []):
+            want.setdefault(v["id"], v.get("modified"))
+    for vid in sorted(want):
+        known = st["advisories"].get(vid)
+        if known and vid in fresh:                         # opened from the change list this round
+            known["indexed"] = want[vid]
+            continue
+        if known and (not want[vid] or known.get("indexed") == want[vid]):
+            continue
+        try:
+            st["advisories"][vid] = {**brief(net.get_json(f"{OSV_API}/vulns/{vid}")), "indexed": want[vid]}
+            report["fetched"] += 1
+        except Exception as e:                   # noqa: BLE001
+            report["errors"].append(f"{vid}: {str(e)[:120]}")
+
+    # 4. exploited in the wild?
+    try:
+        kev_meta = st.get("kev") or {}
+        if full or not kev_meta.get("checked") or kev_meta.get("checked", "")[:10] != report["at"][:10]:
+            cat = net.get_json(KEV_URL)
+            if cat.get("catalogVersion") != kev_meta.get("version"):
+                st["kev"] = {"version": cat.get("catalogVersion"), "checked": report["at"],
+                             "cves": sorted({v.get("cveID") for v in cat.get("vulnerabilities") or [] if v.get("cveID")})}
+            else:
+                st["kev"]["checked"] = report["at"]
+    except Exception as e:                       # noqa: BLE001
+        report["errors"].append(f"CISA KEV: {str(e)[:160]}")
+    kev = set((st.get("kev") or {}).get("cves") or [])
+
+    # exposures now
+    now: Dict[str, Dict] = {}
+    for k, users in shipped.items():
+        for v in st["asked"].get(k, []):
+            adv = st["advisories"].get(v["id"]) or {"id": v["id"], "severity": "UNKNOWN", "aliases": []}
+            eco, name, ver = k.split("|", 2)
+            for u in users:
+                ek = f"{u['repo']}|{k}|{v['id']}"
+                if ek in now:
+                    continue
+                now[ek] = {"repo": u["repo"], "epic": u.get("epic"), "eco": eco, "package": name, "version": ver,
+                           "file": u["file"], "direct": u["direct"], "dev": u["dev"], "id": v["id"],
+                           "severity": adv.get("severity"), "summary": adv.get("summary", ""),
+                           "kev": bool(kev & set((adv.get("aliases") or []) + [v["id"]])),
+                           "fixed": fixed_in({"affected": adv.get("raw_affected") or []}, eco, name),
+                           "url": f"https://osv.dev/vulnerability/{v['id']}"}
+    # a repo we could not read this round keeps its exposures — unknown is not "fixed"
+    unread = {e.split(":", 1)[0] for e in report["errors"]} & {n for n, _, _ in repos}
+    for ek, old in st["exposures"].items():
+        if ek not in now and old["repo"] in unread:
+            now[ek] = old
+    first_seen = {ek: e.get("first_seen") for ek, e in st["exposures"].items()}
+    for ek, e in now.items():
+        e["first_seen"] = first_seen.get(ek) or report["at"]
+        if ek not in st["exposures"]:
+            report["new"].append(e)
+    report["gone"] = [e for ek, e in st["exposures"].items() if ek not in now]
+    baseline = not st.get("baseline_at")
+    st["exposures"] = now
+    st["baseline_at"] = st.get("baseline_at") or report["at"]
+    st["last_round"] = {k: report[k] for k in ("at", "asked", "fetched", "delta", "deps")}
+    report["exposures"] = list(now.values())
+    report["baseline"] = baseline
+    _save(st)
+
+    if report["new"] or report["gone"]:
+        try:
+            with open(ledger_path(), "a", encoding="utf-8") as f:
+                for e in report["new"]:
+                    f.write(json.dumps({"event": "baseline" if baseline else "new", "at": report["at"], **e},
+                                       ensure_ascii=False) + "\n")
+                for e in report["gone"]:
+                    f.write(json.dumps({"event": "gone", "at": report["at"], **e}, ensure_ascii=False) + "\n")
+        except OSError as e:
+            report["errors"].append(f"ledger: {e}")
+    if store is None and os.getenv("VULN_KB_STORES", "1") != "0":
+        store = to_graph
+    if store:
+        try:
+            store({"shipped": shipped, "advisories": st["advisories"], "exposures": now,
+                   "repos": [(n, e) for n, _, e in repos]})
+        except Exception as e:                   # noqa: BLE001
+            report["errors"].append(f"graph: {str(e)[:160]}")
+    return report
+
+
+def to_graph(snap: Dict) -> None:
+    """The KB copy: Repo → Dependency ← Advisory, the repo bound to its project's epic."""
+    from core.tools.neo4j_ops import get_neo4j_driver
+    d = get_neo4j_driver()
+    try:
+        with d.session() as s:
+            for name, epic in snap["repos"]:
+                s.run("""MERGE (r:Repo {name: $name}) WITH r
+                         OPTIONAL MATCH (t:Ticket {id: $epic})
+                         FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END | MERGE (r)-[:BELONGS_TO]->(t))""",
+                      name=name, epic=epic)
+            rows = [{"key": k, "eco": u["eco"], "name": u["name"], "version": u["version"], "repo": u["repo"],
+                     "file": u["file"], "direct": u["direct"], "dev": u["dev"]}
+                    for k, us in snap["shipped"].items() for u in us]
+            for i in range(0, len(rows), 1000):
+                s.run("""UNWIND $rows AS x
+                         MERGE (d:Dependency {id: x.key}) SET d.ecosystem = x.eco, d.name = x.name, d.version = x.version
+                         WITH d, x MATCH (r:Repo {name: x.repo})
+                         MERGE (d)-[u:USED_BY {file: x.file}]->(r) SET u.direct = x.direct, u.dev = x.dev""",
+                      rows=rows[i:i + 1000])
+            # a dependency a repo no longer ships leaves it
+            s.run("""MATCH (d:Dependency)-[u:USED_BY]->(r:Repo) WHERE r.name IN $repos
+                     AND NOT (d.id + '@' + r.name + '@' + u.file) IN $live DELETE u""",
+                  repos=[n for n, _ in snap["repos"]],
+                  live=[f"{x['key']}@{x['repo']}@{x['file']}" for x in rows])
+            advs = [{"id": a["id"], "summary": a.get("summary", ""), "details": a.get("details", ""),
+                     "aliases": a.get("aliases") or [], "severity": a.get("severity"), "published": a.get("published"),
+                     "modified": a.get("modified"), "url": a.get("url")} for a in snap["advisories"].values()]
+            s.run("""UNWIND $advs AS a MERGE (v:Advisory {id: a.id})
+                     SET v.summary = a.summary, v.details = a.details, v.aliases = a.aliases, v.severity = a.severity,
+                         v.published = a.published, v.modified = a.modified, v.url = a.url""", advs=advs)
+            exp = [{"id": e["id"], "key": f"{e['eco']}|{e['package']}|{e['version']}", "kev": e["kev"],
+                    "fixed": e["fixed"], "first_seen": e["first_seen"]} for e in snap["exposures"].values()]
+            s.run("""UNWIND $exp AS e MATCH (v:Advisory {id: e.id}), (d:Dependency {id: e.key})
+                     MERGE (v)-[a:AFFECTS]->(d) SET a.kev = e.kev, a.fixed = e.fixed, a.first_seen = e.first_seen
+                     SET v.kev = e.kev""", exp=exp)
+    finally:
+        d.close()
+
+
+_RANK = {"MALICIOUS": 0, "CRITICAL": 1, "HIGH": 2, "MEDIUM": 3, "LOW": 4, "UNKNOWN": 5}
+
+
+def order(exposures: List[Dict]) -> List[Dict]:
+    return sorted(exposures, key=lambda e: (not e.get("kev"), _RANK.get(e.get("severity") or "UNKNOWN", 5),
+                                            e.get("dev"), not e.get("direct"), e["repo"], e["package"]))
+
+
+def line(e: Dict) -> str:
+    tags = [e.get("severity") or "?"] + (["KEV"] if e.get("kev") else []) \
+        + (["dev"] if e.get("dev") else []) + ([] if e.get("direct") else ["transitive"])
+    fix = f" → fixed in {', '.join(e['fixed'][:3])}" if e.get("fixed") else " → no fixed version yet"
+    return (f"{e['repo']:<6} {e['package']}@{e['version']} [{' · '.join(tags)}] {e['id']}"
+            f" — {(e.get('summary') or '').strip()[:90]}{fix}  ({e['file']})")

@@ -189,6 +189,22 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   and the state names it. A full sync still re-derives everything on purpose. `evals/test_code_sync_asks_once.py`,
   `evals/incidents/2026-11-16-kb-sync-asks-again.md`.
 
+- **The KB keeps published advisories, synced by delta (26 Nov 2026, OLY-48, `core/vuln_kb.py`).** A model knows
+  the advisories of its training data only, and downloading the world's every round is out of the question (user).
+  No LLM: every lockfile on the default branch of each registered project's Apollo clone + the QA repo
+  (`git show`; package-lock v1–v3 with direct/transitive/dev, pinned pip lines — unpinned ones are named, never
+  judged) → OSV's `<eco>/modified_id.csv` read from the top down to the last cursor (npm 44 + PyPI 9 changed in the
+  24 h measured) → only an advisory that touches a package we ship makes OSV's own matcher (`/v1/querybatch`) be
+  asked again, plus any package/version new to us → CISA KEV once a day when its catalogVersion moved. A quiet
+  round = two feed reads, 3 s; the first round over 1,559 dependencies took ~3 min. Stored:
+  `(:Advisory)-[:AFFECTS {kev, fixed}]->(:Dependency)-[:USED_BY {file, direct, dev}]->(:Repo)-[:BELONGS_TO]->(epic)`,
+  `logs/security/vuln_state.json` (cursors, OSV's answers, exposures), `vuln_exposures.jsonl` (baseline / new /
+  gone, once each). A feed that cannot be read keeps its cursor; a repo that cannot be read keeps its exposures
+  (unknown is not fixed). `python -m tools.vuln_watch [--full | --show [REPO]]` (exit 0 nothing new · 3 new · 1
+  could not read); `run_kb_sync` runs it as step `vuln`. Scope (user, 26 Nov): OUR projects → phase 2, Ares proves
+  a match on the QA stack and Aegis follows the usual flow; someone else's URL → phase 3, passive only, no attack
+  unless necessary, Aegis writes a report; MVPIT is another session's — report only. `evals/test_vuln_watch.py`.
+
 ## Critical Patterns
 
 ### Content Detachment ("Reference Pattern")

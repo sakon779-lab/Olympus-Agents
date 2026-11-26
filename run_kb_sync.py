@@ -181,6 +181,12 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
     rc, out = runner(["tools.sync_registered_code", str(report["lookback_h"]["code"])])
     report["steps"]["code"] = {"ok": rc == 0, "tail": out[-400:]}
 
+    # published advisories against what our projects ship (OLY-48). A quiet round reads a few KB
+    # of OSV's change list and asks nothing; exit 3 = new exposures — the step worked, the report
+    # names them; exit 1 = the world or a repo could not be read (never "nothing new")
+    rc, out = runner(["tools.vuln_watch"])
+    report["steps"]["vuln"] = {"ok": rc in (0, 3), "new": rc == 3, "tail": out[-400:]}
+
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
     rc, out = runner(["tools.sync_ticket_status", "--check"])
     clean = rc == 0 and bool(re.search(r"postgres 0 stale, neo4j 0 stale", out))
