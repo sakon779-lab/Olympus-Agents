@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["VULN_KB_STORES"] = "0"
 
+from core.utils import force_utf8_output  # noqa: E402
 from core import vuln_kb as vk  # noqa: E402
 
 FAILS = []
@@ -117,6 +118,7 @@ def commit(repo, lock, reqs):
 
 
 def main():
+    force_utf8_output()
     print("1. lockfiles")
     deps = vk.parse_package_lock(json.dumps(LOCK_V3))
     by = {(d["name"], d["version"]): d for d in deps}

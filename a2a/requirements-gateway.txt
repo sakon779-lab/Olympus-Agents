@@ -2,7 +2,8 @@
 # durable Redis log). Deliberately NOT the full requirements.txt — no torch/chromadb/
 # neo4j, because agent EXECUTION runs on the host, not in this container.
 # Pins mirror the root requirements.txt so behaviour matches the host.
-fastapi==0.128.0
+fastapi==0.165.0
+starlette==1.10.0
 uvicorn==0.40.0
 redis==5.2.1
 neo4j==6.1.0
