@@ -954,3 +954,39 @@ def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None
                                  f"({', '.join(rec.get('ids', [])[:4])}) — the Done-when line holds.")
             done.append({"group": g, "card": rec["card"], "action": "gone"})
     return done
+
+
+# ── a lockfile diff a reviewer can read (gate 3, 27 Nov 2026) ────────────────
+
+def lockfile_summary(repo: str, path: str, base: str, head: str = "HEAD", limit: int = 60) -> str:
+    """What a lockfile change MEANS, read by the machine: every package whose resolved versions
+    changed (old → new), added or removed. ONODE-80's gate 3 rejected the glob bump twice because
+    the lockfile's hunks are left out of the reviewer's diff (machine output, thousands of lines)
+    and nothing said what they did — "unverifiable, fail closed"."""
+    def read(ref):
+        try:
+            text = _git(repo, "show", f"{ref}:{path}")
+        except RuntimeError:
+            return {}
+        deps = parse_package_lock(text, path) if is_lockfile(path) == "npm" else parse_requirements(text, path)[0]
+        out: Dict[str, set] = {}
+        for d in deps:
+            out.setdefault(d["name"], set()).add(d["version"])
+        return out
+    if not is_lockfile(path):
+        return ""
+    old, new = read(base), read(head)
+    changed = sorted(n for n in set(old) & set(new) if old[n] != new[n])
+    added = sorted(set(new) - set(old))
+    removed = sorted(set(old) - set(new))
+    lines = [f"MACHINE-READ LOCKFILE SUMMARY of {path} ({base} → {head}, every resolved version): "
+             f"{len(changed)} package(s) changed version, {len(added)} added, {len(removed)} removed."]
+    for n in changed[:limit]:
+        lines.append(f"  ~ {n}: {', '.join(sorted(old[n]))} → {', '.join(sorted(new[n]))}")
+    for n in added[:limit]:
+        lines.append(f"  + {n}: {', '.join(sorted(new[n]))}")
+    for n in removed[:limit]:
+        lines.append(f"  - {n}: {', '.join(sorted(old[n]))}")
+    if len(changed) + len(added) + len(removed) > 3 * limit:
+        lines.append("  … (list cut)")
+    return "\n".join(lines)

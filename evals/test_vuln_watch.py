@@ -542,6 +542,24 @@ def main():
         check(is_ui_card(dict(dep, ui={"screens": [{"id": "s"}]})), "a contract that carries a ui stays a UI card")
         check(not touches_dependencies_only({}), "no files_to_touch is not 'dependencies only'")
 
+        print("16. gate 3 reads what a lockfile change DOES (ONODE-80)")
+        summ = vk.lockfile_summary(repo, "package-lock.json", "origin/main")
+        check(summ.startswith("MACHINE-READ LOCKFILE SUMMARY") and "+ lodash: 4.17.20" in summ and "+ evil: 1.0.0" in summ,
+              f"every package the lockfile adds or moves, by name and version ({summ.splitlines()[0]})")
+        from a2a import choreography as ch16
+        real_net16 = vk.Net
+        net16 = FakeNet()                          # 11b left `net` answering "OSV down"
+        net16.index, net16.advs = dict(net.index), dict(net.advs)
+        vk.Net = lambda: net16
+        try:
+            patch = ch16._ordered_patch(repo, "origin/main")
+        finally:
+            vk.Net = real_net16
+        check("hunks omitted" in patch and "MACHINE-READ LOCKFILE SUMMARY" in patch,
+              "the reviewer's diff keeps the hunks out and puts the summary in")
+        check(patch.startswith("MACHINE-VERIFIED (vulnerability KB") and "lodash@4.17.20" in patch,
+              "and leads with the vulnerability check of the versions the branch adds")
+
         print("12b. one chain at a time")
         from core import chain_lock
         os.environ["CHAIN_LOCK"] = os.path.join(base, "chain.lock")

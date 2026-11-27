@@ -432,9 +432,29 @@ def _ordered_patch(ws: str, base: str) -> str:
     parts = []
     for path in sorted(names, key=lambda p: (rank(p), p)):
         if rank(path) == 9:
-            parts.append(f"diff --git a/{path} b/{path}\n… (lockfile — hunks omitted, see --stat)\n")
+            # the hunks stay out, but what they DO goes in: ONODE-80 (27 Nov 2026) was rejected twice
+            # as "lockfile unverifiable" when the change was a dependency bump and nothing else
+            try:
+                from core.vuln_kb import lockfile_summary
+                summary = lockfile_summary(ws, path, base)
+            except Exception:  # noqa: BLE001 — the placeholder below still says it changed
+                summary = ""
+            parts.append(f"diff --git a/{path} b/{path}\n… (lockfile — hunks omitted, see --stat)\n"
+                         + (summary + "\n" if summary else ""))
             continue
         parts.append(run_git_cmd(f'git diff {base}...HEAD -- "{path}"', cwd=ws, timeout=30, check=False))
+    try:
+        from core import vuln_kb
+        if any(vuln_kb.is_lockfile(p) for p in names):
+            stop, tell = vuln_kb.gate_text(vuln_kb.introduced(ws, base=base))
+            parts.insert(0, "MACHINE-VERIFIED (vulnerability KB, every lockfile on the branch vs " + base + "): "
+                         + (f"{len(stop)} version(s) the branch adds carry a published hole that a fixed release "
+                            f"closes:\n  " + "\n  ".join(stop) if stop else
+                            "no version the branch adds carries a published hole a fixed release closes")
+                         + (f" ({len(tell)} told-only: dev tools / below the block severity / no fix)" if tell else "")
+                         + "\n")
+    except Exception:  # noqa: BLE001 — Hephaestus's DoD ran the same check; this only tells the reviewer
+        pass
     return "\n".join(p for p in parts if p)
 
 
