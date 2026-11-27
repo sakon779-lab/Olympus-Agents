@@ -23,6 +23,8 @@ What is held here:
      tools/vuln_prove — fenced advisory, finding tied to the fix card, slot released, chain after).
      12b: one chain at a time is an OS lock (real processes)
  13. every round and every proof is kept (core/vuln_results: jsonl + Postgres + KB) and reported
+ 14. the JUnit page Jenkins shows (tools/vuln_report): red = blocking / proven-and-open, skipped =
+     told only or a report-only project, one green test per clean project
 """
 import json
 import os
@@ -490,6 +492,44 @@ def main():
         check(vr.conclusion_from_log(os.path.join(base, "ares.log")).startswith("NOT REACHABLE: no endpoint"),
               "a negative result keeps what Ares concluded")
         os.environ.pop("CHAIN_LOCK")
+
+        print("14. the JUnit page Jenkins shows (tools/vuln_report)")
+        import tools.vuln_report as vrep
+        st14 = {"exposures": {}, "cards": {"APP|npm|lodash|4.17.20": {"card": "APP-101"}}}
+        for i, e in enumerate([a1, a2, ex("APP", "devtool", "1.0.0", "GHSA-4", dev=True),
+                               ex("APP", "mild", "1.0.0", "GHSA-3", sev="MEDIUM"),
+                               ex("MVPIT", "next", "16.2.6", "GHSA-5", sev="CRITICAL"),
+                               ex("CLEAN", "tiny", "1.0.0", "GHSA-8", sev="LOW")]):
+            st14["exposures"][str(i)] = e
+        prf = [{"ts": "t", "issue_key": "APP-120", "package": "hono", "version": "4.0.0", "outcome": "proven",
+                "advisories": [{"id": "GHSA-h1"}], "findings": [{"id": "SEC-APP-120-1", "severity": "high", "title": "x"}],
+                "ares": {"outcome": "finished", "probes": 9}, "conclusion": ""},
+               {"ts": "t", "issue_key": "APP-121", "package": "glob", "version": "13.0.6", "outcome": "not-shown",
+                "advisories": [{"id": "GHSA-g"}], "findings": [], "ares": {}, "conclusion": "NOT REACHABLE: build only"}]
+        root, blocking, _lines = vrep.build(st14, prf, {"SEC-APP-120-1": {"status": "fixing"}}, ["APP", "CLEAN"])
+        suites = {s.get("name"): s for s in root}
+
+        def cases(suite):
+            return {c.get("name"): ("failure" if c.find("failure") is not None else
+                                    "skipped" if c.find("skipped") is not None else "passed") for c in suite}
+        app = cases(suites["APP shipped dependencies"])
+        lod = next(k for k in app if k.startswith("lodash@4.17.20"))
+        check(app[lod] == "failure" and "APP-101" in suites["APP shipped dependencies"].find(".//failure").get("message"),
+              "a hole a branch would be stopped by is a red test, naming its fix card")
+        check(app[next(k for k in app if k.startswith("devtool@"))] == "skipped"
+              and app[next(k for k in app if k.startswith("mild@"))] == "skipped", "told-only holes are skipped")
+        check(app["no hole a branch would be stopped by"] == "failure", "the project's own test is red while something blocks")
+        clean = cases(suites["CLEAN shipped dependencies"])
+        check(clean["no hole a branch would be stopped by"] == "passed", "a clean project is a green test")
+        mv = cases(suites["MVPIT shipped dependencies"])
+        check(all(v == "skipped" for v in mv.values()) and "no hole a branch would be stopped by" not in mv,
+              "a report-only project (MVPIT) never turns the job red")
+        pr = cases(suites["red-team proofs on QA"])
+        check(pr[next(k for k in pr if k.startswith("APP-120"))] == "failure"
+              and pr[next(k for k in pr if k.startswith("APP-121"))] == "passed",
+              "a proven hole not closed yet is red; not shown is green with Ares's conclusion")
+        root2, b2, _ = vrep.build(st14, prf, {"SEC-APP-120-1": {"status": "closed"}}, ["APP", "CLEAN"])
+        check(blocking == 2 and b2 == 1, f"a closed finding stops counting ({blocking} → {b2})")
 
         print("12b. one chain at a time")
         from core import chain_lock

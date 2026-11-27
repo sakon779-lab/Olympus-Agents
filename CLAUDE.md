@@ -233,8 +233,12 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   package version, advisories, outcome, findings, Ares's probes/steps, Ares's conclusion — its "NOT REACHABLE:"
   paragraph — and the log) → `vuln_proofs.jsonl` + Postgres `vuln_proofs` + `(:VulnProof)-[:FOR]->(:Ticket)`,
   `-[:TRIED]->(:Advisory)`, `-[:RECORDED]->(:SecurityFinding)`. `python -m core.vuln_results [P|KEY]` is the report;
-  Grafana **Vulnerabilities** (`grafana/dashboards/vulnerabilities.json`) reads the tables. `evals/test_vuln_watch.py`
-  §11–13.
+  Grafana **Vulnerabilities** (`grafana/dashboards/vulnerabilities.json`) reads the tables, and Jenkins
+  **Olympus-Vulnerabilities** (host node, started by every Olympus-KB-Sync round, `python -m tools.vuln_report`, no
+  network) shows them as a JUnit page like the regression and perf jobs: one test per shipped package version with a
+  hole (red = a branch would be stopped by it, skipped = told only or a report-only project like MVPIT), one green
+  test per clean project, one per red-team proof (red = proven and not closed); UNSTABLE = something blocking in our
+  projects; the report text is archived per build. `evals/test_vuln_watch.py` §11–14, `evals/test_jenkins_host.py`.
 
 ## Critical Patterns
 

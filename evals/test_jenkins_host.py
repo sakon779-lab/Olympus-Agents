@@ -93,6 +93,17 @@ check("KB sync: --scheduled, every 30 min, exit 3 = UNSTABLE",
 sec = ET.parse(jobs["Olympus-Security-Nightly"]).getroot()
 check("security nightly: its own job, once a day", "--security-nightly" in sec.findtext(".//command")
       and sec.findtext(".//spec") == "H 2 * * *")
+# OLY-48 (27 Nov 2026): the vulnerability KB's kept results as a JUnit page, after every KB-sync round
+vx = ET.parse(jobs["Olympus-Vulnerabilities"]).getroot()
+check("vulnerabilities: runs tools.vuln_report, exit 3 = UNSTABLE",
+      "-m tools.vuln_report" in vx.findtext(".//command") and vx.findtext(".//unstableReturn") == "3")
+check("vulnerabilities: publishes the JUnit it writes, archives the report",
+      vx.findtext(".//hudson.tasks.junit.JUnitResultArchiver/testResults") == "results/vuln/vulnerabilities.xml"
+      and "results\\vuln\\vulnerabilities.xml" in vx.findtext(".//command")
+      and vx.findtext(".//hudson.tasks.ArtifactArchiver/artifacts") == "results/vuln/*")
+check("vulnerabilities: started by every KB-sync round, whatever its colour",
+      kbx.findtext(".//hudson.tasks.BuildTrigger/childProjects") == "Olympus-Vulnerabilities"
+      and kbx.findtext(".//hudson.tasks.BuildTrigger/threshold/name") == "FAILURE")
 
 print("\n== a read-back that lost a plugin's XML is a problem, not a success ==")
 want = open(jobs["Olympus-KB-Sync"], encoding="utf-8").read()

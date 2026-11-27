@@ -40,7 +40,17 @@ cd /d "%OLYMPUS_HOME%"
       <unstableReturn>3</unstableReturn>
     </hudson.tasks.BatchFile>
   </builders>
-  <publishers/>
+  <publishers>
+    <hudson.tasks.BuildTrigger>
+      <childProjects>Olympus-Vulnerabilities</childProjects>
+      <threshold>
+        <name>FAILURE</name>
+        <ordinal>2</ordinal>
+        <color>RED</color>
+        <completeBuild>true</completeBuild>
+      </threshold>
+    </hudson.tasks.BuildTrigger>
+  </publishers>
   <buildWrappers>
     <hudson.plugins.timestamper.TimestamperBuildWrapper plugin="timestamper"/>
     <hudson.plugins.build__timeout.BuildTimeoutWrapper plugin="build-timeout">

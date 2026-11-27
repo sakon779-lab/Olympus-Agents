@@ -1,0 +1,68 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>The vulnerability KB's kept results as a JUnit page (OLY-48): one test per shipped package version with a published hole (red = a hole a branch would be stopped by, skipped = told only, or a report-only project such as MVPIT), one per project (green = nothing blocking), one per red-team proof on QA (red = proven and not closed). Runs after every Olympus-KB-Sync round; reads what tools/vuln_watch and tools/vuln_prove kept, no network. Yellow (UNSTABLE) = something blocking in our projects. The report text is archived with every build. Runs `python -m tools.vuln_report` in %OLYMPUS_HOME%. Defined in Olympus-Agents jenkins/host/jobs/Olympus-Vulnerabilities.xml; change it there and re-run `python -m tools.jenkins_agent setup`.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <jenkins.model.BuildDiscarderProperty>
+      <strategy class="hudson.tasks.LogRotator">
+        <daysToKeep>90</daysToKeep>
+        <numToKeep>-1</numToKeep>
+        <artifactDaysToKeep>-1</artifactDaysToKeep>
+        <artifactNumToKeep>-1</artifactNumToKeep>
+      </strategy>
+    </jenkins.model.BuildDiscarderProperty>
+  </properties>
+  <scm class="hudson.scm.NullSCM"/>
+  <assignedNode>olympus-host</assignedNode>
+  <canRoam>false</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.BatchFile>
+      <command>@echo off
+chcp 65001 &gt;nul
+if not defined OLYMPUS_HOME (
+  echo OLYMPUS_HOME is not set: start this node with "python -m tools.jenkins_agent start" from the Olympus checkout
+  exit /b 2
+)
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+cd /d "%OLYMPUS_HOME%"
+".venv\Scripts\python.exe" -m tools.vuln_report --junit "%WORKSPACE%\results\vuln\vulnerabilities.xml" --text "%WORKSPACE%\results\vuln\report.txt"</command>
+      <configuredLocalRules/>
+      <unstableReturn>3</unstableReturn>
+    </hudson.tasks.BatchFile>
+  </builders>
+  <publishers>
+    <hudson.tasks.junit.JUnitResultArchiver plugin="junit">
+      <testResults>results/vuln/vulnerabilities.xml</testResults>
+      <keepLongStdio>true</keepLongStdio>
+      <healthScaleFactor>1.0</healthScaleFactor>
+      <allowEmptyResults>false</allowEmptyResults>
+      <skipPublishingChecks>true</skipPublishingChecks>
+    </hudson.tasks.junit.JUnitResultArchiver>
+    <hudson.tasks.ArtifactArchiver>
+      <artifacts>results/vuln/*</artifacts>
+      <allowEmptyArchive>true</allowEmptyArchive>
+      <onlyIfSuccessful>false</onlyIfSuccessful>
+      <fingerprint>false</fingerprint>
+      <defaultExcludes>true</defaultExcludes>
+      <caseSensitive>true</caseSensitive>
+      <followSymlinks>false</followSymlinks>
+    </hudson.tasks.ArtifactArchiver>
+  </publishers>
+  <buildWrappers>
+    <hudson.plugins.timestamper.TimestamperBuildWrapper plugin="timestamper"/>
+    <hudson.plugins.build__timeout.BuildTimeoutWrapper plugin="build-timeout">
+      <strategy class="hudson.plugins.build_timeout.impl.AbsoluteTimeOutStrategy">
+        <timeoutMinutes>10</timeoutMinutes>
+      </strategy>
+      <operationList>
+        <hudson.plugins.build__timeout.operations.FailOperation/>
+      </operationList>
+    </hudson.plugins.build__timeout.BuildTimeoutWrapper>
+  </buildWrappers>
+</project>
