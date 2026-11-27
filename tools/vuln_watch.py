@@ -4,6 +4,11 @@
     python -m tools.vuln_watch                 # one round: delta from OSV + KEV, new / gone exposures
     python -m tools.vuln_watch --full          # forget the cursors and ask about every dependency again
     python -m tools.vuln_watch --show [REPO]   # what the KB holds now, no network
+    python -m tools.vuln_watch --no-cards      # a round that opens no fix card
+
+A NEW hole in what a project ships opens ONE fix card per package version for the projects in
+VULN_CARD_PROJECTS, and starts its chain where the project's security.auto_fix admits the
+severity (core/vuln_kb.fix_cards); every other project is reported only.
 
 No LLM. The daemon runs it every KB-sync round; a quiet round reads a few KB of OSV's
 change list and asks nothing else (core/vuln_kb.py says how).
@@ -50,6 +55,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--show", nargs="?", const="", default=None)
+    ap.add_argument("--no-cards", action="store_true")
     a = ap.parse_args()
     if a.show is not None:
         return show(a.show)
@@ -71,6 +77,13 @@ def main() -> int:
             print(f"  ✅ gone: {e['repo']} {e['package']}@{e['version']} {e['id']}")
     for err in rep["errors"]:
         print(f"  ❌ {err}")
+    if not a.no_cards:
+        try:
+            for d in vk.fix_cards(rep):
+                print(f"  🛡️ {d['group']}: {d['action']}" + (f" {d['card']}" if d.get("card") else "")
+                      + (f" ({d['start']})" if d.get("start") else ""))
+        except Exception as e:                   # noqa: BLE001 — the round's report stands
+            print(f"  ❌ fix cards: {type(e).__name__}: {str(e)[:160]}")
     if rep["errors"]:
         return 1
     if rep["new"] and not rep["baseline"]:

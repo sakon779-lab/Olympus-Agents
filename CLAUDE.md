@@ -207,7 +207,19 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   branch touches a lockfile, `vuln_kb.introduced` takes only the versions origin/main does not ship (the KB's own
   answers reused, the rest one querybatch) and `stops_branch` refuses a malicious package, a KEV entry, or
   ≥ `VULN_BLOCK_SEVERITY` (HIGH) in a dependency that ships — only when a fixed release exists; a dev tool's hole
-  and one nobody fixed are printed, never blocking; OSV down never blocks. `evals/test_vuln_watch.py` §11.
+  and one nobody fixed are printed, never blocking; OSV down never blocks. **A hole in what already ships becomes
+  ONE fix card per package version** (27 Nov, `vuln_kb.fix_cards`, run by `vuln_watch` after each round; the user
+  chose "card + chain on its own"): only for a NEW exposure (the baseline was a person's batch — OLY's 34 were
+  upgraded by hand that day), only for projects in `VULN_CARD_PROJECTS` (.env: ONODE,OLY; MVPIT report only), and
+  only what `stops_branch` would stop. No LLM: the card (made like the epic's newest card, labels security +
+  dependency) names every hole, the fixed releases, `vuln_watch --show` as its Done-when and "no behaviour change,
+  no acceptance obligation" as its scope — written to pass gate 0. Its chain starts on its own where the project's
+  `security.auto_fix` admits the worst hole (KEV counts as critical; ONODE yes, OLY no — a chain on an OLY card
+  puts Hephaestus in this repo, a person's decision); a later hole in the same version is a comment; holes gone
+  from main are noted on the card. **One chain at a time is an OS lock now** (`core/chain_lock.py`):
+  `run_fullchain.py` holds it for its life and refuses a second chain (exit 3, `CHAIN_ALLOW_PARALLEL=1` on
+  purpose); a fix card whose chain could not start waits and starts on the next round. `evals/test_vuln_watch.py`
+  §11–12.
 
 ## Critical Patterns
 

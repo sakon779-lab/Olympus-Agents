@@ -348,6 +348,20 @@ def create_issue_like(like_key: str, summary: str, body_text: str, labels: list 
     return {"success": True, "key": key, "url": f"{base}/browse/{key}"}
 
 
+def newest_child_of(epic_key: str):
+    """The newest card under an epic that is not a subtask — the card a new one is made LIKE
+    (create_issue_like copies its type and epic). None when the epic has none or Jira does not answer."""
+    import urllib.parse
+    epic_key = (epic_key or "").strip().upper()
+    if not epic_key:
+        return None
+    jql = urllib.parse.quote(f'parent = "{epic_key}" AND issuetype not in subTaskIssueTypes() ORDER BY created DESC')
+    status, body = _jira_api("GET", f"{settings.JIRA_URL}/rest/api/3/search/jql?jql={jql}&maxResults=1&fields=summary")
+    if status == 200 and isinstance(body, dict) and body.get("issues"):
+        return body["issues"][0].get("key")
+    return None
+
+
 def design_subtask_key(parent_key: str):
     """The 'Design Contract' Subtask under a card (Prometheus's mirror of the contract), or None.
     One lookup for both the writer (create_or_update_design_subtask) and Themis, who closes it

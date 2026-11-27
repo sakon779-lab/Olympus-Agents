@@ -24,7 +24,8 @@ Stored: the KB (`(:Advisory)-[:AFFECTS]->(:Dependency)-[:USED_BY {file}]->(:Repo
 asked + the exposures), `logs/security/vuln_exposures.jsonl` (every exposure that appeared or
 went away, once). Phase 2 is OUR development cycle (user, 27 Nov 2026; someone else's URL
 was dropped): a branch may not ADD a version with a published hole (`introduced`, Hephaestus's
-DoD) and a hole found in what already ships becomes a fix card — OLY-48.
+DoD) and a hole found in what already ships becomes a fix card whose chain starts where the
+project's security.auto_fix admits it (`fix_cards`) — OLY-48.
 """
 from __future__ import annotations
 
@@ -570,10 +571,19 @@ def line(e: Dict) -> str:
 # dropped — ownership could not be shown). Two doors: a branch may not ADD a version with a known
 # hole (here), and a hole found in what already ships becomes a fix card (choreography).
 
+def _env(key: str) -> Optional[str]:
+    """A .env value in a plain process too (os.getenv never sees .env: EMBEDDING_NUM_GPU, 5 Nov 2026)."""
+    try:
+        from core.config import env_value
+        return env_value(key)
+    except Exception:                            # noqa: BLE001
+        return os.getenv(key)
+
+
 def block_severities() -> List[str]:
     """Severities that stop a branch: VULN_BLOCK_SEVERITY (default HIGH) and everything above it.
     MALICIOUS always (it runs at install), and an advisory in CISA's KEV always."""
-    floor = (os.getenv("VULN_BLOCK_SEVERITY") or "HIGH").upper()
+    floor = (_env("VULN_BLOCK_SEVERITY") or "HIGH").upper()
     rank = _RANK.get(floor, 2)
     return [s for s, r in _RANK.items() if r <= rank and s != "UNKNOWN"] or ["MALICIOUS"]
 
@@ -680,3 +690,188 @@ def gate_text(found: Dict) -> Tuple[List[str], List[str]]:
                      f"{'' if (es[0].get('severity') or '').upper() == 'MALICIOUS' else '; a release past EVERY one of them'}"
                      f"  {es[0]['url']}")
     return lines, tell
+
+
+# ── door 2: a hole in what already ships becomes a fix card ──────────────────
+# The user's call (27 Nov 2026): the card is opened AND its chain starts on its own where the
+# project's `security.auto_fix` admits the hole's severity (the same rule as a red-team finding's
+# fix card). A project not named in VULN_CARD_PROJECTS is only reported (MVPIT is another
+# session's). One card per package version; a later hole in the same version is a comment on it.
+
+_SEV_FOR_POLICY = {"MALICIOUS": "critical", "CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium",
+                   "LOW": "low", "UNKNOWN": "info"}
+
+
+def card_projects() -> List[str]:
+    """Projects whose shipped holes open fix cards (VULN_CARD_PROJECTS, comma-separated). Empty = report only."""
+    return [p.strip().upper() for p in (_env("VULN_CARD_PROJECTS") or "").split(",") if p.strip()]
+
+
+def group_of(e: Dict) -> str:
+    return f"{e['repo']}|{e['eco']}|{e['package']}|{e['version']}"
+
+
+def card_groups(exposures: List[Dict], projects: Optional[List[str]] = None) -> Dict[str, List[Dict]]:
+    """group → the exposures that would stop a branch, for the projects that get cards."""
+    projects = card_projects() if projects is None else projects
+    out: Dict[str, List[Dict]] = {}
+    for e in order(exposures):
+        if e["repo"].upper() in projects and stops_branch(e):
+            out.setdefault(group_of(e), []).append(e)
+    return out
+
+
+def policy_severity(es: List[Dict]) -> str:
+    """The severity a fix card is ranked by: its worst hole; a KEV entry counts as critical
+    (exploited in the wild is the worst case there is)."""
+    if any(e.get("kev") for e in es):
+        return "critical"
+    worst = min(es, key=lambda e: _RANK.get((e.get("severity") or "UNKNOWN").upper(), 5))
+    return _SEV_FOR_POLICY.get((worst.get("severity") or "UNKNOWN").upper(), "info")
+
+
+def card_text(es: List[Dict]) -> Tuple[str, str]:
+    """(summary, body) of a dependency fix card — written to pass gate 0 (what / done / scope)."""
+    e0 = es[0]
+    fixed = sorted({f for e in es for f in e.get("fixed") or []})
+    ids = [e["id"] for e in es]
+    kind = ("direct" if e0.get("direct") else "transitive") + (", dev" if e0.get("dev") else "")
+    summary = (f"[SECURITY] {e0['package']} {e0['version']} → a fixed release "
+               f"({len(es)} published hole(s): {', '.join(ids[:2])}{'…' if len(ids) > 2 else ''})")
+    holes = "\n".join(f"- {e['id']} [{e.get('severity')}{' · KEV' if e.get('kev') else ''}] "
+                      f"{(e.get('summary') or '').strip()[:140]} — {e['url']}" for e in es)
+    body = (
+        "สิ่งที่ต้องการ / What is wanted\n"
+        f"{e0['repo']} ships {e0['package']}@{e0['version']} ({e0['file']}, {kind}). The vulnerability KB "
+        f"(OLY-48) matched it against published advisories: {len(es)} hole(s) that a fixed release closes.\n"
+        f"{holes}\n"
+        f"Move {e0['package']} to a release past every one of them (fixed in: {', '.join(fixed[:6]) or '?'}), "
+        f"with the lockfile regenerated by the package manager, and nothing else.\n"
+        + ("" if e0.get("direct") else
+           f"{e0['package']} is transitive: move the dependency that pulls it in (`npm ls {e0['package']}` / "
+           f"`pip show`), or pin it where the ecosystem allows (npm `overrides`).\n")
+        + "\nเสร็จเมื่อ / Done when\n"
+        f"- {e0['package']} on main is at a release none of these advisories affects: "
+        f"`python -m tools.vuln_watch --show {e0['repo']}` no longer lists {', '.join(ids[:4])}.\n"
+        "- the repo's declared checks and the regression pass unchanged.\n"
+        "- the branch adds no other version with a published hole (completion.no_new_vulnerable_deps).\n"
+        "\nนอกขอบเขต / Out of scope\n"
+        "- no behaviour change: no endpoint, response, schema or UI change, so no acceptance obligation — "
+        "the regression and the repo's checks are the proof. A design contract for this card declares "
+        "files_to_touch = the manifest + lockfile only.\n"
+        f"- other packages, unless the fixed release of {e0['package']} requires them (name them in the PR).\n")
+    return summary, body
+
+
+def _jira_create(like: str, summary: str, body: str, labels: List[str]) -> Dict:
+    from core.tools.jira_ops import create_issue_like
+    return create_issue_like(like, summary, body, labels=labels)
+
+
+def _jira_comment(card: str, text: str) -> bool:
+    from core.tools.jira_ops import add_issue_comment
+    return add_issue_comment(card, text)
+
+
+def _jira_like(epic: str) -> Optional[str]:
+    from core.tools.jira_ops import newest_child_of
+    return newest_child_of(epic)
+
+
+def _decide(card: str, es: List[Dict]) -> Tuple[bool, str]:
+    from core import security_probe as sp
+    try:
+        return sp.auto_fix_decision(sp.red_team_policy(card), {"severity": policy_severity(es)})
+    except Exception as e:                       # noqa: BLE001 — unreadable policy = a person decides
+        return False, f"the project's security policy could not be read ({str(e)[:120]})"
+
+
+def _start_chain(card: str) -> Tuple[bool, str]:
+    """`python run_fullchain.py <card>` as its own detached process — only when no chain runs."""
+    from core import chain_lock
+    if chain_lock.held():
+        return False, f"another chain is running ({chain_lock.holder() or 'pid unknown'})"
+    log_dir = os.path.join(ROOT, "logs", "chain")
+    os.makedirs(log_dir, exist_ok=True)
+    import sys
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP \
+            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+    with open(os.path.join(log_dir, f"vuln_{card}.log"), "ab") as out:
+        subprocess.Popen([sys.executable, os.path.join(ROOT, "run_fullchain.py"), card], cwd=ROOT,
+                         stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags,
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    return True, "started"
+
+
+def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None, start=None,
+              projects: Optional[List[str]] = None, say=print) -> List[Dict]:
+    """Turn the round's NEW shipped holes into fix cards (the baseline never: it was a person's
+    batch). Every round also retries a chain that could not start (another one was running) and
+    notes a card whose holes are gone from main. Returns what was done, one row per group."""
+    create, comment, like = create or _jira_create, comment or _jira_comment, like or _jira_like
+    decide, start = decide or _decide, start or _start_chain
+    st = _load()
+    cards = st.setdefault("cards", {})
+    done: List[Dict] = []
+    new = [] if report.get("baseline") else report.get("new") or []
+    for g, es in card_groups(new, projects).items():
+        rec = cards.get(g)
+        if rec and not rec.get("gone_at"):
+            fresh = [e for e in es if e["id"] not in rec.get("ids", [])]
+            if fresh:
+                comment(rec["card"], "🛡️ vulnerability KB: more published hole(s) in the same version:\n"
+                        + "\n".join(f"- {e['id']} [{e.get('severity')}] {(e.get('summary') or '')[:140]} — {e['url']}"
+                                    for e in fresh))
+                rec["ids"] = rec.get("ids", []) + [e["id"] for e in fresh]
+                done.append({"group": g, "card": rec["card"], "action": "commented"})
+            continue
+        epic = es[0].get("epic")
+        base = like(epic) if epic else None
+        if not base:
+            say(f"⚠️ {g}: no card under epic {epic or '?'} to make a fix card like — reported only")
+            done.append({"group": g, "card": None, "action": "no-epic"})
+            continue
+        summary, body = card_text(es)
+        res = create(base, summary, body, ["security", "dependency", es[0]["id"]])
+        if not res.get("success"):
+            say(f"⚠️ {g}: fix card not opened: {res.get('error')}")
+            done.append({"group": g, "card": None, "action": "failed", "error": res.get("error")})
+            continue
+        card = res["key"]
+        auto, why = decide(card, es)
+        rec = cards[g] = {"card": card, "ids": [e["id"] for e in es], "opened_at": _now(),
+                          "severity": policy_severity(es), "auto": auto, "why": why}
+        if auto:
+            ok, how = start(card)
+            rec["start"] = "started" if ok else "pending"
+            comment(card, f"🛡️ Design starts on its own: {why}." + ("" if ok else
+                    f" Not yet — {how}; the next vulnerability round starts it."))
+        else:
+            rec["start"] = "person"
+            comment(card, f"🛡️ This fix card waits for a person: {why}. Start it with `python run_fullchain.py {card}`.")
+        say(f"🛡️ {g} → fix card {card} ({rec['start']}: {why})")
+        done.append({"group": g, "card": card, "action": "opened", "start": rec["start"]})
+    # a chain that could not start last time
+    for g, rec in cards.items():
+        if rec.get("start") == "pending" and not rec.get("gone_at") and not any(d["group"] == g for d in done):
+            ok, how = start(rec["card"])
+            if ok:
+                rec["start"] = "started"
+                comment(rec["card"], "🛡️ Design starts now (the chain that was running has finished).")
+                done.append({"group": g, "card": rec["card"], "action": "started"})
+    # holes gone from main: the card's work reached main (or another change closed them)
+    gone = {group_of(e) for e in report.get("gone") or []}
+    still = {group_of(e) for e in report.get("exposures") or []}
+    for g in gone - still:
+        rec = cards.get(g)
+        if rec and not rec.get("gone_at"):
+            rec["gone_at"] = _now()
+            comment(rec["card"], "🛡️ vulnerability KB: main no longer ships these holes "
+                                 f"({', '.join(rec.get('ids', [])[:4])}) — the Done-when line holds.")
+            done.append({"group": g, "card": rec["card"], "action": "gone"})
+    st2 = _load()                     # the round's state may have moved since; keep only our key
+    st2["cards"] = cards
+    _save(st2)
+    return done

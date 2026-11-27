@@ -16,6 +16,10 @@ What is held here:
      completion.no_new_vulnerable_deps): only what main does not ship is judged, the KB's own
      answers are reused, malicious / KEV / HIGH+ with a fixed release stops it, a dev tool or a
      hole nobody fixed is only told, OSV down never blocks, a branch with no lockfile asks nothing
+ 12. a NEW hole in what ships opens ONE fix card per package version (projects in
+     VULN_CARD_PROJECTS only), written to pass gate 0; its chain starts where auto_fix admits it,
+     waits while another chain runs and starts next round; a later hole is a comment; gone is noted;
+     the baseline opens nothing. 12b: one chain at a time is an OS lock (real processes)
 """
 import json
 import os
@@ -312,6 +316,111 @@ def main():
             check(heph._vuln_gaps(repo, "APP-7", ["package-lock.json"]) == "", "OSV not answering never blocks")
         finally:
             vk.Net = real_net
+
+        print("12. a hole in what ships becomes ONE fix card")
+        os.environ["VULN_DIR"] = os.path.join(base, "state12")
+        made, said, started = [], [], []
+        busy = {"on": False}
+
+        def create(like, summary, body, labels):
+            made.append({"like": like, "summary": summary, "body": body, "labels": labels})
+            return {"success": True, "key": f"{like.split('-')[0]}-{100 + len(made)}", "url": "u"}
+
+        def comment(card, text):
+            said.append((card, text))
+            return True
+
+        def start(card):
+            if busy["on"]:
+                return False, "another chain is running (123 APP-9)"
+            started.append(card)
+            return True, "started"
+
+        auto = {"APP": (True, "severity high is within security.auto_fix (high and above)")}
+
+        def decide(card, es):
+            return auto.get(card.split("-")[0], (False, "security.auto_fix is off for this project"))
+
+        def ex(repo, pkg, ver, vid, sev="HIGH", fixed=("2.0.0",), dev=False, kev=False):
+            return {"repo": repo, "epic": f"{repo}-1", "eco": "npm", "package": pkg, "version": ver,
+                    "file": "package-lock.json", "direct": True, "dev": dev, "id": vid, "severity": sev,
+                    "summary": f"{pkg} hole", "kev": kev, "fixed": list(fixed), "url": f"https://osv.dev/vulnerability/{vid}"}
+
+        kw = dict(create=create, comment=comment, like=lambda epic: epic.replace("-1", "-50"), decide=decide,
+                  start=start, projects=["APP", "OTHER"], say=lambda *_: None)
+        a1, a2 = ex("APP", "lodash", "4.17.20", "GHSA-1"), ex("APP", "lodash", "4.17.20", "GHSA-2", sev="CRITICAL")
+        rep = {"baseline": False, "new": [a1, a2, ex("APP", "mild", "1.0.0", "GHSA-3", sev="MEDIUM"),
+                                          ex("APP", "devtool", "1.0.0", "GHSA-4", dev=True),
+                                          ex("MVPIT", "next", "16.2.6", "GHSA-5", sev="CRITICAL")],
+               "gone": [], "exposures": []}
+        rep["exposures"] = list(rep["new"])
+        done = vk.fix_cards(rep, **kw)
+        check(len(made) == 1 and "lodash 4.17.20" in made[0]["summary"] and made[0]["like"] == "APP-50",
+              f"one card for the package version, made like the epic's newest card ({[m['summary'] for m in made]})")
+        b = made[0]["body"]
+        check(all(s in b for s in ("สิ่งที่ต้องการ / What is wanted", "เสร็จเมื่อ / Done when", "นอกขอบเขต / Out of scope",
+                                   "GHSA-1", "GHSA-2", "2.0.0", "tools.vuln_watch --show APP")),
+              "the card names every hole, the fixed release and how Done is checked")
+        from core.card_ready import check as card_check
+        verdict = card_check(made[0]["summary"], b, "Story")
+        ok = verdict.get("ready")
+        check(ok is True, f"the card passes gate 0 (card_ready) as written ({verdict})")
+        check(made[0]["labels"][:2] == ["security", "dependency"], "labelled security + dependency")
+        check(started == ["APP-101"] and any("starts on its own" in t for c, t in said if c == "APP-101"),
+              "the chain starts where the project's auto_fix admits it, and the card says why")
+        check(not any("mild" in m["summary"] or "devtool" in m["summary"] or "next" in m["summary"] for m in made),
+              "a MEDIUM hole, a dev tool, and a project not named (MVPIT) open no card")
+
+        said.clear()
+        rep2 = {"baseline": False, "new": [a1, ex("APP", "lodash", "4.17.20", "GHSA-6")], "gone": [], "exposures": [a1]}
+        vk.fix_cards(rep2, **kw)
+        check(len(made) == 1 and any(c == "APP-101" and "GHSA-6" in t for c, t in said),
+              "a later hole in the same version is a comment on its card, not a second card")
+
+        busy["on"] = True
+        rep3 = {"baseline": False, "new": [ex("APP", "qs", "6.7.0", "GHSA-7")], "gone": [], "exposures": []}
+        vk.fix_cards(rep3, **kw)
+        rec = vk._load()["cards"]["APP|npm|qs|6.7.0"]
+        check(rec["start"] == "pending" and "APP-102" not in started, "another chain running = the start waits")
+        busy["on"] = False
+        vk.fix_cards({"baseline": False, "new": [], "gone": [], "exposures": []}, **kw)
+        check("APP-102" in started and vk._load()["cards"]["APP|npm|qs|6.7.0"]["start"] == "started",
+              "the next round starts it")
+
+        rep4 = {"baseline": False, "new": [ex("OTHER", "lodash", "4.17.20", "GHSA-1")], "gone": [], "exposures": []}
+        vk.fix_cards(rep4, **kw)
+        check(len(started) == 2 and any(c == "OTHER-103" and "waits for a person" in t for c, t in said),
+              "a project whose auto_fix is off gets the card and waits for a person")
+
+        said.clear()
+        vk.fix_cards({"baseline": False, "new": [], "gone": [a1], "exposures": []}, **kw)
+        check(any(c == "APP-101" and "no longer ships" in t for c, t in said)
+              and vk._load()["cards"]["APP|npm|lodash|4.17.20"].get("gone_at"), "holes gone from main are noted on the card")
+        n = len(made)
+        vk.fix_cards({"baseline": True, "new": [ex("APP", "zz", "1.0.0", "GHSA-9")], "gone": [], "exposures": []}, **kw)
+        check(len(made) == n, "the baseline opens no card (it was a person's batch)")
+
+        print("12b. one chain at a time")
+        from core import chain_lock
+        os.environ["CHAIN_LOCK"] = os.path.join(base, "chain.lock")
+        check(not chain_lock.held(), "no chain = free")
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import sys,time; sys.path.insert(0, sys.argv[1]); from core import chain_lock; "
+                                   "print(chain_lock.claim('APP-9'), flush=True); time.sleep(30)", ROOT],
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            check(holder.stdout.readline().strip() == "True", "a chain process claims the slot")
+            check(chain_lock.held() and "APP-9" in chain_lock.holder(), "another process sees it held, and by whom")
+            check(not chain_lock.claim("APP-10"), "a second chain cannot claim it")
+        finally:
+            holder.kill()
+            holder.wait()
+        import time
+        t_end = time.time() + 5                    # Windows frees a dead process's lock a moment later
+        while chain_lock.held() and time.time() < t_end:
+            time.sleep(0.2)
+        check(not chain_lock.held(), "the OS frees it when the chain process ends")
+        os.environ.pop("CHAIN_LOCK")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

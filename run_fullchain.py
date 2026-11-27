@@ -72,6 +72,13 @@ if __name__ == "__main__":
     if entry not in ENTRY_POINTS:
         print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)
         sys.exit(2)
+    # one chain at a time on this machine (core/chain_lock.py, 27 Nov 2026): the daemon can start
+    # a chain on its own now (a vulnerability fix card), and two chains share the QA stack
+    from core import chain_lock
+    if not chain_lock.claim(key) and os.getenv("CHAIN_ALLOW_PARALLEL") != "1":
+        print(f"❌ another chain is running on this machine ({chain_lock.holder() or 'pid unknown'}). "
+              f"One chain at a time — wait for it, or set CHAIN_ALLOW_PARALLEL=1 on purpose.", flush=True)
+        sys.exit(3)
     register_all(BUS)
     # one run id for this whole chain — every agent's token rows are tagged with it, so the
     # dashboard counts "this run" exactly (no timestamp-gap guessing). Set before emit so all
