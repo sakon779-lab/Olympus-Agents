@@ -160,6 +160,10 @@ def _round_to_graph(rec: Dict) -> None:
                       r.gone = $gone, r.ok = $ok, r.by_repo = $by""",
                id=rec["id"], ts=rec["ts"], deps=rec["deps"], asked=rec["asked"], exp=rec["exposures"],
                new=len(rec["new"]), gone=len(rec["gone"]), ok=rec["ok"], by=json.dumps(rec["by_repo"]))
+        # a proof is usually kept before its fix card reaches the KB (the Jira sweep syncs new cards
+        # later, and no writer here may create a Ticket) — every round links the ones whose card now exists
+        _graph("""MATCH (p:VulnProof) WHERE p.issue_key IS NOT NULL AND NOT (p)-[:FOR]->(:Ticket)
+                  MATCH (t:Ticket {id: p.issue_key}) MERGE (p)-[:FOR]->(t)""")
     except Exception as e:                       # noqa: BLE001
         print(f"⚠️ vuln round {rec['id']}: graph copy failed: {str(e)[:160]}")
 
@@ -218,7 +222,7 @@ def _proof_to_graph(rec: Dict) -> None:
     try:
         _graph("""MERGE (p:VulnProof {id: $id})
                   SET p.ran_at = $ts, p.outcome = $out, p.package = $pkg, p.version = $ver, p.probes = $probes,
-                      p.conclusion = $con, p.log = $log
+                      p.conclusion = $con, p.log = $log, p.issue_key = $key
                   WITH p OPTIONAL MATCH (t:Ticket {id: $key})
                   FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END | MERGE (p)-[:FOR]->(t))
                   WITH p UNWIND $advs AS aid OPTIONAL MATCH (a:Advisory {id: aid})
@@ -263,6 +267,9 @@ def report(scope: str = "", last: int = 10) -> str:
     scope = str(scope or "").upper()
     rs, ps = rounds(), proofs(scope)
     lines = [f"vulnerability results{' for ' + scope if scope else ''} — {len(rs)} round(s), {len(ps)} proof(s) kept"]
+    if scope and "-" in scope:
+        rs = []                                  # a card's report is its proofs; rounds are per project
+        lines[0] = f"vulnerability results for {scope} — {len(ps)} proof(s) kept"
     if rs:
         lines.append("\nRounds (newest last):")
         for r in rs[-last:]:
