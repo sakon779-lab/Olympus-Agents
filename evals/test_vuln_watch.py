@@ -22,6 +22,7 @@ What is held here:
      the baseline opens nothing; where the project has a QA stack Ares proves it FIRST (12a:
      tools/vuln_prove — fenced advisory, finding tied to the fix card, slot released, chain after).
      12b: one chain at a time is an OS lock (real processes)
+ 13. every round and every proof is kept (core/vuln_results: jsonl + Postgres + KB) and reported
 """
 import json
 import os
@@ -33,6 +34,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["VULN_KB_STORES"] = "0"
+os.environ["VULN_RESULTS_STORES"] = "0"           # results: the jsonl only, never the real Postgres / KB
 
 from core.utils import force_utf8_output  # noqa: E402
 from core import vuln_kb as vk  # noqa: E402
@@ -464,6 +466,29 @@ def main():
         check("APP-120" in started, "then its chain starts (auto)")
         from core import chain_lock as _cl
         check(not _cl.held(), "the chain slot is released after the proof")
+
+        print("13. results are kept and reported, like a test run's")
+        from core import vuln_results as vr
+        kept = vr.proofs("APP-120")
+        check(len(kept) == 1 and kept[0]["outcome"] == "proven" and kept[0]["findings"][0]["id"] == "SEC-APP-120-1"
+              and kept[0]["advisories"][0]["id"] == "GHSA-h1" and kept[0]["package"] == "hono",
+              "the proof is kept: card, package version, advisories, outcome, findings")
+        check(vk.card_record("APP-120")[1].get("proof_id") == kept[0]["id"], "the card's record points at it")
+        check(any(c == "APP-120" and "core.vuln_results APP-120" in t for c, t in said), "the card says where the result is")
+        rr = vr.record_round({"at": "2026-11-27T12:00:00+07:00", "deps": 9, "asked": 2, "fetched": 1, "delta": {"npm": 3},
+                              "baseline": False, "new": [a1], "gone": [], "errors": [],
+                              "exposures": [a1, a2, ex("APP", "devtool", "1.0.0", "GHSA-4", dev=True)]},
+                             [{"group": "g", "card": "APP-130", "action": "opened", "auto": True, "proof": True}])
+        check(rr["by_repo"]["APP"] == {"HIGH": 2, "CRITICAL": 1, "dev": 1} and rr["new"][0]["id"] == "GHSA-1"
+              and rr["cards"][0]["card"] == "APP-130", f"the round is kept: picture by project and severity, new, cards ({rr['by_repo']})")
+        rep_txt = vr.report("APP")
+        check("1 round(s), 1 proof(s)" in rep_txt and "PROVEN" in rep_txt and "SEC-APP-120-1" in rep_txt
+              and "APP 3 (CRITICAL 1, HIGH 2)" in rep_txt, "the report shows the rounds' trend and the proofs")
+        with open(os.path.join(base, "ares.log"), "w", encoding="utf-8") as f:
+            f.write("…turns…\nNOT REACHABLE: no endpoint parses a glob pattern; glob runs only in the build.\n\n"
+                    "Findings recorded this round (0")
+        check(vr.conclusion_from_log(os.path.join(base, "ares.log")).startswith("NOT REACHABLE: no endpoint"),
+              "a negative result keeps what Ares concluded")
         os.environ.pop("CHAIN_LOCK")
 
         print("12b. one chain at a time")

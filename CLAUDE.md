@@ -226,8 +226,15 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   starts after it (a proof that never reports back in `VULN_PROOF_STALE_S` is called so and the card goes ahead).
   **One chain at a time is an OS lock now** (`core/chain_lock.py`):
   `run_fullchain.py` holds it for its life and refuses a second chain (exit 3, `CHAIN_ALLOW_PARALLEL=1` on
-  purpose); a fix card whose chain could not start waits and starts on the next round. `evals/test_vuln_watch.py`
-  §11–12.
+  purpose); a fix card whose chain could not start waits and starts on the next round. **Results are kept like a
+  test run's** (27 Nov, user; `core/vuln_results.py`): every ROUND (deps, delta, asked, exposures by project and
+  severity, new / gone, card actions, errors) → `logs/security/vuln_rounds.jsonl` + Postgres `vuln_rounds` +
+  `(:VulnRound)`, and the current picture → Postgres `vuln_exposures` (rewritten each round); every PROOF (card,
+  package version, advisories, outcome, findings, Ares's probes/steps, Ares's conclusion — its "NOT REACHABLE:"
+  paragraph — and the log) → `vuln_proofs.jsonl` + Postgres `vuln_proofs` + `(:VulnProof)-[:FOR]->(:Ticket)`,
+  `-[:TRIED]->(:Advisory)`, `-[:RECORDED]->(:SecurityFinding)`. `python -m core.vuln_results [P|KEY]` is the report;
+  Grafana **Vulnerabilities** (`grafana/dashboards/vulnerabilities.json`) reads the tables. `evals/test_vuln_watch.py`
+  §11–13.
 
 ## Critical Patterns
 

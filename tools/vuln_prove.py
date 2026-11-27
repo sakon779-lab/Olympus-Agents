@@ -92,6 +92,18 @@ def main() -> int:
                 "). Not shown is not absent: the bump goes ahead.")
     vk.update_card(group, proof="done", proof_outcome=outcome, proof_findings=[f["id"] for f in mine],
                    proof_at=vk._now())
+    try:                                         # the proof's result is kept, like a test run's
+        from core import vuln_results
+        ares = next((r for r in reversed(sp.rounds()) if r.get("issue_key") == card and str(r.get("ts", "")) >= start), None)
+        try:
+            target = sp.targets_for(card).get("base", "")
+        except Exception:                        # noqa: BLE001
+            target = ""
+        rec = vuln_results.record_proof(card, es, outcome, mine, ares, target=target, log=log)
+        vk.update_card(group, proof_id=rec["id"])
+    except Exception as e:                       # noqa: BLE001
+        print(f"⚠️ proof not kept: {type(e).__name__}: {str(e)[:160]}")
+    text += f" Result kept: `python -m core.vuln_results {card}`."
     vk._jira_comment(card, text)
     print(text)
     chain_lock.release()

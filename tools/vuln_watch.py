@@ -5,6 +5,7 @@
     python -m tools.vuln_watch --full          # forget the cursors and ask about every dependency again
     python -m tools.vuln_watch --show [REPO]   # what the KB holds now, no network
     python -m tools.vuln_watch --no-cards      # a round that opens no fix card
+    python -m core.vuln_results [P|KEY]        # the kept results: rounds + red-team proofs
 
 A NEW hole in what a project ships opens ONE fix card per package version for the projects in
 VULN_CARD_PROJECTS, and starts its chain where the project's security.auto_fix admits the
@@ -77,13 +78,20 @@ def main() -> int:
             print(f"  ✅ gone: {e['repo']} {e['package']}@{e['version']} {e['id']}")
     for err in rep["errors"]:
         print(f"  ❌ {err}")
+    acted = []
     if not a.no_cards:
         try:
-            for d in vk.fix_cards(rep):
+            acted = vk.fix_cards(rep)
+            for d in acted:
                 print(f"  🛡️ {d['group']}: {d['action']}" + (f" {d['card']}" if d.get("card") else "")
                       + (f" ({d['start']})" if d.get("start") else ""))
         except Exception as e:                   # noqa: BLE001 — the round's report stands
             print(f"  ❌ fix cards: {type(e).__name__}: {str(e)[:160]}")
+    try:
+        from core import vuln_results
+        vuln_results.record_round(rep, acted)    # the round's result is kept, like a test run's
+    except Exception as e:                       # noqa: BLE001
+        print(f"  ⚠️ round not kept: {type(e).__name__}: {str(e)[:160]}")
     if rep["errors"]:
         return 1
     if rep["new"] and not rep["baseline"]:
