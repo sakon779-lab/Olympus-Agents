@@ -91,6 +91,15 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         faults = set(fault_only(contract))
     except Exception:  # noqa: BLE001
         faults = set()
+    # a card that changes only dependency manifests and lockfiles has nothing QA can observe: its
+    # proof is the repo's checks and the regression. ONODE-80 (27 Nov 2026), a glob bump: B8 ("no
+    # behaviour change") fell to the acceptance default and the delivered QA row told the tester to
+    # run the vulnerability scanner — a dispute, a revision and a second deploy for a row no QA run can prove
+    try:
+        from core.ui_contract import touches_dependencies_only
+        deps_only = touches_dependencies_only(contract)
+    except Exception:  # noqa: BLE001
+        deps_only = False
     out = []
     for kind, field, default in _KINDS:
         items = contract.get(field)
@@ -101,7 +110,7 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         for i, item in enumerate(items, 1):
             oid = str(ids[i - 1]) if ids else f"{kind}{i}"
             base = "unit" if oid in faults else default
-            layer = str(overrides.get(oid) or base).strip().lower()
+            layer = "unit" if deps_only else str(overrides.get(oid) or base).strip().lower()
             out.append(Obligation(oid, kind, layer if layer in LAYERS else base, _one_line(item)))
     return out
 

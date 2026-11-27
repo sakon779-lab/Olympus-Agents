@@ -541,6 +541,11 @@ def main():
               "a card that also touches source is judged as before")
         check(is_ui_card(dict(dep, ui={"screens": [{"id": "s"}]})), "a contract that carries a ui stays a UI card")
         check(not touches_dependencies_only({}), "no files_to_touch is not 'dependencies only'")
+        from core.test_obligations import obligations
+        lay = {o.id: o.layer for o in obligations(dict(dep, business_rules=["glob >= 14.0.2", "no behaviour change"],
+                                                       test_layers={"B2": "acceptance"}))}
+        check(lay == {"B1": "unit", "B2": "unit"},
+              f"…and owes QA nothing: every obligation is unit, whatever test_layers says ({lay})")
 
         print("16. gate 3 reads what a lockfile change DOES (ONODE-80)")
         summ = vk.lockfile_summary(repo, "package-lock.json", "origin/main")
