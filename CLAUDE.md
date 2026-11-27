@@ -216,7 +216,15 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   no acceptance obligation" as its scope — written to pass gate 0. Its chain starts on its own where the project's
   `security.auto_fix` admits the worst hole (KEV counts as critical; ONODE yes, OLY no — a chain on an OLY card
   puts Hephaestus in this repo, a person's decision); a later hole in the same version is a comment; holes gone
-  from main are noted on the card. **One chain at a time is an OS lock now** (`core/chain_lock.py`):
+  from main are noted on the card. **Ares proves it on QA first** (27 Nov, user: "add Ares firing proof on QA";
+  `tools/vuln_prove.py <CARD>`, started detached by the round): where the project's red team is not off, a QA
+  target resolves and the hole is in what runs there (ONODE yes; OLY's red team is off), one red-team round in its
+  own process is told the package version and the advisories (fenced — outsiders wrote them), asks Apollo which
+  code uses the package and tries the advisory's requests; what it records has replayed (record_finding's gate) and
+  is tied to the fix card (`fix_card`), so the bump passing QA replays it and closes it only on CLOSED. Not shown is
+  said as "not shown reachable", never "safe" — the bump ships either way. The proof holds the chain slot; the chain
+  starts after it (a proof that never reports back in `VULN_PROOF_STALE_S` is called so and the card goes ahead).
+  **One chain at a time is an OS lock now** (`core/chain_lock.py`):
   `run_fullchain.py` holds it for its life and refuses a second chain (exit 3, `CHAIN_ALLOW_PARALLEL=1` on
   purpose); a fix card whose chain could not start waits and starts on the next round. `evals/test_vuln_watch.py`
   §11–12.

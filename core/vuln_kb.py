@@ -786,34 +786,125 @@ def _decide(card: str, es: List[Dict]) -> Tuple[bool, str]:
         return False, f"the project's security policy could not be read ({str(e)[:120]})"
 
 
+def _spawn(args: List[str], log_name: str) -> None:
+    import sys
+    log_dir = os.path.join(ROOT, "logs", "chain")
+    os.makedirs(log_dir, exist_ok=True)
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP \
+            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+    with open(os.path.join(log_dir, log_name), "ab") as out:
+        subprocess.Popen([sys.executable, *args], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, creationflags=flags,
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+
+
 def _start_chain(card: str) -> Tuple[bool, str]:
     """`python run_fullchain.py <card>` as its own detached process — only when no chain runs."""
     from core import chain_lock
     if chain_lock.held():
         return False, f"another chain is running ({chain_lock.holder() or 'pid unknown'})"
-    log_dir = os.path.join(ROOT, "logs", "chain")
-    os.makedirs(log_dir, exist_ok=True)
-    import sys
-    flags = 0
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP \
-            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-    with open(os.path.join(log_dir, f"vuln_{card}.log"), "ab") as out:
-        subprocess.Popen([sys.executable, os.path.join(ROOT, "run_fullchain.py"), card], cwd=ROOT,
-                         stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags,
-                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    _spawn([os.path.join(ROOT, "run_fullchain.py"), card], f"vuln_{card}.log")
     return True, "started"
 
 
-def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None, start=None,
-              projects: Optional[List[str]] = None, say=print) -> List[Dict]:
-    """Turn the round's NEW shipped holes into fix cards (the baseline never: it was a person's
-    batch). Every round also retries a chain that could not start (another one was running) and
-    notes a card whose holes are gone from main. Returns what was done, one row per group."""
-    create, comment, like = create or _jira_create, comment or _jira_comment, like or _jira_like
-    decide, start = decide or _decide, start or _start_chain
+def _start_proof(card: str) -> Tuple[bool, str]:
+    """`python -m tools.vuln_prove <card>` detached — Ares holds the chain slot while it attacks."""
+    from core import chain_lock
+    if chain_lock.held():
+        return False, f"another chain is running ({chain_lock.holder() or 'pid unknown'})"
+    _spawn(["-m", "tools.vuln_prove", card], f"vuln_prove_{card}.log")
+    return True, "started"
+
+
+def _has_qa(card: str, es: List[Dict]) -> Tuple[bool, str]:
+    """Can Ares prove it: the project's red team is not off, a QA target resolves, and the hole
+    is in what runs there (a dev tool never reaches the deployed app)."""
+    if all(e.get("dev") for e in es):
+        return False, "only a dev tool carries it — nothing on the QA stack runs it"
+    from core import security_probe as sp
+    try:
+        if sp.red_team_policy(card).get("mode") == "off":
+            return False, "the project's red team is off"
+        sp.targets_for(card)
+        return True, "the project has a QA stack"
+    except Exception as e:                       # noqa: BLE001 — no target = no proof, never a guess
+        return False, f"no QA stack to prove it on ({str(e)[:100]})"
+
+
+PROOF_STALE_S = int(os.getenv("VULN_PROOF_STALE_S", "5400"))   # a proof process that never reported back
+
+
+def card_record(card: str) -> Optional[Tuple[str, Dict]]:
+    for g, rec in (_load().get("cards") or {}).items():
+        if rec.get("card") == card:
+            return g, rec
+    return None
+
+
+def card_exposures(group: str) -> List[Dict]:
     st = _load()
-    cards = st.setdefault("cards", {})
+    es = [e for e in (st.get("exposures") or {}).values() if group_of(e) == group]
+    ids = set(((st.get("cards") or {}).get(group) or {}).get("ids") or [])
+    return order([e for e in es if not ids or e["id"] in ids] or es)
+
+
+def update_card(group: str, **fields) -> None:
+    """Read-modify-write ONE card record (vuln_prove and the daemon's round both write cards)."""
+    st = _load()
+    st.setdefault("cards", {}).setdefault(group, {}).update(fields)
+    _save(st)
+
+
+def advance_cards(*, start=None, prove=None, comment=None, say=print) -> List[Dict]:
+    """Move every open card one step: proof pending → Ares starts; proof finished (or none
+    possible) and auto → the chain starts. Run by every vuln_watch round and by vuln_prove when
+    its round ends."""
+    start, prove, comment = start or _start_chain, prove or _start_proof, comment or _jira_comment
+    done = []
+    for g, rec in list((_load().get("cards") or {}).items()):
+        if rec.get("gone_at") or not rec.get("card"):
+            continue
+        card, proof = rec["card"], rec.get("proof")
+        if proof == "running":
+            started = rec.get("proof_started") or ""
+            try:
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(started)).total_seconds()
+            except ValueError:
+                age = 0
+            if age > PROOF_STALE_S:
+                update_card(g, proof="done", proof_outcome="not-an-attack", proof_at=_now())
+                comment(card, f"⚠️ The red-team proof started {started} never reported back — nothing is known "
+                              "about reachability. The card goes ahead.")
+                proof = "done"
+            else:
+                continue
+        if proof == "pending":
+            ok, how = prove(card)
+            if ok:
+                update_card(g, proof="running", proof_started=_now())
+                done.append({"group": g, "card": card, "action": "proving"})
+            continue
+        if rec.get("auto") and rec.get("start") == "pending":
+            ok, how = start(card)
+            if ok:
+                update_card(g, start="started")
+                comment(card, "🛡️ Design starts now"
+                              + (" (the red-team proof is done)." if rec.get("proof") else "."))
+                done.append({"group": g, "card": card, "action": "started"})
+    return done
+
+
+def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None, start=None,
+              prove=None, has_qa=None, projects: Optional[List[str]] = None, say=print) -> List[Dict]:
+    """Turn the round's NEW shipped holes into fix cards (the baseline never: it was a person's
+    batch), prove each on the project's QA stack where there is one (tools/vuln_prove: Ares), then
+    start its chain where the project's auto_fix admits it. Every round also moves the cards
+    already open one step (advance_cards) and notes a card whose holes are gone from main."""
+    create, comment, like = create or _jira_create, comment or _jira_comment, like or _jira_like
+    decide, has_qa = decide or _decide, has_qa or _has_qa
+    cards = _load().get("cards") or {}
     done: List[Dict] = []
     new = [] if report.get("baseline") else report.get("new") or []
     for g, es in card_groups(new, projects).items():
@@ -824,7 +915,7 @@ def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None
                 comment(rec["card"], "🛡️ vulnerability KB: more published hole(s) in the same version:\n"
                         + "\n".join(f"- {e['id']} [{e.get('severity')}] {(e.get('summary') or '')[:140]} — {e['url']}"
                                     for e in fresh))
-                rec["ids"] = rec.get("ids", []) + [e["id"] for e in fresh]
+                update_card(g, ids=rec.get("ids", []) + [e["id"] for e in fresh])
                 done.append({"group": g, "card": rec["card"], "action": "commented"})
             continue
         epic = es[0].get("epic")
@@ -841,37 +932,25 @@ def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None
             continue
         card = res["key"]
         auto, why = decide(card, es)
-        rec = cards[g] = {"card": card, "ids": [e["id"] for e in es], "opened_at": _now(),
-                          "severity": policy_severity(es), "auto": auto, "why": why}
-        if auto:
-            ok, how = start(card)
-            rec["start"] = "started" if ok else "pending"
-            comment(card, f"🛡️ Design starts on its own: {why}." + ("" if ok else
-                    f" Not yet — {how}; the next vulnerability round starts it."))
-        else:
-            rec["start"] = "person"
-            comment(card, f"🛡️ This fix card waits for a person: {why}. Start it with `python run_fullchain.py {card}`.")
-        say(f"🛡️ {g} → fix card {card} ({rec['start']}: {why})")
-        done.append({"group": g, "card": card, "action": "opened", "start": rec["start"]})
-    # a chain that could not start last time
-    for g, rec in cards.items():
-        if rec.get("start") == "pending" and not rec.get("gone_at") and not any(d["group"] == g for d in done):
-            ok, how = start(rec["card"])
-            if ok:
-                rec["start"] = "started"
-                comment(rec["card"], "🛡️ Design starts now (the chain that was running has finished).")
-                done.append({"group": g, "card": rec["card"], "action": "started"})
+        qa, qa_why = has_qa(card, es)
+        update_card(g, card=card, ids=[e["id"] for e in es], opened_at=_now(), severity=policy_severity(es),
+                    auto=auto, why=why, start="pending" if auto else "person",
+                    proof="pending" if qa else None, proof_why=qa_why)
+        proof_line = (" Ares proves it on the QA stack first." if qa else f" No red-team proof: {qa_why}.")
+        comment(card, (f"🛡️ Design starts on its own: {why}." if auto else
+                       f"🛡️ This fix card waits for a person: {why}. Start it with `python run_fullchain.py {card}`.")
+                + proof_line)
+        say(f"🛡️ {g} → fix card {card} ({'auto' if auto else 'person'}; {qa_why})")
+        done.append({"group": g, "card": card, "action": "opened", "auto": auto, "proof": bool(qa)})
+    done += advance_cards(start=start, prove=prove, comment=comment, say=say)
     # holes gone from main: the card's work reached main (or another change closed them)
     gone = {group_of(e) for e in report.get("gone") or []}
     still = {group_of(e) for e in report.get("exposures") or []}
     for g in gone - still:
-        rec = cards.get(g)
+        rec = (_load().get("cards") or {}).get(g)
         if rec and not rec.get("gone_at"):
-            rec["gone_at"] = _now()
+            update_card(g, gone_at=_now())
             comment(rec["card"], "🛡️ vulnerability KB: main no longer ships these holes "
                                  f"({', '.join(rec.get('ids', [])[:4])}) — the Done-when line holds.")
             done.append({"group": g, "card": rec["card"], "action": "gone"})
-    st2 = _load()                     # the round's state may have moved since; keep only our key
-    st2["cards"] = cards
-    _save(st2)
     return done
