@@ -134,6 +134,13 @@ def _contract_to_publish(issue_key: str) -> tuple:
         md_path = contract_md_path(issue_key)
         if os.path.exists(md_path):
             rels.append(os.path.relpath(md_path, workspace).replace("\\", "/"))
+        # a revision that retires `ui` retires its mockup too: the picture of a ui that no longer
+        # exists would ride the PR into main and gate 1 would read it (ONODE-80, 27 Nov 2026: a
+        # dependency bump was sent to Iris, then the ui was retired and her mockup stayed)
+        ui_path = os.path.join(os.path.dirname(md_path), f"{issue_key.strip().upper()}.ui.html")
+        if not contract.get("ui") and os.path.exists(ui_path):
+            os.remove(ui_path)
+            rels.append(os.path.relpath(ui_path, workspace).replace("\\", "/"))
         # A project that versions its database (.olympus/project.json "migrations") gets the card's
         # changeset file WRITTEN FROM THE CONTRACT here, on the same branch and in the same commit:
         # no model writes it, so it cannot say anything the contract does not (core/migrations).

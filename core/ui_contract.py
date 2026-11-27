@@ -49,12 +49,30 @@ def mockup_rel(issue_key: str) -> str:
     return f"{contract_dir_rel()}/{str(issue_key).strip().upper()}.ui.html"
 
 
+_DEP_FILES = re.compile(r"^(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
+                        r"requirements[\w.-]*\.txt|pyproject\.toml|poetry\.lock|Pipfile(\.lock)?|uv\.lock)$")
+
+
+def touches_dependencies_only(contract: dict) -> bool:
+    """Every file the contract touches is a dependency manifest or lockfile (a version bump card)."""
+    files = (contract or {}).get("files_to_touch") or []
+    paths = []
+    for f in files:
+        p = str(f.get("path") if isinstance(f, dict) else f).strip().split()[0] if str(f).strip() else ""
+        paths.append(p.strip("`'\",;").replace("\\", "/").rsplit("/", 1)[-1])
+    return bool(paths) and all(_DEP_FILES.match(p) for p in paths)
+
+
 def is_ui_card(contract: dict, issue_key: str = "", summary: str = "") -> bool:
     """A card people meet through a screen: a mobile stack, /web endpoints, a [WEB]/[MOBILE]/[UI]
     tag on the card, or a contract that already carries `ui`."""
     contract = contract or {}
     if isinstance(contract.get("ui"), dict) and contract["ui"]:
         return True
+    # a card that changes only dependency manifests and lockfiles shows nobody a screen, whatever the
+    # app's stack: ONODE-80 (27 Nov 2026), a glob bump in the react-native app, was sent to Iris for a mockup
+    if touches_dependencies_only(contract):
+        return False
     text = f"{summary} {contract.get('summary', '')}".upper()
     if any(t in text for t in UI_TAGS):
         return True
