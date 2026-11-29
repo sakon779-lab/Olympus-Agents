@@ -176,6 +176,44 @@ def _pick_device(torch) -> str:
         return "cpu"
 
 
+def _fp16_dir() -> str:
+    import tempfile
+    base = os.environ.get("RERANKER_FP16_DIR") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "olympus", "reranker-fp16")
+    return os.path.join(base, MODEL_NAME.replace("/", "--"))
+
+
+_FP16_OK = "OLYMPUS_FP16_OK"     # written last: a copy without it was cut short and is never read
+
+
+def _fp16_copy():
+    d = _fp16_dir()
+    return d if os.path.isfile(os.path.join(d, _FP16_OK)) else None
+
+
+def _drop_fp16_copy() -> None:
+    import shutil
+    shutil.rmtree(_fp16_dir(), ignore_errors=True)
+
+
+def _save_fp16_copy(model) -> None:
+    """The loaded fp16 model saved once (~1.1 GB on disk), through a temp folder renamed into place."""
+    import shutil
+    d = _fp16_dir()
+    tmp = d + ".tmp"
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        model.save_pretrained(tmp)
+        with open(os.path.join(tmp, _FP16_OK), "w", encoding="utf-8") as f:
+            f.write(MODEL_NAME + "\n")
+        shutil.rmtree(d, ignore_errors=True)
+        os.replace(tmp, d)
+        logger.info(f"💾 fp16 copy of the reranker saved to {d} — the next start reads that")
+    except Exception as e:  # noqa: BLE001 — the copy only saves RAM; the model is loaded either way
+        shutil.rmtree(tmp, ignore_errors=True)
+        logger.warning(f"⚠️ could not save the reranker's fp16 copy ({e})")
+
+
 def _load_model():
     global _MODEL, _MODEL_FAILED
     if _MODEL is not None or _MODEL_FAILED:
@@ -192,10 +230,24 @@ def _load_model():
             kwargs = {"device": device, "max_length": 512}
             if device == "cuda":
                 kwargs["model_kwargs"] = {"dtype": torch.float16}
-            logger.info(f"🔃 Loading reranker {MODEL_NAME} on {device}...")
+            # 29 Nov 2026: on the GPU the model is loaded from a local fp16 copy — the hub's fp32 file is
+            # read whole into RAM before it is cast and moved, and the owner kept 1.1 GB more RAM for it
+            # (2,749 → 1,651 MB measured; scores identical). The copy is written once, on first load.
+            src = _fp16_copy() if device == "cuda" else None
+            logger.info(f"🔃 Loading reranker {src or MODEL_NAME} on {device}...")
             # โหมด offline ถูกตั้งที่หัวไฟล์แล้ว (ดูเหตุผลยาวๆ ตรงนั้น) — ห้ามย้ายมาตั้งตรงนี้
             # เพราะ huggingface_hub อ่านค่าไปตั้งแต่ตอน import `sentence_transformers` ข้างบน
-            _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
+            try:
+                _MODEL = CrossEncoder(src or MODEL_NAME, **kwargs)
+            except Exception as e:  # noqa: BLE001 — a bad copy is dropped, the hub's file still loads
+                if not src:
+                    raise
+                logger.warning(f"⚠️ fp16 copy {src} did not load ({e}) — dropped, loading {MODEL_NAME}")
+                _drop_fp16_copy()
+                src = None
+                _MODEL = CrossEncoder(MODEL_NAME, **kwargs)
+            if device == "cuda" and not src:
+                _save_fp16_copy(_MODEL)
             logger.info(f"✅ Reranker ready on {device}")
         except Exception as e:
             _MODEL_FAILED = True

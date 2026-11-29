@@ -312,6 +312,31 @@ print(json.dumps({"order": [p for p, _s in out], "loaded": rr._MODEL is not None
         os.environ.pop("RERANKER_GPU_LOCK", None)
         holder.kill()
         holder.wait()
+    # the GPU owner reads a local fp16 copy (29 Nov 2026: 2,749 -> 1,651 MB of RAM, same scores)
+    os.environ["RERANKER_FP16_DIR"] = _tf9.mkdtemp()
+    check("no copy yet -> none offered", rr._fp16_copy() is None)
+
+    class _Saver:
+        def __init__(self, fail=False):
+            self.fail = fail
+
+        def save_pretrained(self, path):
+            if self.fail:
+                os.makedirs(path, exist_ok=True)
+                open(os.path.join(path, "model.safetensors"), "w").write("half")
+                raise OSError("disk full")
+            os.makedirs(path, exist_ok=True)
+            open(os.path.join(path, "model.safetensors"), "w").write("w")
+
+    rr._save_fp16_copy(_Saver(fail=True))
+    check("a save cut short leaves no copy to read", rr._fp16_copy() is None
+          and not os.path.exists(rr._fp16_dir() + ".tmp"))
+    rr._save_fp16_copy(_Saver())
+    check("a finished save is offered, marked complete", rr._fp16_copy() == rr._fp16_dir()
+          and os.path.isfile(os.path.join(rr._fp16_dir(), rr._FP16_OK)))
+    rr._drop_fp16_copy()
+    check("a copy that does not load is dropped", rr._fp16_copy() is None)
+    os.environ.pop("RERANKER_FP16_DIR", None)
 finally:
     rr._MODEL, rr._GPU_SLOT, rr._SERVER = _saved
     os.environ.pop("RERANKER_PORT", None)

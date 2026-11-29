@@ -179,7 +179,11 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   `POST /rerank` on `127.0.0.1:RERANKER_PORT` (8777; `reranker.serve()`, started by its warmup); every other process
   (`reranker._remote_scores`) asks it first and loads its own CPU copy only when no owner answers (then not again
   for 60 s) — the Jenkins KB-Sync probe round had held 2.6 GB of RAM for its own copy every two hours.
-  `RERANKER_REMOTE=0` / `RERANKER_SERVE=0` turn either side off. Read `.env` values through `settings`,
+  `RERANKER_REMOTE=0` / `RERANKER_SERVE=0` turn either side off. An Apollo server that loses the slot loads NO copy
+  (it asks the owner; the second server had held 3.3 GB), and the owner reads a local **fp16 copy** of the model
+  (`%LOCALAPPDATA%\olympus\reranker-fp16`, `RERANKER_FP16_DIR`; written once on its first load, marked complete,
+  dropped if it fails to load): the hub's fp32 file was read whole into RAM before the cast — 2,749 → 1,651 MB,
+  scores identical. Most of what remains is torch/CUDA DLLs mapped in. Read `.env` values through `settings`,
   never `os.getenv` (`VLM_API_KEY` fell the same way that morning). `evals/test_reranker.py`.
 
 - **A code sync asks each question once (16 Nov 2026).** A file sync summarised EVERY node of a touched file with
