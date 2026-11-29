@@ -241,6 +241,56 @@ finally:
     rr.rerank = orig_rerank
     os.environ.pop("RERANKER_ENABLED", None)
 
+# ── one reranker for the machine (29 Nov 2026): the owner serves, everyone else asks ──
+print("\n== the GPU owner serves the machine; other processes ask it instead of loading a copy ==")
+import json
+import socket
+import subprocess as _sp
+
+
+class _FakeModel:
+    def predict(self, pairs):
+        return [float(len(t)) for _q, t in pairs]      # longer text = higher score: easy to check
+
+
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    _free = _s.getsockname()[1]
+os.environ["RERANKER_PORT"] = str(_free)
+_saved = (rr._MODEL, rr._GPU_SLOT, rr._SERVER)
+try:
+    rr._SERVER = None
+    rr._MODEL, rr._GPU_SLOT = None, object()
+    check("no model loaded -> nothing served", rr.serve() is False)
+    rr._MODEL, rr._GPU_SLOT = _FakeModel(), None
+    check("a model but not the GPU slot holder -> nothing served", rr.serve() is False)
+    rr._GPU_SLOT = object()
+    check("the GPU slot holder with its model serves", rr.serve() is True and rr._SERVER is not None)
+    child = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from core import reranker as rr
+out = rr.rerank("q", [("a", "x"), ("b", "xxx"), ("c", "xx")])
+print(json.dumps({"order": [p for p, _s in out], "loaded": rr._MODEL is not None,
+                  "st": "sentence_transformers" in sys.modules}))
+"""
+    r = _sp.run([sys.executable, "-c", child, ROOT], capture_output=True, text=True, timeout=120,
+                env={**os.environ, "RERANKER_ENABLED": "true", "OLYMPUS_RERANKER_OWNER": ""})
+    got = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
+    check(f"another process ranks through the owner ({got or r.stderr[-300:]})", got.get("order") == ["b", "c", "a"])
+    check("…without loading the model or even importing sentence_transformers",
+          got.get("loaded") is False and got.get("st") is False)
+    rr._SERVER.shutdown()
+    rr._SERVER.server_close()
+    rr._SERVER = None
+    rr._MODEL, rr._GPU_SLOT = None, None
+    rr._REMOTE_DOWN_UNTIL = 0.0
+    check("no owner answering -> None, the caller loads its own copy as before",
+          rr._remote_scores("q", ["a"]) is None and rr._REMOTE_DOWN_UNTIL > 0)
+finally:
+    rr._MODEL, rr._GPU_SLOT, rr._SERVER = _saved
+    os.environ.pop("RERANKER_PORT", None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

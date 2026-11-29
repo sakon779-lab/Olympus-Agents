@@ -222,6 +222,8 @@ def warmup():
             model.predict([("warmup", "warmup")])
         except Exception as e:
             logger.error(f"❌ Reranker warmup predict failed: {e}")
+            return
+        serve()      # the GPU slot holder serves the machine (no-op anywhere else)
 
 
 def rerank(question: str, candidates: list, top_k: int = None) -> list:
@@ -245,6 +247,12 @@ def rerank(question: str, candidates: list, top_k: int = None) -> list:
     if os.environ.get("OLYMPUS_MCP_SERVER") and _MODEL is None:
         return fallback[:top_k] if top_k else fallback
 
+    # the machine's owner first (serve() below): no 2.2 GB copy in every process that asks
+    remote = _remote_scores(question, [(text or "")[:1500] for _payload, text in candidates]) if _MODEL is None else None
+    if remote is not None:
+        ranked = sorted(zip((p for p, _t in candidates), remote), key=lambda x: x[1], reverse=True)
+        return ranked[:top_k] if top_k else ranked
+
     model = _load_model()
     if model is None:
         return fallback[:top_k] if top_k else fallback
@@ -259,3 +267,109 @@ def rerank(question: str, candidates: list, top_k: int = None) -> list:
     except Exception as e:
         logger.error(f"❌ Rerank failed mid-flight (falling back to vector order): {e}")
         return fallback[:top_k] if top_k else fallback
+
+
+# ── one reranker for the machine: the owner serves it on localhost (29 Nov 2026) ───────────────
+# The user: the KB-sync probe should use Apollo's reranker instead of loading its own. Every
+# process that is not the owner loaded a CPU copy of the 2.2 GB model for every probe round (the
+# Jenkins KB-Sync job: 2.6 GB of RAM every two hours). The process that holds the machine's GPU
+# slot (an Apollo MCP server) now also answers POST /rerank on 127.0.0.1; every other process asks
+# it first and loads its own copy only when no owner answers. Localhost only, no state.
+
+_SERVER = None
+_PREDICT_LOCK = threading.Lock()
+_REMOTE_DOWN_UNTIL = 0.0
+MAX_REMOTE_TEXTS = 400
+MAX_REMOTE_BODY = 4 * 1024 * 1024
+
+
+def _port() -> int:
+    return int(os.environ.get("RERANKER_PORT", "8777"))
+
+
+def _predict(pairs: list) -> list:
+    with _PREDICT_LOCK:                       # the HTTP threads and the MCP tools share one model
+        return [float(s) for s in _MODEL.predict(pairs)]
+
+
+def serve() -> bool:
+    """Start the machine's rerank service — only in the process that holds the GPU slot, with the
+    model loaded. True when this process serves (or already does)."""
+    global _SERVER
+    if _SERVER is not None:
+        return True
+    if _MODEL is None or _GPU_SLOT is None or os.environ.get("RERANKER_SERVE", "1") == "0":
+        return False
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, obj: dict):
+            data = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            if self.path == "/health":
+                return self._send(200, {"ok": True, "pid": os.getpid(), "model": MODEL_NAME})
+            return self._send(404, {"error": "not found"})
+
+        def do_POST(self):  # noqa: N802
+            if self.path != "/rerank":
+                return self._send(404, {"error": "not found"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > MAX_REMOTE_BODY:
+                return self._send(413, {"error": "body too large or empty"})
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                q, texts = str(body["question"]), [str(t or "")[:1500] for t in body["texts"]]
+            except Exception:  # noqa: BLE001
+                return self._send(400, {"error": "want {question, texts: [...]}"})
+            if len(texts) > MAX_REMOTE_TEXTS:
+                return self._send(413, {"error": f"at most {MAX_REMOTE_TEXTS} texts"})
+            try:
+                return self._send(200, {"scores": _predict([(q, t) for t in texts])})
+            except Exception as e:  # noqa: BLE001
+                return self._send(500, {"error": str(e)[:200]})
+
+        def log_message(self, *args):  # the MCP server's stdout is the protocol pipe
+            pass
+
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", _port()), _Handler)
+    except OSError as e:
+        logger.warning(f"⚠️ rerank service not started on 127.0.0.1:{_port()} ({e})")
+        return False
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, name="rerank-service", daemon=True).start()
+    _SERVER = srv
+    logger.info(f"🛰️ rerank service on 127.0.0.1:{_port()} — other processes use this reranker")
+    return True
+
+
+def _remote_scores(question: str, texts: list):
+    """The owner's scores for these texts, or None (no owner answering, or this IS the owner)."""
+    global _REMOTE_DOWN_UNTIL
+    import time
+    if _GPU_SLOT is not None or _SERVER is not None or os.environ.get("RERANKER_REMOTE", "1") == "0":
+        return None
+    if time.time() < _REMOTE_DOWN_UNTIL or len(texts) > MAX_REMOTE_TEXTS:
+        return None
+    import json
+    import urllib.request
+    req = urllib.request.Request(f"http://127.0.0.1:{_port()}/rerank", method="POST",
+                                 data=json.dumps({"question": question, "texts": texts}).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # localhost never through a proxy
+    try:
+        with opener.open(req, timeout=float(os.environ.get("RERANKER_REMOTE_TIMEOUT", "30"))) as r:
+            scores = json.loads(r.read().decode("utf-8")).get("scores")
+        if isinstance(scores, list) and len(scores) == len(texts):
+            return [float(s) for s in scores]
+    except Exception as e:  # noqa: BLE001 — no owner: load a copy here, as before
+        logger.info(f"reranker owner not answering on 127.0.0.1:{_port()} ({type(e).__name__}) — local copy")
+    _REMOTE_DOWN_UNTIL = time.time() + 60
+    return None

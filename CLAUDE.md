@@ -175,7 +175,11 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   never re-placed on a full card. (2) every process that touched `search_knowledge_graph` loaded its
   own 1.1 GB reranker on the card (2 Apollo servers + kb_sync + Ares + the chain = full). Under
   `RERANKER_DEVICE=auto` only the reranker OWNER — `server_apollo.py`, `OLYMPUS_RERANKER_OWNER=1` —
-  goes to the GPU; everyone else reranks on CPU (seconds). And only ONE owner per machine (10 Nov 2026): the Claude app starts an Apollo server per conversation, so the first takes an OS file lock (`reranker.claim_gpu_slot`, `%TEMP%/olympus_reranker_gpu.lock`, released by the OS when it exits) and later servers rerank on CPU — two of them had held 2.2 GB while another session needed the card. Read `.env` values through `settings`,
+  goes to the GPU; everyone else reranks on CPU (seconds). And only ONE owner per machine (10 Nov 2026): the Claude app starts an Apollo server per conversation, so the first takes an OS file lock (`reranker.claim_gpu_slot`, `%TEMP%/olympus_reranker_gpu.lock`, released by the OS when it exits) and later servers rerank on CPU — two of them had held 2.2 GB while another session needed the card. **And the owner serves everyone (29 Nov 2026, user):** the GPU slot holder answers
+  `POST /rerank` on `127.0.0.1:RERANKER_PORT` (8777; `reranker.serve()`, started by its warmup); every other process
+  (`reranker._remote_scores`) asks it first and loads its own CPU copy only when no owner answers (then not again
+  for 60 s) — the Jenkins KB-Sync probe round had held 2.6 GB of RAM for its own copy every two hours.
+  `RERANKER_REMOTE=0` / `RERANKER_SERVE=0` turn either side off. Read `.env` values through `settings`,
   never `os.getenv` (`VLM_API_KEY` fell the same way that morning). `evals/test_reranker.py`.
 
 - **A code sync asks each question once (16 Nov 2026).** A file sync summarised EVERY node of a touched file with
