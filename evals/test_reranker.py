@@ -20,6 +20,8 @@ from core.config import settings
 settings.CURRENT_AGENT_NAME = "Apollo"
 
 
+# the live Apollo server on this machine serves 127.0.0.1:8777 — these checks are about THIS process
+os.environ["RERANKER_REMOTE"] = "0"
 import core.reranker as rr
 
 FAILURES = []
@@ -275,7 +277,7 @@ print(json.dumps({"order": [p for p, _s in out], "loaded": rr._MODEL is not None
                   "st": "sentence_transformers" in sys.modules}))
 """
     r = _sp.run([sys.executable, "-c", child, ROOT], capture_output=True, text=True, timeout=120,
-                env={**os.environ, "RERANKER_ENABLED": "true", "OLYMPUS_RERANKER_OWNER": ""})
+                env={**os.environ, "RERANKER_ENABLED": "true", "OLYMPUS_RERANKER_OWNER": "", "RERANKER_REMOTE": "1"})
     got = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
     check(f"another process ranks through the owner ({got or r.stderr[-300:]})", got.get("order") == ["b", "c", "a"])
     check("…without loading the model or even importing sentence_transformers",
@@ -285,8 +287,31 @@ print(json.dumps({"order": [p for p, _s in out], "loaded": rr._MODEL is not None
     rr._SERVER = None
     rr._MODEL, rr._GPU_SLOT = None, None
     rr._REMOTE_DOWN_UNTIL = 0.0
+    os.environ["RERANKER_REMOTE"] = "1"
     check("no owner answering -> None, the caller loads its own copy as before",
           rr._remote_scores("q", ["a"]) is None and rr._REMOTE_DOWN_UNTIL > 0)
+    # a second Apollo server that loses the GPU slot loads NO copy (29 Nov 2026: 3.3 GB each)
+    import tempfile as _tf9
+    _lock = os.path.join(_tf9.mkdtemp(), "slot.lock")
+    os.environ["RERANKER_GPU_LOCK"] = _lock
+    holder = _sp.Popen([sys.executable, "-c", "import sys,time; sys.path.insert(0, sys.argv[1]); "
+                        "from core import reranker as r; print(r.claim_gpu_slot(), flush=True); time.sleep(30)", ROOT],
+                       stdout=_sp.PIPE, text=True, env={**os.environ})
+    try:
+        check("another server holds the slot", holder.stdout.readline().strip() == "True")
+        loads = []
+        _real_load = rr._load_model
+        rr._load_model = lambda: loads.append(1)
+        os.environ["OLYMPUS_RERANKER_OWNER"] = "1"
+        os.environ["RERANKER_REMOTE"] = "1"
+        rr.warmup()
+        check("an Apollo server that loses the slot loads no copy at warmup", loads == [] and rr._GPU_SLOT is None)
+    finally:
+        rr._load_model = _real_load
+        os.environ.pop("OLYMPUS_RERANKER_OWNER", None)
+        os.environ.pop("RERANKER_GPU_LOCK", None)
+        holder.kill()
+        holder.wait()
 finally:
     rr._MODEL, rr._GPU_SLOT, rr._SERVER = _saved
     os.environ.pop("RERANKER_PORT", None)

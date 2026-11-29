@@ -199,6 +199,7 @@ def _load_model():
             logger.info(f"✅ Reranker ready on {device}")
         except Exception as e:
             _MODEL_FAILED = True
+            release_gpu_slot()     # nobody serves a model that did not load: a later server may
             hint = ""
             if os.environ.get("HF_HUB_OFFLINE", "").strip() not in ("", "0", "false", "no"):
                 hint = (f" · HF_HUB_OFFLINE เปิดอยู่ ถ้าเครื่องนี้ยังไม่มี cache ของ {MODEL_NAME} "
@@ -215,6 +216,17 @@ def warmup():
     (บทเรียน SCRUM-48/53: โหลดใน preload thread แล้วค้างที่ create_module ทั้งที่ torch เอง
     ขึ้นไปแล้ว — เพราะห่วงโซ่โมเดลมี DLL "ตัวอื่น" ที่ยังไม่เคยโหลด)"""
     if not is_enabled():
+        return
+    # 29 Nov 2026: the Claude app starts an Apollo server per conversation; the one that wins the
+    # GPU slot loads the model and serves it (serve()), and every other one loaded a CPU copy of its
+    # own at start — 3.3 GB of RAM each, the CPU at 83% while two loaded at once. A server that does
+    # not win the slot now asks the owner instead and loads nothing.
+    from core.config import settings
+    if (os.getenv("OLYMPUS_RERANKER_OWNER", "") == "1" and os.environ.get("RERANKER_REMOTE", "1") != "0"
+            and (settings.RERANKER_DEVICE or "auto").strip().lower() == "auto" and not claim_gpu_slot()):
+        who = gpu_slot_holder()
+        logger.info(f"reranker: another Apollo server{f' (pid {who})' if who else ''} holds it — this one asks "
+                    f"127.0.0.1:{_port()} and loads no copy")
         return
     model = _load_model()
     if model is not None:
@@ -241,17 +253,17 @@ def rerank(question: str, candidates: list, top_k: int = None) -> list:
     if not is_enabled():
         return fallback[:top_k] if top_k else fallback
 
-    # ใน MCP server ห้าม lazy-load เด็ดขาด: tool รันบนเธรด event loop และการโหลด DLL ตรงนั้น
-    # แขวนทั้ง server (เจอจริง 23 ส.ค. — ทุก tool timeout รวมตัวที่ไม่แตะ reranker เพราะ
-    # _IMPORT_LOCK ถูกถือค้าง) — ถ้า warmup ตอนเปิด server ไม่สำเร็จ ก็อยู่กับลำดับ vector ไป
-    if os.environ.get("OLYMPUS_MCP_SERVER") and _MODEL is None:
-        return fallback[:top_k] if top_k else fallback
-
     # the machine's owner first (serve() below): no 2.2 GB copy in every process that asks
     remote = _remote_scores(question, [(text or "")[:1500] for _payload, text in candidates]) if _MODEL is None else None
     if remote is not None:
         ranked = sorted(zip((p for p, _t in candidates), remote), key=lambda x: x[1], reverse=True)
         return ranked[:top_k] if top_k else ranked
+
+    # ใน MCP server ห้าม lazy-load เด็ดขาด: tool รันบนเธรด event loop และการโหลด DLL ตรงนั้น
+    # แขวนทั้ง server (เจอจริง 23 ส.ค. — ทุก tool timeout รวมตัวที่ไม่แตะ reranker เพราะ
+    # _IMPORT_LOCK ถูกถือค้าง) — ถ้า warmup ตอนเปิด server ไม่สำเร็จ ก็อยู่กับลำดับ vector ไป
+    if os.environ.get("OLYMPUS_MCP_SERVER") and _MODEL is None:
+        return fallback[:top_k] if top_k else fallback
 
     model = _load_model()
     if model is None:
