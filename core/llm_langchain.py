@@ -25,7 +25,9 @@ Contract kept from llm_client, because four files depend on it:
 
 Known differences:
 - the openai SDK uses httpx, not requests, so `core.network_fix` (IPv4 preference, Chrome
-  headers) does not cover this path.
+  headers) does not cover this path. Its IPv4 preference is repeated here (`_ipv4_client`, since
+  12 Dec 2026, when DeepSeek's IPv6 handshakes failed 11 of 15 times), and a connection that broke
+  before the request was sent is asked again (`_with_connect_retry`, LLM_CONNECT_RETRIES).
 - cached prompt tokens come only from `prompt_tokens_details.cached_tokens` (langchain-openai
   does not map DeepSeek's older top-level `prompt_cache_hit_tokens`). DeepSeek sends both, so
   the live run reports cached_in correctly; a provider sending only the old field would record
@@ -51,6 +53,34 @@ def _err_text(e) -> str:
     return msg[:800]
 
 
+_IPV4_CLIENT = None
+
+
+def _ipv4_client():
+    """One shared httpx client for the openai SDK that connects over IPv4 only (12 Dec 2026).
+
+    core.network_fix prefers IPv4 for `requests` (urllib3); the openai SDK uses httpx, which tried
+    IPv6 first. That day api.deepseek.com answered the TLS handshake 15/15 over IPv4 and 4/15 over
+    IPv6 from this machine (curl -4 / -6, exit 35 = reset), so every LangChain call mostly failed
+    while `native` worked — the "known difference" this module's docstring had warned about.
+    Binding the local address to 0.0.0.0 makes httpx open IPv4 sockets only. LLM_IPV4=0 turns it
+    off (an IPv6-only network). openai's DefaultHttpxClient keeps the SDK's own limits/redirects;
+    env proxies still apply (httpx mounts them beside the transport)."""
+    global _IPV4_CLIENT
+    if not settings.LLM_IPV4:
+        return None
+    if _IPV4_CLIENT is None:
+        import importlib
+        import openai
+        # the transport must come from the package the SDK's client is built on: openai 3.x
+        # ships its own fork (httpx2), and an httpx transport inside an httpx2 client fails
+        # every request on an assert (found by evals/test_llm_connect_retry.py §6)
+        pkg = importlib.import_module(openai.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+        _IPV4_CLIENT = openai.DefaultHttpxClient(
+            transport=pkg.HTTPTransport(local_address="0.0.0.0"))
+    return _IPV4_CLIENT
+
+
 def _make_model(cfg, model_name, base_url, temperature, timeout, num_ctx, num_predict, think):
     """The LangChain chat model for this call. Factored out so evals can swap in a fake."""
     if cfg["provider"] == "ollama":
@@ -65,6 +95,9 @@ def _make_model(cfg, model_name, base_url, temperature, timeout, num_ctx, num_pr
     kw = dict(model=model_name, base_url=base_url, api_key=cfg.get("api_key") or "",
               temperature=temperature, top_p=0.85, timeout=timeout, max_retries=0,
               streaming=True, stream_usage=True)
+    client = _ipv4_client()
+    if client is not None:
+        kw["http_client"] = client
     if num_predict and num_predict > 0:
         kw["max_tokens"] = num_predict
     from core.llm_client import speaks_thinking_param
@@ -131,6 +164,23 @@ def _chat_native(llm, messages, cfg, model_name, tools):
     return out, (getattr(msg, "usage_metadata", None) or {}), took
 
 
+def _with_connect_retry(fn, cfg, sent=lambda: False):
+    """fn() — asked again when its connection broke before the request was sent (TLS handshake
+    reset, TCP connect), up to LLM_CONNECT_RETRIES (core/llm_client.never_sent). `sent()` True =
+    a reply had started arriving, so the failure is the caller's to report, never re-sent."""
+    from core.llm_client import connect_retry_wait
+    attempt = 0
+    while True:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            wait = 0.0 if sent() else connect_retry_wait(e, attempt, cfg)
+            if not wait:
+                raise
+            time.sleep(wait)
+            attempt += 1
+
+
 def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num_predict,
          think=None, tools=None) -> str:
     """Stream one reply; returns the reply text or an "Error: …" string. With `tools` (native
@@ -153,7 +203,8 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
 
     if tools:
         try:
-            out, usage, took = _chat_native(llm, messages, cfg, model_name, tools)
+            out, usage, took = _with_connect_retry(
+                lambda: _chat_native(llm, messages, cfg, model_name, tools), cfg)
         except Exception as e:  # noqa: BLE001
             status = getattr(e, "status_code", None)
             msg = _err_text(e)
@@ -175,9 +226,12 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
     full_content = ""
     reasoning_chars = 0
     usage = None
-    print("🤖 AI: ", end="", flush=True)
-    try:
+    got = []                     # any chunk at all = the request went out; never re-sent
+
+    def _stream_once():
+        nonlocal first_token_at, full_content, reasoning_chars, usage
         for chunk in llm.stream(messages):
+            got.append(1)
             thinking = (getattr(chunk, "additional_kwargs", None) or {}).get("reasoning_content")
             if thinking:
                 if first_token_at is None:
@@ -192,6 +246,10 @@ def chat(messages, cfg, model_name, base_url, temperature, timeout, num_ctx, num
                 full_content += text
             if getattr(chunk, "usage_metadata", None):
                 usage = chunk.usage_metadata
+
+    print("🤖 AI: ", end="", flush=True)
+    try:
+        _with_connect_retry(_stream_once, cfg, sent=lambda: bool(got))
     except Exception as e:  # noqa: BLE001
         status = getattr(e, "status_code", None)
         msg = _err_text(e)

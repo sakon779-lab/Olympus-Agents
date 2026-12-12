@@ -83,6 +83,16 @@ Jira Ticket → Apollo (sync → Neo4j: graph + vectors)
   `GIT_NET_RETRIES` 3; auth, non-fast-forward and a missing ref are answers, never retried; `check=False` too).
   `git_ops.fetch_origin` is the one way to refresh refs — nine places had their own `subprocess` fetch.
   `evals/test_network_retry.py`.
+  **The LLM path is covered too (12 Dec 2026).** Every live agent call halted on OpenAIConnectionError: DeepSeek's
+  TLS handshake answered 15/15 over IPv4 and 4/15 over IPv6, and the LangChain path's openai SDK uses its OWN httpx
+  fork (`httpx2`), which network_fix's IPv4 preference never reached. `ChatOpenAI` now gets one IPv4-only client
+  (`llm_langchain._ipv4_client`, `LLM_IPV4=0` off; the transport comes from the SDK's own package — an httpx one
+  asserts inside httpx2), and a call whose connection broke BEFORE the request was sent (TCP connect, TLS
+  handshake: `llm_client.never_sent` — httpx* `ConnectError`/`ConnectTimeout`, or a requests error raised inside
+  `do_handshake`/`_new_conn`) is asked again `LLM_CONNECT_RETRIES` (3) times, 2/4/8 s, on all three hosted paths
+  (native, LangChain streamed, LangChain native tools). A failure after the request went out, or after a chunk
+  arrived, is never re-sent there (it may be billed). Live after: 10/10 calls, no retry needed; before: 0/6.
+  `evals/test_llm_connect_retry.py` (real resetting sockets).
 - **`agent_context.py`** — `threading.local` storage for agent name. Set via `settings.CURRENT_AGENT_NAME = "X"`.
 - **`parser.py`** — `extract_all_jsons(text)` scans LLM output for `{"action": ...}` objects. `sanitize_json_input(raw)` strips markdown fences and fixes Python-dict-style JSON.
 - **`utils.py`** — `DualLogger`: writes stdout to terminal + log file simultaneously.

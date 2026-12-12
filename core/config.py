@@ -344,6 +344,17 @@ class Settings(BaseSettings):
     # (tools/ab_llm_client.py: Apollo/DeepSeek 2 รอบ คำตอบและ token 40/19 เท่ากันทุกรอบ)
     # LLM_CLIENT=native คือทางถอยถ้าทางใหม่มีปัญหา (เช่น httpx ไม่ได้ IPv4 จาก network_fix)
     LLM_CLIENT: str = os.getenv("LLM_CLIENT", "langchain")
+    # A call whose connection failed BEFORE the request went out (TCP connect, TLS handshake reset)
+    # is asked again this many times, waiting LLM_CONNECT_RETRY_DELAY_S, then twice that, …
+    # (core/llm_client.never_sent). A failure after the request was sent is never re-sent here —
+    # the provider may have billed it. 12 Dec 2026: api.deepseek.com reset 3 of 5 handshakes and
+    # every live agent run halted on OpenAIConnectionError.
+    LLM_CONNECT_RETRIES: int = int(os.getenv("LLM_CONNECT_RETRIES", "3"))
+    LLM_CONNECT_RETRY_DELAY_S: float = float(os.getenv("LLM_CONNECT_RETRY_DELAY_S", "2"))
+    # The LangChain path's httpx connects over IPv4 only, as core.network_fix makes `requests` do.
+    # Same day: api.deepseek.com's TLS handshake answered 15/15 over IPv4, 4/15 over IPv6
+    # (core/llm_langchain._ipv4_client). 0 = let httpx pick (an IPv6-only network).
+    LLM_IPV4: bool = os.getenv("LLM_IPV4", "1").strip().lower() not in ("0", "false", "no", "")
 
     # =========================================================
     # ⚙️ LOGIC PROPERTIES (The Magic Happens Here)

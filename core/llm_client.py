@@ -27,6 +27,68 @@ _SESSION = make_session(browser=True)
 logger = logging.getLogger("LLM_Client")
 
 
+# ── A connection that never carried the request is asked again (12 Dec 2026) ─────────────────
+# api.deepseek.com reset 3 of 5 TLS handshakes that day (curl exit 35); every live agent run
+# halted on OpenAIConnectionError, because nothing below the agent's own 3 tries asked again and
+# core.network_fix's reset retry covers requests GETs only (a POST is never re-sent there).
+# A failure BEFORE the request left this machine costs nothing to repeat; one AFTER it may have
+# been billed (and a reply half-streamed), so only the first kind is retried.
+# How each client tells them apart — measured against a local server that resets the handshake
+# and one that resets after reading the request (evals/test_llm_connect_retry.py §1):
+#   httpx (the openai SDK / LangChain path): ConnectError | ConnectTimeout = never sent;
+#       after send it is ReadError / RemoteProtocolError.
+#   requests: BOTH are ConnectionError(ProtocolError(ConnectionResetError)) — only where it
+#       happened differs: inside ssl's do_handshake, or urllib3's _new_conn (TCP connect),
+#       or a ConnectTimeout / NewConnectionError, means never sent.
+#   The openai SDK (3.x) ships its own fork, httpx2/httpcore2 — same class names, other module —
+#   so the httpx family is matched by package prefix, not one module name.
+_NEVER_SENT_TYPES = {"urllib3.exceptions.NewConnectionError",
+                     "urllib3.exceptions.ConnectTimeoutError",
+                     "requests.exceptions.ConnectTimeout"}
+_HTTPX_FAMILY = ("httpx", "httpcore")          # httpx, httpx2, httpcore, httpcore2
+_HTTPX_NEVER_SENT = {"ConnectError", "ConnectTimeout"}
+_NEVER_SENT_FRAMES = {"do_handshake", "_new_conn"}
+
+
+def _exc_chain(e):
+    seen = []
+    while e is not None and not any(e is s for s in seen):
+        seen.append(e)
+        e = e.__cause__ or e.__context__
+    return seen
+
+
+def never_sent(e) -> bool:
+    """True when the failed call's connection broke before the request was sent (TCP connect or
+    TLS handshake) — the one failure that is always safe to send again."""
+    for x in _exc_chain(e):
+        t = type(x)
+        if f"{t.__module__}.{t.__name__}" in _NEVER_SENT_TYPES:
+            return True
+        if t.__name__ in _HTTPX_NEVER_SENT and t.__module__.startswith(_HTTPX_FAMILY):
+            return True
+        tb = x.__traceback__
+        while tb is not None:
+            if tb.tb_frame.f_code.co_name in _NEVER_SENT_FRAMES:
+                return True
+            tb = tb.tb_next
+    return False
+
+
+def connect_retry_wait(e, attempt: int, cfg=None) -> float:
+    """Seconds to wait before asking again after failure `e` on try `attempt` (0-based), or 0 =
+    do not ask again (sent already, or LLM_CONNECT_RETRIES used up). Logs the retry."""
+    tries = max(0, int(settings.LLM_CONNECT_RETRIES or 0))
+    if attempt >= tries or not never_sent(e):
+        return 0.0
+    wait = float(settings.LLM_CONNECT_RETRY_DELAY_S or 0) * (2 ** attempt)
+    who = ((cfg or {}).get("agent") or "-")
+    # printed (the agent's DualLogger keeps stdout in its turn log); the logger would say it twice
+    print(f"🔁 {who}: connection failed before the request was sent ({type(e).__name__}) — "
+          f"asking again in {wait:g}s ({attempt + 1}/{tries})", flush=True)
+    return wait or 0.001
+
+
 def speaks_thinking_param(base_url) -> bool:
     """Whether the provider accepts DeepSeek's `thinking: {type: enabled|disabled}` field. An
     OpenAI-compatible endpoint that does not know it refuses the WHOLE request: Iris on Gemini
@@ -236,8 +298,20 @@ def _chat_openai(messages, cfg, model_name, base_url, temperature, timeout, num_
     reasoning_chars = 0
     usage = {}
 
-    with _SESSION.post(api_url, json=payload, headers=headers, stream=True,
-                       timeout=timeout) as response:
+    attempt = 0
+    while True:
+        try:
+            response = _SESSION.post(api_url, json=payload, headers=headers, stream=True,
+                                     timeout=timeout)
+            break
+        except Exception as e:  # noqa: BLE001 — re-raised unless it never left this machine
+            wait = connect_retry_wait(e, attempt, cfg)
+            if not wait:
+                raise
+            time.sleep(wait)
+            attempt += 1
+
+    with response:
         if response.status_code != 200:
             error_msg = f"Error: Server returned {response.status_code} - {response.text[:400]}"
             logger.error(error_msg)
