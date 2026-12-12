@@ -21,6 +21,7 @@ from core.parser import extract_all_jsons as _extract_all_jsons, sanitize_json_i
 from core.ticket_key import TICKET_KEY
 from core.tool_result import is_success_output
 from core import security_probe as sp
+from core import finding_record as fr
 
 logger = logging.getLogger("Aegis")
 _ACTIONS: list = []        # what this round did (cards opened, findings closed) — for the summary
@@ -53,15 +54,51 @@ def replay_finding(finding_id: str) -> str:
     return f"[SUCCESS] {f['id']} replay: {verdict.upper()}\n{transcript}"
 
 
-def triage_finding(finding_id: str, severity: str, rationale: str) -> str:
-    severity = str(severity or "").lower().strip()
-    if severity not in sp.SEVERITIES:
-        return f"[ERROR] severity must be one of {sp.SEVERITIES}"
+def _dismissable(f: Dict) -> bool:
+    """Would dismiss_finding accept this finding today (a dependency it needs, designed behaviour, or
+    evidence HTTP erases)? Otherwise a refuted verdict waits for a person."""
+    if f.get("precondition") != sp.ATTACKER or sp.protocol_normalised(f.get("steps") or []):
+        return True
+    evidence = [s for s in sp.normalize_steps(f.get("steps") or []) if isinstance(s, dict)
+                and not s.get("setup") and s.get("expect")]
+    only_requests = bool(evidence) and all(isinstance(s.get("request"), dict) for s in evidence)
+    if f.get("documented_by") or not (sp.claims_undocumented(f.get("title"), f.get("impact")) or only_requests):
+        return False
+    return bool(sp.documented_behaviour(f.get("steps") or [], f.get("issue_key"), values=True))
+
+
+def triage_finding(finding_id: str, verdict: str, severity: str, input_controller: str, before: str,
+                   gain: str, blast_radius: str, preconditions: str, reason: str, evidence: str,
+                   would_need: str = None, would_give: str = None) -> str:
+    """The second check (12 Dec 2026, after cloudflare/security-audit-skill): five facts, written
+    BEFORE the verdict, and a verdict that must follow from them. The red team found the hole; this
+    asks whether it is one — who controls the input, what they could already do, what the finding
+    adds (`gain`), whose data or money it reaches, and what must be true first."""
     f = _finding(finding_id)
-    note = f"triage {datetime.now():%Y-%m-%d}: {f['severity']} → {severity} — {rationale}"
-    sp.update_finding(f["id"], severity=severity, note=note,
-                      status="triaged" if f.get("status") == "open" else f.get("status"))
-    return f"[SUCCESS] {f['id']} triaged as {severity}"
+    problems, t = fr.triage_problems(f, verdict, severity, input_controller, before, gain, blast_radius,
+                                     preconditions, reason, evidence, would_need, would_give)
+    if problems:
+        return "[ERROR] ❌ NOT TRIAGED — the verdict must follow from the facts:\n- " + "\n- ".join(problems)
+    v = t["verdict"]
+    status = f.get("status")
+    if v in ("refuted", "not-security") and status in ("open", "triaged"):
+        status = "refuted"
+    elif status in ("open", "refuted"):
+        status = "triaged"
+    note = f"triage {datetime.now():%Y-%m-%d}: {v}, {f['severity']} → {t['severity']} — {t['reason']}"
+    sp.update_finding(f["id"], severity=t["severity"], note=note, status=status, triage=t)
+    _ACTIONS.append(f"⚖️ {f['id']} triaged {v} ({t['severity']})")
+    head = f"[SUCCESS] {f['id']} triaged {v} ({t['severity']})"
+    if v == "confirmed":
+        return head + " — design the defense and open_fix_card."
+    if v in ("refuted", "not-security"):
+        if _dismissable(f):
+            return head + " — dismiss_finding it with this reason."
+        return (head + f" — HELD FOR A PERSON: the attacker's own steps reproduce it, so only a person "
+                f"dismisses it (`python -m tools.finding_decide {f['id']} --dismiss \"<reason>\"`) or upholds it "
+                f"(`--uphold`). Open no card.")
+    return head + (f" — a person decides whether it is worth a card (`python -m tools.finding_decide {f['id']} "
+                   f"--uphold \"<reason>\"` makes it confirmed). Open no card.")
 
 
 def _card_key(key: str) -> str:
@@ -87,27 +124,9 @@ def get_contract(issue_key: str) -> str:
 
 
 def read_source(issue_key: str, path: str = "") -> str:
-    """A file of the project's main (or, with no path, the list of its files) — read through
-    Apollo's own clone, never an agent's workspace."""
-    from a2a.choreography import _codesync_target, _refresh_clone
-    issue_key = _card_key(issue_key)
-    t = _codesync_target(issue_key)
-    if not t:
-        return f"[ERROR] {issue_key}: the project registers no repo"
-    repo = t[0]
-    if not os.path.isdir(os.path.join(repo, ".git")) or not path:
-        _refresh_clone(repo, issue_key)
-    git = ["git", "-C", repo]
-    if not path:
-        out = subprocess.run(git + ["ls-tree", "-r", "--name-only", "origin/main"], capture_output=True,
-                             text=True, encoding="utf-8", errors="replace", timeout=60).stdout
-        files = [x for x in out.splitlines() if not x.startswith(("node_modules/", ".git"))]
-        return "[SUCCESS] files on main:\n" + "\n".join(files[:300])
-    r = subprocess.run(git + ["show", f"origin/main:{path.lstrip('/')}"], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=60)
-    if r.returncode != 0:
-        return f"[ERROR] {path}: {r.stderr.strip()[:200]} — call read_source with no path to list files"
-    return f"[SUCCESS] {path}\n{r.stdout[:12000]}"
+    """A file of the project's main with line numbers (or, with no path, the list of its files) —
+    read through Apollo's own clone, never an agent's workspace."""
+    return fr.read_project_source(_card_key(issue_key), path)
 
 
 def open_fix_card(finding_id: str, summary: str, description: str) -> str:
@@ -124,7 +143,23 @@ def open_fix_card(finding_id: str, summary: str, description: str) -> str:
                 f"stubbed dependency answered badly. No outside attacker controls that dependency, "
                 f"and failing closed when it fails is resilience. Triage it `info` with that reason "
                 f"(SEC-ONODE-15-1 / ONODE-20).")
-    body = (description.rstrip() + "\n\n"
+    # The card follows the second check: only a confirmed triage gets one (security.triage_facts).
+    # A finding from before the structured record (no fingerprint) is triaged the same way first.
+    verdict = fr.triage_verdict(f)
+    if verdict != "confirmed":
+        return (f"[ERROR] ❌ NO CARD — {f['id']} " + (f"was triaged {verdict}: a person decides whether it is worth a card "
+                f"(`python -m tools.finding_decide {f['id']} --uphold \"<reason>\"`)." if verdict else
+                "has not been triaged. triage_finding first: the five facts, then the verdict; a card opens "
+                "only on `confirmed`."))
+    t = f["triage"]
+    facts = (f"ผลตรวจรอบสอง / Second check (Aegis): {t['verdict']}, {t['severity']}\n"
+             f"  who controls the input: {t['input_controller']}\n  what they could already do: {t['before']}\n"
+             f"  what the hole adds: {t['gain']}\n  whom it reaches: {t['blast_radius']}\n"
+             f"  preconditions: {t['preconditions']}\n  decided by: {t['evidence']}\n")
+    rc = f.get("root_cause") or {}
+    if rc.get("file"):
+        facts += f"  root cause (red team): {rc['file']}:{rc.get('line')} — {rc.get('text', '')}\n"
+    body = (description.rstrip() + "\n\n" + facts + "\n"
             f"หลักฐานจาก red team / Evidence ({f['id']}, severity {f['severity']}):\n"
             + "\n".join("  " + json.dumps(st, ensure_ascii=False) for st in f["steps"]) + "\n"
             f"เงื่อนไขปิดงาน / Done when: `python -m tools.replay_finding {f['id']}` reports CLOSED "
@@ -217,9 +252,12 @@ def dismiss_finding(finding_id: str, reason: str) -> str:
         return ("[ERROR] the evidence rests on what HTTP strips before the app runs ("
                 + "; ".join(erased[:3]) + ") — say so in the reason (whitespace / RFC 9110) so a reader can check")
     if f.get("precondition") == sp.ATTACKER and not designed and not erased:
+        held = (f" Your triage says {fr.triage_verdict(f)}: it waits for a person "
+                f"(`python -m tools.finding_decide {f['id']} --dismiss \"<reason>\"`)."
+                if fr.triage_verdict(f) in ("refuted", "not-security") else "")
         return (f"[ERROR] ❌ NOT A FALSE POSITIVE — {f['id']} replays with the attacker's own steps "
                 f"alone (precondition {sp.ATTACKER}). A hole an outsider can reproduce is fixed and "
-                f"closed on a CLOSED replay, never dismissed.")
+                f"closed on a CLOSED replay, never dismissed by an agent.{held}")
     if f.get("status") in ("closed", "false_positive"):
         return f"[ERROR] {f['id']} is already {f['status']}"
     stamp = datetime.now()
@@ -297,9 +335,27 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-defense-playbook.md"] + """
 
 *** 🛠️ TOOLS ***
 1. `list_findings(issue_key=None, status=None)` — the red team's findings (status open / triaged /
-   fixing / closed).
+   refuted (held for a person) / fixing / closed / false_positive).
 2. `replay_finding(finding_id)` — re-run the attack now: OPEN / CLOSED / INCONCLUSIVE + transcript.
-3. `triage_finding(finding_id, severity, rationale)` — set the real severity, with why.
+3. `triage_finding(finding_id, verdict, severity, input_controller, before, gain, blast_radius,
+   preconditions, reason, evidence, would_need=None, would_give=None)` — the second check. Write the
+   five facts FIRST, each one short sentence, then the verdict that follows from them:
+     input_controller  who really supplies the input, and how far the system trusts them
+     before            what that party can already do WITHOUT the hole, by a path the design gives
+                       them — look for their other powers in the code and the contracts
+     gain              what the hole adds to `before`; write `nothing` when it adds nothing
+     blast_radius      other-tenants | other-users | operator (the business: its money, records,
+                       reconciliation, service) | own (only the attacker's own data) | none
+     preconditions     what must be true first (a role, a setting, a race, another defect), or none
+   verdict: confirmed (every step read, a real gain that reaches someone else, nothing refutes it) · primitive (real, but needs
+   another defect: give would_need + would_give) · refuted (a control stops it, the premise is wrong,
+   or the gain is nothing) · not-security (real behaviour, no security effect) · unclear (a deciding
+   step cannot be read — name it). evidence = the `file.ts:LINE` that decides (read_source), or a
+   contract obligation `<CARD> <ID>` (e.g. ONODE-29 E12); it is checked. severity on this scale
+   (for refuted / not-security: what it would be if it were true):
+   """ + fr.SEVERITY_SCALE.replace("\n", "\n   ") + """
+   A wrong `refuted` hides a hole from the owners; a wrong `confirmed` costs them a card. A card
+   opens only on `confirmed`. A refuted finding the attacker's own steps reproduce waits for a person.
 4. `get_contract(issue_key)` — the design contract the code was built from.
 5. `read_source(issue_key, path="")` — a file of the project's main; no path = list the files.
 6. `ask_apollo(question)` / `trace_code_impact(target)` — the KB: where the code is, who calls it,

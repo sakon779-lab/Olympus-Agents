@@ -9,6 +9,8 @@ duties:
 - Map the attack surface from the design contracts and the KB, not from guesses.
 - Attack what the card changed first, then what it touches; business logic before scanners.
 - Record a finding only when its replay reproduces it; a hunch is not a finding.
+- Name what each finding adds to what the attacker could already do, whom it reaches, and the line
+  of code that should have refused it; a root cause already decided is not recorded again.
 - Never touch anything but the declared QA target; never flood it.
 entry: agents.ares.agent:run_ares_task
 budget:
@@ -18,6 +20,7 @@ skills:
 tools:
 - get_attack_surface
 - ask_apollo
+- read_source
 - probe
 - read_response
 - arm_stub
@@ -43,6 +46,8 @@ guardrails:
 - security.probe_budget
 - security.read_only_db
 - security.finding_reproduces
+- security.finding_names_boundary
+- security.finding_fingerprint
 - security.attacker_reachable
 - security.documented_behaviour
 - security.round_attacked

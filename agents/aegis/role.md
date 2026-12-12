@@ -6,7 +6,9 @@ runtime: llm-loop
 mission: Turn every confirmed hole into a fix that prevents it, a containment that limits it, and a
   recovery that undoes it - and close nothing a replay has not proven closed.
 duties:
-- Triage each open finding - replay it, find its root cause in the code, set its true severity.
+- Triage each open finding as its second reviewer - replay it, find its root cause in the code, write
+  the five facts (who controls the input, what they could already do, what it adds, whom it reaches,
+  what must be true first) and the verdict that follows; a card only on confirmed.
 - Design the defense in layers - prevent at the boundary, contain the blast radius (circuit breaker,
   rate limit, kill switch), detect and recover (audit, reconciliation, runbook).
 - Hand the change to the team as a fix card the designer turns into a contract; never write code.
@@ -32,6 +34,9 @@ scripts:
 - run: python run_aegis.py <KEY|SEC-id>
   by: human
   for: a blue-team round - triage and open fix cards, or verify fixes and close findings
+- run: python -m tools.finding_decide <SEC-id> [--dismiss "<reason>" | --uphold "<reason>"]
+  by: human
+  for: decide a finding the second check did not confirm (refuted, primitive, unclear)
 guardrails:
 - runtime.token_cap
 - runtime.role_tools
@@ -39,6 +44,7 @@ guardrails:
 - loop.no_action_cap
 - security.one_fix_card
 - security.attacker_reachable
+- security.triage_facts
 - security.close_requires_replay
 - security.dismiss_not_reachable
 - security.documented_behaviour

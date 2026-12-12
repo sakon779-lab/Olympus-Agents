@@ -536,6 +536,32 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   the design itself is the hole (an oracle); Aegis may dismiss such a claim naming the design. Also: a step's
   `stub` is an `arm` (`normalize_steps`) and a replay clears stubs first — the finding had passed on its
   probes' leftovers. `evals/incidents/2026-11-08-sec-onode-16-2.md`.
+- **A finding is a record a machine checks; the blue team's triage is a second check (12 Dec 2026, OLY-47,
+  `core/finding_record.py`; ideas from cloudflare/security-audit-skill, MIT — the user chose two of six).** Of 16
+  findings 5 were false positives (SEC-ONODE-15-1, 16-2, 32-1, 42-1, 50-1) and every one gave an outside attacker
+  nothing new; each had been caught afterwards by a guardrail written for its one shape. (1) `record_finding`
+  now names `attacker`, `missing_control`, `root_cause` (`file:line — what it does wrong`, checked against the
+  project's origin/main; no clone = recorded as not verified, never refused), `gain` (what it adds to what that
+  party could already do — `nothing` is refused) and `blast_radius` (other-users | other-tenants | operator) and
+  one of 11 attack classes (`fr.CATEGORIES`, the log's old free-text names alias in) — refused before a replay is
+  spent (`security.finding_names_boundary`; in native mode the schema requires them, `fn.schema_required`). Ares
+  got `read_source`. Each finding carries a FINGERPRINT the code derives, `PROJECT|class|METHOD /template|file`
+  (`security.finding_fingerprint`): the same root cause open is not recorded twice, dismissed is refused unless
+  `new_evidence` says what the dismissal missed (`reconsiders`), closed is recorded with `regression_of`; the
+  attack surface opens with the project's decided root causes and their reasons. Records are v2, validated
+  against `core/schemas/security_finding.schema.json` before they are stored; older records keep working.
+  (2) `triage_finding(finding_id, verdict, severity, input_controller, before, gain, blast_radius, preconditions,
+  reason, evidence, …)` — five facts written BEFORE the verdict, and `fr.triage_problems` refuses a verdict that
+  does not follow (gain `nothing` cannot be confirmed; confirmed reaches someone other than the attacker; critical needs no precondition;
+  `primitive` names what it would need and give; `evidence` is a checked `file:LINE` or a contract obligation
+  `<CARD> <ID>`) (`security.triage_facts`). Aegis's prompt carries the shared severity anchors
+  (`fr.SEVERITY_SCALE`). Only `confirmed` opens a fix card; `primitive`/`unclear` wait for a person; `refuted`/
+  `not-security` → `dismiss_finding` when the existing rules allow it, else status `refuted`, held for a person
+  (an outsider can replay it, so no agent dismisses it) — `auto_fix_decision` starts nothing, and the chain
+  comments the facts on the attacked card. The person: `python -m tools.finding_decide <SEC-id> [--dismiss
+  "<reason>" | --uphold "<reason>"]`. Postgres `security_findings` gained `fingerprint`, `triage_verdict`,
+  `blast_radius`. Not taken (yet): a threat model file, a coverage ledger, variant search.
+  `evals/test_finding_record.py`.
 - **A variable the service fails closed without runs SET on QA (9 Nov 2026, `contract.qa_env_declared`).** ONODE-42's
   contract put the not-configured 503 (RECONCILIATION_TOKEN unset) at acceptance and the token check at unit; Athena was
   refused 8 times by a Covers hint that named a fixed example. Now `test_obligations.required_env` finds the variable an

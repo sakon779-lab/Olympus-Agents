@@ -14,7 +14,7 @@ The schemas come from the code, never from a hand-written list:
   - which tools: core/roles.effective_tools(agent, stack) — the role and the active stack decide,
     the same set refuse_undeclared_tool enforces — plus task_complete
   - their parameters: the Python signature of TOOLS[name] (annotation → JSON type, no default →
-    required), description = TOOL_SCHEMAS[name]["description"] when the agent has one, else the
+    required, plus any name in fn.schema_required), description = TOOL_SCHEMAS[name]["description"] when the agent has one, else the
     first line of the docstring
 """
 import inspect
@@ -71,6 +71,9 @@ def function_schema(name: str, fn, description: str = "") -> Dict[str, Any]:
         props[p.name] = _param_schema(p)
         if p.default is inspect.Parameter.empty:
             required.append(p.name)
+    # a tool may require a keyword its signature defaults (to refuse it with a reason in text
+    # mode, where nothing enforces the schema): fn.schema_required = ("attacker", ...)
+    required += [n for n in getattr(fn, "schema_required", ()) if n in props and n not in required]
     if not description:
         doc = inspect.getdoc(fn) or ""
         description = doc.strip().splitlines()[0] if doc.strip() else name

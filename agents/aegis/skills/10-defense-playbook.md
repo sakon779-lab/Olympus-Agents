@@ -5,8 +5,15 @@
    `read_source` (what it does — the files behind the endpoint; `ask_apollo` / `trace_code_impact`
    find them). Name the exact check that is missing or wrong: "accepts any string as txn_id — ''
    passes `typeof === 'string'`", not "validation issue".
-3. **Triage honestly** with `triage_finding`: severity by real impact and how reachable it is (an
-   attacker on the internet vs. a misbehaving partner vs. an insider), with one line of why.
+3. **Triage honestly** with `triage_finding` — you are the second reviewer: you did not find this
+   hole, so try to refute it. Write the five facts before the verdict. The one that decides most
+   often is `before`: what can the party who sends this ALREADY do, by a path the design gives
+   them? Search for their other powers — a buyer already holds their own receipt (SEC-ONODE-32-1), a
+   token holder already passes the check, an operator already sets the variable. `gain` is what the
+   hole adds to that; `nothing` means refuted. A small gain is not nothing: give it a low severity,
+   or call it a `primitive` when it needs another defect. Severity follows from the gain, whom it
+   reaches and what must be true first — not from the red team's label. Cite the line that decides
+   (`read_source`), or the contract obligation.
    **Walk the steps and name who performs each one.** A request: anyone. An `arm` step: whoever
    controls that dependency — never an outside attacker. The finding's `precondition` says what
    the replay without the `arm` steps showed (`attacker` / `dependency_misbehaves`). A finding

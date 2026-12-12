@@ -1869,6 +1869,24 @@ def on_security_finding(event):
     card = f.get("fix_card")
     if not card:
         logger.warning(f"🛡️ {fid}: Aegis opened no fix card (see logs/security/aegis_{fid}.log)")
+        t = f.get("triage") if isinstance(f.get("triage"), dict) else None
+        if t and t.get("verdict") != "confirmed" and f.get("status") not in ("false_positive", "closed"):
+            # the second check did not confirm it and nobody dismissed it: a person decides
+            # (security.triage_facts) — say so where the person reads, on the attacked card
+            try:
+                from core.tools.jira_ops import add_issue_comment
+                add_issue_comment(key, (
+                    f"🛡️ Aegis's second check of {fid} ({f.get('title')}): {t.get('verdict')}.\n"
+                    f"- who controls the input: {t.get('input_controller')}\n"
+                    f"- what they could already do: {t.get('before')}\n"
+                    f"- what the finding adds: {t.get('gain')}\n"
+                    f"- whom it reaches: {t.get('blast_radius')} · preconditions: {t.get('preconditions')}\n"
+                    f"- why: {t.get('reason')} ({t.get('evidence')})\n\n"
+                    f"No fix card was opened. A person decides: "
+                    f"`python -m tools.finding_decide {fid} --dismiss \"<reason>\"` or "
+                    f"`python -m tools.finding_decide {fid} --uphold \"<reason>\"`."))
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"🛡️ {fid}: could not comment the triage on {key}: {e}")
         return []
     try:
         auto, why = sp.auto_fix_decision(sp.red_team_policy(key), f)

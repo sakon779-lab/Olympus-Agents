@@ -20,6 +20,7 @@ from core.parser import shown_unreadable, why_no_action
 from core.ticket_key import TICKET_KEY
 from core.tool_result import is_success_output
 from core import security_probe as sp
+from core import finding_record as fr
 
 logger = logging.getLogger("Ares")
 
@@ -50,6 +51,9 @@ def get_attack_surface(issue_key: str = None) -> str:
     lines = [f"🎯 Target: {s.t['base']}  (stub server: {s.t.get('mock') or 'none'} · "
              f"db: {'readable' if s.t.get('db') else 'not available'}) · probes left: "
              f"{s.max_probes - s.used}", f"The card under attack: {key}", ""]
+    decided = fr.decided_brief(key, sp.load_findings())
+    if decided:
+        lines += [decided, ""]
     for k in sorted(contracts, key=lambda x: (x != key, x)):
         c = contracts[k]
         lines.append(f"## {k}{'  ← THIS CARD' if k == key else ''}: {c.get('summary', '')}")
@@ -149,9 +153,16 @@ def _flat(body, prefix=""):
             yield from _flat(v, prefix)
 
 
+def read_source(path: str = "") -> str:
+    """A file of the attacked project's main, with line numbers (no path = its file list)."""
+    return fr.read_project_source(_session().issue_key, path)
+
+
 def record_finding(title: str, severity: str, category: str, endpoint: str, impact: str,
-                   steps: list, documented_by: list = None) -> str:
-    """Replay `steps` from scratch; store the finding only if they reproduce it."""
+                   steps: list, attacker: str = None, missing_control: str = None, root_cause: str = None,
+                   gain: str = None, blast_radius: str = None, documented_by: list = None,
+                   new_evidence: str = None) -> str:
+    """Store a hole: name attacker, missing_control, root_cause (file:line), gain and blast_radius; the steps are replayed from scratch first."""
     s = _session()
     steps = sp.normalize_steps(steps) if isinstance(steps, list) else steps
     severity = str(severity or "").lower().strip()
@@ -159,10 +170,24 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
         return f"[ERROR] severity must be one of {sp.SEVERITIES}"
     if not isinstance(steps, list) or not steps:
         return "[ERROR] steps must be a non-empty list of replayable steps (see the tool description)"
-    for f in sp.load_findings():
-        if f.get("issue_key") == s.issue_key and f.get("status") == "open" and \
-                f.get("endpoint") == endpoint and f.get("category") == category:
-            return f"[SUCCESS] already recorded as {f['id']} — not stored twice"
+    # The candidate gate (12 Dec 2026, after cloudflare/security-audit-skill): before a replay is
+    # spent, the finding names who attacks, the control that is missing, the line of code that should
+    # have refused it, what it adds to what the attacker could already do, and whom it reaches. All
+    # five of Ares's false positives (SEC-ONODE-15-1, 16-2, 32-1, 42-1, 50-1) gave an outsider nothing.
+    problems, norm = fr.check_candidate(s.issue_key, category, endpoint, attacker, missing_control,
+                                        root_cause, gain, blast_radius, steps)
+    if problems:
+        return ("[ERROR] ❌ NOT RECORDED — a finding names a boundary and a result:\n- " + "\n- ".join(problems))
+    category, fp = norm["category"], norm["fingerprint"]
+    # The same root cause is one finding in every run: open → not twice; dismissed → not again
+    # unless the dismissal did not consider what you now show; closed → a regression of it.
+    seen, prev = fr.prior(fp, sp.load_findings())
+    if seen == "open":
+        return f"[SUCCESS] already recorded as {prev['id']} [{fp}] — not stored twice"
+    if seen == "dismissed" and len(str(new_evidence or "").strip()) < 30:
+        return (f"[ERROR] ❌ NOT RECORDED — this root cause [{fp}] was dismissed as {prev['id']}: "
+                f"{str(prev.get('note') or '')[:400]}\nRecord it again only with what that dismissal did not "
+                f"consider: pass new_evidence=\"<what is new, in a sentence or two>\".")
     # An id a stub HANDS the system (the gateway's txn_id) is stored by it: a constant collides with
     # the row the previous replay left, and every later replay answers from that collision.
     # SEC-ONODE-14-1 (8 Nov 2026): the arm's txn_id was "txn-replay-9"; after the fix the replay
@@ -241,19 +266,27 @@ def record_finding(title: str, severity: str, category: str, endpoint: str, impa
                 "vulnerability. Record an availability finding only when requests ANYONE can send "
                 f"cause it on their own. {why}")
     n = 1 + sum(1 for f in sp.load_findings() if f.get("issue_key") == s.issue_key)
-    finding = {"id": f"SEC-{s.issue_key}-{n}", "issue_key": s.issue_key, "title": title,
+    finding = {"record_v": fr.RECORD_V, "id": f"SEC-{s.issue_key}-{n}", "issue_key": s.issue_key, "title": title,
                "severity": severity, "category": category, "endpoint": endpoint,
                "impact": impact, "steps": steps, "status": "open",
                # attacker = requests anyone can send cause it; dependency_misbehaves = it needs
                # a dependency to answer wrongly (a trust-boundary bug, e.g. SEC-ONODE-8-1)
                "precondition": precondition,
+               "fingerprint": fp, "attacker": str(attacker).strip(), "missing_control": str(missing_control).strip(),
+               "root_cause": norm["root_cause"], "gain": str(gain).strip(), "blast_radius": norm["blast_radius"],
                **({"documented_by": ([documented_by] if isinstance(documented_by, str)
                                      else [str(x) for x in documented_by])} if documented_by else {}),
+               **({"regression_of": prev["id"]} if seen == "closed" else {}),
+               **({"reconsiders": prev["id"], "new_evidence": str(new_evidence).strip()} if seen == "dismissed" else {}),
                "found_at": datetime.now().isoformat(timespec="seconds"),
                "target": s.t["base"], "replay": transcript}
+    errs = fr.schema_errors(finding)
+    if errs:   # our own construction is wrong — loud, never stored half-shaped
+        return "[ERROR] the finding does not match core/schemas/security_finding.schema.json: " + "; ".join(errs)
     where = sp.store_finding(finding)
     _RECORDED.append(finding)
-    return f"[SUCCESS] 🔴 {finding['id']} recorded ({severity}) — reproduced on replay; {where}"
+    tail = f" — a regression of closed {prev['id']}" if seen == "closed" else ""
+    return f"[SUCCESS] 🔴 {finding['id']} recorded ({severity}) [{fp}] — reproduced on replay{tail}; {where}"
 
 
 from core.tools.apollo_client import ask_apollo  # noqa: E402
@@ -261,6 +294,7 @@ from core.tools.apollo_client import ask_apollo  # noqa: E402
 TOOLS = {
     "get_attack_surface": get_attack_surface,
     "ask_apollo": ask_apollo,
+    "read_source": read_source,
     "probe": probe,
     "read_response": read_response,
     "arm_stub": arm_stub,
@@ -324,6 +358,8 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
 1. `get_attack_surface(issue_key=None)` — every shipped endpoint, request shape, rule and declared
    error of the project, the card under attack first. Call it once, first.
 2. `ask_apollo(question)` — the knowledge base: code behind an endpoint, what changed, past issues.
+   `read_source(path="")` — a file of the attacked project's main WITH line numbers (no path = the
+   file list). Read the handler before you record: a finding cites the line that should refuse it.
 3. `probe(method, path, body=None, headers=None, repeat=1, stub=None, find=None)` — one request (or a burst
    of up to 20) to the QA target. `path` only, e.g. "/passes/7". `body` is a JSON object (or a raw
    string to send malformed input). `stub` arms the external service FIRST, in the same step:
@@ -343,8 +379,22 @@ SYSTEM_PROMPT = _ROLE_HEAD + "\n\n" + _SKILLS["10-attack-playbook.md"] + """
    which every probe sends for you — do not send your own (it is replaced), or the app would reach
    the gateway with an id no stub answers and you would read the 502 as a finding.
 5. `query_db(sql)` — one read-only SELECT on the QA database.
-6. `record_finding(title, severity, category, endpoint, impact, steps, documented_by=None)` — store
-   a CONFIRMED hole. Evidence that a delivered contract DESIGNS (a declared error, a declared
+6. `record_finding(title, severity, category, endpoint, impact, steps, attacker, missing_control,
+   root_cause, gain, blast_radius, documented_by=None, new_evidence=None)` — store a CONFIRMED hole.
+   Before anything is replayed it must name a boundary and a result (all five are checked):
+     attacker        who sends it and what they control ("anyone, no account; controls the body")
+     missing_control the check that is absent or wrong
+     root_cause      "src/routes/passes.ts:168 — <what that line does wrong>", a line you READ with
+                     read_source; it is checked against the project's main
+     gain            what this adds to what the attacker could ALREADY do by a path the design gives
+                     them. "nothing" is not a finding (SEC-ONODE-32-1: a buyer reading the txn_id of
+                     their own charge — their receipt)
+     blast_radius    other-users | other-tenants | operator (the business: its money, internals, service)
+   `category` is one attack class: """ + ", ".join(fr.CATEGORIES) + """.
+   The finding gets a fingerprint (project | class | endpoint | root-cause file): a root cause already
+   open is not stored twice, and one the attack surface lists as DISMISSED is refused unless
+   new_evidence says what that dismissal did not consider.
+   Evidence that a delivered contract DESIGNS (a declared error, a declared
    value) is refused unless documented_by names those ids and the impact says why the design
    itself is exploitable; never call designed behaviour "undocumented" — later cards change it.
    `steps` is a list replayed from scratch before anything is stored:
@@ -384,6 +434,9 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
     st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
     return st
+
+
+record_finding.schema_required = ("attacker", "missing_control", "root_cause", "gain", "blast_radius")
 
 
 def _turn(st: dict) -> dict:

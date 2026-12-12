@@ -85,6 +85,9 @@ check("requests alone → attacker", sp.reachability(ATTACK, FakeQA())[0] == sp.
 
 print("\n== 2. Ares records only what it should ==")
 import agents.ares.agent as ares  # noqa: E402
+import core.finding_record as fr  # noqa: E402
+from evals._finding_facts import FACTS, use_fake_repo  # noqa: E402
+use_fake_repo(fr)
 orig_session, orig_store, orig_load = ares._session, sp.store_finding, sp.load_findings
 stored = []
 fake = FakeQA()
@@ -93,10 +96,10 @@ ares._session = lambda: fake
 sp.store_finding = lambda f: stored.append(f) or "stored"
 sp.load_findings = lambda: list(stored)
 try:
-    out = ares.record_finding("breaker DoS", "high", "business_logic", "POST /passes", "503 for all", BREAKER)
+    out = ares.record_finding("breaker DoS", "high", "business_logic", "POST /passes", "503 for all", BREAKER, **FACTS)
     check("the breaker false positive is NOT recorded, with the reason", "NOT RECORDED" in out and "resilience" in out, out[:160])
     fake.__init__()
-    out = ares.record_finding("free pass", "high", "payment_bypass", "POST /passes", "pass without charge", TRUST)
+    out = ares.record_finding("free pass", "high", "payment_bypass", "POST /passes", "pass without charge", TRUST, **FACTS)
     check("the trust-boundary bug IS recorded, labelled dependency_misbehaves",
           "recorded" in out and stored and stored[-1]["precondition"] == sp.DEPENDENCY, out[:160])
 finally:

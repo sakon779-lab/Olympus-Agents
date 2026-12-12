@@ -184,6 +184,10 @@ def auto_fix_decision(policy: Dict, finding: Dict):
         return False, f"severity {sev} is below security.auto_fix ({auto} and above)"
     if (finding or {}).get("precondition") and finding.get("precondition") != ATTACKER:
         return False, "no attacker reaches it alone (it needs a dependency to misbehave)"
+    t = (finding or {}).get("triage")
+    if isinstance(t, dict) and t.get("verdict") != "confirmed":
+        # the second check did not confirm it (security.triage_facts) — a person reads it first
+        return False, f"the blue team's second check says {t.get('verdict')}: {str(t.get('reason') or '')[:160]}"
     if (finding or {}).get("documented_by"):
         return False, ("it says the DESIGN is the hole (documented_by "
                        f"{', '.join(map(str, finding['documented_by']))}) — changing designed behaviour is a person's call")
@@ -813,6 +817,10 @@ _PG_DDL = """CREATE TABLE IF NOT EXISTS security_findings (
     id VARCHAR PRIMARY KEY, issue_key VARCHAR, project VARCHAR, title TEXT, severity VARCHAR,
     category VARCHAR, endpoint VARCHAR, status VARCHAR, found_at TIMESTAMPTZ,
     closed_at TIMESTAMPTZ, fix_card VARCHAR, note TEXT, updated_at TIMESTAMPTZ DEFAULT now())"""
+# 12 Dec 2026: the structured record (core/finding_record.py) — its fingerprint and the second check's verdict
+_PG_ALTER = ("ALTER TABLE security_findings ADD COLUMN IF NOT EXISTS fingerprint VARCHAR",
+             "ALTER TABLE security_findings ADD COLUMN IF NOT EXISTS triage_verdict VARCHAR",
+             "ALTER TABLE security_findings ADD COLUMN IF NOT EXISTS blast_radius VARCHAR")
 
 
 def _pg_upsert(f: Dict) -> None:
@@ -822,16 +830,25 @@ def _pg_upsert(f: Dict) -> None:
     eng = create_engine(settings.DATABASE_URI)
     with eng.begin() as c:
         c.execute(text(_PG_DDL))
+        for alter in _PG_ALTER:
+            c.execute(text(alter))
+        t = f.get("triage") if isinstance(f.get("triage"), dict) else {}
         c.execute(text("""INSERT INTO security_findings (id, issue_key, project, title, severity,
-                category, endpoint, status, found_at, closed_at, fix_card, note, updated_at)
-            VALUES (:id, :k, :p, :title, :sev, :cat, :ep, :st, :found, :closed, :card, :note, now())
+                category, endpoint, status, found_at, closed_at, fix_card, note, fingerprint,
+                triage_verdict, blast_radius, updated_at)
+            VALUES (:id, :k, :p, :title, :sev, :cat, :ep, :st, :found, :closed, :card, :note, :fp,
+                    :tv, :br, now())
             ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, severity = EXCLUDED.severity,
                 status = EXCLUDED.status, closed_at = EXCLUDED.closed_at,
-                fix_card = EXCLUDED.fix_card, note = EXCLUDED.note, updated_at = now()"""),
+                fix_card = EXCLUDED.fix_card, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint,
+                triage_verdict = EXCLUDED.triage_verdict, blast_radius = EXCLUDED.blast_radius,
+                updated_at = now()"""),
                   {"id": f["id"], "k": f.get("issue_key"), "p": str(f.get("issue_key", "")).split("-")[0],
                    "title": f.get("title"), "sev": f.get("severity"), "cat": f.get("category"),
                    "ep": f.get("endpoint"), "st": f.get("status"), "found": f.get("found_at"),
-                   "closed": f.get("closed_at"), "card": f.get("fix_card"), "note": f.get("note")})
+                   "closed": f.get("closed_at"), "card": f.get("fix_card"), "note": f.get("note"),
+                   "fp": f.get("fingerprint"), "tv": t.get("verdict"),
+                   "br": t.get("blast_radius") or f.get("blast_radius")})
 
 
 def update_finding(fid: str, **changes) -> Dict:
@@ -860,10 +877,13 @@ def _kb_set(f: Dict) -> None:
     d = get_neo4j_driver()
     try:
         with d.session() as s:
+            t = f.get("triage") if isinstance(f.get("triage"), dict) else {}
             s.run("MATCH (x:SecurityFinding {id: $id}) SET x.status = $st, x.severity = $sev, "
-                  "x.fix_card = $card, x.closed_at = $closed, x.note = $note",
+                  "x.fix_card = $card, x.closed_at = $closed, x.note = $note, "
+                  "x.triage_verdict = $tv, x.triage = $triage",
                   id=f["id"], st=f.get("status"), sev=f.get("severity"), card=f.get("fix_card"),
-                  closed=f.get("closed_at"), note=f.get("note"))
+                  closed=f.get("closed_at"), note=f.get("note"), tv=t.get("verdict"),
+                  triage=json.dumps(t, ensure_ascii=False) if t else None)
     finally:
         d.close()
 
@@ -883,14 +903,20 @@ def store_finding(f: Dict) -> str:
                 s.run("""MERGE (x:SecurityFinding {id: $id})
                          SET x.title = $title, x.severity = $severity, x.category = $category,
                              x.endpoint = $endpoint, x.status = $status, x.impact = $impact,
-                             x.steps = $steps, x.found_at = $found_at, x.issue_key = $key
+                             x.steps = $steps, x.found_at = $found_at, x.issue_key = $key,
+                             x.fingerprint = $fp, x.attacker = $attacker,
+                             x.missing_control = $missing, x.root_cause = $root,
+                             x.gain = $gain, x.blast_radius = $blast
                          WITH x OPTIONAL MATCH (t:Ticket {id: $key})
                          FOREACH (_ IN CASE WHEN t IS NULL THEN [] ELSE [1] END |
                                   MERGE (x)-[:FOUND_IN]->(t))""",
                       id=f["id"], title=f["title"], severity=f["severity"], category=f["category"],
                       endpoint=f["endpoint"], status=f["status"], impact=f["impact"],
                       steps=json.dumps(f["steps"], ensure_ascii=False), found_at=f["found_at"],
-                      key=f["issue_key"])
+                      key=f["issue_key"], fp=f.get("fingerprint"), attacker=f.get("attacker"),
+                      missing=f.get("missing_control"),
+                      root=json.dumps(f["root_cause"], ensure_ascii=False) if f.get("root_cause") else None,
+                      gain=f.get("gain"), blast=f.get("blast_radius"))
         finally:
             d.close()
         return "stored (log + KB)"

@@ -125,6 +125,12 @@ check("a value that merely contains a keyword is not a write",
 
 print("\n== 4. a finding is recorded only if it reproduces ==")
 import agents.ares.agent as aa  # noqa: E402
+import core.finding_record as fr  # noqa: E402
+from evals._finding_facts import FACTS, use_fake_repo  # noqa: E402
+
+use_fake_repo(fr)
+_record = aa.record_finding
+aa.record_finding = lambda *a, **k: _record(*a, **{**FACTS, **k})   # the five facts are not under test here
 
 store = os.path.join(tempfile.mkdtemp(prefix="ares_eval_"), "findings.jsonl")
 orig_path, orig_store_kb = sp.findings_path, sp.store_finding
@@ -151,12 +157,12 @@ steps = [{"request": {"method": "POST", "path": "/passes", "body": {"plate": "Z{
 try:
     # SEC-ONODE-14-1 (8 Nov 2026): a stub handing a constant txn_id made the post-fix replay collide with
     # the previous replay's row — CLOSED for the wrong reason
-    out = aa.record_finding("const arm", "high", "x", "POST /passes", "x",
+    out = aa.record_finding("const arm", "high", "payment", "POST /passes", "x",
                             [{"arm": {"method": "POST", "path": "/charge", "status": 200,
                                       "body": {"status": "SUCCESS", "txn_id": "txn-replay-9"}}}] + steps)
     check("an arm that hands the system a constant id is refused", "NOT RECORDED" in out and "txn_id=txn-replay-9" in out, out)
     const = [steps[0], {"sql": "SELECT count(*) FROM passes WHERE plate = 'ZEMPTY9'", "expect": {"value": 1}}]
-    out = aa.record_finding("constant key", "high", "x", "POST /passes", "x", const)
+    out = aa.record_finding("constant key", "high", "payment", "POST /passes", "x", const)
     check("a sql step keyed on a constant is refused (SEC-ONODE-8-1's replay drifted to 2)",
           "NOT RECORDED" in out and "{{run}}" in out, out)
     v1, t1 = sp.replay(steps, aa._SESSION)
@@ -195,10 +201,10 @@ try:
     broken_scene = [dict(scene[0], expect={"status": 500}, setup=True), scene[1]]
     check("a setup step that does not hold → INCONCLUSIVE (the scene was not set), never CLOSED",
           sp.replay(broken_scene, aa._SESSION)[0] == sp.INCONCLUSIVE)
-    out = aa.record_finding("all setup", "high", "x", "POST /passes", "x", [dict(steps[0], setup=True)])
+    out = aa.record_finding("all setup", "high", "payment", "POST /passes", "x", [dict(steps[0], setup=True)])
     check("a finding whose every expectation is setup is not recorded", "NOT RECORDED" in out and "setup" in out, out)
     # SEC-ONODE-32-2 (8 Nov 2026): the 61st same-key 429 was left deciding; the fixed hole replayed INCONCLUSIVE
-    out = aa.record_finding("unlabeled", "high", "x", "POST /passes", "x",
+    out = aa.record_finding("unlabeled", "high", "payment", "POST /passes", "x",
                             [{k: v for k, v in st.items() if k != "evidence"} for st in steps])
     check("two or more deciding steps must each say evidence or setup — unlabeled is refused",
           "NOT RECORDED" in out and '"evidence": true' in out and "[1, 2]" in out, out)
@@ -227,7 +233,7 @@ try:
     norm = sp.normalize_steps(stubbed)
     check("a request step's stub becomes the arm step before it",
           len(norm) == 2 and norm[0] == {"arm": stubbed[0]["stub"]} and "stub" not in norm[1], norm)
-    out = aa.record_finding("stub const", "high", "stubcat", "POST /passes", "x", stubbed)
+    out = aa.record_finding("stub const", "high", "idempotency-race", "POST /passes", "x", stubbed)
     check("...so a constant id riding in a stub is refused like an arm's", "NOT RECORDED" in out
           and "txn_id=txn-zq1" in out, out)
     armed, cleared = [], []
@@ -266,17 +272,17 @@ try:
                                 "the error contract lists no 409 and the outcome MISMATCH is undocumented", dup)
         check("a finding calling designed behaviour undocumented is NOT recorded, the designs named",
               "DESIGNED BEHAVIOUR" in out and "ONODE-29 E1" in out and "ONODE-31 B1" in out, out)
-        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "oracle", "POST /dup",
+        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "information-disclosure", "POST /dup",
                                 "the declared 409 answers only for a txn_id that backs a pass", dup[:1])
         check("designed evidence with no acknowledgement is refused, asking for documented_by",
               "DESIGNED BEHAVIOUR" in out and "documented_by" in out, out)
-        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "oracle", "POST /dup",
+        out = aa.record_finding("409 reveals which txn_ids exist", "medium", "information-disclosure", "POST /dup",
                                 "the declared 409 answers only for a txn_id that backs a pass", dup[:1],
                                 documented_by=["ONODE-29 E1"])
         rec = sp.load_findings()[-1]
         check("...acknowledged (the design IS the hole), it is recorded with its citations",
               "recorded" in out and rec.get("documented_by") == ["ONODE-29 E1"], (out, rec))
-        out = aa.record_finding("409 oracle", "low", "oracle2", "POST /dup",
+        out = aa.record_finding("409 oracle", "low", "business-logic", "POST /dup",
                                 "the declared 409 answers only for a txn_id that backs a pass", dup[:1],
                                 documented_by="ONODE-29 E1")
         rec = sp.load_findings()[-1]
@@ -304,7 +310,7 @@ try:
     sp.documented_behaviour = lambda st, key, contracts=None, values=False: _odb(st, key, PAGE, values)
     ANSWERS["/web/buy?vehicle=car&months=6"] = {"status": 200, "body": "<h1>ONODE Parking</h1>", "headers": {}}
     try:
-        out = aa.record_finding("calibration", "low", "info", "GET /web/buy", "calibration test", cal)
+        out = aa.record_finding("calibration", "low", "information-disclosure", "GET /web/buy", "calibration test", cal)
         check("record_finding refuses it as designed behaviour, asking documented_by",
               "DESIGNED BEHAVIOUR" in out and "documented_by" in out, out)
     finally:

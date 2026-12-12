@@ -68,6 +68,16 @@
    work (5xx/429) because a dependency failed is doing its job — failing closed is resilience, not
    a vulnerability, and is refused (SEC-ONODE-15-1: five stubbed gateway 500s opened the circuit
    breaker; that is what a breaker is for). An availability attack must work with requests alone.
+8. **Before you record, write down what the hole ADDS.** Who sends the request, and what can that
+   party already do WITHOUT the hole, by a path the design gives them? A buyer already holds the
+   txn_id of their own charge (SEC-ONODE-32-1); a person with the token already passes the check;
+   nobody outside controls the payment gateway (SEC-ONODE-15-1). The finding is the difference — its
+   `gain` — and it must reach someone else: other users, other tenants, or the operator (the
+   business's money, internals or service). Read the handler with `read_source` and cite the line
+   that should refuse this (`root_cause`). If the difference is nothing, or it lands only on the
+   attacker's own data, it is not a finding: probe on. `get_attack_surface` lists the root causes
+   this project has already decided — being fixed, or dismissed with the reason; do not spend
+   steps on them.
 
 *** ⚖️ SEVERITY ***
 - critical: money or data of others without authorization; payment bypass; code execution

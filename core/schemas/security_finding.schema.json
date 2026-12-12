@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "olympus/security_finding/v2",
+  "$comment": "A red-team finding as stored in logs/security/findings.jsonl (record_v 2, 12 Dec 2026, OLY-47). Written by agents/ares/agent.py:record_finding, triaged by agents/aegis/agent.py:triage_finding, checked by core/finding_record.py (python -m core.finding_record --check). The shape of the candidate gate and of the triage facts is adapted from cloudflare/security-audit-skill (MIT). Records before v2 are not judged by this schema.",
+  "type": "object",
+  "required": ["record_v", "id", "issue_key", "title", "severity", "category", "endpoint", "impact", "steps",
+               "status", "precondition", "found_at", "fingerprint", "attacker", "missing_control", "root_cause",
+               "gain", "blast_radius"],
+  "properties": {
+    "record_v": {"const": 2},
+    "id": {"type": "string", "pattern": "^SEC-[A-Z][A-Z0-9]*-\\d+-\\d+$"},
+    "issue_key": {"type": "string", "pattern": "^[A-Z][A-Z0-9]*-\\d+$"},
+    "title": {"type": "string", "minLength": 5},
+    "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+    "category": {"enum": ["access-control", "authentication", "injection", "business-logic", "payment",
+                          "mass-assignment", "idempotency-race", "information-disclosure", "resource-exhaustion",
+                          "logging-audit", "data-integrity"]},
+    "endpoint": {"type": "string", "minLength": 1},
+    "impact": {"type": "string", "minLength": 1},
+    "steps": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+    "status": {"enum": ["open", "triaged", "fixing", "refuted", "closed", "false_positive"]},
+    "precondition": {"enum": ["attacker", "dependency_misbehaves"]},
+    "found_at": {"type": "string", "minLength": 10},
+    "fingerprint": {"type": "string", "pattern": "^[A-Z][A-Z0-9]*\\|[a-z-]+\\|[A-Z]+ /\\S*\\|\\S*$"},
+    "attacker": {"type": "string", "minLength": 15},
+    "missing_control": {"type": "string", "minLength": 15},
+    "root_cause": {
+      "type": "object",
+      "required": ["file", "line", "text", "verified"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "end": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "minLength": 10},
+        "verified": {"type": ["boolean", "null"]},
+        "why": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "gain": {"type": "string", "minLength": 10},
+    "blast_radius": {"enum": ["other-tenants", "other-users", "operator"]},
+    "documented_by": {"type": "array", "items": {"type": "string"}},
+    "regression_of": {"type": "string"},
+    "reconsiders": {"type": "string"},
+    "new_evidence": {"type": "string", "minLength": 30},
+    "triage": {
+      "type": "object",
+      "required": ["verdict", "severity", "input_controller", "before", "gain", "blast_radius", "preconditions",
+                   "reason", "evidence", "evidence_verified", "at", "by"],
+      "properties": {
+        "verdict": {"enum": ["confirmed", "primitive", "refuted", "not-security", "unclear"]},
+        "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+        "input_controller": {"type": "string", "minLength": 10},
+        "before": {"type": "string", "minLength": 10},
+        "gain": {"type": "string", "minLength": 1},
+        "blast_radius": {"enum": ["other-tenants", "other-users", "operator", "own", "none"]},
+        "preconditions": {"type": "string", "minLength": 4},
+        "reason": {"type": "string", "minLength": 20},
+        "evidence": {"type": "string", "minLength": 1},
+        "evidence_verified": {"type": ["boolean", "null"]},
+        "evidence_why": {"type": "string"},
+        "would_need": {"type": "string"},
+        "would_give": {"type": "string"},
+        "upheld_by_person": {"type": "string"},
+        "at": {"type": "string"},
+        "by": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

@@ -384,6 +384,31 @@ _REG = [
        "and ONODE-31 had designed both; the attack surface was cut before them",
        {"Ares": ("agents.ares.agent:record_finding", ("documented_behaviour(", "DESIGNED BEHAVIOUR")),
         "Aegis": ("agents.aegis.agent:dismiss_finding", ("documented_behaviour(", "claims_undocumented("))}),
+    _g("security.finding_names_boundary", "artifact",
+       "A finding names who attacks and what they control, the control that is missing, the root cause "
+       "at a file:line that exists on the project's main, what it adds to what that party could already "
+       "do (never 'nothing'), whom it reaches (other users, other tenants or the operator — never none or "
+       "only the attacker's own) and one attack class; refused before a replay is spent.",
+       "5 of Ares's first 16 findings were false positives and every one gave an outside attacker nothing "
+       "new (SEC-ONODE-32-1: the buyer's own receipt); the candidate gate of cloudflare/security-audit-skill "
+       "asks for exactly these (12 Dec 2026, OLY-47)",
+       {"Ares": ("agents.ares.agent:record_finding", ("fr.check_candidate(", "names a boundary and a result"))}),
+    _g("security.finding_fingerprint", "artifact",
+       "A finding carries a fingerprint the code derives (project | attack class | endpoint template | "
+       "root-cause file): the same root cause open is not recorded twice, dismissed is not recorded "
+       "again without new evidence, closed is recorded as a regression of it.",
+       "duplicates were matched on card + endpoint + free-text category of OPEN findings only, and a "
+       "dismissed claim was never shown to the next round (12 Dec 2026, OLY-47)",
+       {"Ares": ("agents.ares.agent:record_finding", ("fr.prior(", "new_evidence"))}),
+    _g("security.triage_facts", "artifact",
+       "The blue team's triage writes five facts before its verdict — who controls the input, what they "
+       "could already do, what the finding adds, whom it reaches, what must be true first — and the "
+       "verdict must follow from them (a gain of nothing is refuted); a fix card opens only on a confirmed "
+       "triage, and a refuted finding the attacker's own steps reproduce waits for a person.",
+       "triage was a severity and one line; each false positive was caught afterwards by a guardrail "
+       "written for its one shape — the second check of cloudflare/security-audit-skill catches the "
+       "class (12 Dec 2026, OLY-47)",
+       {"Aegis": ("agents.aegis.agent:triage_finding", ("fr.triage_problems(", "NOT TRIAGED"))}),
     _g("security.one_fix_card", "artifact",
        "A finding gets one fix card; asking again returns the first one.",
        "a defense split over several cards is a defense nobody can verify as one",

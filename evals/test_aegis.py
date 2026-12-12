@@ -35,6 +35,18 @@ def check(name, condition, detail=""):
 
 import core.security_probe as sp  # noqa: E402
 import agents.aegis.agent as ag  # noqa: E402
+import core.finding_record as fr  # noqa: E402
+from evals._finding_facts import ROUTE, use_fake_repo  # noqa: E402
+
+use_fake_repo(fr)
+# the second check's facts for SEC-ONODE-8-1 (a real hole): what a careful reviewer writes
+CONFIRMED = dict(verdict="confirmed", severity="high",
+                 input_controller="the payment gateway's answer, relayed for any buyer with no account",
+                 before="a buyer can only get a pass by a charge the gateway approves",
+                 gain="a pass with no transaction behind it", blast_radius="operator",
+                 preconditions="the gateway answers SUCCESS with an empty txn_id",
+                 reason="nothing checks the txn_id is non-empty before the pass is written",
+                 evidence=f"{ROUTE}:12")
 
 store = os.path.join(tempfile.mkdtemp(prefix="aegis_eval_"), "findings.jsonl")
 FINDING = {"id": "SEC-ONODE-8-1", "issue_key": "ONODE-8", "title": "empty txn_id buys a pass",
@@ -68,6 +80,10 @@ try:
     check("...and the finding is still open", sp.load_findings()[0]["status"] == "open")
 
     print("\n== 2. one fix card per finding ==")
+    out = ag.open_fix_card("SEC-ONODE-8-1", "too early", "no triage yet")
+    check("no card before the second check confirms it (security.triage_facts)",
+          "NO CARD" in out and "has not been triaged" in out and not created, out)
+    ag.triage_finding("SEC-ONODE-8-1", **CONFIRMED)
     out = ag.open_fix_card("sec-onode-8-1", "Gateway SUCCESS without a txn_id must not issue a pass",
                            "ปัญหา: ...\nสิ่งที่ต้องทำ: txn_id must be a non-empty string")
     check("a card is opened in the finding's project, like the attacked card",
@@ -81,11 +97,17 @@ try:
     out = ag.open_fix_card("SEC-ONODE-8-1", "again", "again")
     check("a second card is not opened", "already has fix card ONODE-12" in out and len(created) == 1, out)
 
+    check("...and the card carries the second check's facts", "what the hole adds: a pass with no transaction"
+          in created[0][2] and "whom it reaches: operator" in created[0][2], created[0][2][:600])
+
     print("\n== 3. triage ==")
-    check("an unknown severity is refused", "severity must be one of" in ag.triage_finding("SEC-ONODE-8-1", "severe", "x"))
-    ag.triage_finding("SEC-ONODE-8-1", "medium", "needs a misbehaving gateway, not an internet attacker")
+    check("an unknown severity is refused", "severity must be one of" in ag.triage_finding(
+        "SEC-ONODE-8-1", **dict(CONFIRMED, severity="severe")))
+    ag.triage_finding("SEC-ONODE-8-1", **dict(CONFIRMED, severity="medium",
+                                              reason="needs a misbehaving gateway, not an internet attacker"))
     f = sp.load_findings()[0]
-    check("the severity changes with its rationale kept", f["severity"] == "medium" and "misbehaving gateway" in f["note"], f)
+    check("the severity changes with its rationale kept", f["severity"] == "medium" and "misbehaving gateway" in f["note"]
+          and f["triage"]["verdict"] == "confirmed", f)
 
     print("\n== 4. a CLOSED replay closes it, in every copy ==")
     VERDICT["v"] = sp.CLOSED
