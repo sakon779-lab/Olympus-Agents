@@ -95,7 +95,7 @@ try:
     orig["rounds"] = sp.rounds
     sp.rounds = lambda: list(ROUNDS)
 
-    def fake_run(script, arg, cap, log):
+    def fake_run(script, arg, cap, log, **_):
         CALLS.append((script, arg, cap))
         if script == "run_ares.py":
             FINDINGS.append({"id": "SEC-X-1-2", "issue_key": "X-1", "severity": "high", "status": "open"})
@@ -269,7 +269,7 @@ try:
     FINDINGS[:] = []
     RUNS = []
 
-    def sweep_run(script, arg, cap, log):
+    def sweep_run(script, arg, cap, log, **_):
         RUNS.append((script, arg.split(":")[0] if script == "run_ares.py" else arg))
         if script == "run_ares.py":
             FINDINGS.append({"id": "SEC-ONODE-12-1", "issue_key": "ONODE-12"})

@@ -110,7 +110,8 @@ def sweep(sp=None, run=None, reachable=None) -> dict:
         task = (f"Nightly sweep of {prefix}: attack every endpoint its delivered contracts declare, "
                 f"starting from {card}. Record only findings that reproduce.")
         from a2a.choreography import red_team_round
-        gap = red_team_round(card, task, NIGHTLY_TOKEN_CAP, f"ares_nightly_{prefix}.log", run=run)
+        gap = red_team_round(card, task, NIGHTLY_TOKEN_CAP, f"ares_nightly_{prefix}.log", run=run,
+                             kind="nightly")
         new = [f["id"] for f in sp.load_findings() if f.get("id") not in before]
         # "0 new" after a round that never attacked is not a clean night (ONODE-58, 16 Nov 2026)
         out["projects"][prefix] = (f"NOT SWEPT via {card} — {gap}" if gap

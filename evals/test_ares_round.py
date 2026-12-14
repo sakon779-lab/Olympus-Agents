@@ -130,6 +130,46 @@ try:
     check("a refused round (no target) says the reason",
           "no target declared" in sp.round_gap(sp.record_round("ZZR-1", "j6", sp.REFUSED, 0, 0, [], "no target declared")))
 
+    print("\n== 2b. every row says what the round was asked to do (OLY-49) ==")
+    check("a person's `python run_ares.py` (nothing set) is a card attack",
+          sp.record_round("ZZR-1", "k1", sp.FINISHED, 9, 9, [])["kind"] == "card")
+    os.environ["ARES_ROUND_KIND"] = "vuln-proof"
+    try:
+        check("the process that starts Ares names the kind through ARES_ROUND_KIND",
+              sp.record_round("ZZR-1", "k2", sp.FINISHED, 5, 11, [])["kind"] == "vuln-proof")
+    finally:
+        os.environ.pop("ARES_ROUND_KIND")
+    check("the kind is written to rounds.jsonl, older rows without it still read",
+          [r.get("kind") for r in sp.rounds() if r.get("job_id") in ("k1", "k2")] == ["card", "vuln-proof"]
+          and all("kind" not in r or r["kind"] in sp.ROUND_KINDS for r in sp.rounds()))
+    import subprocess as _sub
+    seen_env, real_run = {}, _sub.run
+    _sub.run = lambda cmd, **kw: seen_env.update(kw.get("env") or {}) or type("R", (), {"returncode": 0})()
+    try:
+        ch.run_agent_process("run_ares.py", "ZZR-1", 1, "zzr_kind.log", kind="nightly")
+        check("run_agent_process(kind=) puts it in the child's environment",
+              seen_env.get("ARES_ROUND_KIND") == "nightly", seen_env.get("ARES_ROUND_KIND"))
+        seen_env.clear()
+        ch.run_agent_process("run_aegis.py", "SEC-ZZR-1-1", 1, "zzr_kind.log")
+        check("…and nothing when no kind is given (Aegis)", "ARES_ROUND_KIND" not in seen_env)
+    finally:
+        _sub.run = real_run
+        try:
+            os.remove(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(ch.__file__))),
+                                   "logs", "security", "zzr_kind.log"))
+        except OSError:
+            pass
+    kinds = []
+    ch.red_team_round("ZZR-1", "ZZR-1", 1, "x.log", run=lambda *a, **k: kinds.append(k.get("kind")) or 0)
+    ch.red_team_round("ZZR-1", "ZZR-1", 1, "x.log", run=lambda *a, **k: kinds.append(k.get("kind")) or 0,
+                      kind="nightly")
+    check("the chain's round is a card attack, the nightly says nightly", kinds == ["card", "nightly"], kinds)
+    import inspect
+    import tools.security_nightly as _sn
+    import tools.vuln_prove as _vp
+    check("the nightly sweep and the dependency proof name their kind",
+          'kind="nightly"' in inspect.getsource(_sn.sweep) and 'kind="vuln-proof"' in inspect.getsource(_vp.main))
+
     print("\n== 3. the real loop ==")
     D, E = "<｜｜DSML｜｜ ", "</｜｜DSML｜｜ "
     NAMELESS = (f"No pass with id 1. Let me create one.\n\n{D}calls>\n"                       # ONODE-58, verbatim shape
@@ -232,7 +272,7 @@ try:
     sp.load_findings = lambda: []
     plan = []
 
-    def fake_run(script, arg, cap, log):
+    def fake_run(script, arg, cap, log, **_):
         RUNS.append(log)
         outcome, probes = plan.pop(0)
         if outcome:
@@ -269,7 +309,7 @@ try:
     sn._newest_card = lambda prefix: "ZZN-4"
     sp.red_team_policy = lambda key: {"mode": "per-card", "auto_fix": False, "nightly_sweep": True}
 
-    def night_run(script, arg, cap, log):
+    def night_run(script, arg, cap, log, **_):
         outcome, probes = plan.pop(0)
         sp.record_round("ZZN-4", "night", outcome, probes, probes, [], "")
         return 0

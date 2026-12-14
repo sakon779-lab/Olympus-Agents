@@ -112,7 +112,32 @@ def for_card(data: dict, issue_key: str = None) -> dict:
             merged[k] = v
     merged["app"] = name
     merged["apps_declared"] = app_names(data)
+    # where each app lives — a reader that holds a PATH (a lockfile, a changed file) asks
+    # app_of_path which app it belongs to (OLY-49: mobile/package-lock.json is not the api's)
+    merged["apps_roots"] = {n: str(a.get("root") or ".") for n, a in data["apps"].items()}
+    # the app the card's QA URL actually serves: an app entry that declares no URL of its own
+    # inherits the top level's, which is the default app's (ONODE's mobile app has only
+    # deploy.android, so a mobile card's red team still attacks the api at :8016)
+    own = data["apps"][name]
+    declares_url = (isinstance(own.get("deploy"), dict) and own["deploy"].get("url")) \
+        or (isinstance(own.get("security"), dict) and own["security"].get("targets")) \
+        or (isinstance(own.get("environments"), dict) and own["environments"].get("security"))
+    merged["target_app"] = name if declares_url else (data.get("default_app") or app_names(data)[0])
     return merged
+
+
+def app_of_path(path: str, roots: dict) -> str:
+    """The app whose `root` holds `path` (repo-relative) — the longest root wins, "." holds
+    everything. None when no root holds it or no apps are declared."""
+    p = str(path or "").replace("\\", "/")
+    p = p[2:] if p.startswith("./") else p
+    best, best_len = None, -1
+    for name, root in (roots or {}).items():
+        r = str(root or ".").replace("\\", "/").strip()
+        r = "" if r in (".", "./", "/") else (r[2:] if r.startswith("./") else r).rstrip("/") + "/"
+        if (r == "" or p.startswith(r)) and len(r) > best_len:
+            best, best_len = name, len(r)
+    return best
 
 
 def deploy_overrides(workspace: str) -> dict:

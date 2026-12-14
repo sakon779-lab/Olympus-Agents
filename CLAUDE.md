@@ -240,7 +240,14 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   own process is told the package version and the advisories (fenced — outsiders wrote them), asks Apollo which
   code uses the package and tries the advisory's requests; what it records has replayed (record_finding's gate) and
   is tied to the fix card (`fix_card`), so the bump passing QA replays it and closes it only on CLOSED. Not shown is
-  said as "not shown reachable", never "safe" — the bump ships either way. The proof holds the chain slot; the chain
+  said as "not shown reachable", never "safe" — the bump ships either way. **No proof for another app's lockfile**
+  (14 Dec 2026, OLY-49): ONODE-80/82/83/84 each spent an Ares round on glob / cross-spawn / ws from
+  `mobile/package-lock.json` (the Expo client's toolchain) that the api never loads — Ares said NOT REACHABLE in
+  5–12 probes every time. `vuln_kb._has_qa` now asks which app holds the lockfile (`project_manifest.app_of_path`
+  over `apps_roots`) and which app the QA target serves (`target_app`: an app with no URL of its own inherits the
+  default app's — a mobile card's red team still attacks the api); another app's lockfile = no proof, the fix card
+  as before. **Every row of `logs/security/rounds.jsonl` says its `kind`** (card | vuln-proof | nightly, set by
+  `run_agent_process(kind=)` → `ARES_ROUND_KIND`): the proofs' 5–12 probes had been read as shallow card attacks. The proof holds the chain slot; the chain
   starts after it (a proof that never reports back in `VULN_PROOF_STALE_S` is called so and the card goes ahead).
   **One chain at a time is an OS lock now** (`core/chain_lock.py`):
   `run_fullchain.py` holds it for its life and refuses a second chain (exit 3, `CHAIN_ALLOW_PARALLEL=1` on

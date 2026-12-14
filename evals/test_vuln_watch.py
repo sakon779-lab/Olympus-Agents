@@ -22,6 +22,8 @@ What is held here:
      the baseline opens nothing; where the project has a QA stack Ares proves it FIRST (12a:
      tools/vuln_prove — fenced advisory, finding tied to the fix card, slot released, chain after).
      12b: one chain at a time is an OS lock (real processes)
+     12c: no proof for a lockfile of an app the QA target does not serve (OLY-49: ONODE-80/82/83/84
+     proved mobile/package-lock.json's Expo toolchain against the api)
  13. every round and every proof is kept (core/vuln_results: jsonl + Postgres + KB) and reported
  14. the JUnit page Jenkins shows (tools/vuln_report): red = blocking / proven-and-open, skipped =
      told only or a report-only project, one green test per clean project
@@ -442,7 +444,7 @@ def main():
         calls, found, upd = [], [], []
         real = (ch.run_agent_process, sp.load_findings, sp.update_finding, vk._jira_comment, vk._start_chain, sys.argv)
 
-        def fake_ares(script, arg, cap, log):
+        def fake_ares(script, arg, cap, log, **_):
             calls.append((script, arg[:20]))
             found.append({"id": "SEC-APP-120-1", "issue_key": "APP-120", "severity": "high", "title": "GHSA-h1: x",
                           "found_at": "2999-01-01T00:00:00"})
@@ -586,6 +588,59 @@ def main():
             time.sleep(0.2)
         check(not chain_lock.held(), "the OS frees it when the chain process ends")
         os.environ.pop("CHAIN_LOCK")
+
+        print("12c. a proof only where the QA target runs the lockfile (OLY-49)")
+        from core.tools import project_manifest as pm
+        roots = {"api": ".", "mobile": "mobile/"}
+        check(pm.app_of_path("mobile/package-lock.json", roots) == "mobile"
+              and pm.app_of_path("package-lock.json", roots) == "api"
+              and pm.app_of_path("./mobile/package-lock.json", roots) == "mobile"
+              and pm.app_of_path("mobilex/package-lock.json", roots) == "api"
+              and pm.app_of_path("mobile\\package-lock.json", roots) == "mobile"
+              and pm.app_of_path("package-lock.json", {}) is None,
+              "app_of_path: the longest root holding the path wins, '.' holds the rest")
+        mono = {"apps": {"api": {"root": "."}, "mobile": {"root": "mobile/", "stack": {"app": "react-native"}}},
+                "default_app": "api", "deploy": {"url": "http://localhost:8006"}}
+        check(pm.for_card(mono, "APP-1").get("apps_roots") == roots, "for_card keeps every app's root")
+        import core.contract_store as cs
+        real_cfg = cs.contract_from_git
+        cs.contract_from_git = lambda key: {"app": "mobile"} if key == "APP-2" else None
+        try:
+            mob_view = pm.for_card(mono, "APP-2")
+            check(pm.for_card(mono, "APP-1").get("target_app") == "api"
+                  and mob_view.get("app") == "mobile" and mob_view.get("target_app") == "api",
+                  "ONODE-83/84: a mobile card with no URL of its own → its QA target serves the api (default)")
+        finally:
+            cs.contract_from_git = real_cfg
+        served = {"apps": {"api": {"root": "."}, "web": {"root": "web/", "deploy": {"url": "http://localhost:9000"}}},
+                  "default_app": "web"}
+        check(pm.for_card(served, "APP-1").get("target_app") == "web",
+              "an app that declares its own URL is the app its target serves")
+        from core import roles, security_probe as sp
+        real = (roles.declared_project, sp.red_team_policy, sp.targets_for)
+        proj = {"app": "api", "apps_roots": roots}
+        try:
+            roles.declared_project = lambda card: proj
+            sp.red_team_policy = lambda card: {"mode": "per-card"}
+            sp.targets_for = lambda card: {"base": "http://localhost:8006"}
+            mob = {"file": "mobile/package-lock.json", "dev": False}
+            api = {"file": "package-lock.json", "dev": False}
+            qa, why = vk._has_qa("APP-1", [mob])
+            check(not qa and "mobile/package-lock.json (mobile)" in why and "api app" in why,
+                  f"ONODE-80/82/83: only the mobile app's lockfile → no proof, and it says why ({why})")
+            check(vk._has_qa("APP-1", [api]) == (True, "the project has a QA stack"), "the api's lockfile → proof")
+            check(vk._has_qa("APP-1", [mob, api])[0], "both lockfiles → proof (the api runs it)")
+            check(not vk._has_qa("APP-1", [mob, dict(api, dev=True)])[0],
+                  "the api carries it only as a dev tool, the rest is mobile → no proof")
+            proj = {"deploy": {"url": "http://localhost:8006"}}
+            check(vk._has_qa("APP-1", [mob])[0], "a single-app repo is unchanged: any shipped lockfile → proof")
+            proj = {"app": "mobile", "target_app": "api", "apps_roots": roots}
+            check(not vk._has_qa("APP-1", [mob])[0],
+                  "ONODE-83/84: a MOBILE card whose target is the api → the mobile lockfile is not proved")
+            proj = {"app": "mobile", "target_app": "mobile", "apps_roots": roots}
+            check(vk._has_qa("APP-1", [mob])[0], "an app that serves its own URL → its own lockfile is proved")
+        finally:
+            roles.declared_project, sp.red_team_policy, sp.targets_for = real
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

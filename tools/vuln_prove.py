@@ -73,7 +73,8 @@ def main() -> int:
     es = vk.card_exposures(group)
     start = datetime.now().isoformat(timespec="seconds")
     from a2a import choreography as ch
-    rc = ch.run_agent_process("run_ares.py", task_for(card, es), ch.ARES_RUN_TOKEN_CAP, f"ares_vuln_{card}.log")
+    rc = ch.run_agent_process("run_ares.py", task_for(card, es), ch.ARES_RUN_TOKEN_CAP, f"ares_vuln_{card}.log",
+                                kind="vuln-proof")
     from core import security_probe as sp
     mine = [f for f in sp.load_findings() if f.get("issue_key") == card and str(f.get("found_at") or "") >= start]
     for f in mine:

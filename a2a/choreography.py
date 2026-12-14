@@ -1698,13 +1698,16 @@ AEGIS_RUN_TOKEN_CAP = int(os.getenv("AEGIS_RUN_TOKEN_CAP", "600000"))
 SECURITY_TIMEOUT_S = int(os.getenv("SECURITY_TIMEOUT_S", "3600"))
 
 
-def run_agent_process(script: str, arg: str, token_cap: int, log_name: str) -> int:
-    """`python <script> <arg>` from the repo root with its own token cap; output → logs/security."""
+def run_agent_process(script: str, arg: str, token_cap: int, log_name: str, kind: str = None) -> int:
+    """`python <script> <arg>` from the repo root with its own token cap; output → logs/security.
+    `kind` = what an Ares round was asked to do (security_probe.ROUND_KINDS), written on its row."""
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     log_dir = os.path.join(root, "logs", "security")
     os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, RUN_TOKEN_CAP=str(token_cap), PYTHONIOENCODING="utf-8")
+    if kind:
+        env["ARES_ROUND_KIND"] = kind
     log_path = os.path.join(log_dir, log_name)
     with open(log_path, "w", encoding="utf-8", errors="replace") as out:
         try:
@@ -1751,7 +1754,7 @@ def on_tests_passed_ares(event):
 ARES_RETRIES = int(os.getenv("ARES_RETRIES", "1"))
 
 
-def red_team_round(key: str, arg: str, token_cap: int, log_name: str, run=None) -> str:
+def red_team_round(key: str, arg: str, token_cap: int, log_name: str, run=None, kind: str = "card") -> str:
     """One Ares process on `key`; returns "" when the round was an attack, else WHY it was not.
 
     The exit code and "no new row in the findings file" say nothing about whether anything was
@@ -1760,7 +1763,7 @@ def red_team_round(key: str, arg: str, token_cap: int, log_name: str, run=None) 
     a process that died before writing one is a gap too."""
     from core import security_probe as sp
     before = len(sp.rounds())
-    rc = (run or run_agent_process)("run_ares.py", arg, token_cap, log_name)
+    rc = (run or run_agent_process)("run_ares.py", arg, token_cap, log_name, kind=kind)
     gap = sp.round_gap(sp.last_round(key, after=before))
     return f"{gap} (exit {rc}, logs/security/{log_name})" if gap else ""
 

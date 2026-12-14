@@ -756,9 +756,17 @@ def rounds_path() -> str:
     return os.path.join(os.path.dirname(findings_path()), "rounds.jsonl")
 
 
+# what a round was ASKED to do (OLY-49, 14 Dec 2026): a per-card attack, a dependency proof
+# (tools/vuln_prove: one advisory, often settled in a few probes), or the nightly sweep. Without
+# it a reader took three proofs' 5-12 probes for shallow card attacks. Set by the process that
+# starts Ares (run_agent_process kind= → ARES_ROUND_KIND); a person's `python run_ares.py` = card.
+ROUND_KINDS = ("card", "vuln-proof", "nightly")
+
+
 def record_round(issue_key: str, job_id: str, outcome: str, probes: int, steps: int,
-                 findings: List[str], detail: str = "") -> Dict:
-    row = {"ts": datetime.now().isoformat(timespec="seconds"), "issue_key": issue_key,
+                 findings: List[str], detail: str = "", kind: str = None) -> Dict:
+    kind = kind or os.getenv("ARES_ROUND_KIND") or "card"
+    row = {"ts": datetime.now().isoformat(timespec="seconds"), "issue_key": issue_key, "kind": kind,
            "job_id": job_id, "outcome": outcome, "probes": int(probes or 0), "steps": int(steps or 0),
            "findings": list(findings or []), "detail": str(detail or "")[:300]}
     try:

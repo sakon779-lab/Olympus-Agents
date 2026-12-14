@@ -828,6 +828,21 @@ def _has_qa(card: str, es: List[Dict]) -> Tuple[bool, str]:
         if sp.red_team_policy(card).get("mode") == "off":
             return False, "the project's red team is off"
         sp.targets_for(card)
+        # a monorepo: a lockfile of an app the QA target does not serve never runs there (OLY-49 —
+        # ONODE-80/82/83/84 each spent an Ares round proving that glob, cross-spawn and ws from
+        # mobile/package-lock.json, the Expo client's toolchain, never reach the api). The target's
+        # app is `target_app`, not the card's: a mobile card's red team still attacks the api.
+        from core.roles import declared_project
+        from core.tools.project_manifest import app_of_path
+        proj = declared_project(card) or {}
+        roots, target = proj.get("apps_roots") or {}, proj.get("target_app") or proj.get("app")
+        if roots and target:
+            runs = [e for e in es if not e.get("dev") and app_of_path(e.get("file"), roots) == target]
+            if not runs:
+                elsewhere = sorted({f"{e.get('file')} ({app_of_path(e.get('file'), roots) or 'no app'})"
+                                    for e in es if not e.get("dev")})
+                return False, (f"only another app's lockfile carries it ({', '.join(elsewhere)}) — "
+                               f"the QA target serves the {target} app, which never loads it")
         return True, "the project has a QA stack"
     except Exception as e:                       # noqa: BLE001 — no target = no proof, never a guess
         return False, f"no QA stack to prove it on ({str(e)[:100]})"
