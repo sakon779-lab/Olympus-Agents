@@ -18,7 +18,13 @@ Stalled = alive, but its state file has not been written for WATCHDOG_STALL_ROUN
 git or network call inside a round): its process tree is killed and it is started again.
 In jenkins mode the Jenkins controller is asked first (23 Nov 2026): when it does not answer, that is
 one incident of its own, Docker Desktop is started if it is not running, and the agent is not
-reported "down" for it (the agent waits for the controller by itself).
+reported "down" for it (the agent waits for the controller by itself). When Docker answers and
+Jenkins does not, the incident says which of three it is (OLY-50): the container is not running,
+Docker's IPv4 port forwarding is wedged (127.0.0.1 hangs, [::1] answers), or Jenkins inside does
+not answer.
+Disconnected = jenkins mode, the controller up, the agent process alive past its start-up grace,
+and Jenkins reporting the node offline on two passes in a row (OLY-50): the process tree is killed
+and its task started. A node a person paused is left alone.
 Every incident goes to logs/daemon_incidents.jsonl and a Windows notification (WATCHDOG_TOAST=0
 turns that off); the next Claude session is told through --brief until someone runs --ack.
 The KB sync daemon catches up by itself once back (run_kb_sync.lookback_for).
@@ -45,6 +51,9 @@ INCIDENTS = os.path.join(LOGS, "daemon_incidents.jsonl")
 TASK_NAME = "Olympus-Daemon-Watchdog"
 EVERY_MIN = int(os.getenv("WATCHDOG_EVERY_MIN", "15"))
 STALL_ROUNDS = int(os.getenv("WATCHDOG_STALL_ROUNDS", "4"))
+# a just-started agent downloads agent.jar and connects: not judged by the node's state before this
+AGENT_GRACE_S = int(os.getenv("WATCHDOG_AGENT_GRACE_S", "600"))
+STATE = os.path.join(LOGS, "watchdog_state.json")
 
 def _scheduler() -> str:
     """settings.KB_SYNC_SCHEDULER (.env is read by pydantic only — never os.getenv)."""
@@ -320,8 +329,132 @@ def _rewrite(update):
             f.write(json.dumps(update(r), ensure_ascii=False) + "\n")
 
 
+def _jenkins_port():
+    from urllib.parse import urlparse
+    try:
+        from core.config import settings
+        u = urlparse(settings.JENKINS_URL)
+    except Exception:                                           # noqa: BLE001
+        u = urlparse("http://localhost:8080")
+    return u.port or (443 if u.scheme == "https" else 80)
+
+
+def _http_answers(host: str, port: int, timeout: float = 5) -> bool:
+    """Any HTTP answer at all from host:port (a 403 is an answer); a hang or a refusal is not."""
+    import http.client
+    try:
+        c = http.client.HTTPConnection(host, port, timeout=timeout)
+        c.request("HEAD", "/login")
+        c.getresponse()
+        c.close()
+        return True
+    except Exception:                                           # noqa: BLE001
+        return False
+
+
+def _container_on(port: int):
+    """(name, state) of the container that publishes `port`, or (None, None)."""
+    try:
+        r = subprocess.run([_docker_cli(), "ps", "-a", "--filter", f"publish={port}",
+                            "--format", "{{.Names}}\t{{.State}}"],
+                           capture_output=True, text=True, timeout=30)
+        line = (r.stdout or "").strip().splitlines()
+        if r.returncode == 0 and line:
+            name, _, state = line[0].partition("\t")
+            return name.strip(), state.strip().lower()
+    except Exception:                                           # noqa: BLE001
+        pass
+    return None, None
+
+
+def unreachable_cause(port: int = None, container=_container_on, answers=_http_answers) -> tuple:
+    """Docker answers, Jenkins does not: which part is broken (14 Dec 2026, OLY-50). On 12 Dec
+    Docker Desktop's IPv4 port forwarding stopped answering: 127.0.0.1:8080 hung while the container
+    was Up and [::1]:8080 answered, and the only hint was "the container is stopped or failing".
+    (cause, what a person does). Nothing here restarts a running Docker Desktop: that stops every
+    container, a running chain's QA stack included."""
+    port = port or _jenkins_port()
+    name, state = container(port)
+    if not name:
+        return "no-container", (f"no container publishes port {port} — Jenkins' container is gone or "
+                                "was never started: `docker ps -a`")
+    if state != "running":
+        return "container-stopped", (f"container {name} is {state} — the watchdog never starts a container "
+                                     f"a person stopped: `docker start {name}` if that is wanted")
+    v4, v6 = answers("127.0.0.1", port), answers("::1", port)
+    if v6 and not v4:
+        return "ipv4-wedged", (f"Docker Desktop's IPv4 port forwarding is wedged: container {name} is Up and "
+                               f"[::1]:{port} answers, 127.0.0.1:{port} does not. Every container reached "
+                               "through 127.0.0.1 hangs (Neo4j, Postgres, the QA stacks too). Restart Docker "
+                               "Desktop — it restarts every container, so first check no chain runs: "
+                               "`python -c \"from core.chain_lock import held; print(held())\"`")
+    if v4:
+        return "answers-now", f"container {name} answers on 127.0.0.1:{port} now — it was starting or restarting"
+    return "container-not-answering", (f"container {name} is Up but answers on neither 127.0.0.1 nor [::1]:{port} "
+                                       f"— Jenkins inside is hung or still loading: `docker logs --tail 50 {name}`")
+
+
+def _load_state() -> dict:
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(st: dict):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+
+
+def node_state() -> str:
+    """'online' | 'offline' | 'paused' | 'unknown' (tools.jenkins_agent.node_state); never raises."""
+    try:
+        from tools.jenkins_agent import node_state as probe
+        return probe()
+    except Exception:                                           # noqa: BLE001
+        return "unknown"
+
+
+def node_pass(pid: int, now: float = None, node=None, born=None, starter=None, killer=None,
+              notifier=None) -> list:
+    """The agent process is alive and the controller answers: is the NODE connected? (14 Dec 2026,
+    OLY-50.) On 7 Dec the channel died and java hung after its reconnect for five days, holding the
+    lock; every pass here said "up". Offline on two passes in a row (one sighting may be a reconnect
+    in flight) = the process tree is killed and its task started, one incident. A node a person
+    paused, a node Jenkins cannot be asked about, and an agent inside its start-up grace are left alone."""
+    now = now or time.time()
+    node, born = node or node_state, born or _started_at
+    starter, killer, notifier = starter or start, killer or _kill_tree, notifier or notify
+    st = _load_state()
+    b = born(pid)
+    ns = "young" if (b and now - b < AGENT_GRACE_S) else node()
+    if ns != "offline":
+        if st.pop("node_offline_since", None) is not None:
+            _save_state(st)
+        return []
+    since = st.get("node_offline_since")
+    if not since or st.get("node_offline_pid") != pid:
+        st.update(node_offline_since=now, node_offline_pid=pid)
+        _save_state(st)
+        return []
+    killer(pid)
+    new = starter("jenkins_agent")
+    st.pop("node_offline_since", None)
+    st.pop("node_offline_pid", None)
+    _save_state(st)
+    _record({"at": datetime.now().isoformat(timespec="seconds"), "daemon": "jenkins_agent",
+             "what": "disconnected", "offline_since": _iso(since), "quiet_s": int(now - since),
+             "last_round": None, "action": "restarted", "new_pid": new, "old_pid": pid, "acked": None})
+    msg = (f"jenkins_agent was DISCONNECTED — its process (pid {pid}) was alive but Jenkins has shown the "
+           f"node offline since {_iso(since)}. Killed and restarted ({new}); it reconnects by itself.")
+    notifier("Olympus: the Jenkins node was offline", msg)
+    return [msg]
+
+
 def controller_pass(probe=controller_state, docker=docker_state, docker_starter=start_docker,
-                    notifier=notify) -> tuple:
+                    notifier=notify, cause=unreachable_cause) -> tuple:
     """(controller is up, messages). Down: Docker Desktop started if it is not running, one incident
     per outage (later passes only start Docker again if it is still not running). Back: the open
     incident gets `recovered` and the outage's length."""
@@ -349,13 +482,13 @@ def controller_pass(probe=controller_state, docker=docker_state, docker_starter=
             _rewrite(lambda r: dict(r, docker_starts=r.get("docker_starts", 0) + 1)
                      if r["daemon"] == CONTROLLER and r["at"] == open_inc["at"] else r)
         return False, []
-    hint = {"engine": "Docker answers but Jenkins does not — its container is stopped or failing: "
-                      "`docker ps -a` (the watchdog starts Docker, never a container a person stopped)",
+    why, how = cause() if ds == "engine" else (None, None)
+    hint = {"engine": f"Docker answers but Jenkins does not — {how}",
             "starting": "Docker Desktop is running but its engine is not up yet — it usually is within minutes",
             "stopped": "Docker Desktop was not running",
             "absent": "Docker Desktop is not installed here — the controller lives elsewhere"}[ds]
     _record({"at": now.isoformat(timespec="seconds"), "daemon": CONTROLLER, "what": st, "docker": ds,
-             "action": action, "recovered": None, "acked": None})
+             "cause": why, "action": action, "recovered": None, "acked": None})
     msg = (f"Jenkins ({st}) does not answer. {hint}. Action: {action}. The agent waits for it and "
            "connects by itself; nothing else is restarted for this outage.")
     notifier("Olympus: Jenkins is down", msg)
@@ -363,7 +496,7 @@ def controller_pass(probe=controller_state, docker=docker_state, docker_starter=
 
 
 def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify,
-          controller=controller_pass) -> list:
+          controller=controller_pass, node=None) -> list:
     """One watchdog pass: every daemon down or stalled is (re)started and the incident recorded.
     In jenkins mode the controller goes first: while it is down, that outage is the one incident."""
     out = []
@@ -380,6 +513,9 @@ def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify,
             continue
         s = inspect(name, now)
         if s["state"] == "up":
+            if name == "jenkins_agent" and s["pid"]:
+                out += node_pass(s["pid"], now=now, node=node, starter=starter, killer=killer,
+                                 notifier=notifier)
             continue
         if s["state"] == "late":
             # a scheduler owns these rounds: say so once per outage, start nothing
@@ -419,7 +555,9 @@ def brief() -> str:
     if "jenkins_agent" in DAEMONS:
         st = controller_state()
         if st != "up":
-            lines.append(f"⚠️ Jenkins does not answer now ({st}; Docker: {docker_state()}). The agent waits "
+            ds = docker_state()
+            why = f" {unreachable_cause()[1]}." if ds == "engine" else ""
+            lines.append(f"⚠️ Jenkins does not answer now ({st}; Docker: {ds}).{why} The agent waits "
                          "for it; `python -m tools.daemon_watchdog` starts Docker Desktop when it is not running.")
     for name in DAEMONS:
         s = inspect(name)
@@ -435,8 +573,13 @@ def brief() -> str:
         if r["daemon"] == CONTROLLER:
             back = (f"back at {r['recovered']} after {_human(r.get('down_s'))}" if r.get("recovered")
                     else "not back yet")
-            lines.append(f"⚠️ {r['at']}: the Jenkins controller was {r['what']} (Docker: {r.get('docker')}); "
+            why = f", cause: {r['cause']}" if r.get("cause") else ""
+            lines.append(f"⚠️ {r['at']}: the Jenkins controller was {r['what']} (Docker: {r.get('docker')}{why}); "
                          f"{r.get('action')}; {back}.")
+            continue
+        if r.get("what") == "disconnected":
+            lines.append(f"⚠️ {r['at']}: the Jenkins node was offline since {r.get('offline_since')} behind a live "
+                         f"agent process (pid {r.get('old_pid')}); the watchdog restarted the agent.")
             continue
         did = ("nothing was started — the Jenkins job Olympus-KB-Sync owns the rounds"
                if r.get("action") == "alerted" else "the watchdog restarted it")

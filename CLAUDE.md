@@ -929,6 +929,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   did, `recovered` + `down_s` when back) with no agent restart or late-round alarm on top (none for an hour after
   it recovers either); Docker Desktop is started when it is not running (the user allowed it) — never a container
   a person stopped.
+  **A live agent process is not a connected node (14 Dec 2026, OLY-50).** On 7 Dec the channel died (ping timeout),
+  java logged "onReconnect operation completed" and hung for five days holding the lock; the watchdog said "up" every
+  pass and no host build ran. Now java runs with `-noReconnect` (a dead channel ends it; `run()` returns non-zero so
+  the task's restart-on-failure starts a fresh agent), and the watchdog asks Jenkins about the NODE behind a live
+  agent (`node_pass`, past `WATCHDOG_AGENT_GRACE_S` 600): offline on two passes in a row = tree killed, task started,
+  one `disconnected` incident; a node a person paused (`temporarilyOffline`) or one Jenkins cannot report on is left
+  alone (`logs/watchdog_state.json` holds the first sighting). And when Docker answers but Jenkins does not, the
+  incident names the cause (`unreachable_cause`): no container on the port · container stopped · **ipv4-wedged**
+  (container Up, `[::1]` answers, `127.0.0.1` hangs — 12 Dec's outage; every 127.0.0.1 service hangs with it) ·
+  Jenkins inside not answering. A running Docker Desktop is never restarted by the watchdog (it stops every
+  container, a chain's QA stack included) — the incident says to restart it after checking `chain_lock.held()`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

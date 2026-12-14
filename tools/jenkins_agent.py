@@ -192,9 +192,13 @@ def _java() -> str:
 
 
 def agent_cmd(java: str, jar: str, secret_file: str) -> list:
+    """-noReconnect (14 Dec 2026, OLY-50): on 7 Dec the channel died (ping timed out), java logged
+    "onReconnect operation completed" and then nothing for five days — alive, holding the lock, the
+    node offline. A dead channel now ends the process; Task Scheduler starts a fresh one, and the
+    fresh start waits for the controller like any other (wait_for_controller)."""
     return [java, "-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-jar", jar,
             "-url", settings.JENKINS_URL.rstrip("/") + "/", "-name", name(),
-            "-secret", "@" + secret_file, "-webSocket", "-workDir", agent_dir()]
+            "-secret", "@" + secret_file, "-webSocket", "-noReconnect", "-workDir", agent_dir()]
 
 
 def agent_env(base: dict = None) -> dict:
@@ -275,10 +279,14 @@ def run(log_path: str = None) -> int:
             f.write(_secret(opener))
         print(f"🔌 jenkins agent {name()} → {settings.JENKINS_URL} (work dir {d}, OLYMPUS_HOME {ROOT})", flush=True)
         no_window = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW: java is a console app
-        return subprocess.run(agent_cmd(_java(), jar, secret_file), cwd=d, env=agent_env(),
-                              stdin=subprocess.DEVNULL, stdout=log,
-                              stderr=subprocess.STDOUT if log else None,
-                              creationflags=no_window).returncode
+        rc = subprocess.run(agent_cmd(_java(), jar, secret_file), cwd=d, env=agent_env(),
+                            stdin=subprocess.DEVNULL, stdout=log,
+                            stderr=subprocess.STDOUT if log else None,
+                            creationflags=no_window).returncode
+        # the agent is meant to run for ever: java ending is a failure whatever its code, so the
+        # task's restart-on-failure starts the next one within a minute (OLY-50)
+        print(f"🔌 java ended (exit {rc}) — the task starts a fresh agent", flush=True)
+        return rc or 1
     finally:
         release("jenkins_agent")
 
@@ -339,6 +347,22 @@ def install() -> int:
 def online(opener=None) -> bool:
     st, body = _call(opener or _opener(), f"/computer/{_q(name())}/api/json?tree=offline")
     return st == 200 and json.loads(body).get("offline") is False
+
+
+def node_state(opener=None) -> str:
+    """'online' | 'offline' | 'paused' (a person marked the node temporarily offline — never ours to
+    undo) | 'unknown' (Jenkins could not say). Never raises."""
+    try:
+        st, body = _call(opener or _opener(),
+                         f"/computer/{_q(name())}/api/json?tree=offline,temporarilyOffline")
+        if st != 200:
+            return "unknown"
+        j = json.loads(body)
+    except Exception:                                           # noqa: BLE001
+        return "unknown"
+    if j.get("temporarilyOffline"):
+        return "paused"
+    return "offline" if j.get("offline") else "online"
 
 
 def build(job: str, wait: bool = False, timeout_s: int = 7200) -> int:

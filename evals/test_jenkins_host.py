@@ -51,6 +51,8 @@ check("state written before probe_at existed: the probe's own `at` counts",
 print("\n== run_round carries the last probe time forward ==")
 TMP = tempfile.mkdtemp(prefix="jhost_")
 kb.STATE_PATH = os.path.join(TMP, "kb_sync_state.json")         # never the real state file
+wd.STATE = os.path.join(TMP, "watchdog_state.json")              # …nor the watchdog's
+wd.node_state = lambda: "online"     # no live Jenkins: a check that judges the node passes node=
 ok_runner = lambda args: (0, "postgres 0 stale, neo4j 0 stale nothing to retire")  # noqa: E731
 _probe = kb.run_probe
 kb.run_probe = lambda: {"at": "2026-11-11T10:00:00", "clean": True, "passed": 16, "scored": 16}
@@ -118,6 +120,8 @@ cmd = ja.agent_cmd("java", "agent.jar", r"C:\x\secret")
 check("secret goes as @file, never a value", "@C:\\x\\secret" in cmd and cmd[cmd.index("-secret") + 1].startswith("@"))
 check("websocket (no TCP port to advertise), named node, work dir",
       "-webSocket" in cmd and cmd[cmd.index("-name") + 1] == ja.name() and "-workDir" in cmd)
+check("-noReconnect: a dead channel ends java, never an in-process reconnect that can hang (OLY-50)",
+      "-noReconnect" in cmd)
 env = ja.agent_env({"PATH": "p"})
 check("builds inherit OLYMPUS_HOME = this checkout", env["OLYMPUS_HOME"] == ja.ROOT and env["PATH"] == "p")
 
@@ -282,7 +286,8 @@ probe_says, docker_says = ["unreachable"], ["stopped"]
 
 def _ctl(notifier):
     return wd.controller_pass(probe=lambda: probe_says[0], docker=lambda: docker_says[0],
-                              docker_starter=lambda: docker_starts.append(1) or 777, notifier=notifier)
+                              docker_starter=lambda: docker_starts.append(1) or 777, notifier=notifier,
+                              cause=lambda: ("no-container", "no container publishes port 8080 — `docker ps -a`"))
 
 
 try:
@@ -345,6 +350,142 @@ try:
           not docker_starts and out and "docker ps -a" in out[0], (docker_starts, out))
 finally:
     wd.DAEMONS, wd.INCIDENTS, wd.holder = _d, _inc, _holder
+
+print("\n== java ending is a failure: the task's restart-on-failure starts the next agent (OLY-50) ==")
+
+
+class _Jar:
+    def open(self, req, timeout=None):
+        class _R(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return _R(b"jar")
+
+
+class _Done:
+    returncode = 0
+
+
+_acq, _rel, _op, _wfc, _sec, _jv, _sr = (dl.acquire, dl.release, ja._opener, ja.wait_for_controller,
+                                         ja._secret, ja._java, ja.subprocess.run)
+dl.acquire, dl.release = (lambda n: True), (lambda n: None)
+ja._opener, ja.wait_for_controller = (lambda: _Jar()), (lambda opener=None, **kw: True)
+ja._secret, ja._java = (lambda o: "s3cret"), (lambda: "java")
+ran = []
+ja.subprocess.run = lambda cmd, **kw: ran.append(cmd) or _Done()
+_jd = ja.settings.JENKINS_AGENT_DIR
+ja.settings.JENKINS_AGENT_DIR = os.path.join(TMP, "agentdir3")
+try:
+    rc = ja.run(os.path.join(TMP, "agent3.out"))
+finally:
+    (dl.acquire, dl.release, ja._opener, ja.wait_for_controller, ja._secret, ja._java,
+     ja.subprocess.run) = _acq, _rel, _op, _wfc, _sec, _jv, _sr
+    ja.settings.JENKINS_AGENT_DIR = _jd
+    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+check("java exits 0 → run() returns non-zero", rc == 1 and ran and "-noReconnect" in ran[0], (rc, ran))
+check("…and says so in its log", "java ended" in open(os.path.join(TMP, "agent3.out"), encoding="utf-8").read())
+
+print("\n== a live agent process behind an offline node is restarted, on the second sighting (OLY-50) ==")
+_inc, _st = wd.INCIDENTS, wd.STATE
+wd.INCIDENTS, wd.STATE = os.path.join(TMP, "incidents_node.jsonl"), os.path.join(TMP, "wd_state.json")
+says, killed, started, told = ["offline"], [], [], []
+old_proc = lambda pid: 0.0                                       # noqa: E731 — born long ago
+T0 = 1_800_000_000.0
+
+
+def _np(t, pid=4242, born=old_proc):
+    return wd.node_pass(pid, now=t, node=lambda: says[0], born=born,
+                        starter=lambda n: started.append(n) or "task:Olympus-Jenkins-Agent",
+                        killer=lambda p: killed.append(p), notifier=lambda a, b: told.append(a))
+
+
+try:
+    out = _np(T0)
+    check("offline once → nothing yet (a reconnect may be in flight), the sighting remembered",
+          out == [] and not killed and not started and wd._load_state().get("node_offline_since") == T0,
+          (out, killed, wd._load_state()))
+    says[0] = "online"
+    _np(T0 + 900)
+    check("online again → the sighting forgotten", "node_offline_since" not in wd._load_state(), wd._load_state())
+    says[0] = "offline"
+    _np(T0 + 1800)
+    out = _np(T0 + 2700)
+    rows = wd.incidents()
+    check("offline on two passes in a row → the process tree killed and the task started",
+          killed == [4242] and started == ["jenkins_agent"], (killed, started))
+    check("…ONE incident `disconnected`, with since when, and a notification",
+          len(rows) == 1 and rows[0]["what"] == "disconnected" and rows[0]["quiet_s"] == 900
+          and rows[0]["old_pid"] == 4242 and told == ["Olympus: the Jenkins node was offline"]
+          and out and "DISCONNECTED" in out[0], (rows, told, out))
+    check("…and the sighting cleared, so the fresh agent starts from zero",
+          "node_offline_since" not in wd._load_state())
+    check("…the session hook says it", "Jenkins node was offline since" in wd.brief(), wd.brief())
+    killed.clear(), started.clear()
+    _np(T0 + 3600, pid=5000)
+    _np(T0 + 4500, pid=5001)
+    check("a different process at the second sighting is a new agent: judged from its own first sighting",
+          not killed, killed)
+    for st in ("paused", "unknown"):
+        open(wd.STATE, "w").write("{}")
+        says[0] = st
+        _np(T0), _np(T0 + 900), _np(T0 + 1800)
+        check(f"node {st} (a person paused it / Jenkins could not say) → never restarted", not killed, killed)
+    open(wd.STATE, "w").write("{}")
+    says[0] = "offline"
+    young = lambda pid: T0 + 4000                                 # noqa: E731
+    _np(T0 + 4100, born=young), _np(T0 + 4200, born=young)
+    check("an agent inside its start-up grace is not judged by the node", not killed, killed)
+    # through check(): the agent is up by its lock, the controller answers
+    open(wd.INCIDENTS, "w").close()
+    open(wd.STATE, "w").write("{}")
+    _d, _holder, _sa = wd.DAEMONS, wd.holder, wd._started_at
+    wd.DAEMONS = {"jenkins_agent": dict(wd.ALL["jenkins_agent"])}
+    wd.holder, wd._started_at = (lambda n: 4242), (lambda pid: 0.0)
+    try:
+        args = dict(starter=lambda n: started.append(n), killer=lambda p: killed.append(p),
+                    notifier=lambda a, b: None, controller=lambda notifier: (True, []), node=lambda: "offline")
+        wd.check(now=T0, **args)
+        out = wd.check(now=T0 + 900, **args)
+    finally:
+        wd.DAEMONS, wd.holder, wd._started_at = _d, _holder, _sa
+    check("check() asks about the node of a live agent: two passes → restarted",
+          killed == [4242] and out and "DISCONNECTED" in out[0], (killed, out))
+finally:
+    wd.INCIDENTS, wd.STATE = _inc, _st
+
+print("\n== Docker answers, Jenkins does not: the incident says which part is broken (OLY-50) ==")
+on = lambda name, state: (lambda port: (name, state))           # noqa: E731
+ans = lambda v4, v6: (lambda host, port: v4 if host == "127.0.0.1" else v6)  # noqa: E731
+c, how = wd.unreachable_cause(8080, container=on(None, None), answers=ans(False, False))
+check("no container publishes the port → no-container", c == "no-container" and "docker ps -a" in how, how)
+c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "exited"), answers=ans(False, False))
+check("container exited → container-stopped, and nothing starts it",
+      c == "container-stopped" and "docker start olympus_jenkins" in how, how)
+c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), answers=ans(False, True))
+check("Up, [::1] answers, 127.0.0.1 does not → ipv4-wedged, restart Docker Desktop after checking the chain",
+      c == "ipv4-wedged" and "Restart Docker" in how and "chain_lock" in how, how)
+c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), answers=ans(False, False))
+check("Up, neither answers → container-not-answering, read its log",
+      c == "container-not-answering" and "docker logs" in how, how)
+c, _ = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), answers=ans(True, True))
+check("Up and answering → answers-now", c == "answers-now")
+_inc = wd.INCIDENTS
+wd.INCIDENTS = os.path.join(TMP, "incidents_cause.jsonl")
+restarted_docker = []
+try:
+    up, msgs = wd.controller_pass(probe=lambda: "unreachable", docker=lambda: "engine",
+                                  docker_starter=lambda: restarted_docker.append(1),
+                                  notifier=lambda a, b: None,
+                                  cause=lambda: ("ipv4-wedged", "Docker Desktop's IPv4 port forwarding is wedged"))
+    rows = wd.incidents()
+finally:
+    wd.INCIDENTS = _inc
+check("the incident records the cause and the message carries it; a running Docker is never restarted",
+      not up and rows and rows[0].get("cause") == "ipv4-wedged" and "IPv4 port forwarding" in msgs[0]
+      and not restarted_docker, (rows, msgs))
 
 print()
 if FAILURES:
