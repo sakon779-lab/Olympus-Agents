@@ -602,7 +602,7 @@ def install() -> str:
           # at logon too: after a restart the daemon is back the moment the user signs in, not up
           # to EVERY_MIN later. Some machines refuse a logon trigger without admin — then the
           # repeating trigger alone (it survives a restart; it fires once the user is signed in).
-          "$t2 = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\$env:USERNAME\";"
+          "$t2 = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\";"
           "$d = 'Restarts the Olympus KB sync daemon when it is down (tools/daemon_watchdog.py)';"
           f"try {{ Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger @($t,$t2) -Settings $s "
           "-Description $d -Force -ErrorAction Stop | Out-Null; 'triggers: every "

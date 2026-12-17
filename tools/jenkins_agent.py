@@ -302,7 +302,7 @@ def install_script(pyw: str) -> str:
     return (f"$a = New-ScheduledTaskAction -Execute '{pyw}' -Argument '{action_args}' -WorkingDirectory '{ROOT}';"
             "$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) "
             "-RepetitionInterval (New-TimeSpan -Minutes 5);"
-            '$t2 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME";'
+            '$t2 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\\$env:USERNAME";'
             "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
             "-AllowStartIfOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) "
             "-RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1);"

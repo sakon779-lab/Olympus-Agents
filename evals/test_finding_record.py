@@ -77,7 +77,12 @@ check("…nor another endpoint", not fr.same_root(fp, fr.fingerprint("ONODE-1", 
 print("\n== 2. the real log: the five false positives are not recorded again ==")
 REAL = os.path.join(ROOT, "logs", "security", "findings.jsonl")
 if not os.path.exists(REAL):
-    REAL = os.path.join(r"D:\Project\Olympus-Agents", "logs", "security", "findings.jsonl")
+    # a worktree has no logs of its own: read the main checkout's (git knows where it is)
+    import subprocess
+    _common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    if _common:
+        REAL = os.path.join(os.path.dirname(_common), "logs", "security", "findings.jsonl")
 real = {}
 if os.path.exists(REAL):
     for line in open(REAL, encoding="utf-8"):

@@ -519,7 +519,7 @@ class Settings(BaseSettings):
 
     @property
     def AGENT_WORKSPACE(self) -> str:
-        """
+        r"""
         สร้าง Path Workspace: D:\WorkSpace\{RepoName}_{AgentName}
         เช่น: D:\WorkSpace\payment_Hephaestus
              D:\WorkSpace\qa-automation-repo_Athena
