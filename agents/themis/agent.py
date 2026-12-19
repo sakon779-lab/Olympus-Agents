@@ -670,6 +670,15 @@ def _fetch_test_cases(issue_key: str) -> list:
         driver.close()
 
 
+def _no_acceptance_layer(contract) -> bool:
+    """True when the contract DECIDES its test layers (`test_layers`) and none of its obligations
+    is at the acceptance layer — the card gives QA nothing to prove, so no row is the right count."""
+    if not contract or not contract.get("test_layers"):
+        return False
+    from core.test_obligations import obligations
+    return not any(o.acceptance for o in obligations(contract))
+
+
 def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
     """Gate-2 evidence: run Athena's CURRENT row validators over the CSV she saved on disk.
     Returns (errors, rows). Missing file / unreadable → ([], []) — evidence unavailable is not
@@ -689,6 +698,10 @@ def _validate_saved_csv(issue_key: str, contract: dict = None) -> tuple:
     except (OSError, UnicodeDecodeError) as e:
         return [f"saved CSV unreadable: {e}"], []
     if not rows:
+        # a card whose contract DECIDES no acceptance obligation may leave its file with the header
+        # only (ONODE-80, 19 Dec 2026: its one row retired); for any other card no row is a gap
+        if _no_acceptance_layer(contract):
+            return [], []
         return [f"saved CSV at {path} has no data rows"], []
     return _row_validator_errors(issue_key, rows, contract), rows
 
@@ -842,6 +855,10 @@ def review_tests(issue_key: str) -> dict:
     # acceptance id is judged below (the Covers rules); the count never outranks it.
     _acc = [o for o in _obligations(contract) if o.acceptance]
     need = min(MIN_TEST_CASES, len(_acc)) if _acc else MIN_TEST_CASES
+    # a contract that sets its layers and puts NOTHING at acceptance asks QA for no row at all
+    # (ONODE-80, 19 Dec 2026: a dependency bump; its one stray row retired, "need >= 3" refused it)
+    if _no_acceptance_layer(contract):
+        need = 0
     if len(cases) < need and not maintenance_only:
         return _result("tests", {"verdict": "REJECT",
                                  "gaps": [f"only {len(cases)} test case(s) synced for {issue_key} "

@@ -52,6 +52,7 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
     try:
         with open(csv_file_path, mode='r', encoding='utf-8-sig') as file:
             reader = csv.DictReader(file)
+            has_header = "CaseID" in (reader.fieldnames or [])
             for row in reader:
                 tc_id = row.get('CaseID')
                 if not tc_id:
@@ -99,7 +100,9 @@ def sync_test_pipeline(issue_key: str, csv_file_path: str) -> dict:
         logger.error(f"❌ Failed to process CSV: {e}")
         return {"success": False, "error": str(e)}
 
-    if not test_cases:
+    # a file with its header and no row is a design whose every row was retired (ONODE-80, 19 Dec
+    # 2026): the card's TestCases leave the graph — returning here kept the retired one forever
+    if not test_cases and not has_header:
         return {"success": False, "error": "No valid test cases found in CSV."}
 
     # 📌 สร้าง TestCase ครั้งแรกให้ is_automated = false ไว้ก่อน

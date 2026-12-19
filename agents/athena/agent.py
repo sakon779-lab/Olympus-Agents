@@ -1505,6 +1505,20 @@ def _draft_key(filename: str) -> tuple:
     return (str(get_issue_key() or ""), os.path.basename(str(filename)))
 
 
+def _empty_file_errors(filename: str, contract) -> list:
+    """Why a test design may NOT be left with no row ([] = it may): only a contract that exists
+    and puts no obligation at the acceptance layer lets every row go."""
+    if not contract:
+        return [f"retiring every row of {filename} needs the card's Design Contract to show it has "
+                f"no acceptance obligation — no contract was readable, so the file keeps its rows."]
+    from core.test_obligations import obligations
+    acc = [o.id for o in obligations(contract) if o.acceptance]
+    if acc:
+        return [f"retiring every row of {filename} leaves the contract's acceptance ids {acc} with no "
+                f"QA row — retire only the rows whose obligations left the acceptance layer."]
+    return []
+
+
 def _merge_partial_amendment(filename: str, rows):
     """A save that carries only SOME of a delivered file's rows is a PARTIAL amendment: the rows
     it carries replace their CaseIDs, every other delivered row is kept VERBATIM from origin/main
@@ -1824,6 +1838,9 @@ def save_test_design(filename: str, content) -> str:
 
         if parse_error:
             return f"❌ CSV Validation Failed (1 error(s)). Fix ALL issues and call save_test_design again:\n  - {parse_error}"
+        _retiring = {_normalize_cell(r.get("CaseID")) for r in (rows if isinstance(rows, list) else [])
+                     if isinstance(r, dict)
+                     and str(r.get("retire") or r.get("Retire") or "").strip().lower() in ("true", "1", "yes")}
         rows, _partial_note = _merge_partial_amendment(filename, rows)
         if _partial_note:
             print(_partial_note)
@@ -1849,11 +1866,22 @@ def save_test_design(filename: str, content) -> str:
                 _declared = _allowed(_ticket, _gik() or _ticket, _load_contract)
             except Exception:  # noqa: BLE001 — nothing declared readable = judge by delta alone
                 _declared = []
-            validation_errors = delta_errors(lambda rs: _row_errors(filename, rs, contract),
-                                             prev_rows if prev_found and prev_rows else None, rows,
-                                             always=_declared)
-            case_count = len(rows)
-            final_content = None if validation_errors else _rows_to_csv(rows)
+            if not rows and _retiring:
+                # EVERY row retired: the file keeps its header and no row. ONODE-80 (19 Dec 2026): a
+                # dependency-bump card whose contract puts every obligation at unit still had one
+                # delivered row citing B8; {"CaseID": "TC-001", "retire": true} merged to an empty
+                # list and "Test case list is empty" refused it three times — the one row could
+                # leave by no means at all. Allowed only when the contract has no acceptance
+                # obligation: an empty file for a card QA must prove is still a gap.
+                validation_errors = _empty_file_errors(filename, contract)
+                case_count = 0
+                final_content = None if validation_errors else _rows_to_csv([])
+            else:
+                validation_errors = delta_errors(lambda rs: _row_errors(filename, rs, contract),
+                                                 prev_rows if prev_found and prev_rows else None, rows,
+                                                 always=_declared)
+                case_count = len(rows)
+                final_content = None if validation_errors else _rows_to_csv(rows)
         else:
             # Legacy path: raw CSV text
             clean_content = str(content).replace("```csv", "").replace("```", "").strip()
