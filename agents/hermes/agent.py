@@ -543,6 +543,30 @@ def _is_happy_example(w) -> bool:
     return True
 
 
+def _query_names_in_text(contract) -> list:
+    """The query parameters a contract names only in its prose — `plate query parameter`,
+    `?plate=` — in the order they first appear. ONODE-86 (20 Dec 2026): the endpoint's path was
+    `/passes/{id}/cancellation` with no `?plate=`, every error and edge case said "the plate query
+    parameter", and the smoke sent the GET without it: 400 'plate is required' on a correct deploy."""
+    names = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+        elif isinstance(o, str):
+            for m in re.finditer(r"\b([A-Za-z_]\w*)\s+query\s+param|[?&]([A-Za-z_]\w*)=", o):
+                n = m.group(1) or m.group(2)
+                if n.lower() not in ("the", "a", "an", "any", "each", "every", "this", "that") \
+                        and n not in names:
+                    names.append(n)
+    walk(contract)
+    return names
+
+
 def _fill_path_params(path: str, example) -> str:
     """A templated path with each `{name}` filled from the example's input when it carries a plain
     value for that name (or its last word: `{pass_id}` ← `pass_id`, `id`), else 1 — the seed
@@ -604,6 +628,13 @@ def _smoke_test(issue_key: str, cfg: dict, workspace: str) -> tuple:
     # example input, and if it can't be filled the check falls back to "routed + handler ran".
     path, _, _qs = path.partition("?")
     declared = [p.split("=")[0] for p in _qs.split("&") if p.split("=")[0]] if _qs else []
+    if not declared and str(ep.get("method") or "").upper() in ("GET", "HEAD", "DELETE"):
+        # a read carries no body: a parameter the contract names only in prose is still a query
+        # parameter, and the happy example's input holds its value (ONODE-86's `plate`)
+        happy_in = (next((w for w in examples if _is_happy_example(w)), None) or {}).get("input")
+        if isinstance(happy_in, dict):
+            declared = [n for n in _query_names_in_text(contract)
+                        if n in happy_in and not isinstance(happy_in[n], (dict, list))]
     url = cfg["url"] + path
     session = make_session()
     lines, passed = [], 0
