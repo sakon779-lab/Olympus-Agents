@@ -264,6 +264,14 @@ check("refused → accepted leaves a fix that says the block was missing and wha
       fx and any("no fenced block in this reply" in ln for ln in fx[0]["diff"])
       and any("export const a = 2;" in ln for ln in fx[0]["diff"]), fx)
 
+fenced_call = '```json\n{"action": "edit_file", "args": {"file_path": "src/a.ts", "target_text": "x"}}\n```'
+act, a1 = W._parse(fenced_call)
+check("a fence that holds the action JSON itself is the call, never its content (ONODE-78/80)",
+      act == "edit_file" and W.BLOCK not in a1 and "replacement_text" not in a1, a1)
+d2 = W.fix_diff(a1, W._parse("```ts\nexport const a = 2;\n```\n" + fenced_call)[1])
+check("…so the fix reads: the accepted call carried the code", any("export const a = 2;" in ln for ln in d2)
+      and not any('"action"' in ln for ln in d2), d2)
+
 seed([{"card": "ZZQ-30", "run": "jobM", "k": "fix", "agent": "Hephaestus", "action": "edit_file", "tries": 1,
        "sigs": [L.items(MD)[0][0]], "diff": fx[0]["diff"] if fx else [], "verified": True}])
 ac.set_issue_key("ZZQ-31")

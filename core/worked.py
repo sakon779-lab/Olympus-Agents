@@ -93,6 +93,7 @@ def worth_telling(sh: str) -> bool:
 
 _FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 _DETACHED = {"LAST_CODE_BLOCK", "LAST_CSS_BLOCK", "LAST_MD_BLOCK"}
+_ACTION_IN = re.compile(r'"action"\s*:')
 
 
 def _parse(text) -> tuple:
@@ -107,7 +108,9 @@ def _parse(text) -> tuple:
                 args = j.get("args") if isinstance(j.get("args"), dict) else {}
                 if isinstance(args.get("args"), dict):      # a model that nested its args once more
                     args = dict(args["args"], **{k: v for k, v in args.items() if k != "args"})
-                blocks = _FENCE.findall(text)
+                # a fence that holds the action JSON itself is the call, not the content it carries
+                # (ONODE-78/80: the recall showed the refused call's own JSON as its "code")
+                blocks = [b for b in _FENCE.findall(text) if not _ACTION_IN.search(b)]
                 if not blocks:
                     # a placeholder with nothing to point at is what the loop refuses: say so, so the
                     # fix reads "the block was missing", not a placeholder turned into code
