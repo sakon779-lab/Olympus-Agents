@@ -843,6 +843,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   "run the project's tests"; Athena's `read_file`/`list_files` were refused 68× for `path=` — now an alias
   (`ARG_ALIASES`); Hephaestus read `.olympus/gates.json` on 22 of 22 cards — `git_setup_workspace` now names the
   repo's declared checks in its answer. `evals/test_worked.py`.
+  **The detail arrives when the round struggles (20 Dec 2026, after REM, arXiv 2610.27377: compact memory up front,
+  the costly detail withheld until the agent is seen struggling, evicted after one exposure — 27.6% vs 24.9% at 17%
+  lower cost; dumping it up front did not help).** When a refused action is then accepted, `core/worked` writes a
+  `fix` row: what the accepted call changed from the last refused one (test rows row by row — left out, added,
+  retired, field old → new; other arguments as a line diff, a reply's fenced block counted; a call on another
+  target is not a fix). `guard_runtime.run_tool` → `_recall` appends a rule's recorded fixes (newest first, one per
+  card, two at most) to its `LESSONS_JIT_AFTER`-th (2) refusal in the round, once per rule per round (the guard
+  state remembers across a resume); `lessons.items` never reads that note as a rule. Backfill: `python -m
+  core.worked --backfill-fixes` (idempotent; 274 fixes over 1,224 recorded rounds). Why: ONODE-80's Athena sent the
+  identical refused save three times. `LESSONS_JIT=0` off. `evals/test_recall.py`.
   **The two costliest rules, read round by round (16 Nov 2026):** `--costly` prints the day a rule last stood in the
   way and takes `--days` — a repaired rule keeps its old cost in the window. *Fake oracle* (49 tries): replaying the
   12 refused saves on record through the detector left 4 refused, 3 of them wrongly — an allow-list

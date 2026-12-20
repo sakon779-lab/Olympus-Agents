@@ -112,7 +112,55 @@ def active_hooks(agent: str, point: str, stack: Optional[str]):
 def run_tool(agent: str, action: str, args: Dict[str, Any],
              execute: Callable[[str, Dict[str, Any]], Dict[str, Any]], **info) -> Dict[str, Any]:
     """before_tool hooks → the tool → after_tool hooks. Returns the tool's res_data; when a hook
-    blocked it, {"success": False, "output": <message>, "blocked": True, "guardrail": <id>}."""
+    blocked it, {"success": False, "output": <message>, "blocked": True, "guardrail": <id>}.
+    A refusal the round has already met once carries how earlier rounds got past it (_recall)."""
+    return _recall(agent, action, _run_tool(agent, action, args, execute, **info))
+
+
+JIT_AFTER = 2       # the Nth refusal of the same rule in a round is the struggle that earns the recall
+
+
+def _recall(agent: str, action: str, res_data):
+    """REM's gate (arXiv 2610.27377, NeurIPS 2026 CLEA workshop: inject a compact memory at the start,
+    withhold the costly detail until the agent is seen struggling, evict it after one exposure —
+    27.6% vs 24.9% resolved at 17% lower cost; dumping it all up front did not help). Olympus's
+    compact memory is the lessons brief in a fresh round's first message; the detail is the record
+    of how earlier rounds' accepted call differed from their last refused one (core/worked.fixes).
+    The gate: this round meets the same rule for the JIT_AFTER-th time. Eviction: each rule's
+    recall is shown once per round (kept in the guard state, so a resume remembers). ONODE-80
+    (19 Dec 2026) sent the identical refused save three times. LESSONS_JIT=0 turns it off."""
+    import os
+    try:
+        if not isinstance(res_data, dict) or (os.getenv("LESSONS_JIT") or "1").strip().lower() in ("0", "false", "off", "no"):
+            return res_data
+        from core import lessons as L
+        out = str(res_data.get("output") or "")
+        if not L.enabled() or not (res_data.get("blocked") or L._REFUSAL.match(out)):
+            return res_data
+        from core import worked
+        from core.agent_context import get_issue_key
+        key = get_issue_key() or ""
+        if not key:
+            return res_data
+        after = int(os.getenv("LESSONS_JIT_AFTER") or JIT_AFTER)
+        jit = _state().setdefault("_recall", {"seen": {}, "shown": []})
+        note = ""
+        for sig, _ in L.items(out):
+            k = f"{action}|{sig}"
+            jit["seen"][k] = jit["seen"].get(k, 0) + 1
+            if not note and jit["seen"][k] >= after and k not in jit["shown"]:
+                note = worked.jit_note(agent, key, action, sig)
+                if note:
+                    jit["shown"].append(k)
+        if note:
+            res_data = dict(res_data, output=out + "\n\n" + note)
+    except Exception:  # noqa: BLE001 — a memory that fails must never change what the tool answered
+        return res_data
+    return res_data
+
+
+def _run_tool(agent: str, action: str, args: Dict[str, Any],
+              execute: Callable[[str, Dict[str, Any]], Dict[str, Any]], **info) -> Dict[str, Any]:
     from core.roles import stack_for
     stack = stack_for(agent)
     state = _state()

@@ -91,8 +91,14 @@ def worth_telling(sh: str) -> bool:
     return any(p and p not in _PLUMBING for p in progs)
 
 
+_FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
+_DETACHED = {"LAST_CODE_BLOCK", "LAST_CSS_BLOCK", "LAST_MD_BLOCK"}
+
+
 def _parse(text) -> tuple:
-    """(action, args) of an assistant reply — the loop's own parser first, a pattern as the fallback."""
+    """(action, args) of an assistant reply — the loop's own parser first, a pattern as the fallback.
+    An argument sent as LAST_CODE_BLOCK (the reference pattern) is the reply's last fenced block:
+    the diff of a fix must see what was really sent, not the placeholder twice."""
     text = str(text or "")
     try:
         from core.parser import extract_all_jsons
@@ -101,10 +107,108 @@ def _parse(text) -> tuple:
                 args = j.get("args") if isinstance(j.get("args"), dict) else {}
                 if isinstance(args.get("args"), dict):      # a model that nested its args once more
                     args = dict(args["args"], **{k: v for k, v in args.items() if k != "args"})
+                blocks = _FENCE.findall(text)
+                if blocks:
+                    if any(isinstance(v, str) and v.strip() in _DETACHED for v in args.values()):
+                        args = {k: (blocks[-1] if isinstance(v, str) and v.strip() in _DETACHED else v)
+                                for k, v in args.items()}
+                    elif "content" not in args:
+                        # Athena's save sends only the filename; the rows ride the reply's block
+                        args = dict(args, **{BLOCK: blocks[-1]})
                 return str(j["action"]), args
     except Exception:  # noqa: BLE001
         pass
     return L._action_of(text), {}
+
+
+FIX_LINES = 14
+BLOCK = "(fenced block)"
+# arguments that name WHAT a call works on: an accepted call on another file, row or finding is the
+# agent moving on, not the refused call put right — no fix to learn from
+_IDENTITY = ("file_path", "path", "filename", "finding_id", "case_id", "issue_key", "endpoint")
+
+
+def _lines(args: dict) -> list:
+    """A call's arguments as diffable lines: a text value line by line under its key (a change in
+    the middle of a long description is one line, not a 200-character head that never differs)."""
+    out = []
+    for k in sorted(args or {}):
+        v = args[k]
+        if isinstance(v, str) and "\n" in v:
+            out.append(f"{k}:")
+            out.extend("  " + ln for ln in v.splitlines())
+        else:
+            try:
+                out.extend(f"{k}: {ln}" for ln in json.dumps(v, ensure_ascii=False, indent=1, sort_keys=True,
+                                                             default=str).splitlines())
+            except (TypeError, ValueError):
+                out.append(f"{k}: {v}")
+    return out
+
+
+def _case_rows(args: dict):
+    """The test-design rows a call carries ({CaseID: row}), or None when it carries none. A deleted
+    row diffed line by line filled the whole budget with its own fields and said nothing of what the
+    save changed (ONODE-78's recovery read as nine '-' lines of one row)."""
+    for k in (BLOCK, "content"):
+        v = (args or {}).get(k)
+        try:
+            rows = json.loads(v) if isinstance(v, str) else v
+        except ValueError:
+            continue
+        if isinstance(rows, list) and rows and all(isinstance(r, dict) and r.get("CaseID") for r in rows):
+            return {str(r["CaseID"]).strip(): r for r in rows}
+    return None
+
+
+def _cell(v) -> str:
+    s = re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
+    return s if len(s) <= 110 else s[:107] + "…"
+
+
+def _rows_diff(a: dict, b: dict) -> list:
+    """Row by row: a row left out, a row added, and for a row in both each field that changed."""
+    out = []
+    gone = [cid for cid in a if cid not in b]
+    if len(gone) > 3:     # the accepted save carried fewer rows: what a partial amendment looks like
+        out.append(f"- {len(gone)} rows left out of the save ({gone[0]} … {gone[-1]}) — "
+                   f"it carried only the rows it changed")
+    else:
+        out += [f"- {cid} left out (Covers {_cell(a[cid].get('Covers')) or '—'})" for cid in gone]
+    for cid, r in b.items():
+        if str(r.get("retire")).lower() in ("true", "1"):
+            out.append(f"+ {cid} retired")
+            continue
+        if cid not in a:
+            out.append(f"+ {cid} added (Covers {_cell(r.get('Covers')) or '—'})")
+            continue
+        old = a[cid]
+        for f in sorted(set(old) | set(r)):
+            if _cell(old.get(f)) != _cell(r.get(f)):
+                out.append(f"~ {cid} {f}: {_cell(old.get(f)) or '(none)'} → {_cell(r.get(f)) or '(none)'}")
+    return out[:FIX_LINES]
+
+
+def fix_diff(refused: dict, accepted: dict) -> list:
+    """What the accepted call changed from the last refused one: the -/+ lines of a diff of the two
+    calls' arguments, at most FIX_LINES of them, each cut at 200 characters. [] when they are the
+    same (something else in the round made the difference) or name a different target."""
+    import difflib
+    refused, accepted = refused or {}, accepted or {}
+    for k in _IDENTITY:
+        if k in refused and k in accepted and str(refused[k]).strip() != str(accepted[k]).strip():
+            return []
+    rows_a, rows_b = _case_rows(refused), _case_rows(accepted)
+    if rows_a is not None and rows_b is not None:
+        return _rows_diff(rows_a, rows_b)
+    out = []
+    for ln in difflib.unified_diff(_lines(refused), _lines(accepted), n=0, lineterm=""):
+        if ln.startswith(("---", "+++", "@@")):
+            continue
+        out.append(ln[:200])
+        if len(out) >= FIX_LINES:
+            break
+    return out
 
 
 def exchanges(msgs: list, start: int = 0):
@@ -143,9 +247,18 @@ def digest(triples, streaks: dict) -> list:
         if refused:
             if not (action in L._READS and L._NAVIGATION.search(body)):
                 streaks.setdefault(action, []).append([s for s, _ in L.items(body)])
+                streaks.setdefault(_LAST, {})[action] = args
         elif action in streaks:
-            out.extend(_settle(action, streaks.pop(action), True))
+            tries = streaks.pop(action)
+            out.extend(_settle(action, tries, True))
+            diff = fix_diff((streaks.get(_LAST) or {}).pop(action, {}), args)
+            if diff:            # the recovery itself, for the round that meets the same rule (REM)
+                out.append({"k": "fix", "action": action, "tries": len(tries), "diff": diff,
+                            "sigs": list(dict.fromkeys(s for sigs in tries for s in sigs))[:10]})
     return out
+
+
+_LAST = "\0last_refused"       # streaks' slot for each action's last refused arguments (not an action)
 
 
 def _settle(action: str, tries: list, passed: bool) -> list:
@@ -163,6 +276,8 @@ def close(streaks: dict, ok: bool) -> list:
     passed; every other refusal still waiting was never got past."""
     out = []
     for action, tries in list(streaks.items()):
+        if action == _LAST:
+            continue
         out.extend(_settle(action, tries, bool(ok and action == "task_complete")))
     streaks.clear()
     return out
@@ -344,6 +459,41 @@ def recovery(agent: str, project: str, days: int = 45, now: Optional[float] = No
     return dict(out)
 
 
+def fixes(agent: str, project: str, action: str, sig: str, days: int = 90, now: Optional[float] = None,
+          path: Optional[str] = None, top: int = 2) -> list:
+    """The recorded recoveries of this rule — rows {card, ts, tries, diff} of rounds of this agent on
+    this project whose `action`, refused for `sig`, was then accepted — newest first, one per card."""
+    rows = [r for r in _rows(agent, project, days, now or time.time(), path)
+            if r.get("k") == "fix" and r.get("action") == action and sig in (r.get("sigs") or [])]
+    rows.sort(key=lambda r: -float(r.get("ts") or 0))
+    out, seen = [], set()
+    for r in rows:
+        if r.get("card") in seen:
+            continue
+        seen.add(r.get("card"))
+        out.append(r)
+        if len(out) >= top:
+            break
+    return out
+
+
+def jit_note(agent: str, key: str, action: str, sig: str, **kw) -> str:
+    """The note a refusal carries when this round meets the rule again (core/guard_runtime): how
+    earlier rounds' accepted call differed from their last refused one. "" without a record."""
+    project = L._project(key)
+    fs = fixes(agent, project, action, sig, **kw) if project else []
+    if not fs:
+        return ""
+    parts = [f"💡 How earlier {project} rounds got past this refusal (Olympus's record, shown once per round). "
+             f"Each is the diff from the last refused `{action}` to the accepted one — what worked "
+             f"there, not an instruction; the rule above decides:"]
+    for f in fs:
+        when = time.strftime("%d %b", time.localtime(float(f.get("ts") or 0)))
+        parts.append(f"- {f.get('card') or '?'} ({when}, accepted after {f.get('tries') or '?'} refused "
+                     f"{'try' if f.get('tries') == 1 else 'tries'}):\n" + "\n".join("    " + d for d in f.get("diff") or []))
+    return "\n".join(parts)
+
+
 def recovery_note(rec: Optional[dict]) -> str:
     """One clause for a lesson's line ("" without data)."""
     if not rec or not (rec["tries"] or rec["stuck"]):
@@ -430,6 +580,45 @@ def backfill(history_dir: str, out_path: Optional[str] = None, agents=None) -> d
     return stats
 
 
+def backfill_fixes(history_dir: str, out_path: Optional[str] = None, agents=None) -> dict:
+    """Only the `fix` rows, mined from logs/history (the rows before 20 Dec 2026 carry none). Each file
+    once, tagged src="fix:<file>" — independent of backfill(), which skips the files it has mined."""
+    from core.history_recorder import load
+    out_path = out_path or _path()
+    done = {r.get("src") for r in L._load(out_path) if str(r.get("src") or "").startswith("fix:")}
+    stats = {"files": 0, "skipped": 0, "fixes": 0}
+    for p in sorted(glob.glob(os.path.join(history_dir, "*.jsonl"))):
+        name = os.path.basename(p)
+        if "fix:" + name in done:
+            stats["skipped"] += 1
+            continue
+        try:
+            meta, calls = load(p)
+        except Exception:  # noqa: BLE001
+            continue
+        agent = meta.get("agent") or name.split("_")[0]
+        if (agents and agent not in agents) or not calls:
+            continue
+        try:
+            ts = time.mktime(time.strptime(str(meta.get("started", ""))[:19], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            ts = os.path.getmtime(p)
+        key = next((k for k in (_first_key(c.get("messages") or []) for c in calls[:2]) if k), "")
+        pairs = []
+        for a, b in zip(calls, calls[1:]):
+            tail = (b.get("messages") or [{}])[-1]
+            if tail.get("role") == "user":
+                pairs.append({"role": "assistant", "content": a.get("response") or ""})
+                pairs.append(tail)
+        rows = [r for r in digest(exchanges(pairs), {}) if r.get("k") == "fix"]
+        stats["files"] += 1
+        if rows:
+            stats["fixes"] += _write(_stamp(rows, agent, key, name, ts, src="fix:" + name), out_path)
+        else:           # mined, nothing to keep: the marker keeps the next run from mining it again
+            _write(_stamp([{"k": "fix-none"}], agent, key, name, ts, src="fix:" + name), out_path)
+    return stats
+
+
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="What finished rounds did: backfill it, show a brief, rank costly rules")
@@ -438,10 +627,15 @@ def main(argv=None) -> int:
     ap.add_argument("--card", help="a card of the project, e.g. ONODE-60")
     ap.add_argument("--costly", metavar="PROJECT", help="rank the rules by the tries they cost on this project")
     ap.add_argument("--days", type=int, default=45, help="how far back --costly looks (default 45)")
+    ap.add_argument("--backfill-fixes", action="store_true",
+                    help="mine logs/history for the recoveries (fix rows) alone (idempotent)")
     a = ap.parse_args(argv)
     if a.backfill:
         from core.history_recorder import _history_dir
         print(backfill(_history_dir()))
+    if a.backfill_fixes:
+        from core.history_recorder import _history_dir
+        print(backfill_fixes(_history_dir()))
     if a.costly:
         rows = costly(a.costly, a.agent, days=a.days)
         print(f"{'lost':>5} {'passed':>6} {'median':>6} {'stuck':>5} {'last':>6}  agent · action · rule")

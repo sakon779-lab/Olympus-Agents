@@ -104,7 +104,9 @@ try:
     check("recovery: the rule named in both refusals took 2 tries, the one fixed after the first took 1",
           ("pass", SIG_COVERS, 2) in kinds and ("pass", SIG_SCOPE, 1) in kinds, kinds)
     check("…and a refusal still waiting is carried, not yet judged",
-          set(streaks) == {"read_file", "task_complete"} and "save_test_design" not in streaks, streaks)
+          # (W._LAST is the slot holding each action's last refused arguments, for the fix diff)
+          set(k for k in streaks if k != W._LAST) == {"read_file", "task_complete"}
+          and "save_test_design" not in streaks, streaks)
     end_ok = {r["action"]: r["k"] for r in W.close(dict(streaks), True)}
     end_bad = {r["action"]: r["k"] for r in W.close(dict(streaks), False)}
     check("a refused task_complete on a round that then ended well was got past; on one that did not, never",

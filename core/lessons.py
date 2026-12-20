@@ -48,6 +48,7 @@ _READS = {"read_file", "list_files", "get_jira_issue", "ask_apollo", "read_sourc
 _KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")
 _GID = re.compile(r"\[((?:tool|artifact|contract|completion|review|revision|loop|runtime|security|deploy)\.[a-z_]+)\]")
 HALF_LIFE_DAYS = 14.0
+JIT_MARK = "💡 How earlier "     # core/worked.jit_note's opening: what a refusal carries is not its rule
 
 
 def _dir() -> str:
@@ -126,7 +127,7 @@ _NAVIGATION = re.compile(r"not found|is not in|does not exist|no such file|canno
 def items(message: str) -> list:
     """[(signature, the rule's own words)] — a refusal that lists several problems is several
     lessons: "CSV Validation Failed (3 errors)" says nothing; each bullet under it is a rule."""
-    msg = str(message or "")
+    msg = str(message or "").split(JIT_MARK)[0]     # a recall riding the refusal is not the rule
     lines = msg.splitlines()
     header = next((ln.strip() for ln in lines if ln.strip()), "")
     if _CONTAINER.search(header):
