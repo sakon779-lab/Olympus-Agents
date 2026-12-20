@@ -956,8 +956,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   alone (`logs/watchdog_state.json` holds the first sighting). And when Docker answers but Jenkins does not, the
   incident names the cause (`unreachable_cause`): no container on the port · container stopped · **ipv4-wedged**
   (container Up, `[::1]` answers, `127.0.0.1` hangs — 12 Dec's outage; every 127.0.0.1 service hangs with it) ·
-  Jenkins inside not answering. A running Docker Desktop is never restarted by the watchdog (it stops every
-  container, a chain's QA stack included) — the incident says to restart it after checking `chain_lock.held()`.
+  Jenkins inside not answering. **A running Docker Desktop that is broken is restarted by the watchdog when
+  nothing uses the machine (20 Dec 2026, user)** — `docker_restart_pass`: ipv4-wedged, or an engine still
+  "starting" after `DOCKER_STUCK_S` (900), → `docker desktop restart`, only while no chain holds `chain_lock` and
+  no gate/probe is registered (`environments.machine_users`); a busy machine is retried on the next pass; at most
+  once per `DOCKER_RESTART_COOLDOWN_S` (1800); recorded on the outage's incident (`docker_restarts`).
+  A stopped container or a hung Jenkins is not Docker's fault and restarts nothing. `DOCKER_AUTO_RESTART=0` off.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

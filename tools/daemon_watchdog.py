@@ -303,6 +303,86 @@ def start_docker():
         return None
 
 
+# 20 Dec 2026 (user): "ให้ watchdog restart Docker เองตอนไม่มี chain รัน". A RUNNING Docker Desktop
+# that is broken was a person's job (12 Dec: IPv4 forwarding wedged; 23 Nov: an engine that never came
+# up) because a restart stops every container, a chain's QA stack included. Now the watchdog restarts
+# it itself, only when nothing is using the machine: no chain holds core.chain_lock and no gate or
+# red-team probe is registered (core.environments.machine_users). At most once per
+# DOCKER_RESTART_COOLDOWN_S; DOCKER_AUTO_RESTART=0 turns it off.
+DOCKER_STUCK_S = int(os.getenv("DOCKER_STUCK_S") or 900)          # engine "starting" this long = hung
+DOCKER_RESTART_COOLDOWN_S = int(os.getenv("DOCKER_RESTART_COOLDOWN_S") or 1800)
+
+
+def machine_busy() -> str:
+    """What is using the machine right now ("" = nothing): a chain, a gate, a red-team probe."""
+    try:
+        from core.chain_lock import held
+        if held():
+            return "a chain is running (core.chain_lock)"
+    except Exception:                                           # noqa: BLE001 — unknown is busy
+        return "the chain lock could not be read"
+    try:
+        from core.environments import machine_users
+        users = machine_users()
+        if users:
+            return "in use by " + ", ".join(str(u.get("who") or u.get("pid")) for u in users[:3])
+    except Exception:                                           # noqa: BLE001
+        return "the machine's users could not be read"
+    return ""
+
+
+def restart_docker() -> tuple:
+    """`docker desktop restart` (Docker Desktop's own CLI; containers come back by their restart
+    policy). (ok, what it said)."""
+    try:
+        r = subprocess.run([_docker_cli(), "desktop", "restart"], capture_output=True, text=True, timeout=600)
+        return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()[-300:]
+    except Exception as e:                                      # noqa: BLE001
+        return False, str(e)[:300]
+
+
+def _restart_reason(ds: str, why, st: dict, now: float) -> str:
+    """Why a RUNNING Docker Desktop should be restarted, or "" — and remembers when its engine was
+    first seen starting (the state file), so a hung start is told from a slow one."""
+    if ds != "starting":
+        st.pop("docker_starting_since", None)
+    if ds == "engine" and why == "ipv4-wedged":
+        return "its IPv4 port forwarding is wedged"
+    if ds == "starting":
+        since = st.setdefault("docker_starting_since", now)
+        if now - since >= DOCKER_STUCK_S:
+            return f"its engine has not come up in {_human(now - since)}"
+    return ""
+
+
+def docker_restart_pass(ds: str, why, busy=None, restarter=None, now: float = None) -> str:
+    """Restart a running-but-broken Docker Desktop when nothing uses the machine. The action taken,
+    as one phrase for the incident ("" = no reason to restart)."""
+    now = now or time.time()
+    busy, restarter = busy or machine_busy, restarter or restart_docker
+    st = _load_state()
+    reason = _restart_reason(ds, why, st, now)
+    action = ""
+    if reason:
+        last = float(st.get("docker_restarted_at") or 0)
+        if (os.getenv("DOCKER_AUTO_RESTART") or "1").strip().lower() in ("0", "false", "off", "no"):
+            action = f"Docker Desktop not restarted ({reason}; DOCKER_AUTO_RESTART=0)"
+        elif now - last < DOCKER_RESTART_COOLDOWN_S:
+            action = f"Docker Desktop not restarted again ({reason}; last restart {_human(now - last)} ago)"
+        else:
+            who = busy()
+            if who:
+                action = f"Docker Desktop not restarted ({reason}) — {who}; tried again on the next pass"
+            else:
+                ok, said = restarter()
+                st["docker_restarted_at"] = now
+                st.pop("docker_starting_since", None)
+                action = (f"restarted Docker Desktop ({reason}; nothing was using the machine)" if ok
+                          else f"could not restart Docker Desktop ({reason}): {said}")
+    _save_state(st)
+    return action
+
+
 def _open_outage():
     """The unacknowledged controller incident not yet recovered, if any."""
     rows = [r for r in incidents() if r["daemon"] == CONTROLLER and not r.get("recovered")]
@@ -371,8 +451,8 @@ def unreachable_cause(port: int = None, container=_container_on, answers=_http_a
     """Docker answers, Jenkins does not: which part is broken (14 Dec 2026, OLY-50). On 12 Dec
     Docker Desktop's IPv4 port forwarding stopped answering: 127.0.0.1:8080 hung while the container
     was Up and [::1]:8080 answered, and the only hint was "the container is stopped or failing".
-    (cause, what a person does). Nothing here restarts a running Docker Desktop: that stops every
-    container, a running chain's QA stack included."""
+    (cause, what to do). Restarting a running Docker Desktop is docker_restart_pass's, and only when
+    nothing uses the machine: it stops every container, a running chain's QA stack included."""
     port = port or _jenkins_port()
     name, state = container(port)
     if not name:
@@ -385,8 +465,9 @@ def unreachable_cause(port: int = None, container=_container_on, answers=_http_a
     if v6 and not v4:
         return "ipv4-wedged", (f"Docker Desktop's IPv4 port forwarding is wedged: container {name} is Up and "
                                f"[::1]:{port} answers, 127.0.0.1:{port} does not. Every container reached "
-                               "through 127.0.0.1 hangs (Neo4j, Postgres, the QA stacks too). Restart Docker "
-                               "Desktop — it restarts every container, so first check no chain runs: "
+                               "through 127.0.0.1 hangs (Neo4j, Postgres, the QA stacks too). The watchdog "
+                               "restarts Docker Desktop itself once no chain runs (it restarts every "
+                               "container); to check by hand: "
                                "`python -c \"from core.chain_lock import held; print(held())\"`")
     if v4:
         return "answers-now", f"container {name} answers on 127.0.0.1:{port} now — it was starting or restarting"
@@ -454,10 +535,11 @@ def node_pass(pid: int, now: float = None, node=None, born=None, starter=None, k
 
 
 def controller_pass(probe=controller_state, docker=docker_state, docker_starter=start_docker,
-                    notifier=notify, cause=unreachable_cause) -> tuple:
-    """(controller is up, messages). Down: Docker Desktop started if it is not running, one incident
-    per outage (later passes only start Docker again if it is still not running). Back: the open
-    incident gets `recovered` and the outage's length."""
+                    notifier=notify, cause=unreachable_cause, busy=None, restarter=None) -> tuple:
+    """(controller is up, messages). Down: Docker Desktop started if it is not running, restarted if
+    it runs broken and nothing uses the machine (docker_restart_pass), one incident per outage (later
+    passes record each Docker start/restart on it). Back: the open incident gets `recovered` and the
+    outage's length."""
     st = probe()
     now = datetime.now()
     open_inc = _open_outage()
@@ -474,15 +556,23 @@ def controller_pass(probe=controller_state, docker=docker_state, docker_starter=
         return True, [msg]
     ds = docker()
     action = "waited"
+    why, how = cause() if ds == "engine" else (None, None)
     if ds == "stopped":
         pid = docker_starter()
         action = f"started Docker Desktop (pid {pid})" if pid else "could not start Docker Desktop"
+    else:
+        action = docker_restart_pass(ds, why, busy=busy, restarter=restarter) or action
     if open_inc:
-        if action.startswith("started") or action.startswith("could not"):
+        if action.startswith("started") or action.startswith("could not start"):
             _rewrite(lambda r: dict(r, docker_starts=r.get("docker_starts", 0) + 1)
                      if r["daemon"] == CONTROLLER and r["at"] == open_inc["at"] else r)
+        elif action.startswith(("restarted", "could not restart")):
+            _rewrite(lambda r: dict(r, docker_restarts=r.get("docker_restarts", []) + [action])
+                     if r["daemon"] == CONTROLLER and r["at"] == open_inc["at"] else r)
+            msg = f"Jenkins is still down — {action}."
+            notifier("Olympus: Docker Desktop restarted", msg)
+            return False, [msg]
         return False, []
-    why, how = cause() if ds == "engine" else (None, None)
     hint = {"engine": f"Docker answers but Jenkins does not — {how}",
             "starting": "Docker Desktop is running but its engine is not up yet — it usually is within minutes",
             "stopped": "Docker Desktop was not running",

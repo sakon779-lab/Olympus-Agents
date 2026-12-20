@@ -10,6 +10,7 @@ alarms when rounds stop arriving. No Jenkins, no network.
 """
 import io
 import os
+import time
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -465,8 +466,8 @@ c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "exited"), a
 check("container exited → container-stopped, and nothing starts it",
       c == "container-stopped" and "docker start olympus_jenkins" in how, how)
 c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), answers=ans(False, True))
-check("Up, [::1] answers, 127.0.0.1 does not → ipv4-wedged, restart Docker Desktop after checking the chain",
-      c == "ipv4-wedged" and "Restart Docker" in how and "chain_lock" in how, how)
+check("Up, [::1] answers, 127.0.0.1 does not → ipv4-wedged; the watchdog restarts Docker once no chain runs",
+      c == "ipv4-wedged" and "restarts Docker" in how and "chain_lock" in how, how)
 c, how = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), answers=ans(False, False))
 check("Up, neither answers → container-not-answering, read its log",
       c == "container-not-answering" and "docker logs" in how, how)
@@ -474,18 +475,62 @@ c, _ = wd.unreachable_cause(8080, container=on("olympus_jenkins", "running"), an
 check("Up and answering → answers-now", c == "answers-now")
 _inc = wd.INCIDENTS
 wd.INCIDENTS = os.path.join(TMP, "incidents_cause.jsonl")
-restarted_docker = []
+restarted_docker, started_docker = [], []
+_st = wd.STATE
+wd.STATE = os.path.join(TMP, "wd_state_restart.json")
+WEDGED = lambda: ("ipv4-wedged", "Docker Desktop's IPv4 port forwarding is wedged")
+
+
+def _pass(docker="engine", cause=WEDGED, busy="", now=None):
+    t0 = time.time
+    if now:
+        time.time = lambda: now
+    try:
+        return wd.controller_pass(probe=lambda: "unreachable", docker=lambda: docker,
+                                  docker_starter=lambda: started_docker.append(1),
+                                  notifier=lambda a, b: None, cause=cause, busy=lambda: busy,
+                                  restarter=lambda: restarted_docker.append(1) or (True, "restarted"))
+    finally:
+        time.time = t0
+
+
 try:
-    up, msgs = wd.controller_pass(probe=lambda: "unreachable", docker=lambda: "engine",
-                                  docker_starter=lambda: restarted_docker.append(1),
-                                  notifier=lambda a, b: None,
-                                  cause=lambda: ("ipv4-wedged", "Docker Desktop's IPv4 port forwarding is wedged"))
+    up, msgs = _pass(busy="a chain is running (core.chain_lock)")
     rows = wd.incidents()
+    check("wedged while a chain runs: the incident records the cause, and Docker is NOT restarted",
+          not up and rows and rows[0].get("cause") == "ipv4-wedged" and "IPv4 port forwarding" in msgs[0]
+          and not restarted_docker and "a chain is running" in rows[0]["action"], (rows, msgs))
+    up, msgs = _pass()
+    rows = wd.incidents()
+    check("the chain finished: the next pass restarts Docker Desktop and records it on the same incident",
+          restarted_docker == [1] and len(rows) == 1 and "restarted Docker Desktop" in rows[0]["docker_restarts"][0]
+          and msgs and "restarted" in msgs[0], (rows, msgs, restarted_docker))
+    _pass()
+    check(f"…never twice within DOCKER_RESTART_COOLDOWN_S ({wd.DOCKER_RESTART_COOLDOWN_S}s)", restarted_docker == [1])
+    _pass(now=time.time() + wd.DOCKER_RESTART_COOLDOWN_S + 5)
+    check("…after the cooldown it may restart again", restarted_docker == [1, 1], restarted_docker)
+    os.remove(wd.STATE)
+    _pass(cause=lambda: ("container-stopped", "container olympus_jenkins is exited"))
+    _pass(cause=lambda: ("container-not-answering", "Jenkins inside is hung"))
+    check("a stopped container or a hung Jenkins is not Docker's fault: no restart", restarted_docker == [1, 1])
+    t = time.time()
+    _pass(docker="starting", now=t)
+    _pass(docker="starting", now=t + wd.DOCKER_STUCK_S - 60)
+    check("an engine still starting is given DOCKER_STUCK_S", restarted_docker == [1, 1])
+    _pass(docker="starting", now=t + wd.DOCKER_STUCK_S + 1)
+    check("…an engine that never came up in that time is restarted", restarted_docker == [1, 1, 1], restarted_docker)
+    os.remove(wd.STATE)
+    os.environ["DOCKER_AUTO_RESTART"] = "0"
+    try:
+        _pass()
+    finally:
+        os.environ.pop("DOCKER_AUTO_RESTART")
+    check("DOCKER_AUTO_RESTART=0 turns it off", restarted_docker == [1, 1, 1])
+    _pass(docker="stopped")
+    check("Docker Desktop not running is still STARTED, never 'restarted'",
+          started_docker and restarted_docker == [1, 1, 1])
 finally:
-    wd.INCIDENTS = _inc
-check("the incident records the cause and the message carries it; a running Docker is never restarted",
-      not up and rows and rows[0].get("cause") == "ipv4-wedged" and "IPv4 port forwarding" in msgs[0]
-      and not restarted_docker, (rows, msgs))
+    wd.INCIDENTS, wd.STATE = _inc, _st
 
 print()
 if FAILURES:
