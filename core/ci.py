@@ -102,6 +102,14 @@ def _run_locally(issue_key: str, all_gates: bool = True) -> str:
     started = time.time()
     res = run_repo_gates(ws, timeout=1800, all_gates=all_gates)
     report = format_gate_report(res)
+    # the whole failure list (the gate's text is truncated) and, when one response field explains
+    # every failure, the SAME CHANGE line — the chain reads both (a2a.choreography.on_deploy_done)
+    try:
+        from core.amend_scope import failures_section
+        from core.tools.apollo_client import get_design_contract
+        report += failures_section(ws, started, get_design_contract(issue_key) if issue_key else None)
+    except Exception as e:  # noqa: BLE001 — the verdict stands without the list
+        report += f"\n⚠️ failing tests not listed: {e}"
     return report + "\n" + _ingest(os.path.join(ws, "results"), source="olympus", since=started)
 
 

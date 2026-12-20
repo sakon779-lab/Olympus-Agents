@@ -298,6 +298,106 @@ def environment_red(every: dict, failing: int = 0) -> str:
     return ""
 
 
+# ─────────────────────────────── one field changed everywhere = one behaviour (ONODE-88) ─────
+# ONODE-88 (20 Dec 2026) masked the plate GET /passes/{id} answers. Ten delivered tests of six
+# cards (8, 10, 12, 32, 58, 69) read a pass back and expected the plate in clear; every failure was
+# the same one-line object diff, `- "plate": "ABC123"` / `+ "plate": "****23"`. Six cards is past
+# OLYMPUS_RED_CARDS_MAX, so the red read as the ENVIRONMENT — and on the no-QA-work path nothing
+# read it at all: the card was left with main red. A red whose every failing test differs in the
+# SAME response field(s), each named by the card's own contract, is that card's behaviour change.
+# A limiter or an outage differs in a STATUS (Expected 201 / Received 429) or a timeout — no field
+# diff — and stays the environment.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_DIFF_KEY = re.compile(r'^\s*[-+]\s+"([^"\n]+)"\s*:', re.MULTILINE)
+SAME_CHANGE_MAX_FIELDS = 3
+
+
+def failure_fields(path: str) -> list:
+    """[(test title, frozenset of response fields its object diff changes)] for every failing test
+    of a Playwright JSON report. A failure that is not an object diff gives an empty set."""
+    import json
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+
+    def walk(suites):
+        for s in suites or []:
+            if not isinstance(s, dict):
+                continue
+            for sp in s.get("specs") or []:
+                for t in sp.get("tests") or []:
+                    results = t.get("results") or []
+                    bad = t.get("status") == "unexpected" or (
+                        not t.get("status") and any(r.get("status") not in ("passed", "skipped")
+                                                    for r in results))
+                    if not bad:
+                        continue
+                    msg = next((str((r.get("error") or {}).get("message") or "") for r in results
+                                if r.get("status") not in ("passed", "skipped")), "")
+                    out.append((str(sp.get("title") or ""),
+                                frozenset(_DIFF_KEY.findall(_ANSI.sub("", msg)))))
+            walk(s.get("suites"))
+
+    walk(d.get("suites"))
+    return out
+
+
+def same_change(paths, contract) -> list:
+    """The response fields when EVERY failing test of these reports differs in exactly the same
+    field(s) (at most SAME_CHANGE_MAX_FIELDS), each named in the card's contract — else []."""
+    rows = [r for p in (paths or []) for r in failure_fields(p)]
+    if not rows:
+        return []
+    sets = {fields for _, fields in rows}
+    if len(sets) != 1:
+        return []
+    fields = next(iter(sets))
+    if not fields or len(fields) > SAME_CHANGE_MAX_FIELDS:
+        return []
+    import json
+    text = json.dumps(contract or {}, ensure_ascii=False)
+    if not all(re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", text) for f in fields):
+        return []
+    return sorted(fields)
+
+
+def format_same_change(fields, n: int) -> str:
+    return (f"SAME CHANGE: every one of the {n} failing test(s) differs only in the response "
+            f"field(s) {', '.join(fields)}, which this card's contract names — one behaviour this "
+            f"card changed, not the environment")
+
+
+def has_same_change(text) -> bool:
+    return "SAME CHANGE:" in str(text or "")
+
+
+def failures_section(workspace: str, since: float, contract=None) -> str:
+    """Every failing test from the Playwright JSON reports a run under `workspace` wrote — the gate's
+    text is truncated, and the red-elsewhere / environment-red judgement needs the whole list
+    (7 Nov 2026) — plus the SAME CHANGE line when one field explains every failure."""
+    import glob
+    import os
+    paths = []
+    for path in sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json"))):
+        try:
+            if os.path.getmtime(path) >= since:
+                paths.append(path)
+        except OSError:
+            continue
+    lines = [ln for p in paths for ln in failures_from_report(p)]
+    if not lines:
+        return ""
+    out = (f"\nFailing tests ({len(lines)}, from the JSON report; the gate's text above is truncated):\n"
+           + "\n".join(f"  {ln}" for ln in lines))
+    fields = same_change(paths, contract) if contract else []
+    if fields:
+        out += "\n" + format_same_change(fields, len(lines))
+    return out
+
+
 def stack_unresponsive(out) -> bool:
     """The run's red is the stack NOT ANSWERING: the health check itself timed out, and timeouts are
     what the run reports. ONODE-46 (9 Nov 2026): for 13 minutes right after a deploy of three stacks

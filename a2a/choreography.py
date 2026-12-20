@@ -1290,9 +1290,33 @@ def on_deploy_done(event):
         report = regression_now(key)
         passed = report.lstrip().startswith("Repo gates: PASSED")
         logger.info(f"🧪 {key}: no acceptance obligations — regression {'PASSED' if passed else 'FAILED'}")
-        return [make_event("tests.passed" if passed else "tests.failed",
-                           {"issue_key": key, "summary": "no acceptance obligations; regression: "
-                                                         + report[:260]})]
+        failed = {"issue_key": key, "summary": "no acceptance obligations; regression: " + report[:260]}
+        if passed:
+            return [make_event("tests.passed", failed)]
+        # The red sits in other cards' delivered suites (this card has none). When it is one
+        # behaviour this card changed — not the environment — amending those tests is this card's
+        # work: the same cross-card revision an Artemis round's RED ELSEWHERE starts. ONODE-88
+        # (20 Dec 2026): masking the plate turned 10 tests of 6 cards red and the chain just stopped.
+        from core.amend_scope import (environment_red, failing_count, has_same_change,
+                                      red_in_other_cards, stack_unresponsive)
+        reds = red_in_other_cards(report, key, ())
+        env = environment_red(reds, failing_count(report))
+        if env and has_same_change(report):
+            env = ""
+        n = _CROSS_CARD_REVISIONS.get(key, 0)
+        if reds and not env and not stack_unresponsive(report) and n < MAX_CROSS_CARD_REVISIONS:
+            _CROSS_CARD_REVISIONS[key] = n + 1
+            failed.update(cross_card_revision=n + 1, red_elsewhere=reds)
+            logger.warning(f"🔁 {key}: regression red only in other cards' suites {reds} — design "
+                           f"revision {n + 1}/{MAX_CROSS_CARD_REVISIONS} to declare modifies.cards")
+            return [make_event("tests.failed", failed),
+                    make_event("design.requested", {
+                        "issue_key": key, "gaps": [revision_request(key, reds)],
+                        "summary": "QA regression red in other cards' delivered suites after this card's merge",
+                        "requested_by": "the QA regression (core/amend_scope)", "revision": 0})]
+        if env:
+            failed["summary"] += f"\n{env}"
+        return [make_event("tests.failed", failed)]
     settings.CURRENT_AGENT_NAME = "Artemis"
     from agents.artemis.agent import run_artemis_task
     res = _run_resuming(run_artemis_task, f"Automate the test cases for ticket {key} against the deployed QA env.",

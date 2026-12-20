@@ -558,20 +558,15 @@ def _own_suite_dirs(workspace: str) -> list:
 def _failures_section(workspace: str, since: float) -> str:
     """Every failing test from the JSON reports THIS run wrote — the gate's text is truncated,
     and the red-elsewhere / environment-red judgement needs the whole list (7 Nov 2026)."""
-    import glob
-    from core.amend_scope import failures_from_report
-    lines = []
-    for path in sorted(glob.glob(os.path.join(workspace, "results", "playwright", "*.json"))):
-        try:
-            if os.path.getmtime(path) < since:
-                continue
-        except OSError:
-            continue
-        lines += failures_from_report(path)
-    if not lines:
-        return ""
-    return (f"\nFailing tests ({len(lines)}, from the JSON report; the gate's text above is truncated):\n"
-            + "\n".join(f"  {ln}" for ln in lines))
+    from core.amend_scope import failures_section
+    try:
+        from core.agent_context import get_issue_key
+        from core.tools.apollo_client import get_design_contract
+        key = get_issue_key() or ""
+        contract = get_design_contract(key) if key else None
+    except Exception:  # noqa: BLE001 — no contract = no SAME CHANGE line, the list as before
+        contract = None
+    return failures_section(workspace, since, contract)
 
 
 def _sync_run_results(workspace: str, since: float) -> str:

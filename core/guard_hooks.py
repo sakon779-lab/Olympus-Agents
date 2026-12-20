@@ -126,6 +126,11 @@ def tests_must_pass_after(ctx):
                 # many cards red at once = the environment, never one card's amendment to make
                 # (ONODE-29 r4: a rate limiter the QA compose never lifted — 146 tests, 9 cards)
                 env = environment_red({k: v for k, v in every.items() if k != own}, failing_count(out))
+                # ...unless every failure is the SAME response field this card's contract names:
+                # one behaviour this card changed, however many cards read it (ONODE-88)
+                from core.amend_scope import has_same_change
+                if env and has_same_change(out):
+                    env = ""
                 ctx.state["env_red"] = env
                 from core.amend_scope import stack_unresponsive
                 if env and stack_unresponsive(out) and ctx.state.get("outage_reruns", 0) < 1:

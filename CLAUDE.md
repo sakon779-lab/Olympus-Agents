@@ -1191,6 +1191,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Athena and Artemis, no gate-2 minimum, no NO-CSV stop and NO Hephaestus round: the chain opens its contract
   PR itself (`_deliver_contract_branch`). `evals/incidents/2026-11-08-security-stack-data.md`,
   `2026-11-08-onode32-b19.md`.
+  **One field changed everywhere is one behaviour (20 Dec 2026, ONODE-88).** The fix card masked the plate
+  `GET /passes/{id}` answers; 10 delivered tests of 6 cards read the plate back in clear. Past
+  `OLYMPUS_RED_CARDS_MAX` that read as ENVIRONMENT RED, and the card had no acceptance id, so the deploy
+  step's regression said FAILED and nothing followed — main red. Now a run's failure list carries
+  `SAME CHANGE: …` when every failing test's object diff is the same response field(s) (≤3) the card's
+  contract names (`amend_scope.same_change`; a status diff such as a limiter's 429, or a timeout, is never
+  one), which clears the environment verdict in Artemis's hook; and the no-QA-work path
+  (`on_deploy_done` → `ci.regression_now`, which now appends the full failure list) turns a red in other
+  cards' suites into the same one cross-card revision. `evals/test_same_change.py`.
 
 ### A project's database is versioned by a tool its repo declares (16 Nov 2026, `core/migrations.py`)
 
