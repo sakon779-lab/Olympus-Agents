@@ -176,6 +176,37 @@ def _recall(agent: str, action: str, res_data):
     return res_data
 
 
+def recall_unframed(agent: str, before: list, after: list) -> bool:
+    """The same recall for a refusal the LOOP gave before any tool ran ("🛑 ERROR: You used
+    'LAST_CODE_BLOCK' but didn't write a Markdown block…") — it never passes through run_tool, so
+    Hephaestus met that rule four times on ONODE-86 (20 Dec 2026) with nothing recalled. Called by
+    the graph's turn node while the guard state is bound; appends the note to the turn's last
+    message in place. True when a note was added."""
+    try:
+        if not agent or len(after or []) <= len(before or []) or len(after) < 2:
+            return False
+        a, u = after[-2], after[-1]
+        if not (isinstance(a, dict) and isinstance(u, dict)
+                and a.get("role") == "assistant" and u.get("role") == "user"):
+            return False
+        from core import lessons as L
+        body = str(u.get("content") or "")
+        if L._FRAME.match(body) or not L._REFUSAL.match(body):
+            return False                  # a tool's answer: run_tool already judged it
+        from core import worked
+        action = worked._parse(a.get("content"))[0]
+        if not action:
+            return False
+        res = _recall(agent, action, {"output": body})
+        new = str((res or {}).get("output") or "")
+        if new and new != body:
+            after[-1] = dict(u, content=new)
+            return True
+    except Exception:  # noqa: BLE001 — a memory that fails never changes the round
+        return False
+    return False
+
+
 def _run_tool(agent: str, action: str, args: Dict[str, Any],
               execute: Callable[[str, Dict[str, Any]], Dict[str, Any]], **info) -> Dict[str, Any]:
     from core.roles import stack_for

@@ -108,6 +108,12 @@ def _parse(text) -> tuple:
                 if isinstance(args.get("args"), dict):      # a model that nested its args once more
                     args = dict(args["args"], **{k: v for k, v in args.items() if k != "args"})
                 blocks = _FENCE.findall(text)
+                if not blocks:
+                    # a placeholder with nothing to point at is what the loop refuses: say so, so the
+                    # fix reads "the block was missing", not a placeholder turned into code
+                    args = {k: (f"{v.strip()} (no fenced block in this reply)"
+                                if isinstance(v, str) and v.strip() in _DETACHED else v)
+                            for k, v in args.items()}
                 if blocks:
                     if any(isinstance(v, str) and v.strip() in _DETACHED for v in args.values()):
                         args = {k: (blocks[-1] if isinstance(v, str) and v.strip() in _DETACHED else v)
@@ -212,18 +218,22 @@ def fix_diff(refused: dict, accepted: dict) -> list:
 
 
 def exchanges(msgs: list, start: int = 0):
-    """(action, args, the tool's answer) for every assistant action a tool answered, msgs[start:] on."""
+    """(action, args, the tool's answer) for every assistant action a tool answered, msgs[start:] on —
+    and every action the LOOP refused before any tool ran ("🛑 ERROR: You used 'LAST_CODE_BLOCK' but
+    didn't write a Markdown block…"), which is not framed as Tool Output. core/lessons counted those
+    (41 on Hephaestus over 15 ONODE cards by 20 Dec 2026) while this record saw none, so no fix for
+    them was ever kept and REM had nothing to show."""
     for i in range(max(1, start), len(msgs)):
         a, u = msgs[i - 1], msgs[i]
         if a.get("role") != "assistant" or u.get("role") != "user":
             continue
         body = str(u.get("content") or "")
         m = L._FRAME.match(body)
-        if not m:
+        if not m and not L._REFUSAL.match(body):
             continue
         action, args = _parse(a.get("content"))
         if action:
-            yield action, args, body[m.end():]
+            yield action, args, body[m.end():] if m else body
 
 
 def digest(triples, streaks: dict) -> list:

@@ -247,6 +247,41 @@ check(f"missed {W.DISCREDIT_AFTER} times and never helped: no longer shown",
 seed([fixrow("ZZQ-20", "jobA", verified=True), missed("ZZQ-50"), missed("ZZQ-51"), helped("ZZQ-52")])
 check("…but one that also helped somewhere stays", [f["card"] for f in W.fixes("Athena", "ZZQ", "save_test_design", sig)] == ["ZZQ-20"])
 
+print("\n== 7. a refusal the LOOP gives (no tool ran) is recorded and recalled too (ONODE-86) ==")
+MD = ("🛑 ERROR: You used 'LAST_CODE_BLOCK' but didn't write a Markdown block before this. "
+      "Please write the Markdown block first.")
+bare = '{"action": "edit_file", "args": {"file_path": "src/a.ts", "target_text": "x", "replacement_text": "LAST_CODE_BLOCK"}}'
+fixed = "```ts\nexport const a = 2;\n```\n" + bare
+conv = [{"role": "system", "content": "s"}, {"role": "user", "content": "go"},
+        {"role": "assistant", "content": bare}, {"role": "user", "content": MD},
+        {"role": "assistant", "content": fixed}, {"role": "user", "content": "Tool Output: ✅ edited src/a.ts"}]
+ex = list(W.exchanges(conv))
+check("the unframed refusal is an exchange, and the framed answer still is",
+      [(a, b[:8]) for a, _, b in ex] == [("edit_file", MD[:8]), ("edit_file", "✅ edited")], ex)
+rows = W.digest(ex, {})
+fx = [r for r in rows if r.get("k") == "fix"]
+check("refused → accepted leaves a fix that says the block was missing and what it then carried",
+      fx and any("no fenced block in this reply" in ln for ln in fx[0]["diff"])
+      and any("export const a = 2;" in ln for ln in fx[0]["diff"]), fx)
+
+seed([{"card": "ZZQ-30", "run": "jobM", "k": "fix", "agent": "Hephaestus", "action": "edit_file", "tries": 1,
+       "sigs": [L.items(MD)[0][0]], "diff": fx[0]["diff"] if fx else [], "verified": True}])
+ac.set_issue_key("ZZQ-31")
+gr.reset()
+hist = [{"role": "user", "content": "go"}]
+added = []
+for _ in range(2):
+    before = list(hist)
+    hist += [{"role": "assistant", "content": bare}, {"role": "user", "content": MD}]
+    added.append(gr.recall_unframed("Hephaestus", before, hist))
+check("1st loop refusal: nothing added; 2nd: the record of how ZZQ-30 got past it",
+      added == [False, True] and L.JIT_MARK in hist[-1]["content"] and "ZZQ-30" in hist[-1]["content"]
+      and hist[-1]["content"].startswith(MD), (added, hist[-1]["content"][:300]))
+before = list(hist)
+hist += [{"role": "assistant", "content": bare}, {"role": "user", "content": "Tool Output: ✅ edited src/a.ts"}]
+check("a framed answer is left to run_tool (never touched here)", gr.recall_unframed("Hephaestus", before, hist) is False
+      and hist[-1]["content"] == "Tool Output: ✅ edited src/a.ts")
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

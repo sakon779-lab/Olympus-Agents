@@ -135,6 +135,9 @@ def build_graph(turn, state_keys, extra_keys=(), checkpointer=None, agent: str =
         before = list(st.get("history") or [])     # a turn may append to the list in place
         try:
             out = turn(st)
+            if agent:
+                # a refusal the loop itself gave (no tool ran) gets the same REM recall as a tool's
+                guard_runtime.recall_unframed(agent, before, (out or {}).get("history") or [])
         finally:
             guard_runtime.unbind(prev)
         out = dict(out)
