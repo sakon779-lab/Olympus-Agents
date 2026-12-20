@@ -94,7 +94,8 @@ with open(os.path.join(STORE, "worked.jsonl"), "w", encoding="utf-8") as f:
                             ("ZZQ-5", 9, ['-  "TestType": "Positive"', '+  "TestType": "Negative"']),
                             ("ZZQ-5", 10, ['-  old', '+  older'])):
         f.write(json.dumps({"ts": now - age * 86400, "agent": "Athena", "project": "ZZQ", "card": card,
-                            "k": "fix", "action": "save_test_design", "tries": 2, "sigs": [sig], "diff": diff}) + "\n")
+                            "k": "fix", "action": "save_test_design", "tries": 2, "sigs": [sig], "diff": diff,
+                            "verified": True}) + "\n")
 ac.set_issue_key("ZZQ-9")
 gr.reset()
 outs = [gr._recall("athena", "save_test_design", {"success": False, "output": refusal})["output"] for _ in range(3)]
@@ -169,9 +170,82 @@ out = os.path.join(STORE, "bf.jsonl")
 s1 = W.backfill_fixes(hist, out_path=out)
 s2 = W.backfill_fixes(hist, out_path=out)
 rows = [json.loads(x) for x in open(out, encoding="utf-8")]
-check("one fix mined, tagged by its card from the file's own task", s1["fixes"] == 1
-      and any(r["k"] == "fix" and r["card"] == "ZZQ-3" and r["src"].startswith("fix:") for r in rows), (s1, rows))
+check("one fix mined, tagged by its card from the file's own task, verified by the file's own end",
+      s1["fixes"] == 1 and any(r["k"] == "fix" and r["card"] == "ZZQ-3" and r["src"].startswith("fix:")
+                               and r["verified"] is True for r in rows), (s1, rows))
 check("a second run mines nothing again", s2["files"] == 0 and s2["skipped"] == 1, s2)
+
+print("\n== 6. S-Code: only verified fixes are shown; each recall is judged; a fix that helps is shared ==")
+WK = os.path.join(STORE, "worked.jsonl")
+
+
+def seed(rows):
+    with open(WK, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(dict({"ts": now - 86400, "agent": "Athena", "project": "ZZQ"}, **r)) + "\n")
+
+
+def fixrow(card, run, **kw):
+    return dict({"card": card, "run": run, "k": "fix", "action": "save_test_design", "tries": 1, "sigs": [sig],
+                 "diff": [f"~ TC-001 TestType: Positive → Negative ({card})"]}, **kw)
+
+
+seed([fixrow("ZZQ-20", "jobA"), fixrow("ZZQ-21", "jobB"), {"card": "ZZQ-20", "run": "jobA", "k": "round", "ok": True},
+      {"card": "ZZQ-21", "run": "jobB", "k": "round", "ok": False}])
+fs = W.fixes("Athena", "ZZQ", "save_test_design", sig)
+check("a live fix counts once its round finished well; one from a round that ended badly is a dead end",
+      [f["card"] for f in fs] == ["ZZQ-20"], fs)
+seed([fixrow("ZZQ-22", "jobC")])
+check("…and one whose round has not finished is not shown yet", W.fixes("Athena", "ZZQ", "save_test_design", sig) == [])
+seed([fixrow("ZZQ-23", "x", verified=False)])
+check("a mined fix carries its file's verdict: verified False is not shown",
+      W.fixes("Athena", "ZZQ", "save_test_design", sig) == [])
+
+# the evaluators: a recall judged by the next call of the same action
+seed([fixrow("ZZQ-20", "jobA", verified=True)])
+ac.set_issue_key("ZZQ-30")
+gr.reset()
+for _ in range(2):
+    gr._recall("athena", "save_test_design", {"output": refusal})
+gr._recall("athena", "save_test_design", {"success": True, "output": "[SUCCESS] saved"})
+ev = [json.loads(x) for x in open(WK, encoding="utf-8") if '"helped"' in x or '"missed"' in x]
+check("recall shown, the next save accepted → one `helped` row naming the fix's card",
+      len(ev) == 1 and ev[0]["k"] == "helped" and ev[0]["fix_cards"] == ["ZZQ-20"] and ev[0]["card"] == "ZZQ-30", ev)
+gr._recall("athena", "save_test_design", {"success": True, "output": "[SUCCESS] saved again"})
+ev2 = [x for x in open(WK, encoding="utf-8") if '"helped"' in x or '"missed"' in x]
+check("…judged once: a later accepted save adds nothing", len(ev2) == 1, ev2)
+
+seed([fixrow("ZZQ-20", "jobA", verified=True)])
+ac.set_issue_key("ZZQ-31")
+gr.reset()
+for _ in range(3):
+    gr._recall("athena", "save_test_design", {"output": refusal})
+ev = [json.loads(x) for x in open(WK, encoding="utf-8") if '"helped"' in x or '"missed"' in x]
+check("recall shown, the same rule refuses again → one `missed` row", len(ev) == 1 and ev[0]["k"] == "missed", ev)
+
+# sharing and discrediting
+helped = lambda card: {"card": card, "k": "helped", "action": "save_test_design", "sig": sig, "fix_cards": ["ZZQ-20"]}
+missed = lambda card: {"card": card, "k": "missed", "action": "save_test_design", "sig": sig, "fix_cards": ["ZZQ-20"]}
+seed([fixrow("ZZQ-20", "jobA", verified=True), helped("ZZQ-40")])
+check("helped on ONE other card: still this project's and this agent's only",
+      W.fixes("Athena", "QQZ", "save_test_design", sig) == [] and W.fixes("Hephaestus", "ZZQ", "save_test_design", sig) == [])
+seed([fixrow("ZZQ-20", "jobA", verified=True), helped("ZZQ-40"), helped("ZZQ-41"), helped("ZZQ-20")])
+other = W.fixes("Hephaestus", "QQZ", "save_test_design", sig)
+check(f"helped on {W.SHARE_AFTER} OTHER cards (its own card does not count): every project and agent meeting the rule sees it",
+      [f["card"] for f in other] == ["ZZQ-20"] and other[0]["shared"] and other[0]["helped"] == ["ZZQ-40", "ZZQ-41"], other)
+note, cards = W.jit_recall("Hephaestus", "QQZ-1", "save_test_design", sig)
+check("…and its note says it helped and whose it is", "helped 2 later round(s)" in note and "shared across projects" in note
+      and cards == ["ZZQ-20"], note)
+seed([fixrow("ZZQ-20", "jobA", verified=True), fixrow("ZZQ-24", "x", verified=True, ts=now - 3600),
+      helped("ZZQ-40")])
+fs = W.fixes("Athena", "ZZQ", "save_test_design", sig)
+check("a fix that has helped ranks above a newer one that has not",
+      [f["card"] for f in fs] == ["ZZQ-20", "ZZQ-24"], fs)
+seed([fixrow("ZZQ-20", "jobA", verified=True), missed("ZZQ-50"), missed("ZZQ-51")])
+check(f"missed {W.DISCREDIT_AFTER} times and never helped: no longer shown",
+      W.fixes("Athena", "ZZQ", "save_test_design", sig) == [])
+seed([fixrow("ZZQ-20", "jobA", verified=True), missed("ZZQ-50"), missed("ZZQ-51"), helped("ZZQ-52")])
+check("…but one that also helped somewhere stays", [f["card"] for f in W.fixes("Athena", "ZZQ", "save_test_design", sig)] == ["ZZQ-20"])
 
 print()
 if FAILURES:

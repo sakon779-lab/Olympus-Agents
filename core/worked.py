@@ -459,15 +459,73 @@ def recovery(agent: str, project: str, days: int = 45, now: Optional[float] = No
     return dict(out)
 
 
+SHARE_AFTER = 2          # distinct OTHER cards a fix must have helped on before every project sees it
+DISCREDIT_AFTER = 2      # recalls it did not help, with none that did, before it is no longer shown
+
+
+def _verified(rows: list) -> set:
+    """(agent, run) of the rounds that finished well — a fix from a round that ended BLOCKED or
+    failed may be a dead end (S-Code, arXiv 2612.07455: an Experience reaches later sessions only
+    after it is approved; here the round's own verdict approves it, with no LLM)."""
+    last = {}
+    for r in rows:                                   # a continued job: its latest verdict stands
+        if r.get("k") == "round":
+            last[(L.who(r.get("agent")), r.get("run"))] = bool(r.get("ok"))
+    return {k for k, ok in last.items() if ok}
+
+
+def is_verified(fix: dict, verified: set) -> bool:
+    if "verified" in fix:                       # mined from history: its file's verdict rode along
+        return bool(fix["verified"])
+    return (L.who(fix.get("agent")), fix.get("run")) in verified
+
+
+def outcomes(rows: list) -> dict:
+    """{(action, sig, fix card): {"helped": {cards it helped on}, "missed": n}} — what each recall did:
+    the next call of the same action accepted (helped) or refused for the same rule again (missed).
+    These are S-Code's evaluators: rounds other than the one the fix came from."""
+    out = defaultdict(lambda: {"helped": set(), "missed": 0})
+    for r in rows:
+        if r.get("k") not in ("helped", "missed"):
+            continue
+        for fc in r.get("fix_cards") or []:
+            o = out[(r.get("action"), r.get("sig"), fc)]
+            if r["k"] == "helped" and r.get("card") and r.get("card") != fc:
+                o["helped"].add(r.get("card"))
+            elif r["k"] == "missed":
+                o["missed"] += 1
+    return dict(out)
+
+
 def fixes(agent: str, project: str, action: str, sig: str, days: int = 90, now: Optional[float] = None,
           path: Optional[str] = None, top: int = 2) -> list:
-    """The recorded recoveries of this rule — rows {card, ts, tries, diff} of rounds of this agent on
-    this project whose `action`, refused for `sig`, was then accepted — newest first, one per card."""
-    rows = [r for r in _rows(agent, project, days, now or time.time(), path)
-            if r.get("k") == "fix" and r.get("action") == action and sig in (r.get("sigs") or [])]
-    rows.sort(key=lambda r: -float(r.get("ts") or 0))
+    """The recorded recoveries of this rule worth showing, best first, one per card: fixes of this
+    agent on this project from rounds that finished well, plus SHARED ones — a fix that helped on
+    SHARE_AFTER other cards is shown to every project and every agent meeting the same rule (S-Code's
+    shared Skill: published once two evaluators besides its publisher report results). A fix whose
+    recalls missed DISCREDIT_AFTER times and never helped is not shown. Each row gains `helped`
+    (cards) and `shared`."""
+    now = now or time.time()
+    since = now - days * 86400
+    every = [r for r in L._load(path or _path()) if float(r.get("ts") or 0) >= since]
+    verified, outs = _verified(every), outcomes(every)
+    me = L.who(agent)
+    cands = []
+    for r in every:
+        if r.get("k") != "fix" or r.get("action") != action or sig not in (r.get("sigs") or []):
+            continue
+        if not is_verified(r, verified):
+            continue
+        o = outs.get((action, sig, r.get("card")), {"helped": set(), "missed": 0})
+        if o["missed"] >= DISCREDIT_AFTER and not o["helped"]:
+            continue
+        shared = len(o["helped"]) >= SHARE_AFTER
+        local = L.who(r.get("agent")) == me and r.get("project") == project
+        if local or shared:
+            cands.append(dict(r, helped=sorted(o["helped"]), shared=shared and not local))
+    cands.sort(key=lambda r: (-len(r["helped"]), -float(r.get("ts") or 0)))
     out, seen = [], set()
-    for r in rows:
+    for r in cands:
         if r.get("card") in seen:
             continue
         seen.add(r.get("card"))
@@ -477,21 +535,39 @@ def fixes(agent: str, project: str, action: str, sig: str, days: int = 90, now: 
     return out
 
 
-def jit_note(agent: str, key: str, action: str, sig: str, **kw) -> str:
-    """The note a refusal carries when this round meets the rule again (core/guard_runtime): how
-    earlier rounds' accepted call differed from their last refused one. "" without a record."""
+def jit_recall(agent: str, key: str, action: str, sig: str, **kw) -> tuple:
+    """(note, the cards whose fixes it shows) for core/guard_runtime's recall. ("", []) without a record."""
     project = L._project(key)
     fs = fixes(agent, project, action, sig, **kw) if project else []
     if not fs:
-        return ""
-    parts = [f"💡 How earlier {project} rounds got past this refusal (Olympus's record, shown once per round). "
-             f"Each is the diff from the last refused `{action}` to the accepted one — what worked "
+        return "", []
+    parts = [f"💡 How earlier rounds got past this refusal (Olympus's record of rounds that finished, shown once "
+             f"per round). Each is the diff from the last refused `{action}` to the accepted one — what worked "
              f"there, not an instruction; the rule above decides:"]
     for f in fs:
         when = time.strftime("%d %b", time.localtime(float(f.get("ts") or 0)))
-        parts.append(f"- {f.get('card') or '?'} ({when}, accepted after {f.get('tries') or '?'} refused "
-                     f"{'try' if f.get('tries') == 1 else 'tries'}):\n" + "\n".join("    " + d for d in f.get("diff") or []))
-    return "\n".join(parts)
+        tries = f.get("tries")
+        proof = f"; helped {len(f['helped'])} later round(s)" if f.get("helped") else ""
+        whose = f" — {f.get('agent')}, shared across projects" if f.get("shared") else ""
+        parts.append(f"- {f.get('card') or '?'} ({when}, accepted after {tries or '?'} refused "
+                     f"{'try' if tries == 1 else 'tries'}{proof}{whose}):\n"
+                     + "\n".join("    " + d for d in f.get("diff") or []))
+    return "\n".join(parts), [f.get("card") for f in fs]
+
+
+def jit_note(agent: str, key: str, action: str, sig: str, **kw) -> str:
+    return jit_recall(agent, key, action, sig, **kw)[0]
+
+
+def record_outcome(agent: str, key: str, action: str, sig: str, fix_cards: list, helped: bool,
+                   path: Optional[str] = None) -> int:
+    """One evaluator's report: after a recall, the same action was accepted (helped) or refused for
+    the same rule again (missed). Kept only when the round's facts are (lessons.recordable)."""
+    if not L.recordable(agent):
+        return 0
+    return _write([{"ts": time.time(), "agent": L.who(agent), "project": L._project(key), "card": key,
+                    "k": "helped" if helped else "missed", "action": action, "sig": sig,
+                    "fix_cards": list(fix_cards)}], path)
 
 
 def recovery_note(rec: Optional[dict]) -> str:
@@ -610,7 +686,8 @@ def backfill_fixes(history_dir: str, out_path: Optional[str] = None, agents=None
             if tail.get("role") == "user":
                 pairs.append({"role": "assistant", "content": a.get("response") or ""})
                 pairs.append(tail)
-        rows = [r for r in digest(exchanges(pairs), {}) if r.get("k") == "fix"]
+        ok = L._action_of(calls[-1].get("response")) == "task_complete"
+        rows = [dict(r, verified=ok) for r in digest(exchanges(pairs), {}) if r.get("k") == "fix"]
         stats["files"] += 1
         if rows:
             stats["fixes"] += _write(_stamp(rows, agent, key, name, ts, src="fix:" + name), out_path)

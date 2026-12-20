@@ -853,6 +853,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   state remembers across a resume); `lessons.items` never reads that note as a rule. Backfill: `python -m
   core.worked --backfill-fixes` (idempotent; 274 fixes over 1,224 recorded rounds). Why: ONODE-80's Athena sent the
   identical refused save three times. `LESSONS_JIT=0` off. `evals/test_recall.py`.
+  **Only proven fixes are shown, and a fix that helps is shared (20 Dec 2026, after S-Code, arXiv 2612.07455: an
+  experience reaches later sessions only once approved; a shared skill once evaluators other than its publisher
+  report on it).** A fix counts only from a round that finished well (`worked.is_verified`: the round's last
+  verdict; a mined fix carries its file's own end as `verified`). Every recall is judged by what follows
+  (`record_outcome`): the next call of the same action accepted = `helped`, refused for the same rule again =
+  `missed`. A fix that helped on `SHARE_AFTER` (2) OTHER cards is shown to every project and agent meeting the rule
+  (marked "shared across projects"); one that missed `DISCREDIT_AFTER` (2) times and never helped is no longer
+  shown; a fix that has helped ranks first.
   **The two costliest rules, read round by round (16 Nov 2026):** `--costly` prints the day a rule last stood in the
   way and takes `--days` — a repaired rule keeps its old cost in the window. *Fake oracle* (49 tries): replaying the
   12 refused saves on record through the detector left 4 refused, 3 of them wrongly — an allow-list

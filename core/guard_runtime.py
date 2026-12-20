@@ -128,30 +128,47 @@ def _recall(agent: str, action: str, res_data):
     of how earlier rounds' accepted call differed from their last refused one (core/worked.fixes).
     The gate: this round meets the same rule for the JIT_AFTER-th time. Eviction: each rule's
     recall is shown once per round (kept in the guard state, so a resume remembers). ONODE-80
-    (19 Dec 2026) sent the identical refused save three times. LESSONS_JIT=0 turns it off."""
+    (19 Dec 2026) sent the identical refused save three times. LESSONS_JIT=0 turns it off.
+
+    The recall is then judged by what follows (S-Code, arXiv 2612.07455 — a shared Skill needs
+    evaluators other than its publisher): the next call of the same action accepted = it helped,
+    refused for the same rule again = it missed (core/worked.record_outcome; fixes() shares a fix that
+    helped on other cards and stops showing one that keeps missing)."""
     import os
     try:
         if not isinstance(res_data, dict) or (os.getenv("LESSONS_JIT") or "1").strip().lower() in ("0", "false", "off", "no"):
             return res_data
         from core import lessons as L
+        if not L.enabled():
+            return res_data
         out = str(res_data.get("output") or "")
-        if not L.enabled() or not (res_data.get("blocked") or L._REFUSAL.match(out)):
+        refused = bool(res_data.get("blocked") or L._REFUSAL.match(out))
+        jit = _state().setdefault("_recall", {"seen": {}, "shown": []})
+        pending = jit.setdefault("pending", {})       # action -> the recall waiting for its verdict
+        if not refused and action not in pending:
             return res_data
         from core import worked
         from core.agent_context import get_issue_key
         key = get_issue_key() or ""
         if not key:
             return res_data
+        sigs = [sig for sig, _ in L.items(out)] if refused else []
+        waiting = pending.get(action)
+        if waiting and (not refused or waiting["sig"] in sigs):
+            worked.record_outcome(agent, key, action, waiting["sig"], waiting["cards"], helped=not refused)
+            pending.pop(action, None)
+        if not refused:
+            return res_data
         after = int(os.getenv("LESSONS_JIT_AFTER") or JIT_AFTER)
-        jit = _state().setdefault("_recall", {"seen": {}, "shown": []})
         note = ""
-        for sig, _ in L.items(out):
+        for sig in sigs:
             k = f"{action}|{sig}"
             jit["seen"][k] = jit["seen"].get(k, 0) + 1
             if not note and jit["seen"][k] >= after and k not in jit["shown"]:
-                note = worked.jit_note(agent, key, action, sig)
+                note, cards = worked.jit_recall(agent, key, action, sig)
                 if note:
                     jit["shown"].append(k)
+                    pending[action] = {"sig": sig, "cards": cards}
         if note:
             res_data = dict(res_data, output=out + "\n\n" + note)
     except Exception:  # noqa: BLE001 — a memory that fails must never change what the tool answered
