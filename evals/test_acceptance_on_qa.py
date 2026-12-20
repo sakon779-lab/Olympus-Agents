@@ -176,6 +176,18 @@ check("a 429 no variable names is tied by the delivered card's own words for the
 check("…while a 502 most delivered errors answer for an inducible cause stays testable", "E2" not in bad, bad)
 B = dict(C31, business_rules=["no attempt row when the gateway is not called: a 400, or a 429 while limited"])
 check("a business rule listing several outcomes is not judged by one of its statuses", "B1" not in to.not_on_qa(B, {"ONODE-29": D29}))
+# ONODE-86 (20 Dec 2026): E1 (the shared limiter's 429) at unit, B2 restating it stayed acceptance —
+# Athena had to write a burst row, Artemis spent his round failing to trip a limiter QA lifts
+B86 = dict(C31, business_rules=['The rate limit uses the SAME limiter instances as GET /passes/{id}. '
+                                'A refused request answers 429 {"detail": "too many requests"} before any validation.'])
+bad86 = to.not_on_qa(B86, {"ONODE-29": D29, "ONODE-16": D16})
+check("a business rule whose ONLY stated outcome is the lifted 429 is not on QA", "B1" in bad86, bad86)
+check("…and acceptance_not_on_qa names it with the unit move",
+      any(s.startswith("B1 ") and '"B1": "unit"' in s for s in to.acceptance_not_on_qa(B86, {"ONODE-29": D29})))
+B0 = dict(C31, business_rules=["the plate is compared after trim; a mismatch answers 404 like a missing pass"])
+check("a business rule with an inducible outcome stays acceptance", "B1" not in to.not_on_qa(B0, {"ONODE-29": D29}))
+check("a business rule that states no status is not judged",
+      "B1" not in to.not_on_qa(dict(C31, business_rules=["the limiter is keyed on the source IP only"]), {"ONODE-29": D29}))
 
 print("\n== 3. a move this rule forces does not count against revision.acceptance_kept ==")
 import core.tools.apollo_client as ac  # noqa: E402

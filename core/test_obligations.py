@@ -362,6 +362,7 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
 _ENV_NAME = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-])")
 _STATUS_AFTER_ARROW = re.compile(r"→\s*(\d{3})\b")
 _OUTCOME = re.compile(r'→\s*(\d{3})\s*"([^"]*)"')
+_ERROR_STATUS = re.compile(r"(?<![\w./-])([45]\d\d)(?![\w./-])")
 
 
 def lifted_on_qa(contract: Optional[dict]) -> set:
@@ -554,8 +555,19 @@ def _lifted_not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None
             out[o.id] = (f"it answers {sig[0][0]} \"{sig[0][1]}\" — the mechanism a delivered contract "
                          f"says the QA stack lifts")
             continue
-        if o.kind != "X":
+        if o.kind == "B":
             # a business rule lists several outcomes ("400, or 503 while the breaker is open") —
+            # judged only when EVERY error status it states is one only the lifted mechanism
+            # produces. ONODE-86 (20 Dec 2026): E1 (the shared limiter's 429) went to unit, B2 said
+            # "a refused request answers 429 … before any validation" and stayed acceptance; Covers
+            # made Athena write a burst row, and Artemis spent his whole round failing to trip a
+            # limiter QA lifts on purpose.
+            codes = set(_ERROR_STATUS.findall(o.text))
+            if codes and only_lifted and codes <= only_lifted:
+                out[o.id] = (f"every outcome it states ({', '.join(sorted(codes))}) is one only the "
+                             f"mechanism the project's qa_isolation lifts on QA produces")
+            continue
+        if o.kind != "X":
             # only a single-scenario edge case is judged by the status it expects
             continue
         hit = sorted(c for c in only_lifted if re.search(rf"\b{c}\b", o.text))
