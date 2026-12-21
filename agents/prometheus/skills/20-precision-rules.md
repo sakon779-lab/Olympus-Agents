@@ -93,6 +93,12 @@
     rows in those cards' CSVs and its Artemis those tests in their specs, in this card's PR, and
     the whole suite is green before anything is published. A revision that reaches you as
     "QA red in other cards' delivered suites" names the cards and CaseIDs to declare.
+    Changing what an endpoint that already ships ANSWERS is the common case: a field masked,
+    rounded, redacted, renamed. Every delivered row that reads that field in that answer goes
+    stale (ONODE-88 masked the plate of GET /passes/{id}; ten rows of six cards found out only
+    after the merge). Say the change in the field's description ("plate: string (MASKED …)"),
+    and the save names those rows for you to declare; a field you do not change says so
+    ("unchanged").
     **The same holds for the DEVELOPER's delivered tests** (the unit tests in the project repo). A
     test that is on origin/main is the spec: the developer will not edit it, and an obligation that
     asks for the opposite of what it asserts cannot be met (ONODE-69: the card removed a folder six

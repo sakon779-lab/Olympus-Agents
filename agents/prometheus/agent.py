@@ -1123,35 +1123,55 @@ def _delivered_csvs() -> dict:
 
 
 def _check_rows_a_header_breaks(contract: dict) -> list:
-    """contract.delivered_rows_affected (ONODE-42, 9 Nov 2026): a request header this contract
-    newly requires breaks every delivered row that calls the endpoint without it. Those rows are
-    named here, at the save, so this card's round amends them (`modifies.cards`) instead of a run
-    finding three cards red at once and stopping as ENVIRONMENT RED. Fails open without the QA
-    clone."""
-    from core.amend_scope import required_headers, rows_missing_header
+    """contract.delivered_rows_affected: a change this contract makes to an endpoint that already
+    ships breaks the delivered rows that relied on the old answer. Those rows are named here, at the
+    save, so this card's round amends them (`modifies.cards`) in the SAME PR as the code, instead of
+    a run after the merge finding other cards red. Two kinds: a request header this contract newly
+    requires (ONODE-42, 9 Nov 2026: rows calling the endpoint without it), and a response field it
+    transforms (ONODE-88, 20 Dec 2026: the plate masked; 10 rows of 6 cards expected it in clear and
+    main stayed red for a round). Fails open without the QA clone."""
+    from core.amend_scope import (changed_fields, required_headers, rows_missing_header,
+                                  rows_reading_changed_field)
     key = str(contract.get("ticket") or "").strip().upper()
     delivered = _delivered(key)
-    if not required_headers(contract, delivered):
+    headers_req = required_headers(contract, delivered)
+    fields_ch = changed_fields(contract, delivered)
+    if not headers_req and not fields_ch:
         return []
     try:
         csvs = _delivered_csvs()
     except Exception:  # noqa: BLE001 — a check that cannot run is not a finding
         return []
-    missing = rows_missing_header(contract, delivered, csvs)
-    if not missing:
-        return []
-    headers = sorted({h for hs in required_headers(contract, delivered).values() for h in hs})
-    own = missing.pop(key, None)
     out = []
+    missing = rows_missing_header(contract, delivered, csvs) if headers_req else {}
     if missing:
-        out.append(f"delivered rows call the endpoint without {', '.join(headers)} and will answer the new "
-                   f"error once this card ships: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(missing.items()))
-                   + f". Declare them so this card's round amends them (they send the header, their "
-                   f"expectation unchanged): \"modifies\": {{\"cards\": {json.dumps(dict(sorted(missing.items())))}}}"
-                   f" — merged with any cards already declared.")
-    if own:
-        out.append(f"this card's own delivered rows {own} call it without {', '.join(headers)}: declare "
-                   f"them in \"modifies\": {{\"cases\": {json.dumps(own)}}}.")
+        headers = sorted({h for hs in headers_req.values() for h in hs})
+        own = missing.pop(key, None)
+        if missing:
+            out.append(f"delivered rows call the endpoint without {', '.join(headers)} and will answer the new "
+                       f"error once this card ships: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(missing.items()))
+                       + f". Declare them so this card's round amends them (they send the header, their "
+                       f"expectation unchanged): \"modifies\": {{\"cards\": {json.dumps(dict(sorted(missing.items())))}}}"
+                       f" — merged with any cards already declared.")
+        if own:
+            out.append(f"this card's own delivered rows {own} call it without {', '.join(headers)}: declare "
+                       f"them in \"modifies\": {{\"cases\": {json.dumps(own)}}}.")
+    reading = rows_reading_changed_field(contract, delivered, csvs) if fields_ch else {}
+    if reading:
+        what = "; ".join(f"{m} {p} {name}: was \"{old}\", now \"{new}\""
+                         for (m, p), fs in sorted(fields_ch.items()) for name, (old, new) in sorted(fs.items()))
+        own = reading.pop(key, None)
+        if reading:
+            out.append(f"this contract changes a response field that already ships ({what}). These delivered rows "
+                       f"expect the old value in that answer and will turn red once this card ships: "
+                       + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(reading.items()))
+                       + f". Declare them so this card's round amends them in the same PR as the code, and say in "
+                       f"the contract what each must now expect: \"modifies\": {{\"cards\": "
+                       f"{json.dumps(dict(sorted(reading.items())))}}} — merged with any cards already declared. "
+                       f"If the field does NOT change, say so in its description (\"unchanged\").")
+        if own:
+            out.append(f"this card's own delivered rows {own} expect the old value of the field it changes "
+                       f"({what}): declare them in \"modifies\": {{\"cases\": {json.dumps(own)}}}.")
     return out
 
 

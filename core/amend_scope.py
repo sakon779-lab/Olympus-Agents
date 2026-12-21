@@ -345,9 +345,11 @@ def failure_fields(path: str) -> list:
     return out
 
 
-def same_change(paths, contract) -> list:
+def same_change(paths, contract, added=None) -> list:
     """The response fields when EVERY failing test of these reports differs in exactly the same
-    field(s) (at most SAME_CHANGE_MAX_FIELDS), each named in the card's contract — else []."""
+    field(s) (at most SAME_CHANGE_MAX_FIELDS), each named in the card's contract AND — when the
+    card's merged source is readable (`added`, card_added_source) — in a line that source ADDED.
+    The contract alone is weak evidence: `plate` is in almost every ONODE contract. Else []."""
     rows = [r for p in (paths or []) for r in failure_fields(p)]
     if not rows:
         return []
@@ -359,9 +361,58 @@ def same_change(paths, contract) -> list:
         return []
     import json
     text = json.dumps(contract or {}, ensure_ascii=False)
-    if not all(re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", text) for f in fields):
-        return []
+    for f in fields:
+        word = re.compile(rf"(?<![\w-]){re.escape(f)}(?![\w-])")
+        # the source must GIVE the field a value (`plate: maskTxnId(row.plate)`), not merely
+        # mention it: ONODE-86 added `plate` to SQL and checks, ONODE-72 too, and neither
+        # changes what GET /passes/{id} answers. A type annotation (`plate: string;`) is not a value.
+        # an object key (`plate: …`, `"plate": …`) or a property write (`.plate = …`,
+        # `["plate"] = …`) — never a local variable of the same name (`const plate = …`)
+        e = re.escape(f)
+        sets = re.compile(rf"(?:(?<![\w.-])['\"]?{e}['\"]?\s*:(?!:)|\.{e}\s*=(?!=)|\[['\"]{e}['\"]\]\s*=(?!=))\s*"
+                          rf"(?!(?:string|number|boolean|null|undefined|any|unknown|Date)\b\s*[;,|)]?\s*$)\S",
+                          re.MULTILINE)
+        if not word.search(text) or (added is not None and not sets.search(added)):
+            return []
     return sorted(fields)
+
+
+_NOT_SOURCE = re.compile(r"(^|/)(tests?|__tests__|e2e|\.olympus|docs?|migrations|db/changelog)/|"
+                         r"\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|\.(md|json|csv|ya?ml|sql)$",
+                         re.IGNORECASE)
+
+
+def card_added_source(key, base: str = "main"):
+    """The source lines the card's commits on origin/<base> ADDED (tests, contracts, docs and data
+    files left out), from the project's dev clone — None when it cannot be read (no clone, origin
+    silent), "" when the card has no commit there."""
+    import subprocess
+    try:
+        from core.contract_store import writer_workspace
+        from core.tools.git_ops import fetch_origin
+        ws = writer_workspace(key)
+        import os
+        if not os.path.isdir(os.path.join(ws, ".git")) or not fetch_origin(ws, base):
+            return None
+        k = re.escape(_norm_key(key))
+        shas = subprocess.run(["git", "-C", ws, "log", f"origin/{base}", "--no-merges", "-E", "-i",
+                               f"--grep={k}([^0-9]|$)", "--format=%H"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60).stdout.split()
+        out, keep = [], False
+        for sha in shas[:50]:
+            diff = subprocess.run(["git", "-C", ws, "show", "--format=", "--unified=0", sha],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=60).stdout
+            for line in diff.splitlines():
+                if line.startswith("+++ "):
+                    path = line[4:].strip()
+                    path = path[2:] if path.startswith("b/") else path
+                    keep = path != "/dev/null" and not _NOT_SOURCE.search(path)
+                elif keep and line.startswith("+"):
+                    out.append(line[1:])
+        return "\n".join(out)
+    except Exception:  # noqa: BLE001 — unreadable = no evidence either way
+        return None
 
 
 def format_same_change(fields, n: int) -> str:
@@ -374,7 +425,7 @@ def has_same_change(text) -> bool:
     return "SAME CHANGE:" in str(text or "")
 
 
-def failures_section(workspace: str, since: float, contract=None) -> str:
+def failures_section(workspace: str, since: float, contract=None, added=None) -> str:
     """Every failing test from the Playwright JSON reports a run under `workspace` wrote — the gate's
     text is truncated, and the red-elsewhere / environment-red judgement needs the whole list
     (7 Nov 2026) — plus the SAME CHANGE line when one field explains every failure."""
@@ -392,7 +443,7 @@ def failures_section(workspace: str, since: float, contract=None) -> str:
         return ""
     out = (f"\nFailing tests ({len(lines)}, from the JSON report; the gate's text above is truncated):\n"
            + "\n".join(f"  {ln}" for ln in lines))
-    fields = same_change(paths, contract) if contract else []
+    fields = same_change(paths, contract, added) if contract else []
     if fields:
         out += "\n" + format_same_change(fields, len(lines))
     return out
@@ -662,6 +713,146 @@ def rows_missing_header(contract, delivered, csv_rows: dict) -> dict:
                 continue
             for (method, path), names in req.items():
                 if _endpoint_re(method, path).search(text) and not any(n.lower() in text.lower() for n in names):
+                    out.setdefault(card, []).append(case)
+                    break
+    return out
+
+
+# ─────────────────────────────── rows a changed response field breaks (ONODE-88) ─────
+# ONODE-88 (20 Dec 2026) masked the plate GET /passes/{id} answers. Ten delivered rows of six cards
+# expected the plate in clear in that 200 body; nobody named them until the QA regression after the
+# merge went red, and main stayed red for a round. The contract already said it — "plate: string
+# (MASKED with maskTxnId — this card's only change)" against the delivered "plate: string" — and the
+# delivered CSVs say which rows read that field in that answer. Re-worded descriptions are the norm
+# (39 ONODE contracts re-state their bodies in new words 15 times), so a field counts as CHANGED only
+# when its new description carries a transformation word the delivered one did not, and never when
+# it says "unchanged".
+_CHANGE_MARKER = re.compile(
+    r"\b(mask\w*|redact\w*|hash\w*|truncat\w*|round(?:ed|s)?|encrypt\w*|obfuscat\w*|"
+    r"no longer|instead|changed|replac\w*|this card)\b", re.IGNORECASE)
+
+
+def body_fields(body) -> dict:
+    """{field: description} of a prose body schema — `object of {id: number, plate: string (…), …}`.
+    Nested braces/brackets stay inside their field; an unreadable body gives {}."""
+    s = str(body or "")
+    i = s.find("{")
+    if i < 0:
+        return {}
+    depth, j = 0, len(s)
+    for k in range(i, len(s)):
+        if s[k] in "{[(":
+            depth += 1
+        elif s[k] in "}])":
+            depth -= 1
+            if depth == 0:
+                j = k
+                break
+    parts, depth, cur = [], 0, ""
+    for ch in s[i + 1:j]:
+        if ch in "{[(":
+            depth += 1
+        elif ch in "}])":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    out = {}
+    for p in parts:
+        m = re.match(r"\s*['\"]?([A-Za-z_]\w*)['\"]?\s*:\s*(.*)$", p, re.S)
+        if m:
+            out[m.group(1)] = " ".join(m.group(2).split())
+    return out
+
+
+def _success_of(contract) -> dict:
+    """{(METHOD, path): (status, {field: description})} for every HTTP endpoint with a body schema."""
+    out = {}
+    for e in (contract or {}).get("endpoints") or []:
+        if not isinstance(e, dict) or not e.get("path"):
+            continue
+        method = str(e.get("method") or "").upper()
+        if method in ("", "SCRIPT"):
+            continue
+        succ = e.get("success")
+        if isinstance(succ, dict):
+            status, body = succ.get("status") or 200, succ.get("body")
+        else:
+            status, body = 200, succ
+        fields = body_fields(body)
+        if fields:
+            out[(method, str(e["path"]))] = (str(status), fields)
+    return out
+
+
+def _markers(text) -> set:
+    return {m.group(1).lower()[:4] for m in _CHANGE_MARKER.finditer(str(text or ""))}
+
+
+def changed_fields(contract, delivered) -> dict:
+    """{(METHOD, path): {field: (delivered description, new description)}} — response fields of an
+    endpoint that already SHIPS which this contract transforms. Compared with the NEWEST delivered
+    contract of that endpoint (`delivered` is newest-first, as contract_store gives it)."""
+    own = str((contract or {}).get("ticket") or "").upper()
+    mine = _success_of(contract)
+    out = {}
+    for ep, (_status, fields) in mine.items():
+        # every delivered description of the endpoint's body, newest first: a transformation one
+        # of them already states is not this card's (ONODE-42 re-stated the reconciliation list
+        # with "masked", which ONODE-29 had shipped; the newest before it just did not say so)
+        olds = [_success_of(c).get(ep)[1] for key, c in (delivered or {}).items()
+                if str(key).upper() != own and isinstance(c, dict) and _success_of(c).get(ep)]
+        if not olds:
+            continue
+        for name, desc in fields.items():
+            befores = [o[name] for o in olds if name in o]
+            if not befores or "unchanged" in desc.lower() or desc.lower() == befores[0].lower():
+                continue
+            if _markers(desc) - set().union(*(_markers(b) for b in befores)):
+                out.setdefault(ep, {})[name] = (befores[0], desc)
+    return out
+
+
+def _literal_paths(*contracts) -> set:
+    return {str(e.get("path")) for c in contracts if isinstance(c, dict)
+            for e in c.get("endpoints") or [] if isinstance(e, dict) and e.get("path")
+            and "{" not in str(e.get("path")) and ":" not in str(e.get("path"))}
+
+
+def rows_reading_changed_field(contract, delivered, csv_rows: dict) -> dict:
+    """{card: [CaseID]} — delivered rows that call an endpoint whose response field this contract
+    transforms, and expect that field in the endpoint's success answer, not yet declared (own card:
+    modifies.cases; other cards: modifies.cards). A row that only reaches a sibling literal path
+    (`/passes/reconciliation` for `/passes/{id}`), or names the field in another answer (a 201, a
+    400 detail), is not one of them."""
+    ch = changed_fields(contract, delivered)
+    if not ch:
+        return {}
+    status_of = {ep: st for ep, (st, _f) in _success_of(contract).items()}
+    literals = _literal_paths(contract, *(delivered or {}).values())
+    own = str((contract or {}).get("ticket") or "").upper()
+    decl = declared(contract)
+    out = {}
+    for card, rows in (csv_rows or {}).items():
+        card = _norm_key(card)
+        done = set(decl["cases"] if card == own else decl["cards"].get(card, []))
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            case = str(row.get("CaseID") or "").strip()
+            if not case or case in done:
+                continue
+            calls = " ".join(str(row.get(k) or "") for k in ("Steps", "PreRequisites"))
+            answers = str(row.get("ExpectedResult") or "").split("|")
+            for (method, path), fields in ch.items():
+                hits = [m.group(0).split(None, 1)[-1] for m in _endpoint_re(method, path).finditer(calls)]
+                if not any(h not in literals for h in hits):
+                    continue
+                ok = [a for a in answers if re.match(rf"\s*HTTP\s+{re.escape(status_of.get((method, path), '200'))}\b", a)]
+                if any(re.search(rf"(?<![\w-])['\"]?{re.escape(f)}['\"]?\s*[:=]", a) for a in ok for f in fields):
                     out.setdefault(card, []).append(case)
                     break
     return out

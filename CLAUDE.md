@@ -1200,6 +1200,19 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   one), which clears the environment verdict in Artemis's hook; and the no-QA-work path
   (`on_deploy_done` → `ci.regression_now`, which now appends the full failure list) turns a red in other
   cards' suites into the same one cross-card revision. `evals/test_same_change.py`.
+  **Named at the design, before the merge (21 Dec 2026).** `contract.delivered_rows_affected` now also
+  covers a response field the contract TRANSFORMS on an endpoint that ships (`amend_scope.changed_fields`:
+  the field's new description carries a transformation word — masked, redacted, rounded, no longer… — that
+  no delivered description of it has, and does not say "unchanged"; re-worded bodies are the norm, so
+  wording alone never counts): every delivered row whose 200 answer of that endpoint names the field
+  (`rows_reading_changed_field`; sibling literal paths and other statuses left out) must be in
+  `modifies.cards`/`cases` at Prometheus's save. Over the 39 delivered ONODE contracts it flags only
+  ONODE-88, and on QA main before ONODE-88 it names its 10 red rows plus ONODE-12 TC-004, whose row also
+  expects the clear plate (its spec simply did not assert it). And SAME CHANGE is tightened: when the
+  card's merged source is readable (`card_added_source`: its commits on origin/main, tests/contracts/data
+  left out) a line must GIVE the field a value — an object key or a property write, never a local
+  variable, a type annotation or SQL text (`plate` is in nearly every ONODE contract; ONODE-86/72 no
+  longer explain a plate red).
 
 ### A project's database is versioned by a tool its repo declares (16 Nov 2026, `core/migrations.py`)
 

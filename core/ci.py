@@ -107,7 +107,9 @@ def _run_locally(issue_key: str, all_gates: bool = True) -> str:
     try:
         from core.amend_scope import failures_section
         from core.tools.apollo_client import get_design_contract
-        report += failures_section(ws, started, get_design_contract(issue_key) if issue_key else None)
+        from core.amend_scope import card_added_source
+        _c = get_design_contract(issue_key) if issue_key else None
+        report += failures_section(ws, started, _c, card_added_source(issue_key) if _c else None)
     except Exception as e:  # noqa: BLE001 — the verdict stands without the list
         report += f"\n⚠️ failing tests not listed: {e}"
     return report + "\n" + _ingest(os.path.join(ws, "results"), source="olympus", since=started)

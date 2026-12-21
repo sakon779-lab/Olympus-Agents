@@ -160,6 +160,102 @@ from core import guard_hooks  # noqa: E402
 check("the tests-must-pass hook asks has_same_change before calling it the environment",
       "has_same_change(out)" in inspect.getsource(guard_hooks))
 
+print("\n== 6. the card's merged source must GIVE the field a value (21 Dec 2026) ==")
+# `plate` is in almost every ONODE contract; the contract alone let ONODE-86/72 (SQL and checks on
+# the plate, no change to what GET /passes/{id} answers) explain a plate red.
+check("added=None (no clone) → the contract alone decides, as before", am.same_change([path], CONTRACT, None) == ["plate"])
+check("an object key set in the added source → same change",
+      am.same_change([path], CONTRACT, "    plate: maskTxnId(row.plate),") == ["plate"])
+check("a property write counts (`out.plate = mask(p)`)", am.same_change([path], CONTRACT, "out.plate = mask(p);") == ["plate"])
+check("a local variable of the same name does not (`const plate = req.query.plate`)",
+      am.same_change([path], CONTRACT, "const plate = String(req.query.plate ?? '');") == [])
+check("a type annotation does not (`plate: string;`)", am.same_change([path], CONTRACT, "  plate: string;") == [])
+check("SQL text naming the column does not", am.same_change(
+    [path], CONTRACT, "'SELECT id FROM passes WHERE id = $1 AND plate = $2'") == [])
+check("the card added nothing ('' = no commit) → not its change", am.same_change([path], CONTRACT, "") == [])
+check("the section passes the evidence through",
+      not am.has_same_change(am.failures_section(ws, 0, CONTRACT, "const plate = 1;"))
+      and am.has_same_change(am.failures_section(ws, 0, CONTRACT, "plate: maskTxnId(row.plate),")))
+check("source filter: tests, contracts and data files are not the card's source",
+      all(am._NOT_SOURCE.search(p) for p in ("tests/a.test.ts", ".olympus/contracts/ONODE-88.json",
+                                             "src/x.spec.ts", "db/changelog/cards/ONODE-72.sql", "docs/a.md"))
+      and not any(am._NOT_SOURCE.search(p) for p in ("src/routes/passes.ts", "app/main.py")))
+
+print("\n== 7. at the DESIGN: rows that read a response field this contract transforms ==")
+OLD10 = {"ticket": "ONODE-10", "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {
+    "status": 200, "body": "object of {id: number, plate: string, txn_id: string, status: string}"}}]}
+OLD32 = {"ticket": "ONODE-32", "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {
+    "status": 200, "body": "object of {id: number, plate: string, txn_id: string (MASKED — \"****\" + last 2), status: string}"}}]}
+RECON = {"ticket": "ONODE-16", "endpoints": [{"method": "GET", "path": "/passes/reconciliation", "success": {
+    "status": 200, "body": "object of {checked: number, suspicious: list of {plate: string}}"}}]}
+DELIVERED = {"ONODE-32": OLD32, "ONODE-16": RECON, "ONODE-10": OLD10}     # newest first
+C88 = {"ticket": "ONODE-88", "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {
+    "status": 200, "body": "object of {id: number, plate: string (MASKED with maskTxnId — this card's only change), "
+                          "txn_id: string (masked, unchanged), status: string}"}}]}
+ch88 = am.changed_fields(C88, DELIVERED)
+check("plate is changed (a transformation word no delivered description has)",
+      set(ch88.get(("GET", "/passes/{id}"), {})) == {"plate"}, ch88)
+check("txn_id is not (it says unchanged; and masked was already shipped by ONODE-32)",
+      "txn_id" not in ch88.get(("GET", "/passes/{id}"), {}))
+RESTATED = {"ticket": "ONODE-90", "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {
+    "status": 200, "body": "object of {id: number, plate: string, txn_id: string (masked), status: string|null}"}}]}
+check("a body re-stated in new words (no new transformation) changes nothing",
+      am.changed_fields(RESTATED, DELIVERED) == {}, am.changed_fields(RESTATED, DELIVERED))
+check("a transformation an OLDER delivered contract already states is not new",
+      am.changed_fields({"ticket": "ONODE-91", "endpoints": [{"method": "GET", "path": "/passes/{id}", "success": {
+          "status": 200, "body": "object of {txn_id: string (masked to ****xy)}"}}]},
+          {"ONODE-58": OLD10, "ONODE-32": OLD32}) == {})
+check("a new endpoint (nothing delivered) changes nothing",
+      am.changed_fields({"ticket": "ONODE-92", "endpoints": [{"method": "GET", "path": "/passes/{id}/history",
+                                                              "success": {"status": 200, "body": "object of {plate: string (masked)}"}}]},
+                        DELIVERED) == {})
+
+
+def row(case, steps, expected):
+    return {"CaseID": case, "Steps": steps, "ExpectedResult": expected}
+
+
+CSVS = {
+    "ONODE-10": [row("TC-006", "Call GET /passes/{id} using the id returned by the setup",
+                     "HTTP 200 OK. JSON contains {'id': <dynamic_id>, 'plate': 'ABC123', 'status': 'ACTIVE'}"),
+                 row("TC-001", "Call GET /passes/0", "HTTP 404 Not Found. JSON contains {'detail': 'pass not found'}")],
+    "ONODE-12": [row("TC-004", "Call POST /passes with JSON {'plate': ' P1 '} | Call GET /passes/{id}",
+                     "HTTP 201 Created. JSON contains {'plate': 'P1'} | HTTP 200 OK. JSON contains {'plate': 'P1'}"),
+                 row("TC-005", "Call POST /passes with JSON {'plate': 'P1'} | Call GET /passes/{id}",
+                     "HTTP 201 Created. JSON contains {'plate': 'P1'} | HTTP 200 OK. JSON contains {'status': 'ACTIVE'}")],
+    "ONODE-16": [row("TC-014", "Call GET /passes/reconciliation", "HTTP 200 OK. JSON contains {'suspicious': [{'plate': 'P1'}]}")],
+    "ONODE-86": [row("TC-006", "Call GET /passes/{id} then GET /passes/{id}/cancellation without plate",
+                     "HTTP 400 Bad Request. JSON contains {'detail': 'plate is required'}")],
+    "ONODE-88": [row("TC-009", "Call GET /passes/{id}", "HTTP 200 OK. JSON contains {'plate': 'ABC123'}")],
+}
+got = am.rows_reading_changed_field(C88, DELIVERED, CSVS)
+check("names the rows whose 200 answer of GET /passes/{id} expects plate (both steps of a two-step row read)",
+      got == {"ONODE-10": ["TC-006"], "ONODE-12": ["TC-004"], "ONODE-88": ["TC-009"]}, got)
+check("...not a 404 row, not a row that only checks status, not /passes/reconciliation, not a 400 detail",
+      "ONODE-16" not in got and "ONODE-86" not in got and "TC-005" not in got.get("ONODE-12", []))
+declared88 = dict(C88, modifies={"cards": {"ONODE-10": ["TC-006"], "ONODE-12": ["TC-004"]}, "cases": ["TC-009"]})
+check("declared rows (modifies.cards / own modifies.cases) are not named again",
+      am.rows_reading_changed_field(declared88, DELIVERED, CSVS) == {})
+
+print("\n== 8. Prometheus's save refuses until they are declared ==")
+from agents.prometheus import agent as prom  # noqa: E402
+orig_p = (prom._delivered, prom._delivered_csvs)
+prom._delivered = lambda key: DELIVERED
+prom._delivered_csvs = lambda: CSVS
+try:
+    errs = prom._check_rows_a_header_breaks(C88)
+    joined = " ".join(errs)
+    check("two refusals: other cards' rows (modifies.cards) and the card's own (modifies.cases)",
+          len(errs) == 2 and '"ONODE-10": ["TC-006"]' in joined and '"cases": ["TC-009"]' in joined, errs)
+    check("the refusal says what changed and the honest way out (\"unchanged\")",
+          'plate: was "string"' in joined and "unchanged" in joined)
+    check("declared → no refusal", prom._check_rows_a_header_breaks(declared88) == [])
+    check("a re-stated body → no refusal (nothing changed)", prom._check_rows_a_header_breaks(RESTATED) == [])
+    prom._delivered_csvs = lambda: (_ for _ in ()).throw(RuntimeError("no QA clone"))
+    check("no QA clone → fails open", prom._check_rows_a_header_breaks(C88) == [])
+finally:
+    prom._delivered, prom._delivered_csvs = orig_p
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} failure(s)")

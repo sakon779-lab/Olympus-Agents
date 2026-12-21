@@ -565,8 +565,12 @@ def _failures_section(workspace: str, since: float) -> str:
         key = get_issue_key() or ""
         contract = get_design_contract(key) if key else None
     except Exception:  # noqa: BLE001 — no contract = no SAME CHANGE line, the list as before
-        contract = None
-    return failures_section(workspace, since, contract)
+        key, contract = "", None
+    added = None
+    if contract:
+        from core.amend_scope import card_added_source
+        added = card_added_source(key)
+    return failures_section(workspace, since, contract, added)
 
 
 def _sync_run_results(workspace: str, since: float) -> str:
