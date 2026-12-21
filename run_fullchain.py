@@ -91,6 +91,10 @@ if __name__ == "__main__":
     base_threads = threading.active_count()  # baseline before any handler runs
     print(f"🚀 Full chain: {key} | entry = {entry} | run_id = {run_id} | "
           f"Redis store = {BUS.store.name} | base threads = {base_threads}", flush=True)
+    # the bus log is the durable store's (Redis), shared by every run and capped at 500: its
+    # length and its last entries are everybody's. Count THIS run's events by id (
+    # 21 Dec 2026: ONODE-82/83 printed "500 events" and other runs' event types all along).
+    before = {e.get("id") for e in BUS.log}
     payload = {"issue_key": key, "run_id": run_id}
     if why:
         payload.update({"gaps": [why], "summary": "a revision requested by a person",
@@ -103,9 +107,10 @@ if __name__ == "__main__":
     quiet = 0
     while True:
         time.sleep(10)
-        n = len(BUS.log)
+        mine = [e for e in BUS.log if e.get("id") not in before]
+        n = len(mine)
         active = threading.active_count() - base_threads  # handler threads still running
-        recent = [e["type"] for e in BUS.log[-3:]]
+        recent = [e["type"] for e in mine[-3:]]
         print(f"   … {n} events | {active} handler-thread(s) busy | recent: {recent}", flush=True)
         quiet = quiet + 1 if active <= 0 else 0
         if quiet >= 6:  # ~60s with no handler running → paused at PR merge, or done
