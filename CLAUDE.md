@@ -896,6 +896,22 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   says so, and sends a rule only a fixed calendar date can show (month-end, leap year) to `unit`: Athena's gate
   still refuses absolute timestamps in a QA row. `evals/test_date_examples.py`,
   `evals/incidents/2026-11-16-onode58-dates.md`.
+- **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
+  From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
+  correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is
+  machine only; gates 1/2 are DECIDED by machine checks and the LLM only advises after they pass; gate 3 =
+  repo gates (reject in every mode) + rules-as-code + the LLM reviewer, who decides. Each verdict → one row
+  (`logs/gates/verdicts.jsonl` + Postgres `gate_verdicts`): gate (gate0 / gate1-pre = Prometheus's publish-time
+  run / gate1 / gate2 / gate3), engine (code | llm), check, verdict, blocking, reasons, artifact FINGERPRINT
+  (contract / CSV rows / diff / card text), round_no (nth distinct artifact of the card at that gate), run_id,
+  mode. Themis's `_logged` decorator records each review (the advisor's own verdict too, `_advice`, dropped from
+  the result after); `on_code_ready_review` records the repo gates on the same diff; `card_readiness` gate 0.
+  `python -m core.gate_verdicts [P]` = per gate and engine, and on artifacts BOTH engines judged: rejected by
+  code alone / LLM alone / both (unique catch) and flips (one engine, one artifact, both verdicts = noise).
+  `--backfill` reads `logs/themis` (engine inferred from the machine paths' own summaries, marked backfilled).
+  Recording never changes a verdict; an eval's verdicts stay out unless it names `GATE_VERDICTS_DIR`
+  (`_is_eval`: gate 0 decides before any LLM call, so the lessons' "an LLM call was recorded" test does not
+  fit). Nothing is demoted on these numbers yet — that waits for data. `evals/test_gate_verdicts.py`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the

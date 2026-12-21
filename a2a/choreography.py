@@ -830,6 +830,12 @@ def on_code_ready_review(event):
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from core.tools.repo_gates import run_repo_gates, format_gate_report, GATES_FILE
     gate_res = run_repo_gates(settings.AGENT_WORKSPACE)
+    # OLY-51: the repo gates' own verdict on this diff, next to the reviewer's (core/gate_verdicts)
+    from core import gate_verdicts as _gv
+    if gate_res.get("declared"):
+        _gv.record(key, "gate3", bool(gate_res.get("ok")), "code", check="repo-gates", blocking=True,
+                   reasons=[r.get("name") for r in gate_res.get("results") or [] if r.get("status") == "failed"],
+                   artifact=diff, mode=mode)
 
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import review_code

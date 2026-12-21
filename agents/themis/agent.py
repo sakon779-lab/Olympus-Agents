@@ -70,14 +70,42 @@ def _review_log(checkpoint: str, issue_key: str):
 
 def _logged(checkpoint: str):
     """Wrap a review function so its whole run streams into a per-review log file.
-    The ticket key is the first positional arg on every review_* function."""
+    The ticket key is the first positional arg on every review_* function.
+
+    Every verdict is also recorded with the engine that reached it and the artifact it saw
+    (core/gate_verdicts, OLY-51): the machine half and, on gates 1/2, the LLM advisor's own verdict.
+    Recording never changes the result."""
     def deco(fn):
         @functools.wraps(fn)
         def wrapper(issue_key, *args, **kwargs):
+            from core import gate_verdicts as _gv
+            _gv.seen(None)
             with _review_log(checkpoint, (issue_key or "").strip().upper() or "UNKNOWN"):
-                return fn(issue_key, *args, **kwargs)
+                res = fn(issue_key, *args, **kwargs)
+            _record_verdicts(checkpoint, issue_key, res, pre_ui=bool(kwargs.get("pre_ui") or
+                                                                      (checkpoint == "design" and args and args[0])))
+            return res
         return wrapper
     return deco
+
+
+_GATE_OF_CHECKPOINT = {"design": "gate1", "tests": "gate2", "code": "gate3"}
+
+
+def _record_verdicts(checkpoint: str, issue_key, res, pre_ui: bool = False) -> None:
+    try:
+        from core import gate_verdicts as _gv
+        if not isinstance(res, dict):
+            return
+        gate = "gate1-pre" if checkpoint == "design" and pre_ui else _GATE_OF_CHECKPOINT.get(checkpoint, checkpoint)
+        _gv.record(issue_key, gate, res.get("verdict"), res.get("engine") or "code",
+                   check=res.get("check") or "", blocking=True, reasons=res.get("gaps") or [])
+        advice = res.pop("_advice", None)
+        if isinstance(advice, dict):
+            _gv.record(issue_key, gate, advice.get("verdict"), "llm", check="advisor", blocking=False,
+                       reasons=advice.get("gaps") or [])
+    except Exception:  # noqa: BLE001 — a measurement never touches the verdict
+        pass
 
 _SKILLS_DIR = os.path.join(os.path.dirname(__file__), "skills")
 REQUIRED_KEYS = ["endpoints", "success", "error_contract", "business_rules",
@@ -279,8 +307,10 @@ def _result(checkpoint: str, verdict_obj: dict) -> dict:
         logger.info(f"📝 Themis[{checkpoint}] walked {len(notes)} item(s): "
                     + " | ".join(str(n)[:90] for n in notes[:12])
                     + (f" | (+{len(notes) - 12} more)" if len(notes) > 12 else ""))
+    engine = verdict_obj.get("engine") or "code"
     return {"checkpoint": checkpoint, "approved": approved, "verdict": verdict_obj["verdict"],
-            "gaps": verdict_obj["gaps"], "notes": notes, "summary": verdict_obj["summary"]}
+            "gaps": verdict_obj["gaps"], "notes": notes, "summary": verdict_obj["summary"],
+            "engine": engine, "check": "judge" if engine == "llm" else str(verdict_obj["summary"] or "")[:80]}
 
 
 def _requirement(issue_key: str) -> str:
@@ -494,6 +524,8 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
     issue_key = issue_key.strip().upper()
     settings.CURRENT_AGENT_NAME = "Themis"
     contract = get_design_contract(issue_key)
+    from core.gate_verdicts import seen as _seen
+    _seen(contract)
 
     if not contract:
         return _result("design", {"verdict": "REJECT",
@@ -647,6 +679,7 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
                            (f"; advisory: {advice['summary']}" if advice["verdict"] != "APPROVE"
                             and advice.get("summary") else "")}
     res = _result("design", approved)
+    res["_advice"] = advice   # recorded as the LLM advisor's own verdict (core/gate_verdicts), then dropped
     if advice["verdict"] != "APPROVE" and advice.get("gaps"):  # keep concerns as non-blocking notes
         res["advisory"] = advice["gaps"]
         logger.info(f"Themis[design] advisory (non-blocking): {advice['gaps']}")
@@ -834,6 +867,8 @@ def review_tests(issue_key: str) -> dict:
     settings.CURRENT_AGENT_NAME = "Themis"
     contract = get_design_contract(issue_key)
     cases = _fetch_test_cases(issue_key)
+    from core.gate_verdicts import seen as _seen
+    _seen(cases)
 
     if not contract:
         return _result("tests", {"verdict": "REJECT", "gaps": ["no Design Contract to check tests against"],
@@ -896,6 +931,7 @@ def review_tests(issue_key: str) -> dict:
                            (f"; advisory: {advice['summary']}" if advice["verdict"] != "APPROVE"
                             and advice.get("summary") else "")}
     res = _result("tests", approved)
+    res["_advice"] = advice   # recorded as the LLM advisor's own verdict (core/gate_verdicts), then dropped
     if advice["verdict"] != "APPROVE" and advice.get("gaps"):  # non-blocking coverage notes
         res["advisory"] = advice["gaps"]
         logger.info(f"Themis[tests] advisory (non-blocking): {advice['gaps']}")
@@ -1096,6 +1132,8 @@ def review_code(issue_key: str, changes: str) -> dict:
     issue_key = issue_key.strip().upper()
     settings.CURRENT_AGENT_NAME = "Themis"
     contract = get_design_contract(issue_key)
+    from core.gate_verdicts import seen as _seen
+    _seen(changes)
 
     if not contract:
         return _result("code", {"verdict": "REJECT", "gaps": ["no Design Contract to check code against"],
@@ -1158,7 +1196,7 @@ def review_code(issue_key: str, changes: str) -> dict:
                                            f"(machine-verified against origin/main); no behaviour to review"})
     ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
            f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
-    return _result("code", _judge(_skill("40-code-review.md"), ctx))
+    return _result("code", dict(_judge(_skill("40-code-review.md"), ctx), engine="llm"))
 
 
 # contract keys that say how the contract is TESTED, never what the code does
@@ -1249,6 +1287,10 @@ def card_readiness(issue_key: str, post: bool = True) -> dict:
         logger.warning(f"🚦 {issue_key}: card readiness skipped — {e}")
         return {"ready": True, "mode": mode, "missing": [], "open_questions": [], "comment": ""}
     comment = report(issue_key, res)
+    from core import gate_verdicts as _gv   # OLY-51: gate 0's verdict, on the card text it read
+    _gv.record(issue_key, "gate0", bool(res["ready"]), "code", check="card-ready", blocking=mode == "enforce",
+               reasons=list(res["missing"]) + list(res["open_questions"]),
+               artifact=f"{f.get('summary') or ''}\n{f.get('description') or ''}", mode=mode)
     if comment and post:
         try:
             from core.tools.jira_ops import add_issue_comment
