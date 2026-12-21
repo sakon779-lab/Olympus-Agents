@@ -1162,6 +1162,8 @@ def _advisor_notes_due(key: str, res: dict) -> list:
                     f"not sent again; the record keeps both sides: {notes[0][:160]}")
         return []
     _ADVISOR_ROUNDS[key] = n + 1
+    from core.guard_fires import fired   # OLY-52
+    fired("review.rows_agree_with_contract", "block", agent="Themis", key=key)
     try:
         from core import advisor_notes
         advisor_notes.record(key, notes, _athena_csv(key))

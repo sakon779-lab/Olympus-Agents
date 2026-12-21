@@ -1907,6 +1907,8 @@ def save_test_design(filename: str, content) -> str:
                         prev_rows if prev_found and prev_rows else None, rows, always=_declared)
                     _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
                     if not validation_errors:
+                        from core.guard_fires import fired   # OLY-52
+                        fired("tool.amend_scope", "block")
                         return _scope_msg
                     _scope_part = (
                         "── delivered rows this save changed without the card declaring them "
@@ -1916,6 +1918,10 @@ def save_test_design(filename: str, content) -> str:
                 else:
                     _DRAFTS[_draft_key(filename)] = [dict(r) for r in rows]
             error_list = "\n".join(f"  - {e}" for e in validation_errors)
+            from core.guard_fires import fired   # OLY-52 (its sub-validators are not told apart yet)
+            fired("artifact.test_rows", "block", detail=f"{len(validation_errors)} error(s)")
+            if _scope_part:
+                fired("tool.amend_scope", "block")
             return (
                 f"❌ CSV Validation Failed ({len(validation_errors)} error(s)"
                 + (" in your own rows, and this save also rewrote DELIVERED rows" if _scope_part else "")
@@ -1949,6 +1955,8 @@ def save_test_design(filename: str, content) -> str:
         _scope_detail = {}
         scope_error = _check_amend_scope(filename, rows, final_content, detail=_scope_detail)
         if scope_error:
+            from core.guard_fires import fired   # OLY-52
+            fired("tool.amend_scope", "block")
             if rows is not None and _scope_detail.get("out_of_scope"):
                 # what the refusal says is true: those rows are back as delivered in the draft,
                 # and the rows she was allowed to change or add are kept

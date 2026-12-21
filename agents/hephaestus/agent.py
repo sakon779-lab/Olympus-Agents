@@ -271,6 +271,15 @@ def _card_contract(workspace: str, key: str):
         return None
 
 
+def _fired(gid: str, refusal):
+    """A Definition-of-Done refusal, recorded under its guardrail id (core/guard_fires, OLY-52); the
+    refusal itself passes through unchanged."""
+    if refusal:
+        from core.guard_fires import fired
+        fired(gid, "block")
+    return refusal
+
+
 def _dod_policed(gid: str, key, missing: list) -> list:
     """A Definition-of-Done check under the project's policy (core/policy.mode_for): enforce →
     what is missing refuses completion; advisory → a printed note, completion goes ahead;
@@ -282,6 +291,9 @@ def _dod_policed(gid: str, key, missing: list) -> list:
         mode = mode_for(gid, key)
     except Exception:  # noqa: BLE001
         mode = "enforce"
+    if mode in ("enforce", "advisory"):
+        from core.guard_fires import fired   # OLY-52
+        fired(gid, "block" if mode == "enforce" else "advisory", key=key)
     if mode == "enforce":
         return missing
     if mode == "advisory":
@@ -1873,24 +1885,25 @@ def _turn(st: dict) -> dict:
                         if not validation_error and has_changes:
                             gate_res = run_repo_gates(workspace)
                             if not gate_res["ok"]:
-                                validation_error = ("❌ REJECTED: the repo's own gates fail on your branch.\n"
-                                                    + format_gate_report(gate_res))
+                                validation_error = _fired("completion.repo_gates",
+                                                          "❌ REJECTED: the repo's own gates fail on your branch.\n"
+                                                          + format_gate_report(gate_res))
                         if not validation_error and has_changes:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _vuln_gaps(
                                 workspace, _km.group(1) if _km else "", changed_files) or None
                         if not validation_error and has_changes and source_files:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
-                            validation_error = _unit_obligation_gaps(
-                                workspace, _km.group(1) if _km else "", _tc, changed_files) or None
+                            validation_error = _fired("completion.unit_obligations", _unit_obligation_gaps(
+                                workspace, _km.group(1) if _km else "", _tc, changed_files) or None)
                         if not validation_error and has_changes and source_files and not is_main:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
-                            validation_error = _mutation_gaps(
-                                workspace, _km.group(1) if _km else "", _tc, current_branch) or None
+                            validation_error = _fired("completion.mutants_killed", _mutation_gaps(
+                                workspace, _km.group(1) if _km else "", _tc, current_branch) or None)
                         if not validation_error and not is_main and has_changes:
                             _prs = _open_pr_count(workspace, current_branch)
                             if _prs == 0:
-                                validation_error = "❌ REJECTED: Code committed but NO Pull Request (PR) found. Please create a PR first."
+                                validation_error = _fired("completion.pr_required", "❌ REJECTED: Code committed but NO Pull Request (PR) found. Please create a PR first.")
                             elif _prs is None:
                                 print("⚠️ could not ask GitHub whether a PR is open — not blocking on it")
 

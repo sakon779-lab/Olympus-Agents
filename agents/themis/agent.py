@@ -100,6 +100,10 @@ def _record_verdicts(checkpoint: str, issue_key, res, pre_ui: bool = False) -> N
         gate = "gate1-pre" if checkpoint == "design" and pre_ui else _GATE_OF_CHECKPOINT.get(checkpoint, checkpoint)
         _gv.record(issue_key, gate, res.get("verdict"), res.get("engine") or "code",
                    check=res.get("check") or "", blocking=True, reasons=res.get("gaps") or [])
+        if res.get("verdict") == "REJECT" and (res.get("engine") or "code") == "code" and gate != "gate1-pre":
+            from core.guard_fires import fired   # OLY-52: the review's machine half refused
+            fired({"gate1": "review.design", "gate2": "review.tests", "gate3": "review.code"}.get(gate, ""),
+                  "block", agent="Themis", key=issue_key, detail=str(res.get("check") or "")[:120])
         advice = res.pop("_advice", None)
         if isinstance(advice, dict):
             _gv.record(issue_key, gate, advice.get("verdict"), "llm", check="advisor", blocking=False,
@@ -1287,6 +1291,9 @@ def card_readiness(issue_key: str, post: bool = True) -> dict:
         logger.warning(f"🚦 {issue_key}: card readiness skipped — {e}")
         return {"ready": True, "mode": mode, "missing": [], "open_questions": [], "comment": ""}
     comment = report(issue_key, res)
+    if not res["ready"]:
+        from core.guard_fires import fired   # OLY-52
+        fired("review.card_ready", "block" if mode == "enforce" else "advisory", key=issue_key)
     from core import gate_verdicts as _gv   # OLY-51: gate 0's verdict, on the card text it read
     _gv.record(issue_key, "gate0", bool(res["ready"]), "code", check="card-ready", blocking=mode == "enforce",
                reasons=list(res["missing"]) + list(res["open_questions"]),

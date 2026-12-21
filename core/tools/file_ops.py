@@ -1158,6 +1158,9 @@ def _policed(gid: str, run):
     if mode == "off":
         return None
     out = run()
+    if out:
+        from core.guard_fires import fired   # OLY-52
+        fired(gid, "advisory" if mode == "advisory" else "block")
     if out and mode == "advisory":
         logger.warning(f"⚠️ {gid} advisory (project policy) — write allowed: {str(out)[:160]}")
         _ADVISORY.append(f"⚠️ [{gid}] advisory under this project's policy — the write went ahead:\n{str(out)[:600]}")

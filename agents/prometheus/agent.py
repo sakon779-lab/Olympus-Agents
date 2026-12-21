@@ -1654,6 +1654,10 @@ def _policy_gate(gid: str, fn, contract, advisory: list) -> list:
     if mode == "off":
         return []
     found = _guarded(fn, contract)
+    if found:
+        from core.guard_fires import fired   # OLY-52
+        fired(gid, "advisory" if mode == "advisory" else "block",
+              key=str(contract.get("ticket") or "") if isinstance(contract, dict) else None)
     if found and mode == "advisory":
         advisory.extend(f"[{gid}] {f}" for f in found)
         return []

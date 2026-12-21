@@ -226,6 +226,8 @@ def _run_tool(agent: str, action: str, args: Dict[str, Any],
             continue
         verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info))
         if isinstance(verdict, Block):
+            from core.guard_fires import fired   # OLY-52: which guardrail refused, recorded
+            fired(gid, "advisory" if mode == "advisory" else "block", agent=agent, detail=action)
             if mode == "advisory":       # the project chose to be told, not stopped
                 notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.message}")
                 continue
@@ -237,6 +239,10 @@ def _run_tool(agent: str, action: str, args: Dict[str, Any],
         if mode == "off":
             continue
         verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info, res_data))
+        if isinstance(verdict, (Rewrite, Note)) and (not isinstance(verdict, Note) or verdict.text):
+            from core.guard_fires import fired
+            fired(gid, "note" if isinstance(verdict, Note) else ("advisory" if mode == "advisory" else "rewrite"),
+                  agent=agent, detail=action)
         if isinstance(verdict, Rewrite):
             if mode == "advisory":
                 notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.output}")

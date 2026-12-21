@@ -912,6 +912,21 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Recording never changes a verdict; an eval's verdicts stay out unless it names `GATE_VERDICTS_DIR`
   (`_is_eval`: gate 0 decides before any LLM call, so the lessons' "an LLM call was recorded" test does not
   fit). Nothing is demoted on these numbers yet — that waits for data. `evals/test_gate_verdicts.py`.
+- **Which guardrail refused is recorded, and a quiet one is a question for a person (21 Dec 2026, OLY-52,
+  `core/guard_fires.py`).** From the morning brief's reading of Anthropic's "Political Economy of Multi-Agent
+  Governance": rules are added in >1 in 5 subagent sessions and removed in ~1 in 100. Olympus's registry went
+  48 → 119 guardrails in seven weeks and none was ever removed, and no refusal said which guardrail made it.
+  Now every refusal at a point that knows its id is one row in `logs/lessons/guard_fires.jsonl` (gid, outcome
+  block | advisory | rewrite | note, agent, card): `guard_runtime.run_tool` (every hook), `file_ops._policed`
+  (write guards), Prometheus's `_policy_gate`, Hephaestus's `_dod_policed` + `_fired` (repo gates, unit
+  obligations, mutants, PR), gate 0, gate 2's advisor round, Themis's machine rejects (`review.design/tests/
+  code`), Athena's save (`artifact.test_rows` as a whole — her sub-validators are not told apart yet —
+  and `tool.amend_scope`). `python -m core.guard_fires [--days N]` sorts all 119: firing · dormant (measured,
+  quiet in the window, and the record covers the window) · too early · quiet invariants (`policy.INVARIANTS`
+  = insurance, never a removal candidate) · not measured (68 on day one: they refuse inside their own code
+  with no id — add `guard_fires.fired("<id>")` at the refusal when you next touch one). The record starts
+  21 Dec 2026 (no history carries ids), so nothing can be called dormant before ~20 Jan. Nothing removes or
+  relaxes a guardrail; that stays a person's PR. `evals/test_guard_fires.py`.
 - **Gate 0: a card is ready before any token is spent (15 Nov 2026, OLY-47, `core/card_ready.py`, `review.card_ready`).**
   After Augment's ticket quality gate. Themis's `card_readiness` runs in `on_design_requested` before Prometheus, on a
   card's FIRST design round only (not a revision, an Aegis fix card, or a card with a published contract). No LLM: the
