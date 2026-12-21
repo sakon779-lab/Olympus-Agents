@@ -290,6 +290,53 @@ hist += [{"role": "assistant", "content": bare}, {"role": "user", "content": "To
 check("a framed answer is left to run_tool (never touched here)", gr.recall_unframed("Hephaestus", before, hist) is False
       and hist[-1]["content"] == "Tool Output: ✅ edited src/a.ts")
 
+print("\n== 8. REM's numbers: every opening of the gate is counted, and compared with before REM ==")
+# the gate opens with a fix to show → `recall` shown; with none → `recall` empty (the coverage gap)
+seed([fixrow("ZZQ-20", "jobA", verified=True)])
+ac.set_issue_key("ZZQ-60")
+gr.reset()
+for _ in range(2):
+    gr._recall("athena", "save_test_design", {"output": refusal})
+gr._recall("athena", "save_test_design", {"success": True, "output": "[SUCCESS] saved"})
+rec = [json.loads(x) for x in open(WK, encoding="utf-8") if '"recall"' in x]
+check("the gate opened once with something to show → one `recall` row, shown, naming the fix card",
+      len(rec) == 1 and rec[0]["shown"] is True and rec[0]["fix_cards"] == ["ZZQ-20"] and rec[0]["card"] == "ZZQ-60", rec)
+seed([])
+ac.set_issue_key("ZZQ-61")
+gr.reset()
+for _ in range(4):
+    gr._recall("athena", "save_test_design", {"output": refusal})
+rec = [json.loads(x) for x in open(WK, encoding="utf-8") if '"recall"' in x]
+check("nothing on record: counted ONCE per rule per round as empty (not on every later refusal)",
+      len(rec) == 1 and rec[0]["shown"] is False and rec[0]["fix_cards"] == [], rec)
+
+pre = W.REM_SINCE - 86400
+base_rows = ([{"k": "pass", "action": "save_test_design", "sig": sig, "tries": 2, "ts": pre}] * 3
+             + [{"k": "pass", "action": "save_test_design", "sig": sig, "tries": 5, "ts": pre}] * 4
+             + [{"k": "stuck", "action": "save_test_design", "sig": sig, "tries": 3, "ts": pre}] * 3
+             + [{"k": "pass", "action": "save_test_design", "sig": sig, "tries": 1, "ts": pre}] * 9)
+recall = lambda card, shown: {"card": card, "k": "recall", "action": "save_test_design", "sig": sig,
+                              "fix_cards": ["ZZQ-20"] if shown else [], "shown": shown}
+seed(base_rows + [recall("ZZQ-70", True), helped("ZZQ-70"), recall("ZZQ-71", True), missed("ZZQ-71"),
+                  recall("ZZQ-72", True), recall("ZZQ-73", False),
+                  {"card": "QQZ-1", "project": "QQZ", **recall("QQZ-1", True)}])
+st = W.recall_stats("ZZQ", days=30)
+t = st["totals"]
+check("totals: opened 4 · shown 3 · empty 1 · helped 1 · missed 1 · no verdict 1 (another project left out)",
+      (t["opened"], t["shown"], t["empty"], t["helped"], t["missed"], t["open"]) == (4, 3, 1, 1, 1, 1), t)
+check("help rate = helped / judged; coverage = shown / opened", t["help_rate"] == 0.5 and t["coverage"] == 0.75, t)
+check("before REM: 10 second refusals (tries ≥ 2), the next try passed 3 times (tries == 2); tries 1 never counts",
+      (t["before_judged"], t["before_next_ok"], t["before_rate"]) == (10, 3, 0.3), t)
+check("the rule's own before-REM rate rides its line", st["rules"][0]["before_judged"] == 10
+      and st["rules"][0]["before_next_ok"] == 3, st["rules"])
+check("per fix card: how often its fix helped", st["fixes"].get("ZZQ-20") == {"helped": 1, "missed": 1}, st["fixes"])
+seed([helped("ZZQ-80")])
+t = W.recall_stats("ZZQ", days=30)["totals"]
+check("an outcome recorded before recalls were counted still proves a showing", t["shown"] == 1 and t["opened"] == 1
+      and t["open"] == 0, t)
+txt = W.format_recall_stats(W.recall_stats("ZZQ", days=30))
+check("the report names the bar a recall must beat", "the rate a recall must beat" in txt and "helped 1" in txt, txt)
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

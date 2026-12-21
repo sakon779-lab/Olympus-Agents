@@ -583,6 +583,117 @@ def record_outcome(agent: str, key: str, action: str, sig: str, fix_cards: list,
                     "fix_cards": list(fix_cards)}], path)
 
 
+def record_recall(agent: str, key: str, action: str, sig: str, fix_cards: list,
+                  path: Optional[str] = None) -> int:
+    """The recall gate opened: this round met the rule for the LESSONS_JIT_AFTER-th time. `fix_cards`
+    = the cards whose fixes were shown; [] = the record had none to show. Kept only when the round's
+    facts are (lessons.recordable)."""
+    if not L.recordable(agent):
+        return 0
+    return _write([{"ts": time.time(), "agent": L.who(agent), "project": L._project(key), "card": key,
+                    "k": "recall", "action": action, "sig": sig, "fix_cards": list(fix_cards or []),
+                    "shown": bool(fix_cards)}], path)
+
+
+# REM's recall went live on 20 Dec 2026 (6f2ecce); a struggle before that had nothing shown to it
+REM_SINCE = time.mktime((2026, 12, 20, 0, 0, 0, 0, 0, -1))
+
+
+def baseline(rows: list, until: float = REM_SINCE) -> dict:
+    """What happened WITHOUT a recall, from the record before REM: of the rounds that met a rule a
+    second time (a pass or stuck row with tries >= 2 — the moment the gate opens now), how often the
+    very next try was accepted (tries == 2). The same question `helped` answers after a recall, so
+    the two rates compare. {(agent, action, sig): [judged, next_accepted]} + "__all__"."""
+    out = defaultdict(lambda: [0, 0])
+    for r in rows:
+        if r.get("k") not in ("pass", "stuck") or float(r.get("ts") or 0) >= until:
+            continue
+        n = int(r.get("tries") or 0)
+        if n < 2:
+            continue
+        ok = r.get("k") == "pass" and n == 2
+        for key in ((L.who(r.get("agent")), r.get("action"), r.get("sig")), "__all__"):
+            out[key][0] += 1
+            out[key][1] += int(ok)
+    return dict(out)
+
+
+def recall_stats(project: Optional[str] = None, days: int = 90, now: Optional[float] = None,
+                 path: Optional[str] = None) -> dict:
+    """REM's numbers, for people: how often the gate opened, how often there was something to show,
+    and what followed each showing. Per (agent, action, rule):
+      opened  — the round met the rule a second time (`recall` rows)
+      shown   — the record had fixes to show
+      empty   — it had none (the coverage gap: struggle with nothing on record)
+      helped  — the next call of the same action was accepted
+      missed  — it was refused for the same rule again
+      open    — shown, and no verdict yet (the round never called that action again)
+    plus the totals and, per fix card, how often its fix helped."""
+    now = now or time.time()
+    since = now - days * 86400
+    every = [r for r in L._load(path or _path()) if not project or r.get("project") == project]
+    rows = [r for r in every if float(r.get("ts") or 0) >= since]
+    base = baseline(every)
+    per = defaultdict(lambda: {"opened": 0, "shown": 0, "empty": 0, "helped": 0, "missed": 0, "cards": set()})
+    fixers = defaultdict(lambda: {"helped": 0, "missed": 0})
+    for r in rows:
+        k = r.get("k")
+        if k not in ("recall", "helped", "missed"):
+            continue
+        p = per[(L.who(r.get("agent")), r.get("action"), r.get("sig"))]
+        if r.get("card"):
+            p["cards"].add(r.get("card"))
+        if k == "recall":
+            p["opened"] += 1
+            p["shown" if r.get("shown") else "empty"] += 1
+        else:
+            p[k] += 1
+            for fc in r.get("fix_cards") or []:
+                fixers[fc][k] += 1
+    rules = []
+    for (agent, action, sig), p in per.items():
+        # an outcome recorded before recalls were counted (20 Dec 2026) still proves a showing
+        p["shown"] = max(p["shown"], p["helped"] + p["missed"])
+        p["opened"] = max(p["opened"], p["shown"] + p["empty"])
+        p["open"] = p["shown"] - p["helped"] - p["missed"]
+        b = base.get((agent, action, sig), [0, 0])
+        rules.append(dict(p, agent=agent, action=action, sig=sig, cards=sorted(p["cards"]),
+                          before_judged=b[0], before_next_ok=b[1]))
+    rules.sort(key=lambda r: (-r["opened"], -r["helped"]))
+    tot = {f: sum(r[f] for r in rules) for f in ("opened", "shown", "empty", "helped", "missed", "open")}
+    judged = tot["helped"] + tot["missed"]
+    tot["help_rate"] = round(tot["helped"] / judged, 3) if judged else None
+    tot["coverage"] = round(tot["shown"] / tot["opened"], 3) if tot["opened"] else None
+    b = base.get("__all__", [0, 0])
+    tot["before_judged"], tot["before_next_ok"] = b
+    tot["before_rate"] = round(b[1] / b[0], 3) if b[0] else None
+    return {"totals": tot, "rules": rules, "fixes": {k: dict(v) for k, v in sorted(fixers.items())},
+            "days": days, "project": project}
+
+
+def format_recall_stats(st: dict) -> str:
+    t = st["totals"]
+    pct = lambda x: "—" if x is None else f"{x * 100:.0f}%"   # noqa: E731
+    head = (f"REM over the last {st['days']} day(s){' on ' + st['project'] if st['project'] else ''}: "
+            f"the gate opened {t['opened']}×, something to show {t['shown']}× (coverage {pct(t['coverage'])}), "
+            f"helped {t['helped']} · missed {t['missed']} · no verdict yet {t['open']} "
+            f"(help rate {pct(t['help_rate'])} of judged)\n"
+            f"before REM (record up to 20 Dec 2026): of {t['before_judged']} second refusals of a rule in a round, "
+            f"the next try passed {t['before_next_ok']} times ({pct(t['before_rate'])}) — the rate a recall must beat")
+    if not st["rules"]:
+        return head + "\n(nothing recorded yet)"
+    lines = [head, "", f"{'opened':>6} {'shown':>5} {'empty':>5} {'helped':>6} {'missed':>6} {'before':>8}  "
+                       f"agent · action · rule"]
+    for r in st["rules"][:30]:
+        before = f"{r['before_next_ok']}/{r['before_judged']}" if r["before_judged"] else "—"
+        lines.append(f"{r['opened']:>6} {r['shown']:>5} {r['empty']:>5} {r['helped']:>6} {r['missed']:>6} {before:>8}  "
+                     f"{r['agent']} · {r['action']} · {str(r['sig'])[:96]}  [{', '.join(r['cards'][:4])}]")
+    if st["fixes"]:
+        lines += ["", "fixes by the card they came from: " + "; ".join(
+            f"{k} helped {v['helped']}, missed {v['missed']}" for k, v in st["fixes"].items())]
+    return "\n".join(lines)
+
+
 def recovery_note(rec: Optional[dict]) -> str:
     """One clause for a lesson's line ("" without data)."""
     if not rec or not (rec["tries"] or rec["stuck"]):
@@ -717,6 +828,9 @@ def main(argv=None) -> int:
     ap.add_argument("--card", help="a card of the project, e.g. ONODE-60")
     ap.add_argument("--costly", metavar="PROJECT", help="rank the rules by the tries they cost on this project")
     ap.add_argument("--days", type=int, default=45, help="how far back --costly looks (default 45)")
+    ap.add_argument("--recall", nargs="?", const="", metavar="PROJECT",
+                    help="REM's numbers: gate opened / shown / helped / missed (optionally one project)")
+    ap.add_argument("--json", action="store_true", help="with --recall: the numbers as JSON")
     ap.add_argument("--backfill-fixes", action="store_true",
                     help="mine logs/history for the recoveries (fix rows) alone (idempotent)")
     a = ap.parse_args(argv)
@@ -726,6 +840,14 @@ def main(argv=None) -> int:
     if a.backfill_fixes:
         from core.history_recorder import _history_dir
         print(backfill_fixes(_history_dir()))
+    if a.recall is not None:
+        st = recall_stats(a.recall or None, days=a.days)
+        if a.json:
+            import json
+            print(json.dumps(st, ensure_ascii=False, indent=1))
+        else:
+            print(format_recall_stats(st))
+        return 0
     if a.costly:
         rows = costly(a.costly, a.agent, days=a.days)
         print(f"{'lost':>5} {'passed':>6} {'median':>6} {'stuck':>5} {'last':>6}  agent · action · rule")

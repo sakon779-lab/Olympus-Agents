@@ -861,6 +861,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `missed`. A fix that helped on `SHARE_AFTER` (2) OTHER cards is shown to every project and agent meeting the rule
   (marked "shared across projects"); one that missed `DISCREDIT_AFTER` (2) times and never helped is no longer
   shown; a fix that has helped ranks first.
+  **REM's numbers (21 Dec 2026):** every opening of the gate is a `recall` row (`shown` with the fix cards, or
+  empty = the agent struggled and the record had nothing — the coverage gap), and `python -m core.worked
+  --recall [PROJECT] [--days N] [--json]` reports opened / shown / empty / helped / missed / no verdict,
+  help rate and coverage, per rule and per fix card, against the BASELINE from the record before REM
+  (`REM_SINCE`, 20 Dec): of the rounds that met a rule a second time, how often the very next try passed
+  (pass with tries == 2 over pass/stuck with tries ≥ 2) — 42 of 159, 26%, the rate a recall must beat.
+  First live verdict: ONODE-88's Athena, "Covers only unit ids", helped (that rule's own baseline 4/15).
   **The two costliest rules, read round by round (16 Nov 2026):** `--costly` prints the day a rule last stood in the
   way and takes `--days` — a repaired rule keeps its old cost in the window. *Fake oracle* (49 tries): replaying the
   12 refused saves on record through the detector left 4 refused, 3 of them wrongly — an allow-list

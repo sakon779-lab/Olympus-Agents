@@ -161,12 +161,18 @@ def _recall(agent: str, action: str, res_data):
             return res_data
         after = int(os.getenv("LESSONS_JIT_AFTER") or JIT_AFTER)
         note = ""
+        asked = jit.setdefault("asked", [])
         for sig in sigs:
             k = f"{action}|{sig}"
             jit["seen"][k] = jit["seen"].get(k, 0) + 1
-            if not note and jit["seen"][k] >= after and k not in jit["shown"]:
-                note, cards = worked.jit_recall(agent, key, action, sig)
-                if note:
+            if not note and jit["seen"][k] >= after and k not in jit["shown"] and k not in asked:
+                asked.append(k)
+                n, cards = worked.jit_recall(agent, key, action, sig)
+                # every moment the gate opens is counted, shown or not: "the agent struggled and
+                # the record had nothing to show" is REM's coverage gap (core.worked --recall)
+                worked.record_recall(agent, key, action, sig, cards if n else [])
+                if n:
+                    note = n
                     jit["shown"].append(k)
                     pending[action] = {"sig": sig, "cards": cards}
         if note:
