@@ -92,8 +92,8 @@ if __name__ == "__main__":
     print(f"🚀 Full chain: {key} | entry = {entry} | run_id = {run_id} | "
           f"Redis store = {BUS.store.name} | base threads = {base_threads}", flush=True)
     # the bus log is the durable store's (Redis), shared by every run and capped at 500: its
-    # length and its last entries are everybody's. Count THIS run's events by id (
-    # 21 Dec 2026: ONODE-82/83 printed "500 events" and other runs' event types all along).
+    # length and its last entries are everybody's. Count THIS run's events by id
+    # (21 Dec 2026: ONODE-82/83 printed "500 events" and other runs' event types all along).
     before = {e.get("id") for e in BUS.log}
     payload = {"issue_key": key, "run_id": run_id}
     if why:
