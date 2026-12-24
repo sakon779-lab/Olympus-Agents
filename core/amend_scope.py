@@ -534,8 +534,12 @@ def defect_cases(text) -> list:
 
 
 def format_contests(rows) -> str:
+    # the REASON is the argument the test designer must answer — never cut it short (24 Dec 2026,
+    # ONODE-94: cut at 240 chars right before "TC-022 performs TWO gateway calls…", the designer read
+    # only the rule, found her row "already says it", and the chain stopped for a person)
     return "\n".join(f"DEFECT CONTESTED: {r.get('card')}: {r.get('case_id')} — {r.get('rule_id')}: "
-                     f"«{str(r.get('rule') or '').strip()[:240]}» — {str(r.get('reason') or '').strip()[:240]}"
+                     f"«{str(r.get('rule') or '').strip()[:240]}» — "
+                     f"{' '.join(str(r.get('reason') or '').split())[:1200]}"
                      for r in rows or [])
 
 

@@ -213,6 +213,13 @@ try:
 finally:
     cs.contract_from_git = _real_contract
 
+print("== the developer's reason reaches the test designer whole (ONODE-94, 24 Dec 2026) ==")
+from core.amend_scope import format_contests as _fc, contests_as_disputes as _cad, parse_contests as _pcs
+_long = ("ONODE-94 B4 states the row is the ONLY row for that gateway call. " * 4
+         + "TC-022 performs TWO gateway calls on the same canonical txn_id, so two rows are correct.")
+_d = _cad(_pcs(_fc([{"card": "ZZC-60", "case_id": "TC-022", "rule_id": "B4", "rule": "one row per call", "reason": _long}])), "ZZC-94")
+check("the contest's full reason survives into the CSV DISPUTE line", _d and "TWO gateway calls" in _d[0], _d)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed: {FAILURES}")

@@ -1050,8 +1050,8 @@ def dispute_test_row(card: str, case_id: str, row_expects: str, run_shows: str, 
                 f"itself contradicts the contract's own rules, that is not yours to settle: end the round "
                 f"`BLOCKED: contract gap — <the state> vs <the rule>` for a person.")
     disputes = _rs("artemis.csv_disputes").setdefault("rows", [])
-    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
-             "run_shows": str(run_shows).strip()[:300], "rule": str(rule or "").strip()[:300]}
+    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:800],
+             "run_shows": str(run_shows).strip()[:800], "rule": str(rule or "").strip()[:600]}
     disputes[:] = [d for d in disputes if (d["card"], d["case_id"]) != (card, case_id)] + [entry]
     return (f"✅ Dispute recorded: {card} {case_id}. Keep the test exactly as the row says — the round "
             f"is NOT a pass while it is red. Finish with task_complete: the chain hands every dispute "
@@ -1139,8 +1139,8 @@ def report_app_defect(case_id: str, row_expects: str, app_does: str, card: str =
                 f"contract changed the behaviour on purpose, the ROW is out of date — "
                 f"dispute_test_row(card=<that card>, case_id=<its row>, …) sends it to the test designer.")
     defects = _rs("artemis.app_defects").setdefault("rows", [])
-    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:300],
-             "app_does": str(app_does).strip()[:300]}
+    entry = {"card": card, "case_id": case_id, "row_expects": str(row_expects).strip()[:800],
+             "app_does": str(app_does).strip()[:800]}
     defects[:] = [d for d in defects if d["case_id"] != case_id] + [entry]
     return (f"✅ App defect recorded: {card} {case_id}. Keep the test exactly as the row says — the round is "
             f"NOT a pass while it is red. Finish with task_complete: the chain hands it to the developer.")

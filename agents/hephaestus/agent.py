@@ -898,7 +898,7 @@ def contest_defect(case_id: str, rule_id: str, reason: str) -> str:
                 f"If no rule of the contract says the app is right, the row stands: fix the app.")
     rows = run_state("hephaestus.contested").setdefault("rows", [])
     entry = {"card": mine[0][0], "case_id": case_id, "rule_id": rule_id, "rule": rules[rule_id][:300],
-             "reason": str(reason).strip()[:300]}
+             "reason": str(reason).strip()[:1200]}
     rows[:] = [r for r in rows if r.get("case_id") != case_id] + [entry]
     left = [f"{c} {t}" for c, t in handed if t not in {r["case_id"] for r in rows}]
     return (f"✅ Contest recorded: {entry['card']} {case_id} against {card} {rule_id} — «{rules[rule_id][:200]}». "
