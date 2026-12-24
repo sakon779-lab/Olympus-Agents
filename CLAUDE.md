@@ -962,6 +962,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (D) A FIRST design with no CSV on QA main may not put rows in `modifies.cases` (`_own_cases_exist`, contract
   structure): ONODE-96 amended ONODE-16 TC-015 but declared it as its own case, was not seen as test maintenance, and
   the developer's app-repo diff was refused twice at gate 3; another card's row goes in `modifies.cards`.
+  (E) Gate 3 judges a test-maintenance card's app-repo PR by machine (`review_code`, before rules-as-code):
+  contract (and test) files only = APPROVE, an application file = REJECT named — the LLM had looked for
+  test_designs/ONODE-16.csv in the app diff and handed ONODE-96 to a person.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

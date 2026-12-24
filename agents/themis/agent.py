@@ -1167,6 +1167,32 @@ def review_code(issue_key: str, changes: str) -> dict:
         return _result("code", {"verdict": "REJECT", "gaps": ["no code change provided to review"],
                                 "summary": "empty change"})
 
+    # A TEST-MAINTENANCE card's app-repo PR is its contract: what it delivers (other cards' QA rows and
+    # specs) is written by Athena and Artemis in the QA repo, before and after this merge. ONODE-96
+    # (24 Dec 2026): the LLM reviewer looked for test_designs/ONODE-16.csv in the app diff, did not
+    # find it, rejected, and the chain handed the card to a person. Decided by the machine: contract
+    # files (and tests) only = approve; any source file = reject, named.
+    try:
+        from core.amend_scope import is_maintenance_card as _maint
+        _is_maint = _maint(contract)
+    except Exception:  # noqa: BLE001
+        _is_maint = False
+    import re as _rm
+    from core.contract_store import contract_dir_rel as _cdr
+    changed = _rm.findall(r"^diff --git a/(\S+) b/", changes, _rm.M)
+    contract_files = [f for f in changed if f.startswith(_cdr() + "/")]
+    test_files = [f for f in changed if f not in contract_files and _is_test_path(f)]
+    if _is_maint and changed:
+        other = [f for f in changed if f not in contract_files and f not in test_files]
+        if other:
+            return _result("code", {"verdict": "REJECT", "gaps": [
+                f"a test-maintenance card changes no application file, but this diff touches {other[:8]} — "
+                f"its deliverable is other cards' QA rows and specs, amended in the QA repo"],
+                "summary": "maintenance card with application changes"})
+        return _result("code", {"verdict": "APPROVE", "gaps": [], "summary": (
+            f"test-maintenance card: this PR carries its contract{' and tests ' + str(test_files[:4]) if test_files else ''}; "
+            f"the rows and specs it amends live in the QA repo (Athena's save, Artemis's round) — machine-verified, "
+            f"no application file changed")})
     # rules-as-code first: literal strings are checkable without an LLM, and a missing one is a
     # certain downstream red — REJECT deterministically, with the exact string to emit.
     ran, gaps, verified = _code_rules_gate(contract)

@@ -131,6 +131,27 @@ try:
 finally:
     pro._delivered_csvs, pro._delivered = real_csvs, real_del
 
+print("== 5. gate 3 judges a test-maintenance card's contract PR by machine (ONODE-96) ==")
+settings.CURRENT_AGENT_NAME = "Themis"
+import agents.themis.agent as them  # noqa: E402
+MAINT = {"ticket": "ZZQ-96", "modifies": {"cards": {"ZZQ-16": ["TC-015"]}},
+         "endpoints": [{"method": "SCRIPT", "path": "test_designs/ZZQ-16.csv"}]}
+real_gdc = them.get_design_contract
+them.get_design_contract = lambda k: MAINT
+try:
+    def diff(*files):
+        return "".join(f"diff --git a/{f} b/{f}\n+x\n" for f in files)
+    ok = them.review_code("ZZQ-96", diff(".olympus/contracts/ZZQ-96.json", ".olympus/contracts/ZZQ-96.md"))
+    check("contract files only -> APPROVE without asking for QA files in the app diff",
+          ok.get("verdict") == "APPROVE" and "maintenance" in ok.get("summary", ""), ok)
+    ok2 = them.review_code("ZZQ-96", diff(".olympus/contracts/ZZQ-96.json", "tests/zzq-96.test.ts"))
+    check("contract + a test file -> APPROVE (no application file)", ok2.get("verdict") == "APPROVE", ok2)
+    bad = them.review_code("ZZQ-96", diff(".olympus/contracts/ZZQ-96.json", "src/routes/passes.ts"))
+    check("an application file -> REJECT, named", bad.get("verdict") == "REJECT"
+          and "src/routes/passes.ts" in " ".join(bad.get("gaps") or []), bad)
+finally:
+    them.get_design_contract = real_gdc
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
