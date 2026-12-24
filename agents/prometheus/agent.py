@@ -782,6 +782,7 @@ def _validate_contract(contract) -> list:
         errors += _amend_problems(contract, _gik())
     except Exception:  # noqa: BLE001 — the shape check is help, never a crash
         pass
+    errors += _own_cases_exist(contract)
 
     eps = contract.get("endpoints")
     if not isinstance(eps, list) or not eps:
@@ -1120,6 +1121,37 @@ def _delivered_csvs() -> dict:
             if found:
                 out[os.path.basename(n)[:-4].upper()] = rows
     return out
+
+
+def _own_cases_exist(contract: dict) -> list:
+    """`modifies.cases` names rows of THIS card's delivered CSV — every one must be on QA's
+    origin/main (24 Dec 2026, ONODE-96). The card amended ONODE-16 TC-015; its contract put
+    "TC-015" in `modifies.cases` (its own CSV, which did not exist) instead of `modifies.cards`.
+    Nothing objected, the card was not seen as test maintenance, the developer was sent to change
+    the app repo, and gate 3 refused his diff twice for missing the QA row. Fails open without the
+    QA clone."""
+    mod = contract.get("modifies") if isinstance(contract.get("modifies"), dict) else {}
+    cases = [str(c).strip() for c in (mod.get("cases") or []) if str(c).strip()]
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not cases or not key:
+        return []
+    try:
+        csvs = _delivered_csvs()
+    except Exception:  # noqa: BLE001
+        return []
+    # only a card with NOTHING on main yet: a delivered card's later revision carries `modifies`
+    # forward, and rows it declared may since have been retired (11 delivered ONODE contracts)
+    if not csvs or key in csvs or key in _delivered(key):
+        return []
+    missing = cases
+    where = f"this card has no test design on QA main yet (test_designs/{key}.csv does not exist)"
+    text = " ".join(str(v) for v in (contract.get("summary"), contract.get("notes")) if v)
+    named = sorted({m.group(1).upper() for m in re.finditer(r"\b([A-Z][A-Z0-9]+-\d+)\s+(?:TC-\d+)", text)
+                    if m.group(1).upper() != key and m.group(1).upper() in csvs})
+    hint = f" — this contract names {', '.join(named)}'s rows" if named else ""
+    return [f"'modifies.cases' {missing}: {where}. `modifies.cases` is THIS card's own delivered rows; a row "
+            f"of ANOTHER card goes in \"modifies\": {{\"cards\": {{\"<THAT-KEY>\": [\"TC-…\"]}}}}{hint}. A card "
+            f"whose whole deliverable is other cards' rows is test maintenance: no developer round."]
 
 
 def _check_rows_a_header_breaks(contract: dict) -> list:

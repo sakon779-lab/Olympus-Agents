@@ -112,6 +112,25 @@ finally:
 check("the check runs inside every save (_row_errors)", "_validate_row_endpoints(rows, contract)" in
       open(ath.__file__, encoding="utf-8").read())
 
+print("== 4. another card's row is declared in modifies.cards, not modifies.cases (ONODE-96) ==")
+settings.CURRENT_AGENT_NAME = "Prometheus"
+import agents.prometheus.agent as pro  # noqa: E402
+real_csvs, real_del = pro._delivered_csvs, pro._delivered
+pro._delivered_csvs = lambda: {"ZZQ-16": [{"CaseID": "TC-015"}], "ZZQ-29": [{"CaseID": "TC-001"}]}
+pro._delivered = lambda k: {"ZZQ-16": {}, "ZZQ-29": {}}
+try:
+    first = {"ticket": "ZZQ-96", "summary": "Fix ZZQ-16 TC-015 so it proves B11", "modifies": {"cases": ["TC-015"]}}
+    out = pro._own_cases_exist(first)
+    check("a first design naming 'own' rows while it has no CSV -> refused, pointing at modifies.cards and the card it names",
+          out and "modifies.cards" not in out[0].split("goes in")[0] and '"cards"' in out[0] and "ZZQ-16" in out[0], out)
+    check("modifies.cards instead -> fine", pro._own_cases_exist({**first, "modifies": {"cards": {"ZZQ-16": ["TC-015"]}}}) == [])
+    check("a card with its own CSV on main (or already delivered) is not judged — retired rows stay declared",
+          pro._own_cases_exist({**first, "ticket": "ZZQ-29", "modifies": {"cases": ["TC-099"]}}) == [])
+    check("the check runs in the contract structure gate", "errors += _own_cases_exist(contract)" in
+          open(pro.__file__, encoding="utf-8").read())
+finally:
+    pro._delivered_csvs, pro._delivered = real_csvs, real_del
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

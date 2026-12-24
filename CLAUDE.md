@@ -959,6 +959,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `artifact.rows_reach_the_interface` (Athena's save): a row expecting an HTTP answer calls an endpoint some
   contract declares or names, or the deploy's health route; no call / an invented route is refused (a 404/405 probe
   of an unknown path may). Over all 449 delivered ONODE rows it flags exactly ONODE-95's ten disputed ones.
+  (D) A FIRST design with no CSV on QA main may not put rows in `modifies.cases` (`_own_cases_exist`, contract
+  structure): ONODE-96 amended ONODE-16 TC-015 but declared it as its own case, was not seen as test maintenance, and
+  the developer's app-repo diff was refused twice at gate 3; another card's row goes in `modifies.cards`.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody
