@@ -603,6 +603,22 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
     # A contract can reach the KB without passing Prometheus's save gate (an older publish, a
     # hand-edited record), so the reviewer re-checks the oracle is real rather than a lookup table
     # keyed on its own examples — an oracle that agrees by construction proves nothing downstream.
+    # `inherited` frees an error from this card's tests, so it is re-derived here, never trusted:
+    # a contract can reach the KB without Prometheus's save (24 Dec 2026, choice A)
+    if isinstance(contract.get("inherited"), dict) and contract["inherited"]:
+        try:
+            from core.contract_store import delivered_contracts as _dc
+            from core.test_obligations import inherited_errors as _inh
+            proven = _inh(contract, {k: c for k, c, _t in _dc(issue_key)})
+        except Exception:  # noqa: BLE001
+            proven = {}
+        bad = {i: k for i, k in contract["inherited"].items() if proven.get(i) != k}
+        if bad:
+            return _result("design", {"verdict": "REJECT", "gaps": [
+                f"`inherited` names errors no delivered card declares unchanged: {bad} — an inherited error "
+                f"must say 'unchanged' and name a delivered card whose contract carries the same status and "
+                f"detail; it is derived at save, never written by hand."],
+                "summary": "inherited errors not verifiable"})
     try:   # the same closed column vocabularies Prometheus's save gate exempts (ONODE-94)
         from core.migrations import check_vocabulary as _vocab
         _vocabulary = _vocab(str(contract.get("ticket") or issue_key or "").strip().upper())

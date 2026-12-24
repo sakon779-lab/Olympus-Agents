@@ -1701,6 +1701,20 @@ def save_design_contract(filename: str, content) -> str:
         contract, _layer_notes = carry_layers(contract, _pub if isinstance(_pub, dict) else None)
         if _layer_notes:
             id_report = dict(id_report or {}, layers=_layer_notes)
+        # an error restated UNCHANGED from a delivered card is that card's to prove (24 Dec 2026,
+        # the user's choice A after ONODE-94) — derived here by the code, never taken from the text
+        try:
+            from core.test_obligations import inherited_errors
+            _inh = inherited_errors(contract, _delivered(str(contract.get("ticket") or "")))
+        except Exception as e:  # noqa: BLE001 — main unreadable: nothing inherited (strict)
+            logger.warning(f"inherited errors not derived: {e}")
+            _inh = {}
+        contract = dict(contract)
+        if _inh:
+            contract["inherited"] = _inh
+            id_report = dict(id_report or {}, inherited=_inh)
+        else:
+            contract.pop("inherited", None)
 
     # ── ALL FOUR GATES RUN, THEN REPORT ONCE ──────────────────────────────────────────────────
     # These used to early-return one at a time, so a contract with a structural slip AND a bad

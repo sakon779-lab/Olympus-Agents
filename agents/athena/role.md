@@ -55,6 +55,7 @@ guardrails:
 - tool.amend_scope
 - tool.no_shared_schema_change
 - artifact.test_rows
+- artifact.rows_reach_the_interface
 - artifact.acceptance_covers
 - artifact.rules_as_code
 - tool.testids_from_ui

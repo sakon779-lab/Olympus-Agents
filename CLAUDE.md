@@ -947,6 +947,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `.olympus/project.json` `"card_ready": {"requires": [...], "words": {slot: [...]}, "min_chars": N}`.
   Calibrated on every real card: ONODE 31/31 ready (the chain built them), MVPIT 88/89. `python -m core.card_ready
   <KEY>` shows the verdict without posting. `evals/test_card_ready.py`.
+- **What QA proves is what QA can reach (24 Dec 2026, the user's choices after ONODE-94/95, `evals/test_qa_reach.py`).**
+  (A) An error a contract restates "UNCHANGED from <KEY>" where that DELIVERED card declares the same status and
+  detail is `inherited` (`test_obligations.inherited_errors`, stamped into the contract at Prometheus's save and
+  re-derived at Themis gate 1): neither this card's unit nor its QA obligation — the owner's rows and tests are on
+  main. ONODE-46 had re-proven 12 such errors in 24 rows, ONODE-61 13 in 26; ONODE-94 (its own behaviour unit-only)
+  had 19, and its test designer read twenty delivered CSVs to copy them and ran out of steps. A designer who wants one
+  proven again sets its `test_layers`. (B) A card whose endpoints are ALL non-HTTP (SCRIPT) may not leave at
+  acceptance a rule that names no `METHOD /path` (`off_interface` inside `not_on_qa` → `contract.acceptance_on_qa`;
+  a forced move does not count against `revision.acceptance_kept`; test-maintenance cards untouched). (C)
+  `artifact.rows_reach_the_interface` (Athena's save): a row expecting an HTTP answer calls an endpoint some
+  contract declares or names, or the deploy's health route; no call / an invented route is refused (a 404/405 probe
+  of an unknown path may). Over all 449 delivered ONODE rows it flags exactly ONODE-95's ten disputed ones.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

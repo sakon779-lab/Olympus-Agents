@@ -47,6 +47,9 @@ class Obligation:
     layer: str         # unit | both | acceptance
     text: str          # one line, for a prompt or a rejection
 
+    # layer "inherited" (24 Dec 2026, user's choice A): an error a DELIVERED card owns, restated
+    # unchanged — neither this card's unit tests nor its QA rows; the owner's are on main.
+
     @property
     def unit(self) -> bool:
         return self.layer in ("unit", "both")
@@ -100,6 +103,7 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         deps_only = touches_dependencies_only(contract)
     except Exception:  # noqa: BLE001
         deps_only = False
+    inherited = contract.get("inherited") if isinstance(contract.get("inherited"), dict) else {}
     out = []
     for kind, field, default in _KINDS:
         items = contract.get(field)
@@ -109,9 +113,63 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         ids = ids if isinstance(ids, list) and len(ids) == len(items) else None
         for i, item in enumerate(items, 1):
             oid = str(ids[i - 1]) if ids else f"{kind}{i}"
+            if kind == "E" and oid in inherited and oid not in overrides and not deps_only:
+                out.append(Obligation(oid, kind, INHERITED, _one_line(item)))
+                continue
             base = "unit" if oid in faults else default
             layer = "unit" if deps_only else str(overrides.get(oid) or base).strip().lower()
             out.append(Obligation(oid, kind, layer if layer in LAYERS else base, _one_line(item)))
+    return out
+
+
+INHERITED = "inherited"
+_CARD_KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+_UNCHANGED = re.compile(r"\bunchanged\b", re.IGNORECASE)
+
+
+def _status_detail(e) -> tuple:
+    if not isinstance(e, dict) or not isinstance(e.get("status"), int):
+        return ()
+    body = e.get("body")
+    detail = body.get("detail") if isinstance(body, dict) else body
+    return (e["status"], " ".join(str(detail).split())) if isinstance(detail, str) else ()
+
+
+def inherited_errors(contract: Optional[dict], delivered: Optional[Dict[str, dict]]) -> Dict[str, str]:
+    """{E-id: owning card} — the errors this contract restates UNCHANGED from a delivered card
+    (24 Dec 2026, the user's choice after ONODE-94).
+
+    Every card that touched POST /passes restated its whole error_contract, and every restated
+    error fell to the E default (unit + one QA row): ONODE-46 carried 12 such errors into 24 rows,
+    ONODE-61 13 into 26, and ONODE-94 — whose own behaviour is unit-only — 19 acceptance ids, all
+    "UNCHANGED from ONODE-xx"; its test designer read twenty delivered CSVs to copy them and ran
+    out of steps. The owner's rows and unit tests are on main and run in every regression.
+
+    Machine-checked, never taken on the designer's word: the item's condition says "unchanged" and
+    names a card, that card's DELIVERED contract declares the same status and detail, and the
+    contract does not set the id's layer itself (a designer who wants it proven again says so in
+    `test_layers`). Written into the contract as `inherited` at Prometheus's save."""
+    if not isinstance(contract, dict) or not delivered:
+        return {}
+    own = str(contract.get("ticket") or "").strip().upper()
+    overrides = contract.get("test_layers") if isinstance(contract.get("test_layers"), dict) else {}
+    items = contract.get("error_contract") if isinstance(contract.get("error_contract"), list) else []
+    out = {}
+    for i, e in enumerate(items):
+        sd = _status_detail(e)
+        cond = str(e.get("condition") or "") if isinstance(e, dict) else ""
+        if not sd or not _UNCHANGED.search(cond):
+            continue
+        oid = id_of(contract, "error_contract", i)
+        if oid in overrides:
+            continue
+        for key in dict.fromkeys(k.upper() for k in _CARD_KEY.findall(cond)):
+            if key == own or not isinstance(delivered.get(key), dict):
+                continue
+            theirs = delivered[key].get("error_contract")
+            if isinstance(theirs, list) and any(_status_detail(x) == sd for x in theirs):
+                out[oid] = key
+                break
     return out
 
 
@@ -344,7 +402,13 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
                 "Ids come from the design contract. Every error (E) once over the real interface, "
                 "every business rule (B) at least once; the developer's unit tests already prove "
                 "every worked example (W) and edge case (X) exhaustively.")
-        unit_ids = [o.id for o in obligations(contract) if not o.acceptance]
+        unit_ids = [o.id for o in obligations(contract) if not o.acceptance and o.layer != INHERITED]
+        owned = (contract or {}).get("inherited") if isinstance((contract or {}).get("inherited"), dict) else {}
+        inh = [o.id for o in obligations(contract) if o.layer == INHERITED]
+        if inh:
+            shown = ", ".join(f"{i} ({owned.get(i, '?')})" for i in inh[:40]) + (" …" if len(inh) > 40 else "")
+            head += (f"\nRestated UNCHANGED from delivered cards — their rows on main already prove them; "
+                     f"write NO row for these and do not read those cards' CSVs to copy them: {shown}.")
         if unit_ids:
             shown = ", ".join(unit_ids[:40]) + (" …" if len(unit_ids) > 40 else "")
             head += (f"\nUnit layer only — do NOT write a row whose Covers cites nothing but these: "
@@ -490,6 +554,39 @@ def not_on_qa(contract: Optional[dict], delivered: Optional[dict] = None) -> Dic
                              f"(qa_env) for the endpoint to answer at all")
     for k, v in _lifted_not_on_qa(contract, delivered).items():
         out.setdefault(k, v)
+    for k, v in off_interface(contract).items():
+        out.setdefault(k, v)
+    return out
+
+
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+_HTTP_CALL = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s,;'\"`)\]]*)")
+
+
+def off_interface(contract: Optional[dict]) -> Dict[str, str]:
+    """{id: reason} for a business rule or error QA has no way to reach (24 Dec 2026, ONODE-95).
+
+    ONODE-95's whole surface was an operator SCRIPT and a changelog file; its contract declared no
+    HTTP endpoint and left thirteen rules at acceptance. The test designer wrote rows that "run the
+    script" or "read the changelog" and expect an HTTP 200, the tester found no such route (404 on
+    all four he tried) and disputed ten rows; a person had to decide. Only when the contract's own
+    endpoints are ALL non-HTTP (SCRIPT, …) — and then only a rule whose text names no `METHOD
+    /path` it could be observed through (B10 there named the delivered cancel endpoint and stays)."""
+    if not isinstance(contract, dict):
+        return {}
+    eps = [e for e in (contract.get("endpoints") or []) if isinstance(e, dict)]
+    if not eps or any(str(e.get("method") or "").strip().upper() in HTTP_METHODS for e in eps):
+        return {}
+    mods = contract.get("modifies") if isinstance(contract.get("modifies"), dict) else {}
+    if mods.get("cards"):
+        return {}      # a card that amends QA rows (test maintenance, ONODE-40): its rules ARE rows
+    surface = ", ".join(sorted({f"{str(e.get('method') or '?').upper()} {e.get('path') or ''}".strip()
+                                for e in eps}))[:160]
+    out = {}
+    for o in obligations(contract):
+        if o.kind in ("B", "E") and o.acceptance and not _HTTP_CALL.search(o.text):
+            out[o.id] = (f"this card declares no endpoint QA can call (its surface: {surface}) and the "
+                         f"rule names no METHOD /path it could be observed through")
     return out
 
 

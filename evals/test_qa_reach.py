@@ -1,0 +1,119 @@
+# -*- coding: utf-8 -*-
+"""What QA is asked to prove is what QA can reach (24 Dec 2026, the user's choices after ONODE-94/95).
+
+1. Inherited errors (choice A): an error a contract restates UNCHANGED from a delivered card that
+   declares the same status + detail is neither this card's unit nor acceptance obligation.
+2. Off-interface rules: a card whose endpoints are all non-HTTP (SCRIPT) may not leave a rule at
+   acceptance that names no METHOD /path (contract.acceptance_on_qa via not_on_qa).
+3. Rows reach the interface: a row expecting an HTTP answer must call an endpoint the project
+   declares (artifact.rows_reach_the_interface).
+No LLM, no git: delivered contracts are handed in or stubbed.
+"""
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.test_obligations import (inherited_errors, obligations, brief, not_on_qa,  # noqa: E402
+                                   off_interface, acceptance_review)
+
+FAILURES = []
+
+
+def check(name, cond, detail=""):
+    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"  -> {str(detail)[:300]}"))
+    if not cond:
+        FAILURES.append(name)
+
+
+OWNER = {"ticket": "ZZQ-23", "error_contract": [
+    {"status": 400, "condition": "vehicle absent", "body": {"detail": "vehicle is required"}},
+    {"status": 402, "condition": "declined", "body": {"detail": "payment declined"}}]}
+CARD = {"ticket": "ZZQ-94",
+        "endpoints": [{"method": "POST", "path": "/passes"}],
+        "error_contract": [
+            {"status": 400, "condition": "vehicle absent (POST /passes) — UNCHANGED from ZZQ-23",
+             "body": {"detail": "vehicle is required"}},
+            {"status": 402, "condition": "declined — unchanged from ZZQ-23 but now also on a new path",
+             "body": {"detail": "payment declined, retry later"}},
+            {"status": 400, "condition": "vehicle absent, as ZZQ-23 says",
+             "body": {"detail": "vehicle is required"}},
+            {"status": 409, "condition": "UNCHANGED from ZZQ-77 (not delivered)", "body": {"detail": "conflict"}},
+            {"status": 500, "condition": "new: the audit write fails", "body": {"detail": "internal error"}}],
+        "business_rules": ["B1 the audit row is written before the DB calls (POST /passes)"],
+        "test_layers": {"B1": "unit"}}
+
+print("== 1. inherited errors (choice A) ==")
+inh = inherited_errors(CARD, {"ZZQ-23": OWNER})
+check("UNCHANGED + names a delivered card + same status and detail -> inherited", inh == {"E1": "ZZQ-23"}, inh)
+check("a different detail, no 'unchanged' claim, or a card that is not delivered -> not inherited",
+      all(k not in inh for k in ("E2", "E3", "E4")), inh)
+check("a designer who sets the id's layer keeps it",
+      inherited_errors({**CARD, "test_layers": {"E1": "both"}}, {"ZZQ-23": OWNER}) == {})
+c = {**CARD, "inherited": inh}
+obs = {o.id: o for o in obligations(c)}
+check("an inherited error is neither unit nor acceptance", not obs["E1"].unit and not obs["E1"].acceptance)
+check("the others keep their default layer", obs["E2"].acceptance and obs["E5"].unit)
+text = brief(c, "acceptance")
+check("the acceptance brief names it as proven by the owner and says not to copy rows",
+      "E1 (ZZQ-23)" in text and "write NO row" in text and "[E1]" not in text, text)
+check("the unit brief leaves it out", "[E1]" not in brief(c, "unit"))
+rev = acceptance_review(c, {"TC-1": "E2", "TC-2": "E3", "TC-3": "E4", "TC-4": "E5"})
+check("no row is demanded for an inherited error", all(o.id != "E1" for o in rev["missing"]), rev["missing"])
+
+print("== 2. a card with no HTTP endpoint keeps no unreachable rule at acceptance ==")
+SCRIPT = {"ticket": "ZZQ-95", "endpoints": [{"method": "SCRIPT", "path": "src/scripts/q.ts"}],
+          "business_rules": ["B1 the script moves only blank rows", "B2 the cancel endpoint POST /passes/{id}/cancel is unchanged"]}
+off = off_interface(SCRIPT)
+check("a rule naming no METHOD /path -> off the interface", "B1" in off and "SCRIPT src/scripts/q.ts" in off["B1"], off)
+check("a rule naming a delivered endpoint stays acceptance", "B2" not in off, off)
+check("not_on_qa carries it, so the save gate refuses it AND a forced move is not a lost acceptance id",
+      "B1" in not_on_qa(SCRIPT))
+check("a card with an HTTP endpoint is untouched", off_interface({**SCRIPT, "endpoints": CARD["endpoints"]}) == {})
+check("a test-maintenance card (modifies.cards) is untouched",
+      off_interface({**SCRIPT, "modifies": {"cards": {"ZZQ-16": ["TC-015"]}}}) == {})
+check("a card that declares no endpoints at all is not judged", off_interface({**SCRIPT, "endpoints": []}) == {})
+
+print("== 3. a row reaches the interface ==")
+from core.config import settings  # noqa: E402
+settings.CURRENT_AGENT_NAME = "Athena"
+import agents.athena.agent as ath  # noqa: E402
+import core.contract_store as cs  # noqa: E402
+real = cs.delivered_contracts
+cs.delivered_contracts = lambda scope, base_branch="main": [
+    ("ZZQ-1", {"summary": "POST /fees/quote (ZZQ-1) is untouched", "endpoints": []}, None),
+    ("ZZQ-72", {"endpoints": [{"method": "POST", "path": "/passes/{id}/cancel"}]}, None)]
+try:
+    rows = [
+        {"CaseID": "TC-001", "Steps": "Call POST /passes with JSON {}", "ExpectedResult": "HTTP 400 Bad Request. JSON contains {}"},
+        {"CaseID": "TC-002", "Steps": "Call POST /passes/<dynamic_id>/cancel", "ExpectedResult": "HTTP 200 OK. JSON contains {}"},
+        {"CaseID": "TC-003", "Steps": "Call POST /fees/quote with JSON {}", "ExpectedResult": "HTTP 200 OK. JSON contains {}"},
+        {"CaseID": "TC-004", "Steps": "Run the quarantine script with the apply flag", "ExpectedResult": "HTTP 200 OK. JSON contains {'moved': 1}"},
+        {"CaseID": "TC-005", "Steps": "Call POST /scripts/quarantine", "ExpectedResult": "HTTP 200 OK. JSON contains {}"},
+        {"CaseID": "TC-006", "Steps": "Call GET /nope", "ExpectedResult": "HTTP 404 Not Found. JSON contains {'detail': 'Not Found'}"},
+        {"CaseID": "TC-007", "Steps": "Execute SQL INSERT …", "ExpectedResult": "SQL rejected by constraint 'x'"},
+    ]
+    errs = ath._validate_row_endpoints(rows, {"ticket": "ZZQ-95", "endpoints": CARD["endpoints"]})
+    joined = " | ".join(errs)
+    check("declared, delivered, and text-named routes pass; a 404 probe of an unknown path passes; SQL rows are not judged",
+          not any(f"[TC-00{n}]" in joined for n in (1, 2, 3, 6, 7)), errs)
+    check("a row expecting HTTP with no call -> refused, with the BLOCKED: contract gap way out",
+          "[TC-004]" in joined and "contract gap" in joined, errs)
+    check("a row calling an invented route -> refused", "[TC-005]" in joined and "POST /scripts/quarantine" in joined, errs)
+    check("nothing declared anywhere -> fail-open",
+          (lambda: (setattr(cs, "delivered_contracts", lambda *a, **k: []),
+                    ath._validate_row_endpoints(rows, {"ticket": "ZZQ-95", "endpoints": []}) == [])[1])())
+finally:
+    cs.delivered_contracts = real
+check("the check runs inside every save (_row_errors)", "_validate_row_endpoints(rows, contract)" in
+      open(ath.__file__, encoding="utf-8").read())
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} check(s) failed")
+    sys.exit(1)
+print("✅ all checks passed")

@@ -651,11 +651,16 @@ def _validate_covers(filename: str, rows: list, contract) -> list:
 
     by_id = {o.id: o for o in obligations(contract)}
     for case, ids in r["unit_only"]:
-        moved = [i for i in ids if i in by_id and by_id[i].kind in ("E", "B")]
+        inh = [i for i in ids if i in by_id and by_id[i].layer == "inherited"]
+        moved = [i for i in ids if i in by_id and by_id[i].kind in ("E", "B") and i not in inh]
         # (no apostrophe in this sentence: the lesson log folds quoted text, and "contract's …
         # 'retire'" read as one quotation — the rule's signature changed and its history split)
         why = (f" ({', '.join(moved)}: at the unit layer in this contract, by `test_layers`.)"
                if moved else "")
+        if inh:   # 24 Dec 2026: restated unchanged from a delivered card — its own rows prove it
+            owned = (contract or {}).get("inherited") or {}
+            why += (f" ({', '.join(f'{i} restated unchanged from {owned.get(i, chr(63))}' for i in inh)}: "
+                    f"the delivered rows of that card already prove it on main.)")
         errors.append(f"[{case}] Covers only {ids} — the developer's unit layer, already proven "
                       f"id by id in the dev repo. An acceptance row must prove an error (E) or a "
                       f"business rule (B) over the deployed interface.{why} {_to_drop(case)} Or "
@@ -1587,6 +1592,89 @@ def _merge_partial_amendment(filename: str, rows):
                     f"{len(prev) - len(replaced)} delivered row(s) kept verbatim from origin/main")
 
 
+def _endpoint_patterns(contract) -> list:
+    """[(METHOD, compiled path regex)] for every HTTP endpoint this contract and the project's
+    delivered contracts declare. A `{param}` / `:param` segment matches any one segment."""
+    from core.test_obligations import HTTP_METHODS
+    contracts = [contract or {}]
+    m = re.search(rf"({TICKET_KEY})", str((contract or {}).get("ticket") or ""))
+    if m:
+        try:
+            from core.contract_store import delivered_contracts
+            contracts += [c for _k, c, _w in delivered_contracts(m.group(1).split("-")[0])]
+        except Exception:  # noqa: BLE001
+            pass
+    from core.test_obligations import _HTTP_CALL
+    pairs = set()
+    for c in contracts:
+        for e in (c or {}).get("endpoints") or []:
+            if isinstance(e, dict):
+                pairs.add((str(e.get("method") or "").strip().upper(), str(e.get("path") or "").strip()))
+        # a route a contract names in its text ("POST /fees/quote (ONODE-1) is untouched") is real too:
+        # the oldest routes have no contract on main of their own
+        try:
+            pairs.update((mm.upper(), pp) for mm, pp in _HTTP_CALL.findall(json.dumps(c, ensure_ascii=False)))
+        except Exception:  # noqa: BLE001
+            pass
+    try:   # the deploy's own health route (GET /health on ONODE)
+        from core.roles import declared_project
+        from core.tools.project_manifest import for_card
+        _k = str((contract or {}).get("ticket") or "")
+        hp = str(((for_card(declared_project(_k) or {}, _k) or {}).get("deploy") or {}).get("health_path") or "")
+        if hp.startswith("/"):
+            pairs.add(("GET", hp))
+    except Exception:  # noqa: BLE001
+        pass
+    out = []
+    for meth, path in pairs:
+        if meth not in HTTP_METHODS or not path.startswith("/"):
+            continue
+        segs = [r"[^/]+" if re.fullmatch(r"\{[^}]*\}|:\w+|<[^>]*>|\*", s) else re.escape(s)
+                for s in path.split("?")[0].rstrip(".").strip("/").split("/")]
+        out.append((meth, re.compile("^/" + "/".join(segs) + "/?$")))
+    return out
+
+
+def _validate_row_endpoints(rows: list, contract) -> list:
+    """artifact.rows_reach_the_interface (24 Dec 2026, ONODE-95): a row that expects an HTTP answer
+    must get it from an endpoint the project declares. ONODE-95's rows "ran the quarantine script",
+    "read the changelog", "ran the Liquibase rollback" and "ran the unit suite", each expecting HTTP
+    200 — the tester found no such route (404 on all four) and disputed ten rows. A row whose Steps
+    call no endpoint, or call one no contract declares, is refused; a row expecting 404/405 may call
+    an unknown path on purpose (unmatched routes, ONODE-66). Fail-open when nothing is declared."""
+    from core.test_obligations import _HTTP_CALL
+    declared = _endpoint_patterns(contract)
+    if not declared:
+        return []
+    errors = []
+    for i, row in enumerate(rows or [], start=1):
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        statuses = [int(s) for s in re.findall(r"\bHTTP\s*([1-5]\d\d)\b", expected)]
+        if not statuses:
+            continue                      # a screen / page / SQL row: not an HTTP answer
+        case = _normalize_cell(row.get("CaseID")) or f"row {i}"
+        calls = _HTTP_CALL.findall(_normalize_cell(row.get("Steps")))
+        if not calls:
+            errors.append(
+                f"[{case}] ExpectedResult is an HTTP answer but its Steps call no endpoint (no 'METHOD /path'). "
+                f"QA reaches the service only through its deployed interface — it cannot run an operator "
+                f"script, read a repo file or run a unit suite. Call a declared endpoint, or, if the obligation "
+                f"this row covers cannot be observed through one, end the round with 'BLOCKED: contract gap' "
+                f"naming the id, so the designer moves it to the unit layer.")
+            continue
+        unknown_ok = all(s in (404, 405) for s in statuses)
+        for meth, path in calls:
+            p = re.sub(r"<[^>]*>|\{\{[^}]*\}\}", "x", path.split("?")[0].rstrip(".")) or "/"
+            if not any(meth == dm and rx.match(p) for dm, rx in declared) and not unknown_ok:
+                errors.append(
+                    f"[{case}] Steps call {meth} {path}, which no contract of this project declares (this card's "
+                    f"or a delivered one). A row cannot invent a route — call one the app serves, or, if what the "
+                    f"row must prove is not reachable over HTTP, end with 'BLOCKED: contract gap' naming the id.")
+    return errors
+
+
 def _row_errors(filename: str, rows: list, contract) -> list:
     """Every save-time validator over `rows` — one list, so an amendment can be judged as a delta."""
     errors = _validate_rows(rows)
@@ -1601,6 +1689,8 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     errors += _validate_constraint_rows(rows, contract)
     # a stub is on a path the app is declared to call
     errors += _validate_mock_paths(filename, rows, contract)
+    # an HTTP answer comes from an endpoint the project declares (artifact.rows_reach_the_interface)
+    errors += _validate_row_endpoints(rows, contract)
     # a screen row drives only testIDs Iris's ui declares; what a covered state HIDES is asserted hidden
     errors += _validate_screen_testids(rows, contract)
     errors += _validate_screen_hides(rows, contract)

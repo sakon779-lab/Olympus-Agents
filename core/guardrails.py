@@ -641,7 +641,9 @@ _REG = [
        "ONODE-29 r6: all 35 obligations moved to unit and QA was skipped",
        {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("_check_acceptance_kept",))}),
     _g("contract.acceptance_on_qa", "artifact",
-       "An obligation the contract's own qa_isolation keeps off the QA stack is never at the acceptance layer.",
+       "An obligation the QA stack cannot show is never at the acceptance layer: what the contract's own "
+       "qa_isolation lifts, a fault inside the service, or a rule of a card whose surface has no HTTP endpoint "
+       "and that names no METHOD /path it is observed through (ONODE-95, 24 Dec 2026).",
        "ONODE-35 r3: X1/X11 (the rate limiter QA lifts) at acceptance; Covers forced rows the suite could never pass",
        {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("acceptance_not_on_qa",))}),
     _g("contract.qa_env_declared", "artifact",
@@ -700,6 +702,12 @@ _REG = [
                    ("_validate_rows", "_validate_error_contract", "_validate_error_coverage",
                     "_validate_row_schema", "_validate_parallel_safe",
                     "_validate_constraint_rows", "_validate_mock_paths"))}),
+    _g("artifact.rows_reach_the_interface", "artifact",
+       "A row that expects an HTTP answer calls an endpoint the project declares (this card's contract, a "
+       "delivered one, or the deploy's health route); a row with no call, or with an invented route, is refused.",
+       "ONODE-95: rows 'ran the quarantine script' / 'read the changelog' expecting HTTP 200; the tester found "
+       "no such route and disputed ten rows (24 Dec 2026)",
+       {"Athena": ("agents.athena.agent:_row_errors", ("_validate_row_endpoints",))}),
     _g("artifact.acceptance_covers", "artifact",
        "Every CSV row cites the contract ids it proves (Covers). Save refuses a row citing only "
        "unit ids (W/X), a third row on one error, and an E or B id no row covers. The repo may "
