@@ -198,6 +198,32 @@ check("the amend brief does not say 'save your own CSV as usual' to such a card"
 check("a card with rows of its own still hears 'as usual'",
       "as usual" in amend_brief({**CARD, "modifies": {"cards": {"ZZQ-60": ["TC-022"]}}}, "ZZQ-94", "design"))
 
+print("== 9. Artemis: a code card with no rows of its own does not trip the NO-CSV stop (ONODE-94 r7) ==")
+import core.guard_hooks as gh  # noqa: E402
+from core.agent_context import set_issue_key  # noqa: E402
+from core.guard_runtime import GuardCtx, Rewrite  # noqa: E402
+import core.tools.file_ops as fo  # noqa: E402
+import core.tools.git_ops as go  # noqa: E402
+_o = (ac.get_design_contract, fo.read_file, go.run_git_cmd)
+fo.read_file = lambda p: f"❌ File not found at {p}"
+go.run_git_cmd = lambda *a, **k: ""
+set_issue_key("ZZQ-94")
+try:
+    def read_own():
+        return gh.no_csv_after(GuardCtx("Artemis", "read_file", {"file_path": "test_designs/ZZQ-94.csv"}, "playwright",
+                                        {}, {}, {"success": False, "output": "❌ File not found at test_designs/ZZQ-94.csv"}))
+    ac.get_design_contract = lambda key: NOROWS
+    r = read_own()
+    check("no own rows + modifies.cards -> told its work is the amended rows, not BLOCKED",
+          isinstance(r, Rewrite) and "none is expected" in r.output and "ZZQ-60: TC-022" in r.output, r)
+    ac.get_design_contract = lambda key: {**CARD, "modifies": {"cards": {"ZZQ-60": ["TC-022"]}}}
+    r = read_own()
+    check("a card WITH rows of its own and a missing CSV is still stopped",
+          isinstance(r, Rewrite) and "NOT FOUND" in r.output, r)
+finally:
+    ac.get_design_contract, fo.read_file, go.run_git_cmd = _o
+    set_issue_key(None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

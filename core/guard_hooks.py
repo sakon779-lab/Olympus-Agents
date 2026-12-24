@@ -220,11 +220,17 @@ def no_csv_after(ctx):
         from core.tools.apollo_client import get_design_contract
         key = (get_issue_key() or "").upper()
         contract = get_design_contract(key) if key else None
-        from core.amend_scope import is_maintenance_card
-        if key and fp.endswith(f"{key}.csv") and is_maintenance_card(contract):
+        from core.amend_scope import is_maintenance_card, _has_own_rows
+        # …and so has a CODE card whose own obligations are all unit or inherited and whose QA work is
+        # the delivered rows its change broke (24 Dec 2026, ONODE-94 → ONODE-60 TC-022)
+        if key and fp.endswith(f"{key}.csv") and (
+                is_maintenance_card(contract)
+                or (isinstance(contract, dict) and cross_cards(contract) and not _has_own_rows(contract))):
             listed = "; ".join(f"{ck}: {', '.join(ids)}" for ck, ids in sorted(cross_cards(contract).items()))
-            return Rewrite(f"ℹ️ {key} has no test design CSV of its own, and none is expected: it is a "
-                           f"test-maintenance card. Its work is the OTHER cards' tests its contract amends "
+            why = ("it is a test-maintenance card" if is_maintenance_card(contract)
+                   else "every obligation of its own is unit or inherited")
+            return Rewrite(f"ℹ️ {key} has no test design CSV of its own, and none is expected: {why}. "
+                           f"Its work is the OTHER cards' tests its contract amends "
                            f"(modifies.cards — {listed}). Read those cards' CSVs (their rows were amended), "
                            f"rewrite exactly those tests in their spec files by CaseID, run the suite, "
                            f"publish. Nothing else.")
