@@ -390,6 +390,16 @@ def brief(contract: Optional[dict], layer: str = "unit", limit: int = 60) -> str
     obs = [o for o in obligations(contract)
            if (o.unit if layer == "unit" else o.acceptance)]
     if not obs:
+        if layer != "unit" and isinstance(contract, dict) and any(o.layer == INHERITED for o in obligations(contract)):
+            # 24 Dec 2026, ONODE-94: nothing said the card had no rows of its own, so the test designer
+            # looked for its CSV, then opened twenty other cards' CSVs one per turn and ran out of steps
+            owned = contract.get("inherited") if isinstance(contract.get("inherited"), dict) else {}
+            owners = sorted({str(v) for v in owned.values()})
+            return ("## Test obligations — the acceptance layer: NONE of this card's own\n"
+                    f"Every error it lists is restated UNCHANGED from a delivered card ({', '.join(owners)}) whose rows "
+                    f"on main already prove it, and its own rules are at the unit layer. Write NO CSV for this card "
+                    f"and do not open other cards' CSVs to look for work: your only rows are the ones listed under "
+                    f"'amends other cards' delivered tests' below, if any; with none, end the round NOTHING TO DELIVER.")
         return ""
     lines = [f"- [{o.id}] {o.text[:220]}" for o in obs[:limit]]
     if len(obs) > limit:

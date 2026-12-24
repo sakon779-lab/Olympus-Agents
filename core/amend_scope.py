@@ -191,6 +191,15 @@ def is_maintenance_card(contract) -> bool:
         return False
 
 
+def _has_own_rows(contract) -> bool:
+    """Does the card carry an acceptance obligation of its own (so a CSV of its own)?"""
+    try:
+        from core.test_obligations import obligations
+        return any(o.acceptance for o in obligations(contract))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def brief(contract, key, kind="design", service=None) -> str:
     """The first-message paragraph for Athena (`design`) or Artemis (`spec`) when the card
     amends other cards' delivered tests; "" when it does not (prompts stay byte-identical)."""
@@ -218,7 +227,9 @@ def brief(contract, key, kind="design", service=None) -> str:
             "save it back under its own filename with only the listed CaseIDs changed — every "
             "other row byte-identical; the save gate refuses anything wider). Each row must still "
             "satisfy ITS card's contract (its error_contract, its Covers) AND this card's new rule. "
-            "Save your own CSV as usual; all of them go in the same commit and PR.")
+            + ("Save your own CSV as usual; all of them go in the same commit and PR." if _has_own_rows(contract)
+               else f"This card has NO rows of its own — there is no test_designs/{key}.csv to read or write; "
+                    f"save ONLY the files below, in one commit and PR, and open no other CSV."))
         for ck, ids in sorted(cards.items()):
             lines.append(f"- test_designs/{ck}.csv: " + ", ".join(ids))
     return "\n".join(lines)

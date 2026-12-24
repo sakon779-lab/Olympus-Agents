@@ -184,6 +184,20 @@ check("an answer held in a .get() default -> the refusal names the key to put in
       "`plate`" in hint and "EVERY worked example" in hint, hint)
 check("no default -> no extra hint", pro._default_hint({"answer_lines": ['    return {"price": 500}']}) == "")
 
+print("== 8. a card with no rows of its own is told so (ONODE-94 r6) ==")
+from core.amend_scope import brief as amend_brief  # noqa: E402
+NOROWS = {**CARD, "inherited": {"E1": "ZZQ-23"},
+          "test_layers": {"E2": "unit", "E3": "unit", "E4": "unit", "E5": "unit", "B1": "unit"},
+          "modifies": {"cards": {"ZZQ-60": ["TC-022"]}}}
+b = brief(NOROWS, "acceptance")
+check("the acceptance brief says NONE of its own, names the owners, and says write no CSV",
+      "NONE of this card's own" in b and "ZZQ-23" in b and "Write NO CSV" in b, b)
+a = amend_brief(NOROWS, "ZZQ-94", "design")
+check("the amend brief does not say 'save your own CSV as usual' to such a card",
+      "as usual" not in a and "NO rows of its own" in a and "test_designs/ZZQ-60.csv: TC-022" in a, a)
+check("a card with rows of its own still hears 'as usual'",
+      "as usual" in amend_brief({**CARD, "modifies": {"cards": {"ZZQ-60": ["TC-022"]}}}, "ZZQ-94", "design"))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")
