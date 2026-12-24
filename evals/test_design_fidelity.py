@@ -179,6 +179,19 @@ try:
         ch._hephaestus_diff = lambda k: ""
         ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-53"}})
         check("…but a card whose code is NOT merged yet still gets its developer round", len(called) == 1, called)
+        # ONODE-97 (24 Dec 2026): a test-maintenance card's dispute round, contract PR merged
+        ch._mark_csv_only("ONODE-53")
+        ch._card_code_merged = lambda k: True
+        ch._maintenance_only = lambda k: True
+        _dcb = ch._deliver_contract_branch
+        ch._deliver_contract_branch = lambda k, kind="maintenance": called.append("deliver") or []
+        try:
+            out = ch.on_design_approved_hephaestus({"payload": {"issue_key": "ONODE-53"}})
+        finally:
+            ch._deliver_contract_branch = _dcb
+            ch._maintenance_only = lambda k: False
+        check("…a maintenance card's CSV-only round goes on to deploy/QA, not to its merged contract PR",
+              [e["type"] for e in out] == ["code.merged"] and "deliver" not in called, (out, called))
         ch._mark_csv_only("ONODE-53")
         _pt = __import__("agents.prometheus.agent", fromlist=["x"])
         _prun = _pt.run_prometheus_task

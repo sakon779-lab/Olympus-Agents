@@ -539,6 +539,15 @@ def _deliver_contract_branch(key: str, kind: str = "maintenance"):
 
 def on_design_approved_hephaestus(event):
     key = _key(event)
+    # Decided first, for every kind of card (24 Dec 2026, ONODE-97): a dispute round of a
+    # test-maintenance card whose contract PR had merged went to _deliver_contract_branch, found the
+    # branch 0 commits ahead of main, opened nothing and emitted nothing — Athena's corrected row sat
+    # on QA main and Artemis never ran it.
+    csv_only = _take_csv_only(key)
+    if csv_only and not _APP_DEFECTS.get(key) and _card_code_merged(key):
+        logger.info(f"⏭️ {key}: the round only corrected disputed CSV rows and the card's code is merged — "
+                    f"no developer round; on to deploy/QA")
+        return [make_event("code.merged", {"issue_key": key, "already_merged": True, "csv_only": True})]
     if _maintenance_only(key):
         return _deliver_contract_branch(key)
     if _measurement_only(key):
@@ -549,10 +558,6 @@ def on_design_approved_hephaestus(event):
     # card's code is already merged and no app defect waits for the developer, the shipped code
     # goes straight back to deploy and QA. Anything else (defects pending, code not merged yet)
     # runs him as before.
-    if _take_csv_only(key) and not _APP_DEFECTS.get(key) and _card_code_merged(key):
-        logger.info(f"⏭️ {key}: the round only corrected disputed CSV rows and the card's code is merged — "
-                    f"no developer round; on to deploy/QA")
-        return [make_event("code.merged", {"issue_key": key, "already_merged": True, "csv_only": True})]
     settings.CURRENT_AGENT_NAME = "Hephaestus"
     from agents.hephaestus.agent import run_hephaestus_task
     # opens a PR; the chain intentionally pauses here until 'code.merged' (human/webhook)
