@@ -586,6 +586,12 @@ _REG = [
        "the vulnerability KB found 131 holes Olympus already shipped (starlette in KEV); the next one is stopped "
        "at the branch that brings it in, not found after it ships (OLY-48, 27 Nov 2026)",
        {"Hephaestus": _turn("Hephaestus", ("_vuln_gaps(", "changed_files) or None"))}),
+    _g("completion.changelog_matches_contract", "completion",
+       "The DoD refuses while the card's database changeset file on the branch does not say what the contract's "
+       "schema_changes / schema_rollback generate (the file is generated, never hand-edited).",
+       "ONODE-95's developer added a DELETE to the generated rollback; gate 3 merged it and the deploy halted after "
+       "the merge, main red (24 Dec 2026)",
+       {"Hephaestus": _turn("Hephaestus", ("_changelog_gaps(", "changed_files) or None"))}),
     _g("security.dismiss_not_reachable", "completion",
        "A finding the attacker's own steps reproduce cannot be dismissed as a false positive.",
        "SEC-ONODE-15-1 needed a stubbed dependency; a hole an outsider can cause is fixed, not dismissed",

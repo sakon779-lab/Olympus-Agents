@@ -620,6 +620,44 @@ def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
     return ""
 
 
+def _changelog_gaps(workspace: str, key: str, changed_files) -> str:
+    """completion.changelog_matches_contract (24 Dec 2026, ONODE-95): the card's changeset file is
+    GENERATED from its contract's schema_changes / schema_rollback (core/migrations.write_card). The
+    developer added a `DELETE FROM pass_cancellations …` to the generated rollback by hand; gate 3
+    merged it and Hermes's deploy.schema_versioned halted AFTER the merge — main red for every card
+    behind it. The same question is asked here, on the branch, before anything ships. Runs only when
+    the project declares migrations and the branch touches its changelog folder; a check that cannot
+    run never blocks."""
+    try:
+        from core import migrations as mg
+        cfg = mg.declared(key) if key else None
+        if not cfg:
+            return ""
+        folder = mg.changelog_dir(cfg).rstrip("/") + "/"
+        if not any((f or "").strip().replace("\\", "/").startswith(folder) for f in changed_files or []):
+            return ""
+        from core.contract_store import contract_path_in
+        cpath = contract_path_in(workspace, key)
+        if not os.path.isfile(cpath):
+            return ""
+        with open(cpath, encoding="utf-8") as f:
+            contract = json.load(f)
+        gaps = mg.file_problems(workspace, key, contract, cfg)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ changelog check could not run: {type(e).__name__}: {str(e)[:160]}")
+        return ""
+    gaps = _dod_policed("completion.changelog_matches_contract", key, gaps)
+    if not gaps:
+        return ""
+    return ("❌ REJECTED (completion.changelog_matches_contract): the database changelog on your branch does "
+            "not say what the contract says:" + "".join("\n- " + g for g in gaps[:6])
+            + "\nThe card's changeset file is GENERATED from the contract's schema_changes / schema_rollback — "
+              "never edit it. Put the file back exactly as the contract generates it (git checkout origin/<your "
+              "branch's base> -- the file, or restore it from the design commit), commit + push, then task_complete "
+              "again. If the schema or its rollback itself is wrong, report_contract_gap — the designer changes "
+              "the contract and the file is regenerated from it.")
+
+
 def _vuln_gaps(workspace: str, key: str, changed_files) -> str:
     """completion.no_new_vulnerable_deps (OLY-48, 27 Nov 2026): a branch may not ADD a dependency
     version with a published hole that has a fixed release (malicious, in CISA's KEV, or at/above
@@ -1891,6 +1929,10 @@ def _turn(st: dict) -> dict:
                         if not validation_error and has_changes:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _vuln_gaps(
+                                workspace, _km.group(1) if _km else "", changed_files) or None
+                        if not validation_error and has_changes:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _changelog_gaps(
                                 workspace, _km.group(1) if _km else "", changed_files) or None
                         if not validation_error and has_changes and source_files:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")

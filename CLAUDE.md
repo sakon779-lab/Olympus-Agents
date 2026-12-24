@@ -1301,7 +1301,10 @@ a `migrations/` folder nothing ran, and the contracts. The user chose **Liquibas
 - Measured: ~4.5 s per command (JVM start), image 441 MB. ONODE's changelog, written from its real schema and
   run on an empty database, gave the real schema statement for statement (14 of 14). Licence: Community 5.0 is
   FSL-1.1-ALv2 (not OSI open source; Apache 2.0 after two years) — read it before another team adopts this.
-  `evals/test_migrations.py` (no Docker).
+  `evals/test_migrations.py` (no Docker). **The branch is asked before the merge (24 Dec 2026, ONODE-95):** the
+  developer added a DELETE to the generated rollback, gate 3 merged it and the deploy halted after the merge, main
+  red. `completion.changelog_matches_contract` (Hephaestus DoD, `_changelog_gaps` → `file_problems` on the branch,
+  only when it touches the changelog folder) refuses first. `evals/test_changelog_dod.py`.
 
 ## Roadmap (from PLAN.md)
 
