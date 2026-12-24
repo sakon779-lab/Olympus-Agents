@@ -407,8 +407,16 @@ def summary(agent: str, project: str, days: int = 45, now: Optional[float] = Non
         k, what, card = r.get("k"), r.get("what"), r.get("card")
         if k == "read" and r.get("run") in good:
             # a file named after a card (its spec, its CSV, its contract) is one fact about the
-            # layout, "tests/<KEY>.spec.ts", not twenty facts about twenty cards
-            reads[own.sub("<KEY>", str(what))].add(card)
+            # layout, "tests/<KEY>.spec.ts", not twenty facts about twenty cards — but only a file
+            # named after the round's OWN card (24 Dec 2026, ONODE-94). Folding every card's key
+            # into one "<KEY>" told Athena "test_designs/<KEY>.csv (17)"; she read it as "the
+            # CSVs", opened twenty other cards' files one per turn and hit max_steps without a
+            # row. Another card's file is that card's business, not a fact about the layout.
+            text = str(what)
+            keys = {m.group(0).upper() for m in own.finditer(text)}
+            if keys and keys != {str(card or "").upper()}:
+                continue
+            reads[own.sub("<KEY>", text)].add(card)
         elif k == "cmd" and r.get("ok"):
             ever_ok.add(what)
             if r.get("run") in good and worth_telling(what):
@@ -451,7 +459,12 @@ def brief(agent: str, key: Optional[str] = None, **kw) -> str:
              f"map so you do not spend turns finding it again; the card and its contract decide what THIS "
              f"round reads and runs."]
     if s["files"]:
-        parts.append("Files they read (cards): " + " · ".join(f"{p} ({n})" for p, n in s["files"]))
+        # "<KEY>" is each round's OWN card: say this round's key, never a placeholder a model can
+        # read as "every card's file" (ONODE-94)
+        me = str(key or "").strip().upper()
+        shown = [(p.replace("<KEY>", me) if me else p, n) for p, n in s["files"]]
+        parts.append("Files they read (cards; a file named after a card was that round's OWN card — "
+                     "here, this card's): " + " · ".join(f"{p} ({n})" for p, n in shown))
     if s["commands"]:
         parts.append("Commands that exited 0 (cards): " + " · ".join(f"`{c}` ({n})" for c, n in s["commands"]))
     if s["never"]:

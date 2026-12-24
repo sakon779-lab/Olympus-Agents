@@ -842,7 +842,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   chain's task said "run pytest" to every stack (`python -m pytest -q` failed on 4 ONODE cards, never passed) — now
   "run the project's tests"; Athena's `read_file`/`list_files` were refused 68× for `path=` — now an alias
   (`ARG_ALIASES`); Hephaestus read `.olympus/gates.json` on 22 of 22 cards — `git_setup_workspace` now names the
-  repo's declared checks in its answer. `evals/test_worked.py`.
+  repo's declared checks in its answer. **Only the round's OWN card folds (24 Dec 2026, ONODE-94):** every card key
+  had folded into one `<KEY>`, so the brief told Athena "test_designs/<KEY>.csv (17)"; she opened twenty other cards'
+  CSVs one per turn and hit max_steps without a row. A file named after another card is no longer counted, and the
+  brief writes this card's key in place of `<KEY>`. `evals/test_worked.py`.
   **The detail arrives when the round struggles (20 Dec 2026, after REM, arXiv 2610.27377: compact memory up front,
   the costly detail withheld until the agent is seen struggling, evicted after one exposure — 27.6% vs 24.9% at 17%
   lower cost; dumping it up front did not help).** When a refused action is then accepted, `core/worked` writes a

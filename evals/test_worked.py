@@ -155,6 +155,16 @@ try:
     check("the brief says whose record it is, the files, the commands and what never worked",
           "ZZW's finished rounds" in text and "src/app.ts (3)" in text and "`npx vitest run` (3)" in text
           and "`python -m pytest -q` (2)" in text and "3 Hephaestus round(s) on 3 ZZW cards" in text, text)
+    check("the brief names THIS card's key, never a <KEY> a model can read as every card's file (ONODE-94)",
+          ".olympus/contracts/ZZW-9.json (3)" in text and "<KEY>" not in text, text)
+    for n in (11, 12, 13):          # three finished rounds that each read OTHER cards' CSVs
+        put("Hephaestus", f"ZZO-{n}", f"oth-{n}", [{"k": "read", "what": "test_designs/ZZO-1.csv"},
+                                                   {"k": "read", "what": f"test_designs/ZZO-{n + 50}.csv"},
+                                                   {"k": "read", "what": f"test_designs/ZZO-{n}.csv"},
+                                                   {"k": "round", "ok": True, "steps": 5}], now=now)
+    oth = dict((W.summary("Hephaestus", "ZZO", now=now, path=P) or {}).get("files") or [])
+    check("a file named after ANOTHER card is that card's business, not the layout: only the own card's counts",
+          oth.get("test_designs/<KEY>.csv") == 3 and not any("ZZO-" in f for f in oth), oth)
     gone = W.summary("Hephaestus", "ZZW", now=now, path=P, exists=lambda p: p != "src/gone.ts")
     check("a file no longer on main is dropped (a card-named one cannot be looked up, and stays)",
           "src/gone.ts" not in dict(gone["files"]) and ".olympus/contracts/<KEY>.json" in dict(gone["files"]),
