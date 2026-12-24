@@ -1264,7 +1264,8 @@ try:
     out = gh.tests_must_pass_after(GuardCtx("Artemis", "run_project_checks", {}, "playwright", st7, {}, {"output": RED12}))
     check("the hook: a declared card's red is this round's — and a row still as delivered is DISPUTED, not an app defect",
           isinstance(out, Note) and "DECLARED in this card's contract" in out.text
-          and "Do NOT call report_app_defect" in out.text and "dispute_test_row(card=<that card>" in out.text, out)
+          and "Do NOT call report_app_defect" in out.text and "dispute_test_row(card=<that card>" in out.text
+          and "card=<that card>) — never dispute a row that already says" in out.text, out)
     check("…the red is remembered by card", st7.get("red_by_card") == {"ONODE-12": ["TC-004"]}, st7.get("red_by_card"))
     said = ar7.report_app_defect("TC-004", "201 with txn_id ' txn_1 ' as received", "echoes the trimmed txn_id")
     check("report_app_defect: 'ONODE-60 TC-004' is refused — this card's TC-004 is not red, ONODE-12's is",
@@ -1273,6 +1274,15 @@ try:
     st7["red_by_card"] = {"ONODE-60": ["TC-005"]}
     said = ar7.report_app_defect("TC-005", "409 on the second purchase", "answers 201")
     check("…a row of THIS card that the run shows red is still recorded", said.startswith("✅ App defect recorded"), said)
+    # ONODE-94 (24 Dec 2026): a DECLARED row of another card, amended, that the app fails = this card's bug
+    with open(os.path.join(ws7, "test_designs", "ONODE-12.csv"), "w", encoding="utf-8") as f:
+        f.write("CaseID,ExpectedResult\nTC-004,201 with the txn_id trimmed\nTC-009,200\n")
+    st7["red_by_card"] = {"ONODE-12": ["TC-004"]}
+    said = ar7.report_app_defect("TC-004", "the txn_id trimmed", "stores it padded", card="ONODE-12")
+    check("report_app_defect(card=<declared card>) records a defect on the amended row",
+          said.startswith("✅ App defect recorded: ONODE-12 TC-004"), said)
+    said = ar7.report_app_defect("TC-009", "x", "y", card="ONODE-12")
+    check("…a row of that card the contract does NOT declare is refused", "not a row ONODE-60's contract declares" in said, said)
     st7["red_by_card"] = {}
     said = ar7.report_app_defect("TC-004", "x", "y")
     check("…a runner whose report names no failing tests is not second-guessed", said.startswith("✅"), said)

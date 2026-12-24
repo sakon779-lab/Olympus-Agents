@@ -159,7 +159,12 @@ def tests_must_pass_after(ctx):
                                 f"test: this card's contract changed that behaviour on purpose. Do NOT call "
                                 f"report_app_defect. Call dispute_test_row(card=<that card>, case_id=<that row>, …) "
                                 f"with what the run shows and the rule of THIS card's contract that makes it so — "
-                                f"the chain sends it to the test designer.")
+                                f"the chain sends it to the test designer.\n"
+                                f"If the row WAS amended (its text already says this card's new behaviour), the test "
+                                f"does what it says, and the deployed app does something else, the bug is THIS card's "
+                                f"code: report_app_defect(case_id=<that row>, row_expects=…, app_does=…, "
+                                f"card=<that card>) — never dispute a row that already says what this card's contract "
+                                f"says (ONODE-94: the test designer had nothing to change and the chain stopped).")
                 if reds and set(every) == set(reds):
                     return Note(f"⛔ The ONLY red is in other cards' specs that this branch did not "
                                 f"touch — {format_red(reds)}. Those tests encode behaviour this card "

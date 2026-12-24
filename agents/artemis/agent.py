@@ -1079,18 +1079,37 @@ def _row_is_the_design(card: str, case_id: str, csv_path: str) -> str:
     return ""
 
 
-def report_app_defect(case_id: str, row_expects: str, app_does: str) -> str:
+def report_app_defect(case_id: str, row_expects: str, app_does: str, card: str = "") -> str:
     """The run shows THIS card's deployed app gets a correct row wrong — the developer's to fix.
 
     ONODE-53 (9 Nov 2026): TC-012 drove the browser exactly as its row said; the page's showResult()
     set textContent right after innerHTML and wiped the six labelled fields the mockup draws. The row
     was right, the app was wrong, and Artemis's only verb was dispute_test_row — which sent a correct
     row to Athena while the bug reached nobody. Only after a run, only a real row of the CURRENT card
-    (another card's red is RED ELSEWHERE), never a pass; the chain hands it to the developer."""
+    (another card's red is RED ELSEWHERE), never a pass; the chain hands it to the developer.
+
+    `card`: a row of ANOTHER card that THIS card's contract declares in `modifies.cards` (24 Dec 2026,
+    ONODE-94): the row was amended to this card's new behaviour, so when the app fails it the bug is
+    this card's code. ONODE-60 TC-022 said "one payment_attempts row, updated to MISMATCH"; the app
+    inserted a second row; Artemis could only dispute the (correct) row, the test designer had nothing
+    to change, and the chain stopped for a person."""
     from core.guard_runtime import guard_state as _gs, run_state as _rs
     from core.agent_context import get_issue_key
-    card = str(get_issue_key() or "").strip().upper()
+    own = str(get_issue_key() or "").strip().upper()
+    other = str(card or "").strip().upper()
     case_id = str(case_id or "").strip().upper()
+    if other and other != own:
+        try:
+            from core.amend_scope import cross_cards
+            from core.tools.apollo_client import get_design_contract
+            declared = cross_cards(get_design_contract(own) or {})
+        except Exception:  # noqa: BLE001
+            declared = {}
+        if case_id not in {str(x).strip().upper() for x in declared.get(other, [])}:
+            return (f"❌ report_app_defect refused: {other} {case_id} is not a row {own}'s contract declares in "
+                    f"modifies.cards ({'; '.join(f'{k}: {chr(44).join(v)}' for k, v in sorted(declared.items())) or 'none'}). "
+                    f"Another card's red that this card did not amend is RED ELSEWHERE, not a defect of this card.")
+    card = other or own
     if not card or not case_id or not str(row_expects or "").strip() or not str(app_does or "").strip():
         return "❌ report_app_defect: case_id, row_expects and app_does are all required (and a card in context)"
     if "passed" not in _gs("completion.tests_must_pass"):
@@ -1239,7 +1258,7 @@ You MUST use these exact argument names — any other argument name FAILS:
 8. `create_pr(title, body)` — fallback only; auto-detects the current branch as the PR head. Do NOT pass a branch, `branch_name`, or `source_branch`.
 9. `git_pull()` — call with NO arguments (auto-detects current branch). Use if push fails.
 10. `dispute_test_row(card, case_id, row_expects, run_shows, rule="")` — when a run shows a CSV row's OWN expectation is wrong (it contradicts the contract's rule or worked example it cites), NEVER change the expectation to match the app: record the dispute (what the row expects, what the run shows, the rule) and finish. Athena's next round corrects the row. Only after a run, only for a row that exists.
-11. `report_app_defect(case_id, row_expects, app_does)` — the opposite case: the row is RIGHT (it says what the contract and the mockup say) and THIS card's deployed app does something else. Keep the test as the row says, record what the app does, and finish; the chain hands it to the developer. Never dispute a correct row because the app fails it.
+11. `report_app_defect(case_id, row_expects, app_does)` — the opposite case: the row is RIGHT (it says what the contract and the mockup say) and THIS card's deployed app does something else. Keep the test as the row says, record what the app does, and finish; the chain hands it to the developer. Never dispute a correct row because the app fails it. For a row of ANOTHER card that this card's contract amends (`modifies.cards`), pass `card="<THAT-KEY>"`: the row says this card's new behaviour, so the app failing it is this card's bug.
 
 {_SKILLS["30-coding-standards.md"]}
 
