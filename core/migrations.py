@@ -292,6 +292,49 @@ def delivered_card_text(workspace: str, cfg: Optional[Dict], key: str, base: str
     return r.stdout.replace("\r\n", "\n") if r.returncode == 0 else ""
 
 
+def delivered_sql(workspace: str, cfg: Optional[Dict], base: str = "main") -> List[str]:
+    """Every .sql file under the changelog's folder as origin/<base> holds it — the schema that
+    ships. [] when the project declares no migrations or git cannot say. No checkout is touched."""
+    if not cfg or not workspace or not os.path.isdir(os.path.join(workspace, ".git")):
+        return []
+    env = dict(os.environ, MSYS_NO_PATHCONV="1")
+    try:
+        ls = subprocess.run(["git", "ls-tree", "-r", "--name-only", f"origin/{base}", "--", changelog_dir(cfg)],
+                            cwd=workspace, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=30, env=env)
+        texts = []
+        for rel in (ls.stdout.splitlines() if ls.returncode == 0 else []):
+            if rel.lower().endswith(".sql"):
+                r = subprocess.run(["git", "show", f"origin/{base}:{rel}"], cwd=workspace, capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=30, env=env)
+                if r.returncode == 0:
+                    texts.append(r.stdout)
+        return texts
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def check_vocabulary(issue_key: str, workspace: str = "") -> set:
+    """Values a CHECK (<column> IN (…)) of the card's project's delivered schema allows — what an
+    oracle may write into that column without "looking it up" (rules_sandbox.lookup_table_oracle).
+    Empty when the project declares no migrations or no clone can be read: the gate is then as
+    strict as before, never looser."""
+    from core.rules_sandbox import check_vocabulary as _vocab
+    try:
+        cfg = declared(issue_key)
+    except ValueError:
+        return set()
+    if not cfg:
+        return set()
+    if not workspace:
+        try:
+            from core.contract_store import writer_workspace
+            workspace = writer_workspace(issue_key)
+        except Exception:  # noqa: BLE001
+            return set()
+    return _vocab(delivered_sql(workspace, cfg))
+
+
 def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], workspace: str = "") -> List[str]:
     """Everything that stops this contract's schema from being versioned: the undo statements
     (`rollback_problems`), and a change to a file main already carries. A delivered changeset has

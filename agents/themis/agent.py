@@ -603,7 +603,12 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
     # A contract can reach the KB without passing Prometheus's save gate (an older publish, a
     # hand-edited record), so the reviewer re-checks the oracle is real rather than a lookup table
     # keyed on its own examples — an oracle that agrees by construction proves nothing downstream.
-    fake = lookup_table_oracle(contract)
+    try:   # the same closed column vocabularies Prometheus's save gate exempts (ONODE-94)
+        from core.migrations import check_vocabulary as _vocab
+        _vocabulary = _vocab(str(contract.get("ticket") or issue_key or "").strip().upper())
+    except Exception:  # noqa: BLE001
+        _vocabulary = set()
+    fake = lookup_table_oracle(contract, _vocabulary)
     if fake:
         return _result("design", {"verdict": "REJECT", "gaps": [
             f"rules_code is a LOOKUP TABLE, not a computation: it branches on the example input "

@@ -228,11 +228,29 @@ def _mandated_literals(contract: dict):
     return literals
 
 
-def lookup_table_oracle(contract: dict):
+_CHECK_IN = _re.compile(r"\bCHECK\s*\(\s*\(?\s*[A-Za-z_][\w.]*\s*\)?\s+IN\s*\(([^()]*)\)", _re.I)
+
+
+def check_vocabulary(sql_texts) -> set:
+    """The string literals of every `CHECK (<column> IN ('A', 'B', …))` in `sql_texts` — a closed
+    set of values the DATABASE allows in that column (24 Dec 2026, ONODE-94)."""
+    out = set()
+    for text in sql_texts or ():
+        if not isinstance(text, str):
+            continue
+        for m in _CHECK_IN.finditer(text):
+            out.update(s for s in _re.findall(r"'([^'\n]{1,120})'", m.group(1)))
+    return out
+
+
+def lookup_table_oracle(contract: dict, vocabulary=None):
     """Return {"keys", "answers", "key_lines", "answer_lines"} when rules_code is a lookup table,
     else None. The two `*_lines` lists quote the source lines the verdict rests on, so the refusal
     can show WHAT was seen: without them a round re-wrote its validation twelve times while the
-    detector was looking at one other line."""
+    detector was looking at one other line.
+
+    `vocabulary`: values a CHECK constraint the project's delivered schema already carries allows
+    in a column (`migrations.check_vocabulary`). The contract's own `schema_changes` count too."""
     src = contract.get("rules_code")
     if not isinstance(src, str) or not src.strip():
         return None
@@ -267,6 +285,16 @@ def lookup_table_oracle(contract: dict):
     # Only the success/endpoint spec counts — a value merely mentioned in a business rule is not
     # mandated output, so a per-plate driver name stays a finding.
     answers -= set(_mandated_literals(contract))
+    # …and so is a value a CHECK constraint fixes as a column's closed vocabulary (24 Dec 2026,
+    # ONODE-94). The card's deliverable was WHICH payment_attempts row each path writes; the oracle
+    # computed price and status from the input and wrote outcome 'SUCCESS' / 'DECLINED' /
+    # 'UNAVAILABLE' / 'MISMATCH', the four values `payment_attempts_outcome_check` allows. It was
+    # refused four times in a row for "looking up" them and the round ended BLOCKED. A row's enum
+    # is the schema's word, like a declared error detail. Only a CHECK the delivered schema (or
+    # this contract's own schema_changes) carries counts; a prose mention does not, so a per-plate
+    # driver name or a hardcoded price is still a finding.
+    own_sql = [s for s in (contract.get("schema_changes") or []) if isinstance(s, str)]
+    answers -= check_vocabulary(own_sql) | set(vocabulary or ())
 
     # An html_contains ANCHOR is the same kind of thing as a declared error detail: the page is
     # required to render that exact text, so the rule has no choice but to return it verbatim and

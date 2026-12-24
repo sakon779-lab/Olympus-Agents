@@ -873,7 +873,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   12 refused saves on record through the detector left 4 refused, 3 of them wrongly — an allow-list
   (`if vehicle not in ("car", "motorcycle"): return None`) read as a lookup key; ONODE-29 rewrote its validation
   twelve times. An allow-list is validation now (`_lookup_keys`: `not in` ≥2 constants, a branch that only refuses),
-  and the refusal quotes the source lines it rests on (`key_lines`/`answer_lines`). *Covers only unit ids* (61 tries):
+  and the refusal quotes the source lines it rests on (`key_lines`/`answer_lines`). **A column's CHECK vocabulary is
+  not a looked-up answer (24 Dec 2026, ONODE-94):** the card was WHICH payment_attempts row each path writes; the
+  oracle computed price and status and wrote outcome 'SUCCESS'/'DECLINED'/'UNAVAILABLE'/'MISMATCH' — exactly the
+  values `payment_attempts_outcome_check` allows — and was refused four times, round BLOCKED. Now values of a
+  `CHECK (<col> IN (…))` in the project's delivered changelog (`migrations.check_vocabulary`, origin/main of
+  Prometheus's clone) or in the contract's own `schema_changes` are exempt at Prometheus's save and Themis gate 1; a
+  prose mention is not. `evals/test_fake_oracle.py`. *Covers only unit ids* (61 tries):
   "drop this row" said nothing for a DELIVERED row, which is judged even when not sent and stays when left out
   (ONODE-46, four identical refusals); the text now says which kind of row it is and that a delivered one leaves only
   with `{"CaseID": …, "retire": true}`. `evals/incidents/2026-11-16-costly-rules.md`.

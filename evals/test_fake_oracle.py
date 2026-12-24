@@ -297,6 +297,55 @@ check("per-plate answer table -> flagged", hit is not None and "KK1234" in hit["
 check("a value quoted in a business rule is NOT exempt (only the response spec mandates output)",
       hit is not None and "Somchai Jaidee" in hit["answers"])
 
+print("\n== a column's CHECK vocabulary is the schema's word, not a looked-up answer (ONODE-94) ==")
+from core.rules_sandbox import check_vocabulary  # noqa: E402
+AUDIT = '''
+def expected(payload):
+    plate = payload.get("plate")
+    if not isinstance(plate, str) or not plate.strip():
+        return None
+    row = {"reference": plate.strip(), "outcome": "SUCCESS"}
+    if payload.get("gateway") == "declined":
+        return {"status": 402, "body": {"detail": "payment declined"},
+                "attempts": [{"reference": plate.strip(), "outcome": "DECLINED"}]}
+    if payload.get("existing") == "different":
+        return {"status": 409, "body": {"detail": "txn_id already used"},
+                "attempts": [{"reference": plate.strip(), "outcome": "MISMATCH"}]}
+    return {"status": 201, "body": {"plate": plate.strip()}, "attempts": [row]}
+'''
+audit = {
+    "ticket": "ONODE-94",
+    "endpoints": [{"method": "POST", "path": "/passes", "success": {"status": 201, "body": "{plate}"}}],
+    "error_contract": [{"status": 402, "body": {"detail": "payment declined"}},
+                       {"status": 409, "body": {"detail": "txn_id already used"}}],
+    "rules_code": AUDIT,
+    "worked_examples": [
+        {"input": {"plate": "AB1", "gateway": "success"},
+         "expected": {"status": 201, "body": {"plate": "AB1"}, "attempts": [{"reference": "AB1", "outcome": "SUCCESS"}]}},
+        {"input": {"plate": "CD2", "gateway": "declined"},
+         "expected": {"status": 402, "body": {"detail": "payment declined"},
+                      "attempts": [{"reference": "CD2", "outcome": "DECLINED"}]}},
+        {"input": {"plate": "EF3", "gateway": "success", "existing": "different"},
+         "expected": {"status": 409, "body": {"detail": "txn_id already used"},
+                      "attempts": [{"reference": "EF3", "outcome": "MISMATCH"}]}},
+    ],
+}
+DELIVERED = ["ALTER TABLE payment_attempts ADD CONSTRAINT payment_attempts_outcome_check "
+             "CHECK (outcome IN ('SUCCESS','DECLINED','UNAVAILABLE','MISMATCH')) NOT VALID;"]
+vocab = check_vocabulary(DELIVERED)
+check("CHECK (outcome IN (...)) yields its four values",
+      vocab == {"SUCCESS", "DECLINED", "UNAVAILABLE", "MISMATCH"})
+check("without the schema the audit oracle reads as a table (what ONODE-94 met)",
+      lookup_table_oracle(audit) is not None)
+check("with the delivered schema's vocabulary it is not", lookup_table_oracle(audit, vocab) is None)
+check("a CHECK in the contract's own schema_changes counts too",
+      lookup_table_oracle({**audit, "schema_changes": DELIVERED}) is None)
+check("a prose mention of the values in a business rule does NOT exempt them",
+      lookup_table_oracle({**audit, "business_rules": ["outcome is 'SUCCESS','DECLINED' or 'MISMATCH'"]}) is not None)
+check("the vocabulary of ANOTHER column does not exempt a real table",
+      lookup_table_oracle(table, check_vocabulary(["CHECK (status IN ('ACTIVE','EXPIRED'))"])) is not None)
+check("a bounds CHECK (no IN list) yields nothing", check_vocabulary(["CHECK (length(btrim(txn_id)) > 0)"]) == set())
+
 print("\n== the banned-construct scan is ONE function, everywhere (ONODE-20) ==")
 from core.config import settings  # noqa: E402
 settings.CURRENT_AGENT_NAME = "Prometheus"

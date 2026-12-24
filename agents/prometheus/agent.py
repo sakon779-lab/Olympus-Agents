@@ -1528,6 +1528,20 @@ def _parse_error_hint(raw: str, err: Exception) -> str:
     return ("\n" + "\n".join(hints)) if hints else ""
 
 
+def _schema_vocabulary(contract: dict) -> set:
+    """Closed column vocabularies (CHECK … IN) of the card's project's delivered schema — a fake-
+    oracle exemption (core/migrations.check_vocabulary). Empty on any failure: never looser."""
+    key = str((contract or {}).get("ticket") or "").strip().upper()
+    if not key:
+        return set()
+    try:
+        from core import migrations as mg
+        return mg.check_vocabulary(key)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"schema vocabulary for {key} unreadable: {e}")
+        return set()
+
+
 def _guarded(check, *args):
     """Run one gate; a crash inside it must not hide the gates that already reported.
 
@@ -1709,7 +1723,7 @@ def save_design_contract(filename: str, content) -> str:
             "Your worked_examples (the oracle) disagree with your own rules_code — fix the "
             "examples or the rule so every example matches." + _oracle_hints(contract)))
 
-    fake = _guarded(lookup_table_oracle, contract)
+    fake = _guarded(lookup_table_oracle, contract, _schema_vocabulary(contract))
     if fake:
         # THE LINES IT RESTS ON (16 Nov 2026). The record of what rounds cost (python -m
         # core.worked --costly ONODE) put this refusal second: 49 tries, two rounds got past it,
