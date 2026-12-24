@@ -965,6 +965,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (E) Gate 3 judges a test-maintenance card's app-repo PR by machine (`review_code`, before rules-as-code):
   contract (and test) files only = APPROVE, an application file = REJECT named — the LLM had looked for
   test_designs/ONODE-16.csv in the app diff and handed ONODE-96 to a person.
+  (F) A test-maintenance card is also one with `modifies.cards`, no acceptance id of its own and only test designs
+  / specs in `files_to_touch` (`amend_scope.is_maintenance_card`): ONODE-96/97's designers listed the HTTP endpoints
+  the amended rows call as the card's own, and the tester stopped for want of the card's own CSV. Over the delivered
+  ONODE contracts it names exactly the six maintenance cards (38, 40, 48, 64, 96, 97).
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

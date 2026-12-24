@@ -152,6 +152,17 @@ try:
 finally:
     them.get_design_contract = real_gdc
 
+print("== 6. a maintenance card is known by what it touches, not only by SCRIPT endpoints (ONODE-97) ==")
+from core.amend_scope import is_maintenance_card  # noqa: E402
+M97 = {"ticket": "ZZQ-97", "modifies": {"cards": {"ZZQ-12": ["TC-004"]}},
+       "endpoints": [{"method": "GET", "path": "/passes/{id}"}],
+       "files_to_touch": ["test_designs/ZZQ-12.csv — TC-004 only", "tests/node_demo/ZZQ-12.spec.ts — TC-004 body"],
+       "business_rules": ["B1 the row expects the masked plate"], "test_layers": {"B1": "unit"}}
+check("HTTP endpoints the rows call + only test files to touch + no acceptance id -> maintenance", is_maintenance_card(M97))
+check("a source file to touch -> a code card", not is_maintenance_card({**M97, "files_to_touch": M97["files_to_touch"] + ["src/routes/passes.ts"]}))
+check("an acceptance id of its own -> a code card", not is_maintenance_card({**M97, "test_layers": {}}))
+check("no files_to_touch -> not judged maintenance by this path", not is_maintenance_card({**M97, "files_to_touch": []}))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

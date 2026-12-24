@@ -174,7 +174,21 @@ def is_maintenance_card(contract) -> bool:
     if not isinstance(contract, dict) or not cross_cards(contract):
         return False
     eps = [e for e in contract.get("endpoints") or [] if isinstance(e, dict)]
-    return all(str(e.get("method") or "").strip().upper() == "SCRIPT" for e in eps)
+    if all(str(e.get("method") or "").strip().upper() == "SCRIPT" for e in eps):
+        return True
+    # 24 Dec 2026 (ONODE-96, ONODE-97): the designer listed the HTTP endpoints the amended ROWS call
+    # as the card's own, the card read as a code card, a developer was sent to the app repo and the
+    # tester stopped for want of the card's own CSV. A card with no acceptance obligation of its own
+    # whose every file to touch is a test design or a spec is test maintenance too.
+    files = [str(f).strip().split()[0].replace("\\", "/") for f in contract.get("files_to_touch") or []
+             if str(f).strip()]
+    if not files or not all("test_designs/" in f or f.startswith("tests/") or "/tests/" in f for f in files):
+        return False
+    try:
+        from core.test_obligations import obligations
+        return not any(o.acceptance for o in obligations(contract))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def brief(contract, key, kind="design", service=None) -> str:
