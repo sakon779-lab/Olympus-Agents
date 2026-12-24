@@ -70,6 +70,45 @@ try:
 finally:
     mg.declared = real_declared
 
+print("== a changeset on main that never ran anywhere may still be corrected (ONODE-95) ==")
+import subprocess  # noqa: E402
+
+
+def git(cwd, *a):
+    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True,
+                          env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+
+
+root = tempfile.mkdtemp(prefix="zzc_git_")
+origin, clone = os.path.join(root, "origin.git"), os.path.join(root, "clone")
+git(root, "init", "-q", "--bare", "-b", "main", origin)
+git(root, "clone", "-q", origin, clone)
+git(clone, "config", "user.email", "e@x"); git(clone, "config", "user.name", "e")
+os.makedirs(os.path.join(clone, ".olympus", "contracts"))
+with open(os.path.join(clone, ".olympus", "contracts", f"{KEY}.json"), "w", encoding="utf-8") as f:
+    json.dump(CONTRACT, f)
+git(clone, "checkout", "-q", "-b", "main"); git(clone, "add", "-A"); git(clone, "commit", "-q", "-m", "c")
+git(clone, "push", "-q", "origin", "main")
+generated = mg.changeset_sql(KEY, CONTRACT)
+edited = generated.replace("--rollback ALTER TABLE", "--rollback DELETE FROM t; ALTER TABLE")
+real = (mg.project_db_uris, mg.applied_in)
+try:
+    mg.project_db_uris = lambda k: ["postgresql://x"]
+    mg.applied_in = lambda k, u: False
+    check("hand-edited on main + no database ran it -> may be corrected",
+          mg.never_deployed(KEY, CFG, clone, edited) is True)
+    check("main's file is what main's contract generates -> it may have run: refused as before",
+          mg.never_deployed(KEY, CFG, clone, generated) is False)
+    mg.applied_in = lambda k, u: True
+    check("a database carries a changeset of the card -> refused", mg.never_deployed(KEY, CFG, clone, edited) is False)
+    mg.applied_in = lambda k, u: None
+    check("a database that cannot be read -> refused (unknown is never 'no')",
+          mg.never_deployed(KEY, CFG, clone, edited) is False)
+finally:
+    mg.project_db_uris, mg.applied_in = real
+check("applied_in: an unreachable database is None, not False",
+      mg.applied_in(KEY, ["postgresql://nobody:x@127.0.0.1:1/none"]) is None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

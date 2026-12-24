@@ -32,6 +32,7 @@ A card's file is GENERATED from its contract (`schema_changes` + `schema_rollbac
 statement) when the contract is published — no model writes it, so it cannot drift from the
 design; the deploy refuses a file that no longer says what the contract says.
 """
+import json
 import logging
 import os
 import re
@@ -335,6 +336,67 @@ def check_vocabulary(issue_key: str, workspace: str = "") -> set:
     return _vocab(delivered_sql(workspace, cfg))
 
 
+def applied_in(key: str, uris) -> Optional[bool]:
+    """Has any of these databases run a changeset of this card? True / False, or None when one of
+    them cannot be read (unknown is never "no")."""
+    key = key.strip().upper()
+    try:
+        import psycopg2
+    except Exception:  # noqa: BLE001
+        return None
+    for uri in [u for u in uris if u]:
+        try:
+            conn = psycopg2.connect(uri, connect_timeout=5)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT to_regclass('public.databasechangelog') IS NOT NULL")
+                    if not cur.fetchone()[0]:
+                        continue                 # the tool never ran here at all
+                    cur.execute("SELECT count(*) FROM databasechangelog WHERE id LIKE %s OR id = %s",
+                                (f"{key}-%", f"tag-{key}"))
+                    if int(cur.fetchone()[0]) > 0:
+                        return True
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001
+            return None
+    return False
+
+
+def project_db_uris(key: str) -> List[str]:
+    """The functional database and every declared environment's — every database the deploy updates."""
+    uris = [db_uri(key)]
+    try:
+        from core.environments import environments
+        uris += [e.get("db_url") for e in (environments(key) or {}).values() if isinstance(e, dict)]
+    except Exception:  # noqa: BLE001
+        pass
+    return [u for u in dict.fromkeys(uris) if u]
+
+
+def never_deployed(key: str, cfg: Dict, workspace: str, delivered: str, base: str = "main") -> bool:
+    """May the card's changeset on main still be corrected? (24 Dec 2026, ONODE-95.) Only when BOTH hold:
+    the file on main is not what main's own contract generates — so the deploy's schema_versioned
+    check refused it and the chain never ran it — and no database the deploy updates carries a
+    changeset of this card. ONODE-95's developer hand-edited the generated rollback; the deploy
+    halted before `update`, and the designer's correction was then refused as a rewrite of "a change
+    that has run on real databases" — it had run nowhere, and main stayed red. Anything unreadable
+    = False (refused, as before)."""
+    try:
+        r = subprocess.run(["git", "show", f"origin/{base}:.olympus/contracts/{key.strip().upper()}.json"],
+                           cwd=workspace, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+        if r.returncode != 0:
+            return False
+        main_contract = json.loads(r.stdout)
+    except Exception:  # noqa: BLE001
+        return False
+    if changeset_sql(key, main_contract).strip() == delivered.strip():
+        return False                             # main's file is what main's contract says: it may have run
+    uris = project_db_uris(key)
+    return bool(uris) and applied_in(key, uris) is False
+
+
 def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], workspace: str = "") -> List[str]:
     """Everything that stops this contract's schema from being versioned: the undo statements
     (`rollback_problems`), and a change to a file main already carries. A delivered changeset has
@@ -349,7 +411,7 @@ def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], w
     if problems or not workspace:
         return problems
     want = changeset_sql(key, contract)
-    if delivered.strip() and delivered.strip() != want.strip():
+    if delivered.strip() and delivered.strip() != want.strip() and not never_deployed(key, cfg, workspace, delivered):
         problems.append(
             f"{card_rel(cfg, key)} is already on main and this revision changes schema_changes / "
             f"schema_rollback. A delivered schema change has run on real databases and cannot be rewritten "

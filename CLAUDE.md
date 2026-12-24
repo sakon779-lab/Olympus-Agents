@@ -1304,7 +1304,11 @@ a `migrations/` folder nothing ran, and the contracts. The user chose **Liquibas
   `evals/test_migrations.py` (no Docker). **The branch is asked before the merge (24 Dec 2026, ONODE-95):** the
   developer added a DELETE to the generated rollback, gate 3 merged it and the deploy halted after the merge, main
   red. `completion.changelog_matches_contract` (Hephaestus DoD, `_changelog_gaps` → `file_problems` on the branch,
-  only when it touches the changelog folder) refuses first. `evals/test_changelog_dod.py`.
+  only when it touches the changelog folder) refuses first. And the designer's correction was then refused as a
+  rewrite of "a change that has run on real databases" — it had run nowhere: `contract.schema_versioned` now lets a
+  revision correct a changeset on main when main's file is NOT what main's contract generates (so the deploy refused
+  it) AND no database the deploy updates carries a changeset of the card (`never_deployed`, `applied_in` reads each
+  `databasechangelog`; unreadable = refused). `evals/test_changelog_dod.py`.
 
 ## Roadmap (from PLAN.md)
 
