@@ -953,7 +953,8 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   re-derived at Themis gate 1): neither this card's unit nor its QA obligation — the owner's rows and tests are on
   main. ONODE-46 had re-proven 12 such errors in 24 rows, ONODE-61 13 in 26; ONODE-94 (its own behaviour unit-only)
   had 19, and its test designer read twenty delivered CSVs to copy them and ran out of steps. A designer who wants one
-  proven again sets its `test_layers`. (B) A card whose endpoints are ALL non-HTTP (SCRIPT) may not leave at
+  proven again sets its `test_layers` to `acceptance` or `unit` (writing the default `both` out does not pin it —
+  ONODE-94's revision re-typed its layers that way and got eight acceptance ids back). (B) A card whose endpoints are ALL non-HTTP (SCRIPT) may not leave at
   acceptance a rule that names no `METHOD /path` (`off_interface` inside `not_on_qa` → `contract.acceptance_on_qa`;
   a forced move does not count against `revision.acceptance_kept`; test-maintenance cards untouched). (C)
   `artifact.rows_reach_the_interface` (Athena's save): a row expecting an HTTP answer calls an endpoint some

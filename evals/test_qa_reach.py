@@ -52,8 +52,12 @@ inh = inherited_errors(CARD, {"ZZQ-23": OWNER})
 check("UNCHANGED + names a delivered card + same status and detail -> inherited", inh == {"E1": "ZZQ-23"}, inh)
 check("a different detail, no 'unchanged' claim, or a card that is not delivered -> not inherited",
       all(k not in inh for k in ("E2", "E3", "E4")), inh)
-check("a designer who sets the id's layer keeps it",
-      inherited_errors({**CARD, "test_layers": {"E1": "both"}}, {"ZZQ-23": OWNER}) == {})
+check("a designer who sets the id's layer away from the default keeps it",
+      inherited_errors({**CARD, "test_layers": {"E1": "acceptance"}}, {"ZZQ-23": OWNER}) == {})
+check("writing the default 'both' out is not a request to prove it again (ONODE-94's revision)",
+      inherited_errors({**CARD, "test_layers": {"E1": "both"}}, {"ZZQ-23": OWNER}) == {"E1": "ZZQ-23"})
+_both = {o.id: o for o in obligations({**CARD, "test_layers": {"E1": "both"}, "inherited": {"E1": "ZZQ-23"}})}
+check("…and obligations() agrees", not _both["E1"].acceptance and not _both["E1"].unit)
 c = {**CARD, "inherited": inh}
 obs = {o.id: o for o in obligations(c)}
 check("an inherited error is neither unit nor acceptance", not obs["E1"].unit and not obs["E1"].acceptance)

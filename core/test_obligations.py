@@ -113,7 +113,8 @@ def obligations(contract: Optional[dict]) -> List[Obligation]:
         ids = ids if isinstance(ids, list) and len(ids) == len(items) else None
         for i, item in enumerate(items, 1):
             oid = str(ids[i - 1]) if ids else f"{kind}{i}"
-            if kind == "E" and oid in inherited and oid not in overrides and not deps_only:
+            if (kind == "E" and oid in inherited and not deps_only
+                    and str(overrides.get(oid) or "").strip().lower() in ("", "both")):
                 out.append(Obligation(oid, kind, INHERITED, _one_line(item)))
                 continue
             base = "unit" if oid in faults else default
@@ -147,8 +148,8 @@ def inherited_errors(contract: Optional[dict], delivered: Optional[Dict[str, dic
 
     Machine-checked, never taken on the designer's word: the item's condition says "unchanged" and
     names a card, that card's DELIVERED contract declares the same status and detail, and the
-    contract does not set the id's layer itself (a designer who wants it proven again says so in
-    `test_layers`). Written into the contract as `inherited` at Prometheus's save."""
+    contract does not set the id's layer to something other than the default "both" (a designer
+    who wants it proven again sets "acceptance" or "unit" in `test_layers`). Written into the contract as `inherited` at Prometheus's save."""
     if not isinstance(contract, dict) or not delivered:
         return {}
     own = str(contract.get("ticket") or "").strip().upper()
@@ -161,7 +162,11 @@ def inherited_errors(contract: Optional[dict], delivered: Optional[Dict[str, dic
         if not sd or not _UNCHANGED.search(cond):
             continue
         oid = id_of(contract, "error_contract", i)
-        if oid in overrides:
+        # only a DEPARTURE from the error default pins it: ONODE-94's revision re-typed its whole
+        # test_layers and wrote "both" (the default) for eight restated errors — Athena got eight
+        # acceptance ids and ran out of steps again reading the owners' CSVs. To prove an inherited
+        # error again, set it "acceptance" (or "unit") on purpose.
+        if str(overrides.get(oid) or "").strip().lower() not in ("", "both"):
             continue
         for key in dict.fromkeys(k.upper() for k in _CARD_KEY.findall(cond)):
             if key == own or not isinstance(delivered.get(key), dict):
