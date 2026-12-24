@@ -163,6 +163,23 @@ check("a source file to touch -> a code card", not is_maintenance_card({**M97, "
 check("an acceptance id of its own -> a code card", not is_maintenance_card({**M97, "test_layers": {}}))
 check("no files_to_touch -> not judged maintenance by this path", not is_maintenance_card({**M97, "files_to_touch": []}))
 
+print("== 7. ONODE-94's revision: inherited ids are not acceptance taken away; a default answer is named ==")
+real_gdc2, real_del2 = pro.__dict__.get("_delivered"), None
+import core.tools.apollo_client as ac  # noqa: E402
+real_get = ac.get_design_contract
+PUB = {**CARD, "test_layers": {"B1": "unit", "E2": "unit", "E3": "unit", "E4": "unit", "E5": "unit"}}
+ac.get_design_contract = lambda k: PUB
+pro._delivered = lambda k: {"ZZQ-23": OWNER}
+try:
+    check("every published acceptance id inherited -> the revision is not refused for emptying acceptance",
+          pro._check_acceptance_kept(PUB) == [], pro._check_acceptance_kept(PUB))
+finally:
+    ac.get_design_contract, pro._delivered = real_get, real_gdc2
+hint = pro._default_hint({"answer_lines": ['    plate = payload.get("plate", "AB1")']})
+check("an answer held in a .get() default -> the refusal names the key to put in the examples",
+      "`plate`" in hint and "EVERY worked example" in hint, hint)
+check("no default -> no extra hint", pro._default_hint({"answer_lines": ['    return {"price": 500}']}) == "")
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

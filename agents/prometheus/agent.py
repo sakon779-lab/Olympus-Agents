@@ -1123,6 +1123,25 @@ def _delivered_csvs() -> dict:
     return out
 
 
+def _default_hint(fake: dict) -> str:
+    """An answer that sits in a `payload.get("<key>", <answer>)` DEFAULT is an input the examples
+    never send (24 Dec 2026, ONODE-94: `plate = payload.get("plate", "AB1")` — the designer read the
+    refusal as "you may not echo the plate" and gave up). Say which keys to move into the examples."""
+    import re as _re
+    keys = []
+    for line in fake.get("answer_lines") or []:
+        for m in _re.finditer(r"\.get\(\s*[\"']([^\"']+)[\"']\s*,\s*[^)]+\)", str(line)):
+            if m.group(1) not in keys:
+                keys.append(m.group(1))
+    if not keys:
+        return ""
+    return ("\n  • the answer comes from a DEFAULT: " + ", ".join(f"`payload.get(\"{k}\", …)`" for k in keys)
+            + " — the worked examples never send " + ", ".join(f"`{k}`" for k in keys) + ". Put "
+            + ", ".join(f"`{k}`" for k in keys) + " into EVERY worked example's `input` and read it with "
+            "`payload[\"…\"]` (no default): an echoed input is not a looked-up answer. Branching on a "
+            "scenario input (`charge`, `lookup`) is fine once the answers are echoed or computed.")
+
+
 def _own_cases_exist(contract: dict) -> list:
     """`modifies.cases` names rows of THIS card's delivered CSV — every one must be on QA's
     origin/main (24 Dec 2026, ONODE-96). The card amended ONODE-16 TC-015; its contract put
@@ -1444,7 +1463,13 @@ def _check_acceptance_kept(contract: dict) -> list:
         # an id the contract itself says QA cannot show is MOVED BY RULE (contract.acceptance_on_qa),
         # not a judgement this gate weighs — ONODE-35's revision had to move four
         from core.test_obligations import not_on_qa
-        forced = set(not_on_qa(contract, _delivered(key)))
+        delivered = _delivered(key)
+        forced = set(not_on_qa(contract, delivered))
+        # an error restated UNCHANGED from a delivered card is that card's to prove (24 Dec 2026,
+        # ONODE-94: 19 of 19 published acceptance ids were such errors, and the revision that
+        # stamped them inherited was refused here three times)
+        from core.test_obligations import inherited_errors
+        forced |= set(inherited_errors(contract, delivered))
         before = [o.id for o in obligations(published) if o.acceptance and o.id not in forced]
         after = {o.id for o in obligations(contract) if o.acceptance}
     except Exception:  # noqa: BLE001
@@ -1800,7 +1825,7 @@ def save_design_contract(filename: str, content) -> str:
             "The lines quoted above are the whole evidence — change THOSE lines. Checking which "
             "values are allowed (`if vehicle not in (\"car\", \"motorcycle\"): return None`) and "
             "bounds (`months > 12`) are validation; they are not what this refusal is about, and "
-            "rewriting them changes nothing."))
+            "rewriting them changes nothing." + _default_hint(fake)))
 
     schema_errors = _guarded(_check_schema, contract)
     if schema_errors:
