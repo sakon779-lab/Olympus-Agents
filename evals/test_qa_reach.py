@@ -224,6 +224,20 @@ finally:
     ac.get_design_contract, fo.read_file, go.run_git_cmd = _o
     set_issue_key(None)
 
+print("== 10. a forced move judged on the PUBLISHED contract (ONODE-95 r4) ==")
+PUB95 = {**SCRIPT, "business_rules": ["B1 the script moves only blank rows", "B2 the script logs what it moved",
+                                      "B3 the script is idempotent", "B4 GET /passes/reconciliation is unchanged"]}
+REV95 = {**PUB95, "test_layers": {"B1": "unit", "B2": "unit", "B3": "unit"}}
+ac.get_design_contract = lambda k: PUB95
+pro._delivered = lambda k: {}
+try:
+    check("moving 3 of 4 rules the SCRIPT card cannot show over HTTP is not 'more than half moved'",
+          pro._check_acceptance_kept(REV95) == [], pro._check_acceptance_kept(REV95))
+    check("…while a move of a rule that names an endpoint still counts",
+          pro._check_acceptance_kept({**REV95, "test_layers": {**REV95["test_layers"], "B4": "unit"}}) != [])
+finally:
+    ac.get_design_contract, pro._delivered = real_get, real_gdc2
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -1470,6 +1470,11 @@ def _check_acceptance_kept(contract: dict) -> list:
         # stamped them inherited was refused here three times)
         from core.test_obligations import inherited_errors
         forced |= set(inherited_errors(contract, delivered))
+        # …judged on the PUBLISHED contract too: once a revision has moved an id to unit, the revised
+        # contract no longer lists it as an acceptance id QA cannot reach, so the move it was forced
+        # to make looked like a choice (24 Dec 2026, ONODE-95: 12 of 13 rules of a SCRIPT-only card
+        # had to move, and the two gates refused every patch between them)
+        forced |= set(not_on_qa(published, delivered))
         before = [o.id for o in obligations(published) if o.acceptance and o.id not in forced]
         after = {o.id for o in obligations(contract) if o.acceptance}
     except Exception:  # noqa: BLE001
