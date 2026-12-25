@@ -1675,6 +1675,50 @@ def _validate_row_endpoints(rows: list, contract) -> list:
     return errors
 
 
+_COUNT_SQL = re.compile(r"SELECT\s+count\(\s*\*\s*\)\s+FROM\s+(\w+)\s+WHERE\s+(.+?)\s*->\s*Expected", re.I | re.S)
+
+
+def _validate_shared_key_counts(rows: list) -> list:
+    """artifact.counts_see_every_call (25 Dec 2026, ONODE-60 TC-022 under ONODE-94): a row whose Steps
+    make two or more calls may leave several rows in one table under the SAME key (both gateway calls
+    carried txn-<id>). TC-022 asserted `count(*) FROM payment_attempts WHERE txn_id = … AND outcome =
+    'MISMATCH' -> 1` and nothing else of that table: a narrowed count proves one row is there, never
+    what the OTHER call's row says now — and updateOutcome was rewriting every row of the txn_id. The
+    fixed row added the count by the key alone (2) and the SUCCESS row (1), and the bug went red the
+    same run. Refused: in a multi-call row, a count narrowed beyond its key (`WHERE k = '…' AND c = …`)
+    with no count of the same table by that key alone. Over 982 delivered rows this names one other."""
+    errors = []
+    for i, row in enumerate(rows or [], start=1):
+        if not isinstance(row, dict):
+            continue
+        steps = _normalize_cell(row.get("Steps"))
+        if len(re.findall(r"\bCall\s+(?:GET|POST|PUT|PATCH|DELETE)\b", steps)) < 2:
+            continue
+        counts = []
+        for seg in re.split(r";\s*(?=Execute SQL)", _normalize_cell(row.get("Post-Assertions"))):
+            m = _COUNT_SQL.search(seg)
+            if m:
+                conds = [" ".join(c.split()).lower() for c in re.split(r"\s+AND\s+", m.group(2), flags=re.I)]
+                counts.append((m.group(1).lower(), conds))
+        case = _normalize_cell(row.get("CaseID")) or f"row {i}"
+        seen = set()
+        for table, conds in counts:
+            if len(conds) < 2 or not re.match(r"[\w.]+\s*=\s*'", conds[0]):
+                continue
+            key = conds[0]
+            if (table, key) in seen or any(t == table and c == [key] for t, c in counts):
+                continue
+            seen.add((table, key))
+            errors.append(
+                f"[{case}] Steps make more than one call, and Post-Assertions count {table} only WHERE {key} "
+                f"AND {' AND '.join(conds[1:])}. Every call may write its own {table} row under that key; a count "
+                f"narrowed beyond the key proves one row exists, never what the other call's row says now (ONODE-60 "
+                f"TC-022 hid a bug that rewrote every row of the txn_id). Add `Execute SQL: SELECT count(*) FROM "
+                f"{table} WHERE {key} -> Expected: <every row this case leaves>`, and count each row the other "
+                f"call should have left (e.g. its outcome).")
+    return errors
+
+
 def _row_errors(filename: str, rows: list, contract) -> list:
     """Every save-time validator over `rows` — one list, so an amendment can be judged as a delta."""
     errors = _validate_rows(rows)
@@ -1691,6 +1735,8 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     errors += _validate_mock_paths(filename, rows, contract)
     # an HTTP answer comes from an endpoint the project declares (artifact.rows_reach_the_interface)
     errors += _validate_row_endpoints(rows, contract)
+    # a multi-call row counts the table by its key alone, not only one call's row (artifact.counts_see_every_call)
+    errors += _validate_shared_key_counts(rows)
     # a screen row drives only testIDs Iris's ui declares; what a covered state HIDES is asserted hidden
     errors += _validate_screen_testids(rows, contract)
     errors += _validate_screen_hides(rows, contract)

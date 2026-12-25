@@ -104,6 +104,13 @@
         `id IN (<dynamic_id>, <dynamic_id> + 1, <dynamic_id> + 2)`.
      4. Time-window eligibility boundaries keep the 30s margin rule: "exactly at the boundary" is
         an epsilon trap — seed 30s INSIDE the window when expecting untouched.
+   - **TWO CALLS, ONE KEY — COUNT THE WHOLE TABLE BY THE KEY**: when Steps make two or more calls that
+     may each write a row under the SAME key (both gateway calls carry `txn-<dynamic_id>`), a count
+     narrowed by an outcome (`… WHERE txn_id = 'txn-<dynamic_id>' AND outcome = 'MISMATCH' -> 1`) proves
+     one row exists, never what the other call's row says now. Also count the table by the key alone
+     (`… WHERE txn_id = 'txn-<dynamic_id>' -> Expected: 2`) and each row the other call should have
+     left (`… AND outcome = 'SUCCESS' -> 1`). ONODE-60 TC-022 counted only the MISMATCH row while the
+     app rewrote every row of the txn_id. Machine-checked at save time.
    - **CALENDAR-DATE PARAM RULE (report endpoints keyed by date — PLRS-25 playbook)**: an
      endpoint taking a `date` field/query param must NEVER get a hardcoded literal date
      (`'2023-10-01'` etc.) — a test cannot control the wall clock, so the query hits a day with

@@ -970,6 +970,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   / specs in `files_to_touch` (`amend_scope.is_maintenance_card`): ONODE-96/97's designers listed the HTTP endpoints
   the amended rows call as the card's own, and the tester stopped for want of the card's own CSV. Over the delivered
   ONODE contracts it names exactly the six maintenance cards (38, 40, 48, 64, 96, 97).
+  (G) `revision.notes_follow_rules` (Prometheus's save): a note carried UNCHANGED from the published contract
+  may not cite an obligation the revision re-words or retires — ONODE-94 r11 re-worded B6 ("one row per gateway
+  CALL") and kept "TC-022 is exactly what B4/B6 require, no test-design change needed"; the designer read the note.
+  (H) `artifact.counts_see_every_call` (Athena's save, `_validate_shared_key_counts`): a row whose Steps make ≥2
+  calls and counts a table narrowed beyond its key (`WHERE txn_id = … AND outcome = 'MISMATCH'`) also counts that
+  table by the key alone — ONODE-60 TC-022 counted only the MISMATCH row while `updateOutcome` rewrote every row
+  of the txn_id (node-demo#113). Over 982 delivered rows it names one other (ONODE-12 TC-004, untouched rows are
+  not judged).
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

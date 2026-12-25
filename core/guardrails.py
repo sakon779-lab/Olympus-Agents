@@ -636,6 +636,11 @@ _REG = [
        "A unit-layer id stays unit unless the revision moves it explicitly.",
        "ONODE-29 r13: dropped entries turned the rate limiter into an acceptance row nobody can run",
        {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("_check_unit_layers_kept",))}),
+    _g("revision.notes_follow_rules", "artifact",
+       "A note carried unchanged from the published contract may not cite an obligation the revision re-words "
+       "or retires — the note is rewritten for the new rule, or removed.",
+       "ONODE-94 r11 (24 Dec 2026): B6 re-worded, the note 'no test-design change is needed' kept; the row that hid a real bug stayed",
+       {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("_check_notes_follow_rules",))}),
     _g("revision.acceptance_kept", "artifact",
        "A revision never empties the acceptance layer or moves more than half of it to unit.",
        "ONODE-29 r6: all 35 obligations moved to unit and QA was skipped",
@@ -708,6 +713,12 @@ _REG = [
        "ONODE-95: rows 'ran the quarantine script' / 'read the changelog' expecting HTTP 200; the tester found "
        "no such route and disputed ten rows (24 Dec 2026)",
        {"Athena": ("agents.athena.agent:_row_errors", ("_validate_row_endpoints",))}),
+    _g("artifact.counts_see_every_call", "artifact",
+       "In a row whose Steps make two or more calls, a count narrowed beyond its key (WHERE k = '…' AND c = …) "
+       "comes with a count of the same table by the key alone — every call may leave its own row under that key.",
+       "ONODE-60 TC-022 (24 Dec 2026): only the MISMATCH row was counted; updateOutcome rewrote every row of the "
+       "txn_id and the row stayed green",
+       {"Athena": ("agents.athena.agent:_row_errors", ("_validate_shared_key_counts",))}),
     _g("artifact.acceptance_covers", "artifact",
        "Every CSV row cites the contract ids it proves (Covers). Save refuses a row citing only "
        "unit ids (W/X), a third row on one error, and an E or B id no row covers. The repo may "

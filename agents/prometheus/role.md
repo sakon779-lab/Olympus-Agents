@@ -55,6 +55,7 @@ guardrails:
 - revision.ids_stable
 - revision.unit_layers_kept
 - revision.acceptance_kept
+- revision.notes_follow_rules
 - contract.acceptance_on_qa
 - contract.qa_env_declared
 - contract.blocked_by_evidence

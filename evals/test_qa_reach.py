@@ -7,6 +7,9 @@
    acceptance that names no METHOD /path (contract.acceptance_on_qa via not_on_qa).
 3. Rows reach the interface: a row expecting an HTTP answer must call an endpoint the project
    declares (artifact.rows_reach_the_interface).
+4–10. Fixes from firing ONODE-94/95/96/97 (see each section).
+11. A note carried forward may not cite a rule the revision re-words (revision.notes_follow_rules).
+12. A multi-call row counts the table by its key alone (artifact.counts_see_every_call).
 No LLM, no git: delivered contracts are handed in or stubbed.
 """
 import os
@@ -237,6 +240,59 @@ try:
           pro._check_acceptance_kept({**REV95, "test_layers": {**REV95["test_layers"], "B4": "unit"}}) != [])
 finally:
     ac.get_design_contract, pro._delivered = real_get, real_gdc2
+
+print("== 11. a note carried forward may not speak for a rule the revision re-words (ONODE-94 r11) ==")
+NOTE = ("TC-022 on origin/main already carries the expectation — exactly what B4/B6 require, so no "
+        "test-design change is needed for this card.")
+PUB94 = {"ticket": "ZZQ-94", "business_rules": ["B1 a row is written after the charge", "B2 the 500 is unchanged",
+         "B3 reconciliation sees it", "B4 one row per gateway call", "B5 the audit is best-effort",
+         "B6 the 409 path writes MISMATCH"], "notes": [NOTE, "The app is 'api'."]}
+REWORDED = {**PUB94, "business_rules": PUB94["business_rules"][:5]
+            + ["B6 the 409 path writes MISMATCH on its OWN row — one row per gateway CALL, not per txn_id"]}
+ac.get_design_contract = lambda k: PUB94
+try:
+    errs = pro._check_notes_follow_rules(REWORDED)
+    check("B6 re-worded, the note citing 'B4/B6' carried unchanged -> refused, naming B6 and the note",
+          len(errs) == 1 and "B6 (re-worded)" in errs[0] and "B4 (" not in errs[0] and "TC-022" in errs[0], errs)
+    check("the note rewritten in the same revision -> fine",
+          pro._check_notes_follow_rules({**REWORDED, "notes": ["TC-022 must count the SUCCESS row too.",
+                                                               "The app is 'api'."]}) == [])
+    check("the note removed -> fine", pro._check_notes_follow_rules({**REWORDED, "notes": ["The app is 'api'."]}) == [])
+    check("a revision that changes no rule leaves old notes alone", pro._check_notes_follow_rules(dict(PUB94)) == [])
+    retired = {**PUB94, "business_rules": PUB94["business_rules"][:5],
+               "obligation_ids": {"business_rules": ["B1", "B2", "B3", "B4", "B5"], "retired": ["B6"]}}
+    check("a retired rule cited by a carried note -> refused as retired",
+          any("B6 (retired)" in e for e in pro._check_notes_follow_rules(retired)), pro._check_notes_follow_rules(retired))
+    check("'B60' is not 'B6'", pro._cited_ids("see B60 and XB6", ["B6"]) == [])
+    ac.get_design_contract = lambda k: None
+    check("a first version (nothing published) is not judged", pro._check_notes_follow_rules(REWORDED) == [])
+finally:
+    ac.get_design_contract = real_get
+import inspect  # noqa: E402
+check("the gate runs inside every save", '"revision.notes_follow_rules", _check_notes_follow_rules' in
+      inspect.getsource(pro.save_design_contract))
+
+print("== 12. a multi-call row counts the table by its key alone (ONODE-60 TC-022) ==")
+TC022 = {"CaseID": "TC-022",
+         "Steps": "Call POST /passes with JSON {'plate': 'W<dynamic_id>'} | Call POST /passes with JSON {'plate': 'V<dynamic_id>'}",
+         "Post-Assertions": ("Execute SQL: SELECT count(*) FROM passes WHERE txn_id = 'txn-<dynamic_id>' -> Expected: 1; "
+                             "Execute SQL: SELECT count(*) FROM passes WHERE plate = 'V<dynamic_id>' -> Expected: 0; "
+                             "Execute SQL: SELECT count(*) FROM payment_attempts WHERE txn_id = 'txn-<dynamic_id>' "
+                             "AND outcome = 'MISMATCH' -> Expected: 1")}
+errs = ath._validate_shared_key_counts([TC022])
+check("the row as delivered before the fix (only the MISMATCH row counted) -> refused, naming the table and key",
+      len(errs) == 1 and "payment_attempts" in errs[0] and "txn_id = 'txn-<dynamic_id>'" in errs[0], errs)
+FIXED = {**TC022, "Post-Assertions": TC022["Post-Assertions"]
+         + "; Execute SQL: SELECT count(*) FROM payment_attempts WHERE txn_id = 'txn-<dynamic_id>' -> Expected: 2"
+         + "; Execute SQL: SELECT count(*) FROM payment_attempts WHERE txn_id = 'txn-<dynamic_id>' AND outcome = 'SUCCESS' -> Expected: 1"}
+check("the row as fixed (count by key alone added) -> fine", ath._validate_shared_key_counts([FIXED]) == [])
+check("a single-call row is not judged",
+      ath._validate_shared_key_counts([{**TC022, "Steps": "Call POST /passes with JSON {'plate': 'W<dynamic_id>'}"}]) == [])
+check("a count by the key alone, or by id, is not 'narrowed'",
+      ath._validate_shared_key_counts([{**TC022, "Post-Assertions":
+          "Execute SQL: SELECT count(*) FROM passes WHERE txn_id = 'txn-<dynamic_id>' -> Expected: 1"}]) == [])
+check("the check runs inside every save (_row_errors)", "_validate_shared_key_counts(rows)" in
+      inspect.getsource(ath._row_errors))
 
 print()
 if FAILURES:

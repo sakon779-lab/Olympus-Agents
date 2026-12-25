@@ -56,6 +56,7 @@ guardrails:
 - tool.no_shared_schema_change
 - artifact.test_rows
 - artifact.rows_reach_the_interface
+- artifact.counts_see_every_call
 - artifact.acceptance_covers
 - artifact.rules_as_code
 - tool.testids_from_ui

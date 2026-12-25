@@ -1101,6 +1101,60 @@ def _check_revision_drops(contract: dict) -> list:
             f"revision retires it on purpose" for k in dropped]
 
 
+def _cited_ids(text: str, ids) -> list:
+    """The obligation ids a free-text line names (`B6`, `B4/B6`, `[E2]`), in `ids` order."""
+    return [i for i in ids if re.search(rf"(?<![A-Za-z0-9]){re.escape(i)}(?![0-9])", text or "")]
+
+
+def _check_notes_follow_rules(contract: dict) -> list:
+    """A note that speaks for a rule changes when the rule does (25 Dec 2026, ONODE-94 r11).
+
+    The published contract carried a note: "TC-022 already carries the ONODE-94 expectation …
+    exactly what B4/B6 require, so no test-design change is needed". The r11 revision re-wrote B6
+    ("one row per gateway CALL, not per txn_id") and carried the note forward word for word; the
+    test designer read the note, not the rule, and changed nothing — the row that hid a real bug
+    (updateOutcome rewrote every row of the txn_id) stayed. Refused: a note carried UNCHANGED from
+    the published contract that names an obligation this revision re-words or retires. Rewrite
+    the note to say what is true under the new rule, or drop it."""
+    key = str(contract.get("ticket") or "").strip().upper()
+    if not key:
+        from core.agent_context import get_issue_key
+        key = str(get_issue_key() or "").strip().upper()
+    if not key:
+        return []
+    try:
+        from core.tools.apollo_client import get_design_contract
+        from core.test_obligations import obligations
+        published = get_design_contract(key)
+        if not isinstance(published, dict) or not published:
+            return []
+        norm = lambda s: " ".join(str(s or "").split())  # noqa: E731
+        before = {o.id: norm(o.text) for o in obligations(published)}
+        after = {o.id: norm(o.text) for o in obligations(contract)}
+    except Exception:  # noqa: BLE001 — unreadable = nothing to compare
+        return []
+    changed = [i for i in before if after.get(i) != before[i]]
+    if not changed:
+        return []
+
+    def _notes(c):
+        n = c.get("notes")
+        return [n] if isinstance(n, str) else [x for x in (n or []) if isinstance(x, str)]
+
+    carried = {norm(n) for n in _notes(published)}
+    out = []
+    for note in _notes(contract):
+        if norm(note) not in carried:
+            continue
+        hit = _cited_ids(note, changed)
+        if hit:
+            what = ", ".join(f"{i} ({'retired' if i not in after else 're-worded'})" for i in hit)
+            out.append(f"note carried unchanged from the published contract cites {what}: "
+                       f"{_short(note)} — a reader takes the note's word for the rule; rewrite it "
+                       f"for the rule as it now reads, or remove it")
+    return out
+
+
 def _athena_workspace() -> str:
     """The test designer's QA clone ({qa-repo}_Athena) — read-only here, `git show origin/main`."""
     qa_repo = settings.QA_REPO_URL.split("@")[-1].split("/")[-1].replace(".git", "")
@@ -1859,6 +1913,13 @@ def save_design_contract(filename: str, content) -> str:
         sections.append((
             "Revision re-labels obligations", stable_errors,
             "E<n>/B<n>/X<n>/W<n> are positions. A revision appends; it never inserts, removes or reorders."))
+
+    note_errors = _policy_gate("revision.notes_follow_rules", _check_notes_follow_rules, contract, advisory)
+    if note_errors:
+        sections.append((
+            "Notes that speak for a rule this revision changes", note_errors,
+            "Agents downstream read `notes` as the designer's word. A note written for the old rule now tells "
+            "them the opposite of the contract — set `notes` again in this revision with the note rewritten or gone."))
 
     unit_errors = _policy_gate("revision.unit_layers_kept", _check_unit_layers_kept, contract, advisory)
     if unit_errors:
