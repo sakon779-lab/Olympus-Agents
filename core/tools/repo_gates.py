@@ -210,9 +210,11 @@ def _commit_claim_results(workspace: str) -> list:
         lines.append(f"{r['sha']} +{r['insertions']}/-{r['deletions']}  {r['subject']}")
         lines += [f"    → {f}" for f in r["findings"]]
     lines.append("")
-    lines.append("วิธีผ่านด่านนี้: แก้ข้อความ commit ให้ตรงกับสิ่งที่ diff ทำจริง "
-                 "(`git commit --amend` ถ้ายังไม่ push) — ถ้าตั้งใจลบของเพื่อเปิดทางให้สิ่งใหม่ "
-                 "ก็เขียนการลบนั้นลงไปในข้อความด้วย ด่านนี้ไม่ได้ห้ามลบ มันห้ามข้อความที่ไม่ตรงกับการลบ")
+    lines.append("วิธีผ่านด่านนี้: ข้อความต้องพูดถึงการลบที่ diff ทำ (remove/delete/drop/ลบ …) · "
+                 "ยังไม่ push = `git commit --amend` · push แล้ว (amend ไม่ช่วย: force push ถูกห้าม และ commit "
+                 "เก่ากลับมาจาก origin) = commit ใหม่ที่เอ่ย sha ของตัวที่ผิด commit ว่างก็ได้ เช่น "
+                 "`git commit --allow-empty -m \"<KEY>: correct <sha> — it removes …\"` แล้ว push · "
+                 "ด่านนี้ไม่ได้ห้ามลบ มันห้ามข้อความที่ไม่ตรงกับการลบ")
     return [{"name": "commit-claim", "status": "failed", "output": "\n".join(lines)[-_TAIL:]}]
 
 

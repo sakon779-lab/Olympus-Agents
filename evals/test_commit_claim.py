@@ -69,6 +69,28 @@ try:
     sha = commit(repo, "เพิ่มกติกาใหม่ให้ด่าน", [])
     check("คำไทย 'เพิ่ม' ก็จับได้", any("ติดลบ" in f for f in check_commit(repo, sha)["findings"]))
 
+    print("\n== ONODE-102: ทางออกที่เขียนไว้ต้องมีอยู่จริง ==")
+    sha = commit(repo, "ONODE-102: remove hand-edited rollback re-add from ONODE-102.sql", ["a"])
+    check("ข้อความเอ่ยถึงการลบเอง ('remove … re-add') -> เงียบ", not check_commit(repo, sha)["findings"])
+    from core.tools.commit_claim import check_range  # noqa: E402
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    wrong = commit(repo, "ONODE-102: restore generated changeset", ["a", "b", "c", "d"])
+    wrong = commit(repo, "ONODE-102: restore generated changeset", ["a"])
+    rng = f"{base}..HEAD"
+    check("ตัวที่ push แล้วยังโดนจับ ถ้ายังไม่มีใครตอบ",
+          any(r["full_sha"] == wrong and r["findings"] for r in check_range(repo, rng)))
+    git(repo, "commit", "--allow-empty", "-m", f"ONODE-102: correct {wrong[:7]} — it removes the hand-edited lines")
+    res = check_range(repo, rng)
+    hit = [r for r in res if r["full_sha"] == wrong]
+    check("commit ถัดไปที่เอ่ย sha ของมัน = ตอบแล้ว (commit ว่างก็ได้)",
+          bool(hit) and not hit[0]["findings"] and hit[0].get("answered_by"))
+    check("ทั้งช่วงไม่มีอะไรค้าง", not any(r["findings"] for r in res))
+    commit(repo, "Feat: grow the file", ["a", "b", "c"])
+    other = commit(repo, "Feat: allow the other path", ["a"])
+    check("คำแก้ของ commit หนึ่ง ไม่ได้ตอบ commit อื่น",
+          any(r["full_sha"] == other and r["findings"] for r in check_range(repo, f"{base}..HEAD")))
+    commit(repo, "Chore: empty the file again", [])   # the sections below count from an empty file
+
     print("\n== รายงานบอกตัวเลขจริง ==")
     sha = commit(repo, "Feat: enable the thing", ["a", "b", "c"])
     r = check_commit(repo, sha)

@@ -41,6 +41,16 @@
 พร้อม exit code ที่บอกว่า "เจอแล้ว" ผลคือเกือบไปรื้อด่านที่ไม่ได้พัง · นี่คือเหตุผลที่ `main()`
 บังคับ stdout เป็น utf-8 เอง ไม่ฝากไว้กับ env ของคนเรียก
 
+**26 ธ.ค. 2026 (ONODE-102): ทางออกที่เขียนไว้ต้องมีอยู่จริง** — ตั้งแต่ 16 พ.ย. ไม่มีใคร force push
+ทับ branch ได้ (`tool.push_never_overwrites`) commit ที่ push แล้วจึง amend ไม่ได้อีก Hephaestus amend แล้ว
+push ได้ commit ใหม่ แต่ตัวเก่าถูก merge กลับมาจาก origin ด่านจึงแดงตลอดและรอบจบที่ DoD 3 ครั้ง
+และสองข้อที่ docstring นี้สัญญาไว้แต่โค้ดไม่เคยทำ ตอนนี้ทำแล้ว:
+(1) ข้อความที่เอ่ยถึงการลบ (remove/delete/drop/strip/revert/ลบ/ถอด…) ไม่ใช่การโกหกเรื่องการลบ — เงียบ
+    ("remove hand-edited rollback re-add" ถูกจับเพราะคำว่า re-add ที่เป็นของที่ถูกลบ)
+(2) commit ที่ push ไปแล้ว ตอบได้ด้วย commit ถัดไปใน branch ที่เอ่ย sha ของมัน (7 ตัวขึ้นไป) — commit ว่าง
+    ก็ได้: `git commit --allow-empty -m "<KEY>: correct 5597b83 — it removes …"` · PR merge แบบ --merge
+    คำแก้จึงลง main ไปพร้อมกัน คนอ่านประวัติเห็นทั้งคู่
+
     python -m core.tools.commit_claim <repo> [rev]      # ดีฟอลต์ HEAD
     python -m core.tools.commit_claim <repo> origin/main..HEAD
 """
@@ -54,6 +64,14 @@ _ADD_VERBS = re.compile(
     r"|introduce|introduces|restore|restores|restored|bring back|re-add|readd)(?![a-z])"
     r"|เพิ่ม|เปิดใช้|กู้คืน|ใส่เพิ่ม",
     re.IGNORECASE)
+
+# ข้อความที่พูดถึงการลบเองแล้ว ไม่ได้ปิดบังการลบ — สิ่งที่ด่านนี้ห้ามคือข้อความที่ไม่เอ่ยถึงการลบ
+_REMOVE_VERBS = re.compile(
+    r"(?<![a-z])(remove|removes|removed|removing|delete|deletes|deleted|drop|drops|dropped"
+    r"|strip|strips|stripped|revert|reverts|reverted|undo|undoes|prune|prunes|pruned)(?![a-z])"
+    r"|ลบ|ถอด|ตัดออก|เอาออก",
+    re.IGNORECASE)
+_SHA_WORD = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])", re.IGNORECASE)
 
 
 def _git(repo, *args):
@@ -81,19 +99,32 @@ def check_commit(repo: str, sha: str) -> dict:
             dels += int(parts[1])
 
     findings = []
-    if _ADD_VERBS.search(subject) and (ins - dels) < 0:
+    if _ADD_VERBS.search(subject) and (ins - dels) < 0 and not _REMOVE_VERBS.search(subject):
         verb = _ADD_VERBS.search(subject).group(0)
         findings.append(
             f"ข้อความบอกว่าเพิ่มของ ({verb!r}) แต่ diff สุทธิติดลบ "
             f"(+{ins}/-{dels} = {ins - dels}) — ถ้าตั้งใจเพิ่มโดยการลบตัวขวาง ให้เขียนไว้ในข้อความ "
             f"ถ้าไม่ได้ตั้งใจ แปลว่า diff ไม่ได้ทำสิ่งที่ข้อความสัญญาไว้")
 
-    return {"sha": sha[:9], "subject": subject.splitlines()[0][:90],
-            "insertions": ins, "deletions": dels, "files": files, "findings": findings}
+    return {"sha": sha[:9], "full_sha": sha, "subject": subject.splitlines()[0][:90],
+            "message": subject, "insertions": ins, "deletions": dels, "files": files,
+            "findings": findings}
 
 
 def check_range(repo: str, rev: str = "HEAD") -> list:
-    return [check_commit(repo, s) for s in _revs(repo, rev)]
+    """ทุก commit ใน rev · ตัวที่โดนจับแต่มี commit อื่นในช่วงเดียวกันเอ่ย sha ของมัน = ตอบแล้ว
+    (findings ว่าง, answered_by = sha ของคำแก้) — ทางออกเดียวของ commit ที่ push ไปแล้ว"""
+    results = [check_commit(repo, s) for s in _revs(repo, rev)]
+    for r in results:
+        if not r["findings"]:
+            continue
+        for other in results:
+            if other is r:
+                continue
+            if any(r["full_sha"].lower().startswith(w.lower()) for w in _SHA_WORD.findall(other["message"])):
+                r["findings"], r["answered_by"] = [], other["sha"]
+                break
+    return results
 
 
 def main() -> int:
