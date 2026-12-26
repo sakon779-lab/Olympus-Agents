@@ -885,3 +885,26 @@ def rows_reading_changed_field(contract, delivered, csv_rows: dict) -> dict:
                     out.setdefault(card, []).append(case)
                     break
     return out
+
+
+def no_own_suite(contract):
+    """Why a card has no suite file of its OWN (`tests/<svc>/<KEY>.spec.ts`), or None when it may.
+
+    26 Dec 2026 (ONODE-96): a test-maintenance card, whose whole work was ONODE-16's TC-015, got a
+    placeholder `ONODE-96.spec.ts` "so the card has a spec of its own". Artemis has no verb to delete
+    a file, spent ~25 turns trying to undo it, and shipped it as a second "TC-015" — a test with no row
+    in any CSV, reported by the KB coverage check every round since. A suite file of the card's own
+    is the twin of a CSV of its own: a card that expects no CSV gets no spec."""
+    if not isinstance(contract, dict):
+        return None
+    if is_maintenance_card(contract):
+        return "it is a test-maintenance card"
+    try:
+        from core.perf_budget import is_measurement_card
+        if is_measurement_card(contract):
+            return "it is a measure-only card (its work is the k6 script)"
+    except Exception:  # noqa: BLE001
+        pass
+    if cross_cards(contract) and not _has_own_rows(contract):
+        return "every obligation of its own is unit or inherited"
+    return None

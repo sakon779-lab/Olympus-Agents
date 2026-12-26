@@ -263,6 +263,39 @@ def no_csv_after(ctx):
         f"must publish it (merge the test-design PR) before Artemis can run.\"}}}}")
 
 
+# ─────────────────────────────────────────────────────────── tool.no_own_suite_without_rows (Artemis)
+_SUITE_WRITES = ("write_file", "append_file", "edit_file")
+
+
+def own_suite_before(ctx):
+    """A card that expects no CSV of its own writes no suite file of its own (ONODE-96, 26 Dec 2026):
+    its work is the other cards' tests its contract amends. Refused BEFORE the file exists — Artemis
+    has no verb to delete one, so a placeholder written once ships."""
+    if ctx.action not in _SUITE_WRITES:
+        return None
+    path = str(ctx.args.get("file_path") or ctx.args.get("path") or "")
+    try:
+        from core.suite_files import suite_card
+        from core.agent_context import get_issue_key
+        key = (get_issue_key() or "").upper()
+        if not key or suite_card(path) != key:
+            return None
+        from core.amend_scope import cross_cards, no_own_suite
+        from core.tools.apollo_client import get_design_contract
+        contract = get_design_contract(key)
+        why = no_own_suite(contract)
+        if not why:
+            return None
+    except Exception:  # noqa: BLE001 — unknown never blocks
+        return None
+    listed = "; ".join(f"{ck}: {', '.join(ids)}" for ck, ids in sorted(cross_cards(contract).items())) or "none"
+    print(f"⛔ NO OWN SUITE — refused {ctx.action} {path} ({why})")
+    return Block(f"❌ REFUSED: {path} — {key} has no test design CSV of its own ({why}), so it has no "
+                 f"suite file of its own either: a test here would have no row in any CSV. Its work is the "
+                 f"OTHER cards' tests its contract amends (modifies.cards — {listed}): rewrite exactly those "
+                 f"tests in THEIR spec files by CaseID, run the project's checks, publish. Nothing else.")
+
+
 # ─────────────────────────────────────────────────────────── loop.lookup_cap (Artemis)
 # every Artemis tool that only LOOKS — a streak of these with no write is the PLRS-103 /
 # ONODE-24 shape, whatever the tool's name

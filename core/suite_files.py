@@ -31,3 +31,17 @@ def is_suite_file(path) -> bool:
     """A suite file of any supported stack — writing one invalidates the last green run."""
     p = _norm(path)
     return bool(ROBOT.search(p) or SPEC.search(p) or flow_case(p))
+
+
+_OWN = re.compile(r"(?:^|/)([A-Z][A-Z0-9]+-\d+)(?:\.(?:spec|test)\.[cm]?[jt]sx?|\.robot)$", re.I)
+
+
+def suite_card(path):
+    """The card KEY a suite file is named for (`<KEY>.spec.ts`, `<KEY>.robot`, a flow under
+    `<KEY>/`), else None — `health.spec.ts` or `harness.spec.ts` belong to no card."""
+    p = _norm(path)
+    fc = flow_case(p)
+    if fc:
+        return fc[0]
+    m = _OWN.search(p)
+    return m.group(1).upper() if m else None

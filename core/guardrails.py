@@ -308,6 +308,12 @@ _REG = [
        "an improvised suite guessed table `users` when the schema is `owners`",
        {"Artemis": _turn("Artemis", "run_tool(")},
        hooks={"after_tool": "core.guard_hooks:no_csv_after"}),
+    _g("tool.no_own_suite_without_rows", "tool",
+       "A card that expects no test-design CSV of its own (test maintenance, measure-only, every own "
+       "obligation unit or inherited) writes no suite file named for itself; its work is the other cards' specs.",
+       "ONODE-96 (24 Dec 2026): a placeholder ONODE-96.spec.ts could not be deleted and shipped as a second TC-015",
+       {"Artemis": ("core.guard_hooks:own_suite_before", ("no_own_suite", "suite_card"))},
+       hooks={"before_tool": "core.guard_hooks:own_suite_before"}),
     _g("tool.preexisting_tests_are_spec", "tool",
        "Tests that already exist on origin/main are the spec: fix the code, not those tests.",
        "RULE #7: agents 'fixed' delivered tests to make their code pass",

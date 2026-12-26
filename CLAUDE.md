@@ -978,6 +978,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   table by the key alone — ONODE-60 TC-022 counted only the MISMATCH row while `updateOutcome` rewrote every row
   of the txn_id (node-demo#113). Over 982 delivered rows it names one other (ONODE-12 TC-004, untouched rows are
   not judged).
+  (I) `tool.no_own_suite_without_rows` (Artemis, before a write): a card that expects no CSV of its own
+  (`amend_scope.no_own_suite`: test maintenance, measure-only, every own obligation unit or inherited) may not
+  write a suite file named for itself (`suite_files.suite_card`). ONODE-96's tester wrote a placeholder
+  `ONODE-96.spec.ts`, had no verb to delete it, spent ~25 turns on it and shipped it as a second TC-015 — the KB
+  coverage check reported it every round. Refused before the file exists.
 - **An item QA cannot induce goes to `unit` in `test_layers`** (Prometheus skill): a fault-only
   error ("the database raises"), a rule about code structure ("the DB is injected"), anything that
   needs an environment QA does not run. Otherwise the Covers gate demands an acceptance row nobody

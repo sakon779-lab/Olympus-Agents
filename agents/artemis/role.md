@@ -80,6 +80,7 @@ guardrails:
 - tool.no_empty_pr
 - tool.branch_resume
 - tool.no_csv_no_improvise
+- tool.no_own_suite_without_rows
 - tool.csv_fidelity
 - tool.retired_declarations
 - deploy.gate_before_tests

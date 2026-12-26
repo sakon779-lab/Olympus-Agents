@@ -10,6 +10,7 @@
 4–10. Fixes from firing ONODE-94/95/96/97 (see each section).
 11. A note carried forward may not cite a rule the revision re-words (revision.notes_follow_rules).
 12. A multi-call row counts the table by its key alone (artifact.counts_see_every_call).
+13. A card with no CSV of its own writes no spec of its own (tool.no_own_suite_without_rows).
 No LLM, no git: delivered contracts are handed in or stubbed.
 """
 import os
@@ -293,6 +294,46 @@ check("a count by the key alone, or by id, is not 'narrowed'",
           "Execute SQL: SELECT count(*) FROM passes WHERE txn_id = 'txn-<dynamic_id>' -> Expected: 1"}]) == [])
 check("the check runs inside every save (_row_errors)", "_validate_shared_key_counts(rows)" in
       inspect.getsource(ath._row_errors))
+
+print("== 13. a card with no CSV of its own writes no spec of its own (ONODE-96) ==")
+from core.guard_runtime import Block  # noqa: E402
+from core.suite_files import suite_card  # noqa: E402
+check("suite_card names the card a suite file is for",
+      suite_card("tests/node_demo/ONODE-96.spec.ts") == "ONODE-96" and suite_card("tests\\x\\ZZQ-1.robot") == "ZZQ-1"
+      and suite_card("tests/svc/ZZQ-2/TC-001.yaml") == "ZZQ-2")
+check("…and none for a file no card owns",
+      suite_card("tests/node_demo/health.spec.ts") is None and suite_card("tests/node_demo/perf/ZZQ-3.k6.js") is None)
+MAINT = {"ticket": "ZZQ-96", "endpoints": [{"method": "SCRIPT", "path": "test_designs/ZZQ-16.csv"}],
+         "modifies": {"cards": {"ZZQ-16": ["TC-015"]}}}
+_o13 = ac.get_design_contract
+set_issue_key("ZZQ-96")
+try:
+    def write(path, action="write_file"):
+        return gh.own_suite_before(GuardCtx("Artemis", action, {"file_path": path, "content": "x"}, "playwright",
+                                            {}, {}, None))
+    ac.get_design_contract = lambda key: MAINT
+    r = write("tests/node_demo/ZZQ-96.spec.ts")
+    check("a maintenance card writing its own spec -> refused, naming the cards to amend",
+          isinstance(r, Block) and "ZZQ-16: TC-015" in r.message and "test-maintenance" in r.message, r)
+    check("…append_file and edit_file too",
+          isinstance(write("tests/node_demo/ZZQ-96.spec.ts", "append_file"), Block)
+          and isinstance(write("tests/node_demo/ZZQ-96.spec.ts", "edit_file"), Block))
+    check("the amended card's spec is the work -> allowed", write("tests/node_demo/ZZQ-16.spec.ts") is None)
+    ac.get_design_contract = lambda key: NOROWS
+    check("a code card with no rows of its own -> refused too", isinstance(write("tests/svc/ZZQ-96.spec.ts"), Block))
+    ac.get_design_contract = lambda key: {**CARD, "modifies": {"cards": {"ZZQ-60": ["TC-022"]}}}
+    check("a card with rows of its own writes its spec", write("tests/svc/ZZQ-96.spec.ts") is None)
+    ac.get_design_contract = lambda key: None
+    check("no contract -> not judged", write("tests/svc/ZZQ-96.spec.ts") is None)
+    check("a read is not judged", gh.own_suite_before(GuardCtx("Artemis", "read_file",
+          {"file_path": "tests/svc/ZZQ-96.spec.ts"}, "playwright", {}, {}, None)) is None)
+finally:
+    ac.get_design_contract = _o13
+    set_issue_key(None)
+from core.guardrails import REGISTRY  # noqa: E402
+check("registered and declared by Artemis", "tool.no_own_suite_without_rows" in REGISTRY and
+      "- tool.no_own_suite_without_rows" in open(os.path.join(os.path.dirname(os.path.dirname(
+          os.path.abspath(__file__))), "agents", "artemis", "role.md"), encoding="utf-8").read())
 
 print()
 if FAILURES:
