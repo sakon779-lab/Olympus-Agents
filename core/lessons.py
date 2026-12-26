@@ -209,7 +209,13 @@ def lessons(agent: str, project: str, days: int = 45, top: int = None, min_cards
             continue
         groups[(r.get("action"), r.get("gid") or "", r.get("sig"))].append(r)
     out = []
+    try:        # a rule the registry no longer has cannot refuse anyone: its lesson has expired
+        from core.guardrails import REGISTRY as _reg
+    except Exception:  # noqa: BLE001
+        _reg = None
     for (action, gid, sig), rs in groups.items():
+        if gid and _reg is not None and gid not in _reg:
+            continue
         cards = list(dict.fromkeys(r.get("card") for r in sorted(rs, key=lambda r: float(r.get("ts") or 0)) if r.get("card")))
         if len(cards) < min_cards:
             continue

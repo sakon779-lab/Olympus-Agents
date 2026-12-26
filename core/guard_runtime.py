@@ -176,7 +176,8 @@ def _recall(agent: str, action: str, res_data):
                     jit["shown"].append(k)
                     pending[action] = {"sig": sig, "cards": cards}
         if note:
-            res_data = dict(res_data, output=out + "\n\n" + note)
+            from core.untrusted import fence_memory
+            res_data = dict(res_data, output=out + "\n\n" + fence_memory(note, "recalled fixes", key, agent))
     except Exception:  # noqa: BLE001 — a memory that fails must never change what the tool answered
         return res_data
     return res_data

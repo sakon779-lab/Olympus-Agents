@@ -813,7 +813,14 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (0 flags over the KB's 1,593 real ticket chunks — the first draft flagged "POST /check-password" and Olympus's
   own "System Prompt" cards). `guard_runtime.run_tool` keeps `raw_output` when a hook changes `output` — code that
   PARSES a tool's answer reads it (Prometheus's card literals would have gone silently empty). The containment is
-  still role tools + dangerous-command + no-push-to-main. `evals/test_untrusted_fence.py`. (3) **Lessons from
+  still role tools + dangerous-command + no-push-to-main. `evals/test_untrusted_fence.py`. **Memory is fenced too** (26 Dec 2026, after "Memory Is Not
+  Permission", arXiv 2612.40629): the lessons and finished-round sections of a fresh round's first message and every
+  recalled fix go through `untrusted.fence_memory` — a record of OTHER rounds that grants no tool, path, target,
+  command or value, action keys broken, instruction-shaped text flagged (`memory:<source>` in injection_flags.jsonl).
+  A refusal quotes card text and a helpful fix is shared across projects, so card text could otherwise reach another
+  card's round unfenced. A lesson of a guardrail the registry no longer has is not shown. Olympus's sensitive
+  arguments (Ares's target, Hermes's deploy, the Liquibase changeset, pushes) are chosen by code, not by the model.
+  `evals/test_memory_fence.py`. (3) **Lessons from
   refusals** (experiential memory — Reflexion, IBM trajectory memory arXiv 2603.10600, ERL arXiv 2603.24639 —
   without an LLM, because every refusal is already a guardrail's own words; `core/lessons.py`): each LangGraph turn
   writes the refusals it produced (one row per bulleted rule, case parts folded into a signature) to

@@ -214,11 +214,16 @@ def with_lessons(agent: str, task: str, start: dict) -> dict:
         i = next((n for n, m in enumerate(hist) if m.get("role") == "user"), None)
         if not (text or did) or i is None:
             return start
+        # memory is a record of OTHER rounds, fenced (26 Dec 2026, arXiv 2612.40629): it may quote
+        # card text, and a shared fix crosses projects
+        from core.untrusted import fence_memory
+        text = fence_memory(text, "refusal lessons", key, agent) if text else ""
+        did = fence_memory(did, "finished rounds", key, agent) if did else ""
         hist[i] = dict(hist[i], content="\n\n".join(
             t for t in (str(hist[i].get("content") or ""), text, did) if t))
         name = lessons.who(agent)
         if text:
-            print(f"📚 {name}: {text.count(chr(10) + chr(10)) - 1} lesson(s) from earlier {key.split('-')[0]} rounds")
+            print(f"📚 {name}: {text.count(chr(10) + chr(10)) - 1} lesson(s) from earlier {key.split('-')[0]} rounds (fenced)")
         if did:
             print(f"🧭 {name}: what {key.split('-')[0]}'s finished rounds read and ran ({len(did)} chars)")
         return dict(start, history=hist)

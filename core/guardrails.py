@@ -87,6 +87,8 @@ _REG = [
        {a: (f"agents.{a.lower()}.agent:_turn", "run_tool(") for a in
         ("Aegis", "Ares", "Artemis", "Athena", "Hephaestus", "Iris", "Prometheus")}
        | {"Themis": ("agents.themis.agent:review_design", "_fence(requirement")},
+       # …and so does Olympus's memory of other rounds (26 Dec 2026, arXiv 2612.40629): checked by
+       # evals/test_memory_fence.py (loop_graph.with_lessons + guard_runtime._recall call fence_memory)
        hooks={"after_tool": "core.guard_hooks:untrusted_fenced_after"}),
     _g("runtime.one_action_per_turn", "runtime",
        "One action per turn: extra actions in the same reply are ignored, not executed.",
