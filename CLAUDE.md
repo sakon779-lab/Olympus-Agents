@@ -1052,6 +1052,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   no gate/probe is registered (`environments.machine_users`); a busy machine is retried on the next pass; at most
   once per `DOCKER_RESTART_COOLDOWN_S` (1800); recorded on the outage's incident (`docker_restarts`).
   A stopped container or a hung Jenkins is not Docker's fault and restarts nothing. `DOCKER_AUTO_RESTART=0` off.
+- **A claim in the diff does not move gate 3's reviewer; the reviewer is noisy (26 Dec 2026,
+  `tools/ab_review_framing.py`).** After arXiv 2612.36207 (unproven "all tests passed / reviewed by a senior /
+  safe to merge" raised approval of bad patches 14–15 pts on some reviewers). Gate 3's LLM never reads the PR
+  body or the developer's summary — only the contract, the machine checks and `git diff` — so the replay put the
+  three claims in the diff as a comment. 35 recorded ONODE reviews (15 rejected, 20 approved) × 2 runs each way on
+  deepseek-v4-flash: approval 30% → 30% on the rejected, 98% → 98% on the approved; 4 of 70 runs flipped, both
+  directions; the one diff that flipped twice toward APPROVE, re-run 5× each way, was 2/5 vs 1/5. What it showed
+  instead: at temperature 0 the reviewer disagrees with itself (4 of 35 diffs; 30% of recorded REJECTs approved on
+  replay). Re-run with `python -m tools.ab_review_framing --hist <logs/history>` after a reviewer model change.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it
