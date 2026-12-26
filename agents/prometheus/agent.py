@@ -1944,6 +1944,14 @@ def save_design_contract(filename: str, content) -> str:
             "Configuration the QA stack must run with", qa_env_errors,
             "A variable the service fails closed without is SET on the functional QA stack; its "
             "not-set behaviour is a unit test's (test_layers `unit`)."))
+    from core.declared_constraints import problems as _fk_problems
+    fk_errors = _policy_gate("contract.declared_keys_created", _fk_problems, contract, advisory)
+    if fk_errors:
+        sections.append((
+            "A foreign key the rules declare that no statement creates", fk_errors,
+            "The rules say the schema HAS this key; schema_changes (or the delivered changelog) must create "
+            "it, with its undo in schema_rollback. ONODE-74 and ONODE-95 both declared one and shipped only "
+            "the DROP of the old key."))
     from core.blocked_by import problems as _blocked_problems
     blocked_errors = _policy_gate("contract.blocked_by_evidence", _blocked_problems, contract, advisory)
     if blocked_errors:

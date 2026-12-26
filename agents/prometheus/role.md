@@ -59,6 +59,7 @@ guardrails:
 - contract.acceptance_on_qa
 - contract.qa_env_declared
 - contract.blocked_by_evidence
+- contract.declared_keys_created
 - contract.delivered_rows_affected
 - contract.schema_versioned
 - contract.fk_vs_parent_deletes

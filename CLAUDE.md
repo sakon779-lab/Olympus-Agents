@@ -1061,6 +1061,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   directions; the one diff that flipped twice toward APPROVE, re-run 5× each way, was 2/5 vs 1/5. What it showed
   instead: at temperature 0 the reviewer disagrees with itself (4 of 35 diffs; 30% of recorded REJECTs approved on
   replay). Re-run with `python -m tools.ab_review_framing --hist <logs/history>` after a reviewer model change.
+  **The noise, read run by run (same day):** every REJECT in a split named what the diff could not show (a
+  follow-up round's merged code; omitted lockfile hunks) — except ONODE-95's, which quoted a changeset that DROPs the old
+  key and never adds the one the contract requires: a REAL defect, merged and Done, caught in 1 replay of 3. Two votes
+  with a quote-checked settle were tried and dropped: re-run, the settled verdict still split (ONODE-31, ONODE-95), and
+  once it dropped that very catch. A probabilistic reviewer is not where such a defect is stopped; a machine check is:
+  `contract.declared_keys_created` (Prometheus's save) + `review.declared_keys_created` (gate 1), `core/declared_constraints.py`
+  — a foreign key a rule declares (`foreign key … references T(col)`, with its ON DELETE) is created by this contract's
+  schema_changes/schema_rollback or by the delivered schema. Over all 96 delivered contracts it names exactly ONODE-74 and
+  ONODE-95 (the same missing key). `evals/test_declared_keys.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

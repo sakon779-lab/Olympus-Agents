@@ -596,6 +596,10 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
     # and the pointer opens — a contract can reach the KB without Prometheus's save gate
     from core.blocked_by import problems as _blocked_problems
     gaps += _blocked_problems(contract)
+    # review.declared_keys_created (26 Dec 2026): a foreign key the rules declare is created by a
+    # statement — ONODE-95 shipped only the DROP, and gate 3's reviewer saw it in 1 replay of 3
+    from core.declared_constraints import problems as _fk_problems
+    gaps += _fk_problems(contract)
 
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})

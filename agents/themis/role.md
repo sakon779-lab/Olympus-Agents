@@ -36,6 +36,7 @@ guardrails:
 - review.design
 - review.ui
 - review.blocked_by_evidence
+- review.declared_keys_created
 - review.visual
 - review.tests
 - review.amend_scope
