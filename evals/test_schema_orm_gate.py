@@ -148,6 +148,22 @@ check("ADD CONSTRAINT UNIQUE stays refused (not additive-safe)",
       sg.validate_schema_changes(
           ["ALTER TABLE passes ADD CONSTRAINT passes_plate_uq UNIQUE (plate) NOT VALID;"]) != [])
 
+print("== ADD CONSTRAINT … FOREIGN KEY … NOT VALID (ONODE-102: two gates no contract could pass) ==")
+# contract.declared_keys_created demands the statement that creates a declared key; this gate had
+# refused every FOREIGN KEY, so Prometheus sent the same refused save seven times until max_steps.
+FK_OK = ("ALTER TABLE pass_cancellations ADD CONSTRAINT pass_cancellations_pass_id_fkey "
+         "FOREIGN KEY (pass_id) REFERENCES pass_cancellation_parents(pass_id) ON DELETE CASCADE NOT VALID")
+check("FOREIGN KEY … NOT VALID is accepted", sg.validate_schema_changes([FK_OK]) == [])
+errs = sg.validate_schema_changes([FK_OK.replace(" NOT VALID", "")])
+check("FOREIGN KEY without NOT VALID is refused, and the reason says NOT VALID",
+      len(errs) == 1 and "NOT VALID" in errs[0])
+from core import declared_constraints as _dc  # noqa: E402
+_c = {"business_rules": ["The pass_cancellations.pass_id foreign key references "
+                         "pass_cancellation_parents(pass_id) ON DELETE CASCADE."],
+      "schema_changes": [FK_OK]}
+check("the statement this gate accepts is the one declared_keys_created asks for",
+      _dc.missing(_c, []) == [] and sg.validate_schema_changes(_c["schema_changes"]) == [])
+
 
 class _FakeCursor:
     def __init__(self, present):

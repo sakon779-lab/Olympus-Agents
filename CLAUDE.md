@@ -1069,7 +1069,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `contract.declared_keys_created` (Prometheus's save) + `review.declared_keys_created` (gate 1), `core/declared_constraints.py`
   — a foreign key a rule declares (`foreign key … references T(col)`, with its ON DELETE) is created by this contract's
   schema_changes/schema_rollback or by the delivered schema. Over all 96 delivered contracts it names exactly ONODE-74 and
-  ONODE-95 (the same missing key). `evals/test_declared_keys.py`.
+  ONODE-95 (the same missing key). `evals/test_declared_keys.py`. Its first live card, ONODE-102, met a second gate
+  that refused what this one demands: the additive schema gate (`schema_gate.validate_schema_changes`) let in
+  `ADD CONSTRAINT … CHECK … NOT VALID` but no FOREIGN KEY, and Prometheus sent the same refused save seven times until
+  max_steps — very likely why ONODE-74/95 never created the key. `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` is
+  additive now (new writes checked, old rows not judged; the parent-DELETE side is `contract.fk_vs_parent_deletes`'s).
+  `evals/test_schema_orm_gate.py`.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

@@ -463,12 +463,21 @@ _ADDITIVE_RE = re.compile(
     # (validate_schema_changes requires the NOT VALID). ONODE-12: the blue team's DB backstop
     # `CHECK (length(btrim(txn_id)) > 0)` had no way in — the gate refused it, Prometheus moved it to
     # a migrations/ file nothing runs, and the deployed table never got it (Artemis TC-014 red).
-    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+CHECK\b)",
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+CHECK\b"
+    # ADD CONSTRAINT … FOREIGN KEY … NOT VALID, for the same reason as CHECK: every NEW write is
+    # checked and no existing row is judged, so the deploy cannot crash on old data. Its one other
+    # effect, a DELETE of the parent now refused, is contract.fk_vs_parent_deletes's to judge.
+    # ONODE-102 (26 Dec 2026): contract.declared_keys_created demands the statement that creates a
+    # declared key while this gate refused every FOREIGN KEY — no contract could pass both, and
+    # Prometheus sent the same refused save seven times until max_steps.
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+FOREIGN\s+KEY\b)",
     re.IGNORECASE)
 _DROP_CONSTRAINT_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b", re.IGNORECASE)
 _ADD_CHECK_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+CONSTRAINT\s+([A-Za-z_]\w*)\s+CHECK\b", re.IGNORECASE)
+_ADD_FK_RE = re.compile(
+    r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+CONSTRAINT\s+([A-Za-z_]\w*)\s+FOREIGN\s+KEY\b", re.IGNORECASE)
 _ADD_COLUMN_RE = re.compile(
     r"ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)",
     re.IGNORECASE)
@@ -498,8 +507,9 @@ def validate_schema_changes(stmts, breaking_changes=None) -> list:
         if not _ADDITIVE_RE.match(s):
             errors.append(
                 f"schema_changes: NOT additive — only 'ALTER TABLE x ADD COLUMN ...', "
-                f"'CREATE TABLE ...', 'CREATE INDEX ...' or 'ALTER TABLE x DROP CONSTRAINT ...' "
-                f"are allowed (DROP COLUMN/RENAME/retype break already-delivered cards). "
+                f"'CREATE TABLE ...', 'CREATE INDEX ...', 'ALTER TABLE x DROP CONSTRAINT ...' or "
+                f"'ALTER TABLE x ADD CONSTRAINT c CHECK|FOREIGN KEY … NOT VALID' are allowed "
+                f"(DROP COLUMN/RENAME/retype break already-delivered cards). "
                 f"Offending: {s.strip()[:160]}")
         if _DROP_CONSTRAINT_RE.match(s):
             if "IF EXISTS" not in s.upper():
@@ -521,6 +531,12 @@ def validate_schema_changes(stmts, breaking_changes=None) -> list:
                 f"left passes with txn_id ''), and validating them would crash the deploy. NOT "
                 f"VALID checks every new write; cleaning the old rows and VALIDATE CONSTRAINT is a "
                 f"runbook step. Offending: {s.strip()[:160]}")
+        if _ADD_FK_RE.match(s) and not re.search(r"\bNOT\s+VALID\s*;?\s*$", s, re.IGNORECASE):
+            errors.append(
+                f"schema_changes: ADD CONSTRAINT … FOREIGN KEY must end with NOT VALID — the live "
+                f"table may already hold rows whose key has no parent, and validating them would "
+                f"crash the deploy. NOT VALID checks every new write; cleaning the old rows and "
+                f"VALIDATE CONSTRAINT is a runbook step. Offending: {s.strip()[:160]}")
         if "ADD COLUMN" in s.upper() and "IF NOT EXISTS" not in s.upper():
             errors.append(
                 f"schema_changes: ADD COLUMN must use 'ADD COLUMN IF NOT EXISTS' so the deploy "
