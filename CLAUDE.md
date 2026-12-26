@@ -1074,7 +1074,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `ADD CONSTRAINT … CHECK … NOT VALID` but no FOREIGN KEY, and Prometheus sent the same refused save seven times until
   max_steps — very likely why ONODE-74/95 never created the key. `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` is
   additive now (new writes checked, old rows not judged; the parent-DELETE side is `contract.fk_vs_parent_deletes`'s).
-  `evals/test_schema_orm_gate.py`.
+  `evals/test_schema_orm_gate.py`. Then ONODE-102 merged TWO foreign keys on `pass_cancellations.pass_id` (→ passes, →
+  passes_quarantine) meaning "in one or the other"; Postgres holds a row to every key, so every normal cancellation on
+  QA answered 500 (19 red across ONODE-72/86/95) — approved at gates 1 and 3, unit tests on a fake database.
+  `declared_constraints.conflicting_keys` (inside the same two gates) folds the shipped changelog in master order plus
+  the contract's statements and refuses a column this contract leaves keyed to two different tables; over the
+  delivered ONODE contracts it names ONODE-102 alone.
+- **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
+  any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
+  {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +
+  label `needs-human-review`, `code.approved`; after merging, `python run_fullchain.py <KEY> code.merged`. A change
+  runs on every environment the moment it merges — ONODE-95 and ONODE-102 had. Policy advisory = merged with a gap noted.
+  `evals/test_declared_keys.py` §2b–2c.
 - **Gate 3 auto = AI merges, a human reviews after.** `THEMIS_<PREFIX>_GATE3_MODE=auto` (ONODE is
   auto; global advisory; SOB2 was blocking until the project ended). Before merging, Themis posts a merge record on
   the PR (machine checks, verdict, gaps, "open a fix card, no auto-revert") and labels it

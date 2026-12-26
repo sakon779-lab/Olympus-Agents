@@ -868,6 +868,28 @@ def on_code_ready_review(event):
         res["summary"] = ("repo ไม่ประกาศด่านของตัวเอง (reject) — " + (res.get("summary") or ""))
         logger.warning("gate3: %s — %s" % (key, format_gate_report(gate_res)))
 
+    if mode == "auto" and approved:
+        # a path the project reviews BEFORE merge (core/human_review.py, user 26 Dec 2026): the
+        # database changes of ONODE-95 and ONODE-102 had run on every environment before anyone read them
+        held_files = _human_hold(key)
+        if held_files:
+            from core import policy as _policy
+            from core import guard_fires as _gf
+            from core import human_review as _hr
+            hmode = _policy.mode_for("review.human_paths", key)
+            if hmode == "enforce":
+                _gf.fired("review.human_paths", "block", agent="Themis", key=key)
+                _comment_on_hephaestus_pr(key, _hr.comment(key, held_files, res.get("summary", "")))
+                _label_pr(key, _hr.LABEL, "Gate 3 approved; a person reviews and merges")
+                return [make_event("code.approved", {"issue_key": key,
+                                                     "summary": f"gate3 APPROVE — held for a person (review.human_paths): "
+                                                                f"{', '.join(held_files[:5])}"})]
+            if hmode == "advisory":
+                _gf.fired("review.human_paths", "advisory", agent="Themis", key=key)
+                res["gaps"] = list(res.get("gaps") or []) + [
+                    f"review.human_paths (advisory): this branch touches paths the project reviews "
+                    f"before merge — read them now: {', '.join(held_files[:10])}"]
+
     if mode == "auto":
         # AI merges, a human reviews AFTER (user, 2 Nov 2026): the PR itself must say what was
         # checked and that nobody has looked yet — posted BEFORE the merge, so a merge that fails
@@ -930,6 +952,42 @@ def _comment_on_hephaestus_pr(key: str, body: str) -> bool:
 
 
 AI_MERGED_LABEL = "ai-merged"
+
+
+def _human_hold(key: str) -> list:
+    """The files of Hephaestus's branch under the project's `review.human_paths` (core/human_review)."""
+    try:
+        from core import human_review
+        prefixes = human_review.paths_for(key)
+        if not prefixes:
+            return []
+        settings.CURRENT_AGENT_NAME = "Hephaestus"
+        ws = settings.AGENT_WORKSPACE
+        names = [n.strip() for n in str(run_git_cmd("git diff --name-only origin/main...HEAD", cwd=ws,
+                                                    timeout=30, check=False) or "").splitlines() if n.strip()]
+        return human_review.held(names, prefixes)
+    except ValueError:
+        raise   # a malformed review.human_paths is the team's to fix, loudly
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"gate3: could not read review.human_paths for {key}: {e}")
+        return []
+
+
+def _label_pr(key: str, label: str, description: str, agent: str = "Hephaestus") -> None:
+    """Best-effort label on the PR of the agent's current feature branch."""
+    settings.CURRENT_AGENT_NAME = agent
+    ws = settings.AGENT_WORKSPACE
+    try:
+        import subprocess
+        branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+        if not branch or branch in ("main", "master", "HEAD"):
+            return
+        subprocess.run(["gh", "label", "create", label, "--color", "D93F0B", "--force",
+                        "--description", description], cwd=ws, capture_output=True, text=True, timeout=60)
+        subprocess.run(["gh", "pr", "edit", branch, "--add-label", label],
+                       cwd=ws, capture_output=True, text=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"gate3: label {label} error for {key}: {e}")
 
 
 def _merge_record_comment(key: str, approved: bool, res: dict, gate_res: dict) -> str:

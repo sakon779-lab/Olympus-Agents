@@ -92,12 +92,129 @@ def missing(contract: Optional[dict], delivered_statements: Iterable[str] = ()) 
     return problems
 
 
+# --- two keys on one column (ONODE-102, 26 Dec 2026) ------------------------------------------
+# Postgres holds a row to EVERY foreign key on it. ONODE-102 put pass_cancellations_pass_id_fkey
+# (REFERENCES passes) and pass_cancellations_pass_id_quarantine_fkey (REFERENCES passes_quarantine)
+# on the same column, meaning "in passes OR in quarantine" — the database read "in BOTH", and every
+# normal cancellation on QA answered 500. Gates 1 and 3 approved it; no unit test runs Postgres.
+_ADD_FK = re.compile(r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?P<t>[a-z_]\w*)\s+ADD\s+CONSTRAINT\s+(?P<n>[a-z_]\w*)\s+"
+                     r"FOREIGN\s+KEY\s*\(\s*(?P<c>[a-z_]\w*)\s*\)\s*REFERENCES\s+(?P<p>[a-z_]\w*)", re.I)
+_DROP_C = re.compile(r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?P<t>[a-z_]\w*)\s+DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(?P<n>[a-z_]\w*)", re.I)
+_CREATE_T = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<t>[a-z_]\w*)\s*\((?P<body>.*)\)", re.I | re.S)
+_INLINE_REF = re.compile(r"^\s*(?P<c>[a-z_]\w*)\s+[^,]*?\bREFERENCES\s+(?P<p>[a-z_]\w*)", re.I)
+_TABLE_FK = re.compile(r"^\s*(?:CONSTRAINT\s+(?P<n>[a-z_]\w*)\s+)?FOREIGN\s+KEY\s*\(\s*(?P<c>[a-z_]\w*)\s*\)\s*REFERENCES\s+(?P<p>[a-z_]\w*)", re.I)
+
+
+def _split(text: str) -> List[str]:
+    """SQL text → statements; comment lines (Liquibase's --changeset/--rollback included) dropped."""
+    body = "\n".join(ln for ln in str(text or "").splitlines() if not ln.lstrip().startswith("--"))
+    return [x.strip() for x in body.split(";") if x.strip()]
+
+
+def _columns(body: str) -> List[str]:
+    out, depth, cur = [], 0, ""
+    for ch in body:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def _apply(active: dict, stmt: str, mine: bool) -> None:
+    """Fold one statement into {(table, column): {constraint: (parent, mine)}}."""
+    m = _ADD_FK.search(stmt)
+    if m:
+        active.setdefault((m["t"].lower(), m["c"].lower()), {})[m["n"].lower()] = (m["p"].lower(), mine)
+        return
+    m = _DROP_C.search(stmt)
+    if m:
+        for (t, _c), keys in active.items():
+            if t == m["t"].lower():
+                keys.pop(m["n"].lower(), None)
+        return
+    m = _CREATE_T.search(stmt)
+    if m:
+        t = m["t"].lower()
+        if any(tt == t for tt, _ in active) and "IF NOT EXISTS" in stmt.upper():
+            return   # the table is already there: CREATE TABLE IF NOT EXISTS changes nothing
+        for col in _columns(m["body"]):
+            f = _TABLE_FK.match(col) or None
+            if f:
+                n = (f["n"] or f"{t}_{f['c']}_fkey").lower()
+                active.setdefault((t, f["c"].lower()), {})[n] = (f["p"].lower(), mine)
+                continue
+            r = _INLINE_REF.match(col)
+            if r and not col.strip().upper().startswith(("CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK")):
+                active.setdefault((t, r["c"].lower()), {})[f"{t}_{r['c']}_fkey".lower()] = (r["p"].lower(), mine)
+
+
+def conflicting_keys(contract: Optional[dict], delivered_ordered: Iterable[str] = ()) -> List[str]:
+    """A column this contract leaves with foreign keys to two or more DIFFERENT tables, where one of the
+    keys is this contract's. `delivered_ordered` = the shipped schema as SQL text, in the order it ran."""
+    if not isinstance(contract, dict):
+        return []
+    active: dict = {}
+    for text in delivered_ordered or []:
+        for st in _split(text):
+            _apply(active, st, False)
+    for st in contract.get("schema_changes") or []:
+        for x in _split(str(st)):
+            _apply(active, x, True)
+    out = []
+    for (t, c), keys in sorted(active.items()):
+        parents = sorted({p for p, _m in keys.values()})
+        if len(parents) >= 2 and any(m for _p, m in keys.values()):
+            named = ", ".join(f"{n} → {p}" for n, (p, _m) in sorted(keys.items()))
+            out.append(
+                f"{t}.{c} would carry foreign keys to {len(parents)} different tables ({named}). Postgres holds "
+                f"every row to EVERY key: a {t} row would have to be in {' AND in '.join(parents)} at once — "
+                f"\"in one OR the other\" cannot be two foreign keys (ONODE-102: every normal cancellation then "
+                f"answered 500). Use one parent both kinds of row reference (a shared parent table), or a trigger, "
+                f"or drop one key — and say which in the rules")
+    return out
+
+
+def delivered_ordered(issue_key: str, workspace: str = "") -> List[str]:
+    """The shipped schema in the order it ran: the master changelog's cards on origin/main (this card left
+    out) when the project versions its database, else the other delivered contracts' schema_changes by date."""
+    key = (issue_key or "").strip().upper()
+    try:
+        from core import migrations
+        cfg = migrations.declared(key)
+        if cfg:
+            if not workspace:
+                from core.contract_store import writer_workspace
+                workspace = writer_workspace(key)
+            import subprocess, os
+            r = subprocess.run(["git", "show", f"origin/main:{cfg['changelog']}"], cwd=workspace, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=30,
+                               env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+            order = migrations.master_keys(r.stdout if r.returncode == 0 else "")
+            return [migrations.delivered_card_text(workspace, cfg, k) for k in order if k != key]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from core.contract_store import delivered_contracts
+        rows = sorted((at or "", k, c) for k, c, at in delivered_contracts(key) or [] if str(k).upper() != key)
+        return [";\n".join(str(s) for s in (c or {}).get("schema_changes") or []) for _at, _k, c in rows]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def problems(contract: Optional[dict]) -> List[str]:
-    """missing() against the delivered schema of the contract's own project — the form the gates call."""
-    if not isinstance(contract, dict) or not declared(contract):
+    """missing() against the delivered schema of the contract's own project, and conflicting_keys() —
+    the form the gates call."""
+    if not isinstance(contract, dict):
         return []
     key = str(contract.get("ticket") or "").strip().upper()
-    return missing(contract, delivered_statements(key) if key else [])
+    out = missing(contract, delivered_statements(key) if key else []) if declared(contract) else []
+    if any(re.search(r"\bREFERENCES\b", str(s), re.I) for s in contract.get("schema_changes") or []):
+        out += conflicting_keys(contract, delivered_ordered(key) if key else [])
+    return out
 
 
 def delivered_statements(issue_key: str, workspace: str = "") -> List[str]:
