@@ -66,8 +66,11 @@ if __name__ == "__main__":
     key = argv[0] if len(argv) > 0 else "SCRUM-37"
     entry = argv[1] if len(argv) > 1 else "design.requested"
     # ui.requested too (ONODE-53, 9 Nov 2026): a person's design decision goes to Iris as her gap
-    if why and entry not in ("design.requested", "ui.requested"):
-        print("❌ --why only applies to the design.requested and ui.requested entries", flush=True)
+    # design.approved too (OLY-55, 29 Dec 2026): a person's reason why delivered test rows are wrong
+    # reaches the test designer as her revision's gaps (ONODE-106 TC-015/017 on QA main)
+    if why and entry not in ("design.requested", "ui.requested", "design.approved"):
+        print("❌ --why only applies to the design.requested, ui.requested and design.approved entries",
+              flush=True)
         sys.exit(2)
     if entry not in ENTRY_POINTS:
         print(f"❌ unknown entry '{entry}'. valid: {sorted(ENTRY_POINTS)}", flush=True)
