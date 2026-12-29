@@ -487,6 +487,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   origin/main (dev clone, `git show`; unreadable = not refused) and lists what the compose sets. Over the 50
   delivered ONODE contracts it names ONODE-106 and ONODE-15 (a variable named in an explanation — Hermes would
   halt that one too). `evals/test_qa_isolation_at_save.py`.
+  Same day: Prometheus's live dry-run (`schema_gate.dryrun_sql`) no longer replays the card's `schema_changes` on a
+  database whose `databasechangelog` already ran them — a one-sentence revision after the deploy was refused four
+  times as "constraint … already exists". `evals/test_dryrun_after_deploy.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

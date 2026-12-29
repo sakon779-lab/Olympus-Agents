@@ -407,6 +407,18 @@ def dryrun_sql(issue_key: str, teardown, setup, pre=None) -> list:
         conn = psycopg2.connect(uri, connect_timeout=5)
     except Exception:
         return []  # DB unreachable → static gates already ran; never block on gate infra
+    # A card whose changesets this database already RAN (Liquibase's databasechangelog names it)
+    # has its schema_changes in the live schema: replaying them can only say "already exists".
+    # ONODE-106 (29 Dec 2026): after the deploy, a revision that changed one sentence of
+    # shared_state was refused four times — "constraint … already exists" — and the round ended
+    # BLOCKED. The schema itself may not change after it ran (contract.schema_versioned).
+    if pre:
+        try:
+            from core.migrations import applied_in
+            if applied_in(issue_key, [uri]) is True:
+                pre = []
+        except Exception:  # noqa: BLE001 — unknown = replay as before
+            pass
     try:
         cur = conn.cursor()
         for p in (pre or []):
