@@ -270,13 +270,6 @@ def _query_params(declared: list, payload) -> tuple:
 _DATE_FIELDS = ("date", "day", "on_date", "report_date", "summary_date")
 
 
-# An environment variable the QA stack is said to set: SCREAMING_SNAKE with at least one
-# underscore. ONODE-35 (8 Nov 2026): the claim's prose said "the MAX=0 kill switch" and a bare
-# `MAX` was read as a setting the compose lacked — a halted deploy on a word, while the two
-# settings the claim really named ("…_GLOBAL_MAX … high enough") were never checked at all.
-_ENV_NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
-_ENV_CLAIM = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")\s*=\s*([\w.\-]+)")
-_ENV_MENTION = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")(?![\w-])")
 
 
 def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
@@ -285,51 +278,14 @@ def _qa_isolation_gaps(contract: dict, compose_path: str) -> list:
     promised `PASSES_RATE_LIMIT_MAX=1000000`; nobody had added it (infra is a person's change),
     the functional suite — ONE client, fully parallel — tripped the real 30/min limiter, 146 tests
     went red across 9 cards and the chain revised a card for it. [] when there is no claim or no
-    compose to judge."""
-    claims, named = [], set()
-    for s in (contract or {}).get("shared_state") or []:
-        if isinstance(s, dict):
-            text = str(s.get("qa_isolation") or "")
-            what = str(s.get("what") or "")[:60]
-            for m in _ENV_CLAIM.finditer(text):
-                claims.append((m.group(1), m.group(2), what))
-                named.add(m.group(1))
-            # a variable the claim NAMES without a value ("sets X and Y high enough") is a claim
-            # about the compose too: it must set it, whatever value it picks
-            for m in _ENV_MENTION.finditer(text):
-                if m.group(1) not in named:
-                    claims.append((m.group(1), None, what))
-                    named.add(m.group(1))
-    # `qa_env` (ONODE-42, 9 Nov 2026): the configuration the card's endpoint needs to answer at
-    # all — a token QA's tests send. The compose must set it TO THAT VALUE (a default is enough),
-    # or every acceptance test meets 401/503; the value is never printed (it may be a credential).
-    qa_env = (contract or {}).get("qa_env")
-    qa_env = {k: v for k, v in qa_env.items() if isinstance(k, str) and isinstance(v, str)} \
-        if isinstance(qa_env, dict) else {}
-    if not claims and not qa_env:
-        return []
+    compose to judge. The logic lives in core/qa_isolation (OLY-57: Prometheus's save runs it too)."""
+    from core.qa_isolation import gaps
     try:
         with open(compose_path, encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return []
-    gaps = []
-    for name, value in qa_env.items():
-        lines = [ln for ln in text.splitlines() if re.search(r"\b" + re.escape(name) + r"\s*[:=]", ln)]
-        if not lines:
-            gaps.append(f"{name} (qa_env) — the contract says the QA stack runs with it; "
-                        f"{os.path.basename(compose_path)} never sets it, so the endpoint answers "
-                        f"not-configured to every test")
-        elif not any(value in ln for ln in lines):
-            gaps.append(f"{name} (qa_env) — {os.path.basename(compose_path)} sets it, but not to the "
-                        f"value the contract declares, so QA's tests are refused")
-    claims = [c for c in claims if c[0] not in qa_env]
-    for name, value, what in claims:
-        if not re.search(r"\b" + re.escape(name) + r"\s*[:=]", text):
-            gaps.append(f"{name}{'=' + value if value else ''} ({what}) — the contract says the QA stack sets it; "
-                        f"{os.path.basename(compose_path)} never does, so the functional suite meets the "
-                        f"real behaviour")
-    return gaps
+    return gaps(contract, text, os.path.basename(compose_path))
 
 
 def _smoke_body(request_shape, payload) -> tuple:

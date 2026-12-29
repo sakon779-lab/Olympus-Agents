@@ -480,6 +480,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (two extra design rounds). Now `testcsv.approved` holds the PR; `on_code_merged` (before Hermes) and
   `on_deploy_done` merge every open `feature/<KEY>-Athena-*` PR of the card (`_merge_card_csv_prs`, found by the
   card, not Athena's current branch). `CSV_MERGE_AT=approved` restores the old timing. `evals/test_csv_publish.py`.
+  **A QA-isolation claim is checked when the contract is saved (29 Dec 2026, OLY-57, `core/qa_isolation.py`).**
+  ONODE-106's revision named "a high RATE_LIMIT value" (the compose sets `PASSES_GET_RATE_LIMIT_MAX`); only Hermes's
+  `deploy.qa_isolation` compared it with the compose — after the merge, so Liquibase ran and the deploy halted.
+  `contract.qa_isolation_set` (Prometheus's save) runs the same logic against the project's `deploy.compose` on
+  origin/main (dev clone, `git show`; unreadable = not refused) and lists what the compose sets. Over the 50
+  delivered ONODE contracts it names ONODE-106 and ONODE-15 (a variable named in an explanation — Hermes would
+  halt that one too). `evals/test_qa_isolation_at_save.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

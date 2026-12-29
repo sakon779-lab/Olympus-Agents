@@ -668,6 +668,11 @@ _REG = [
        "this contract's schema_changes/schema_rollback or by the delivered schema.",
        "ONODE-74 and ONODE-95 (Dec 2026) declared pass_cancellations → passes_quarantine(id) ON DELETE CASCADE and shipped only the DROP",
        {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("_fk_problems",))}),
+    _g("contract.qa_isolation_set", "artifact",
+       "Every variable a contract's shared_state[].qa_isolation names, and every qa_env variable (with its value), is set by "
+       "the project's QA compose on origin/main - checked when the contract is saved, not after the code merges.",
+       "ONODE-106 (29 Dec 2026) named 'a high RATE_LIMIT value'; no such variable existed, the PR merged and the deploy halted",
+       {"Prometheus": ("agents.prometheus.agent:save_design_contract", ("_iso_problems",))}),
     _g("review.human_paths", "review",
        "Gate 3 approves, but leaves for a person to merge, a PR whose branch touches a path the project reviews before merge (review.human_paths; default: the declared migrations changelog folder) - whatever the gate-3 mode.",
        "a database change runs on every environment the moment it merges: ONODE-95 dropped a key and added none, ONODE-102 put two keys on one column and every normal cancellation answered 500 - both approved at gates 1 and 3 and merged by the AI",

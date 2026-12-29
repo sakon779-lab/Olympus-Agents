@@ -1952,6 +1952,15 @@ def save_design_contract(filename: str, content) -> str:
             "The rules say the schema HAS this key; schema_changes (or the delivered changelog) must create "
             "it, with its undo in schema_rollback. ONODE-74 and ONODE-95 both declared one and shipped only "
             "the DROP of the old key."))
+    from core.qa_isolation import problems as _iso_problems
+    iso_errors = _policy_gate("contract.qa_isolation_set", _iso_problems, contract, advisory)
+    if iso_errors:
+        sections.append((
+            "A QA-isolation claim the QA compose does not make true", iso_errors,
+            "shared_state[].qa_isolation and qa_env name the variables the functional QA stack sets; each "
+            "must be one the project's QA compose (origin/main) really sets, spelled as it is there. "
+            "ONODE-106 wrote 'a high RATE_LIMIT value': no such variable, the merged deploy halted. Name "
+            "the existing variable — a new one is an infra change a person makes in the compose first."))
     from core.blocked_by import problems as _blocked_problems
     blocked_errors = _policy_gate("contract.blocked_by_evidence", _blocked_problems, contract, advisory)
     if blocked_errors:
