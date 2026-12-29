@@ -180,6 +180,68 @@ with tempfile.TemporaryDirectory() as ws:
     got = problems(spec(insert + ".rejects.toThrow();"))
     check("a bare rejects.toThrow() -> named as unfaithful", any(NAME in p for p in got), got)
 
+print("== OLY-55: a direct write the database ACCEPTS (ONODE-106: a trigger writes pass_registry) ==")
+DEL = "Execute SQL: DELETE FROM passes WHERE id = <dynamic_id>"
+POST = "Execute SQL: SELECT count(*) FROM pass_registry WHERE id = <dynamic_id> -> Expected: 0"
+
+
+def acc(steps, expected, post=POST):
+    return dict(row(steps, expected), TestType="Positive", **{"Post-Assertions": post, "Covers": "B20"})
+
+
+errs = ath._validate_rows([acc(DEL, "SQL accepted")])
+check("a direct DELETE expecting 'SQL accepted' with a read-back -> valid row", errs == [], errs)
+errs = ath._validate_rows([acc(DEL, "SQL accepted", post="None")])
+check("'SQL accepted' with nothing read back -> refused (proves nothing)",
+      any("proves nothing" in e for e in errs), errs)
+errs = ath._validate_rows([acc("Call DELETE /passes/<dynamic_id>", "SQL accepted")])
+check("'SQL accepted' on an API call -> refused", any("Execute SQL" in e for e in errs), errs)
+errs = ath._validate_rows([acc(DEL, "the trigger removes the registry row")])
+check("prose on a direct write -> refused, and the message offers both database forms",
+      any("SQL accepted" in e and "SQL rejected by constraint" in e for e in errs), errs)
+ONODE106_TC017 = acc(DEL, "SQL rejected by constraint 'passes_quarantine_id_unique'")
+check("ONODE-106 TC-017's shape (an accepted DELETE expected refused) still reads as a rejection row",
+      ath._SQL_REJECTED_RE.search(ONODE106_TC017["ExpectedResult"]) is not None)
+legacy = HEADER_LEGACY = ("CaseID,TestType,Description,PreRequisites,Steps,ExpectedResult,Post-Assertions,Teardown\n"
+                          f"TC-001,Positive,d,None,\"{DEL}\",SQL accepted,\"{POST}\",None\n")
+with tempfile.TemporaryDirectory() as _d:
+    _p = os.path.join(_d, "X-1.csv")
+    with open(_p, "w", encoding="utf-8") as f:
+        f.write(legacy)
+    _errs = ath._validate_csv(legacy)
+check("the legacy CSV validator accepts the form too", not any("ExpectedResult missing" in e for e in _errs), _errs)
+
+CSV2 = HEADER + (f"TC-017,Positive,Verify the trigger removes the registry row,None,\"{DEL}\","
+                 f"SQL accepted,\"{POST}\",None,B20\n")
+
+
+def spec2(body):
+    return ('import { test, expect } from "../../resources/playwright/fixtures";\n'
+            'test("TC-017 the trigger removes the registry row", async ({ db, dynamicId }) => {\n'
+            f'  {body}\n'
+            "  expect(await db.value(`SELECT count(*) FROM pass_registry WHERE id = ${dynamicId}`)).toBe(0);\n"
+            '});\n')
+
+
+with tempfile.TemporaryDirectory() as ws:
+    os.makedirs(os.path.join(ws, "test_designs"))
+    os.makedirs(os.path.join(ws, "tests", "x"))
+    with open(os.path.join(ws, "test_designs", "X-1.csv"), "w", encoding="utf-8") as f:
+        f.write(CSV2)
+    path = os.path.join(ws, "tests", "x", "X-1.spec.ts")
+
+    def problems2(text):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(spec2(text))
+        return art._check_spec_fidelity(path, ws)
+
+    got = problems2("await db.exec(`DELETE FROM passes WHERE id = ${dynamicId}`);")
+    check("Artemis: the write made and its effect read back -> faithful", got == [], got)
+    got = problems2("await expect(db.exec(`DELETE FROM passes WHERE id = ${dynamicId}`)).rejects.toThrow();")
+    check("Artemis: an accepted write asserted as refused -> named", any("ACCEPTS" in p for p in got), got)
+    got = problems2("// nothing written")
+    check("Artemis: the write never made -> named", any("never makes it" in p for p in got), got)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

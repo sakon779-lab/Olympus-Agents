@@ -468,6 +468,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   every note is recorded with its row's fingerprint (`logs/lessons/advisor_notes.jsonl`) and settled as
   changed / kept / gone; `python -m core.advisor_notes [PROJECT]` counts them and lists every KEPT note to read.
   Policy advisory = notes stay in the log. `evals/test_advisor_notes.py`.
+  **"Checked" means the rows stand; a direct write may be ACCEPTED (29 Dec 2026, OLY-55).** ONODE-106's rule is a
+  trigger writing `pass_registry`; the only form a direct `Execute SQL` row had was `SQL rejected by constraint`, so
+  TC-015/017 expected accepted DELETE/INSERTs to be refused, and Athena's "ADVISOR NOTES CHECKED: the note was right …
+  BLOCKED on saving" was read as "every row kept" — both rows reached QA main. Now `SQL accepted` is the fourth form
+  (Steps = the write, Post-Assertions must read back its effect; Artemis's spec must `db.exec` it, never `.rejects`),
+  and `checked_exit` refuses an answer that admits a note is right, a row corrected or a save blocked.
+  `evals/test_db_rule_rows.py`, `evals/test_advisor_notes.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

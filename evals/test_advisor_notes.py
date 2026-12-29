@@ -153,6 +153,10 @@ ok, why = an.checked_exit(task, "ADVISOR NOTES CHECKED: TC-006 stands — B5 say
 check("an answer that leaves a questioned row out is refused, naming it", not ok and "TC-001" in why, why)
 ok, why = an.checked_exit(task, "advisor notes checked: TC-006 per B5 …; TC-001 per E1 …")
 check("…answering every questioned row is accepted (no save, no PR)", ok and not why, why)
+ok, why = an.checked_exit(task, "ADVISOR NOTES CHECKED: TC-006 — the note was right and the row was corrected; "
+                               "TC-001 — BLOCKED on saving it, the validator refuses the right row")
+check("OLY-55: an answer that admits a note is right (or a blocked save) is not 'the rows stand'",
+      not ok and "save_test_design" in why, why)
 check("…and outside an advisor round the words mean nothing", an.checked_exit("Design test cases for ZZA-66.",
                                                                                "ADVISOR NOTES CHECKED: TC-006") == (False, ""))
 src = open(os.path.join(ROOT, "agents", "athena", "agent.py"), encoding="utf-8").read()

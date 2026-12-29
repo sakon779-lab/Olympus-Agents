@@ -80,6 +80,10 @@ _OPEN_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9]*\s+[^<>]*?=[^<>]*?>")
 # The third ExpectedResult form: a database rule refusing a direct write (see
 # _validate_constraint_rows) — "SQL rejected by constraint 'passes_txn_id_not_blank'".
 _SQL_REJECTED_RE = re.compile(r"SQL rejected by constraint '([A-Za-z_]\w*)'", re.IGNORECASE)
+# The fourth form (OLY-55): a direct write the database TAKES — "SQL accepted" — whose
+# Post-Assertions read back what it did (a trigger's row, a cascade's removal).
+_SQL_ACCEPTED_RE = re.compile(r"^\s*SQL accepted\s*$", re.IGNORECASE)
+_POST_CHECK_RE = re.compile(r"Execute SQL:?\s*SELECT\b.*?->\s*Expected", re.IGNORECASE | re.DOTALL)
 # The mobile form: what the person sees on the device — "Screen shows ['4500 THB', 'Car']".
 _SCREEN_SHOWS_RE = re.compile(r"Screen shows\s*\[", re.IGNORECASE)
 _HTTP_CALL_RE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/|\bcall\b", re.IGNORECASE)
@@ -174,19 +178,33 @@ def _validate_rows(rows: list) -> list:
         # a row whose Steps are a direct SQL write makes no HTTP call, so there is no JSON to
         # contain. ONODE-12 TC-014 got past this check for three rounds by writing "JSON contains
         # {...} is NOT expected here" into its prose — the words were present, the meaning absent.
-        if _is_direct_sql(steps_text) and not is_sql:
+        # …and a direct write the database ACCEPTS is the fourth form (OLY-55, 29 Dec 2026):
+        # ONODE-106's rule is a trigger that writes pass_registry when a row of passes changes. The
+        # only form a direct write had was "refused by constraint", so its rows expected a DELETE
+        # the database accepts to be refused — impossible rows, merged to QA main.
+        is_accepted = bool(_SQL_ACCEPTED_RE.search(expected))
+        if is_sql and is_accepted:
+            errors.append(f"[{case_id}] ExpectedResult says both 'SQL rejected by constraint' and "
+                          f"'SQL accepted' — a write is one or the other. Split it into two rows.")
+        if _is_direct_sql(steps_text) and not is_sql and not is_accepted:
             errors.append(f"[{case_id}] Steps are a direct 'Execute SQL' write — there is no HTTP "
                           f"response, so the ExpectedResult is exactly \"SQL rejected by constraint "
-                          f"'<name>'\" with the constraint the contract declares in schema_changes. "
-                          f"Got: '{expected[:80]}'")
-        if is_sql and "execute sql" not in steps_text.lower():
-            errors.append(f"[{case_id}] ExpectedResult says 'SQL rejected by constraint' but the "
-                          f"Steps are not an 'Execute SQL: …' statement — the row must run the very "
-                          f"write the constraint refuses, directly against the database.")
+                          f"'<name>'\" (a database rule refuses it, with the constraint the contract "
+                          f"declares in schema_changes) or exactly \"SQL accepted\" (the database "
+                          f"takes it — a trigger, a default, a cascade — and Post-Assertions prove "
+                          f"what it did). Got: '{expected[:80]}'")
+        if (is_sql or is_accepted) and "execute sql" not in steps_text.lower():
+            errors.append(f"[{case_id}] ExpectedResult is a database outcome but the Steps are not "
+                          f"an 'Execute SQL: …' statement — the row must run the write itself, "
+                          f"directly against the database.")
+        if is_accepted and not _POST_CHECK_RE.search(_normalize_cell(row.get("Post-Assertions")) or ""):
+            errors.append(f"[{case_id}] 'SQL accepted' proves nothing by itself — Post-Assertions "
+                          f"must read back what the write did: 'Execute SQL: SELECT … -> Expected: …' "
+                          f"(the row a trigger wrote, the row a cascade removed).")
         # a mobile app card's row asserts what the person SEES on the device (Maestro drives it)
         is_screen = bool(_SCREEN_SHOWS_RE.search(expected))
         if ("JSON contains" not in expected and not is_html and not is_sql and not is_screen
-                and not _is_direct_sql(steps_text)):
+                and not is_accepted and not _is_direct_sql(steps_text)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
                           f"for a mobile app card, or \"SQL rejected by constraint '<name>'\" for a "
@@ -500,10 +518,12 @@ def _validate_csv(content: str) -> list:
 
         # 'HTML contains [...]' is the [WEB]-card form — see _validate_rows for why
         if ("JSON contains" not in expected and "HTML contains" not in expected
-                and not _SQL_REJECTED_RE.search(expected) and not _SCREEN_SHOWS_RE.search(expected)):
+                and not _SQL_REJECTED_RE.search(expected) and not _SCREEN_SHOWS_RE.search(expected)
+                and not _SQL_ACCEPTED_RE.search(expected)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
-                          f"for a mobile app card, or \"SQL rejected by constraint '<name>'\"). "
+                          f"for a mobile app card, \"SQL rejected by constraint '<name>'\" or "
+                          f"\"SQL accepted\" for a direct database write). "
                           f"Got: '{expected[:80]}'")
 
         if case_id in seen_ids:

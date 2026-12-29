@@ -34,6 +34,9 @@ import uuid
 MARK = "GATE 2 ADVISOR NOTES"
 CHECKED = "ADVISOR NOTES CHECKED"
 _CASE = re.compile(r"\bTC-\d{3,}\b")
+# words that say the note was RIGHT (or the fix could not be saved) — not "the row stands"
+_ADMITS = re.compile(r"\bBLOCKED\b|note (?:was|is) right|notes? (?:were|are) right|(?:was|were) corrected"
+                     r"|\bremains? unsaved\b", re.IGNORECASE)
 
 
 def row_notes(gaps, rows) -> list:
@@ -85,6 +88,15 @@ def checked_exit(task, summary) -> tuple:
     block = notes_block(task)
     if not block or CHECKED.lower() not in str(summary or "").lower():
         return False, ""
+    # (b) is for rows that are RIGHT as they stand. ONODE-106 (29 Dec 2026): Athena answered
+    # "ADVISOR NOTES CHECKED: the note was right … BLOCKED on saving TC-017 … no commit" and this
+    # read it as "every questioned row kept" — two impossible rows went to QA main (OLY-55).
+    if _ADMITS.search(str(summary)):
+        return False, (f"\"{CHECKED}\" is the answer for rows that are right as they stand. Your summary "
+                       f"says a note is right, a row was corrected, or the save was blocked — the CSV on "
+                       f"the branch still carries the questioned row(s). Fix them with save_test_design "
+                       f"(only the corrected rows), commit and push; if the save refuses the right row, "
+                       f"end 'BLOCKED: …' naming the rule that refused it, without \"{CHECKED}\".")
     asked = noted_cases(block.split("For EACH row named above")[0])
     missing = [c for c in asked if c.upper() not in str(summary).upper()]
     if missing:

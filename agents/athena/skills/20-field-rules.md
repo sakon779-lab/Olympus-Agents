@@ -59,6 +59,13 @@
      `SQL rejected by constraint '<name>'` with the name the contract declares; Post-Assertions
      prove nothing landed. Never write `JSON contains` into such a row — there is no response.
    - ✅ GOOD: Steps `Execute SQL: INSERT INTO passes (…, plate, txn_id, …) VALUES (…, 'P<dynamic_id>', '', …)` · ExpectedResult `SQL rejected by constraint 'passes_txn_id_not_blank'` · Post-Assertions `Execute SQL: SELECT count(*) FROM passes WHERE plate = 'P<dynamic_id>' -> Expected: 0`
+   - **DATABASE BEHAVIOUR ROW (machine-checked)**: a rule the database carries out when a write
+     SUCCEEDS — a trigger that writes another table, a default, an ON DELETE CASCADE — is proven by
+     making the write directly and reading back what it did. `Steps` is the `Execute SQL: …` write;
+     `ExpectedResult` is exactly `SQL accepted`; Post-Assertions MUST be `Execute SQL: SELECT … ->
+     Expected: …` lines naming the effect. Never expect a write the database accepts to be
+     "rejected by constraint" — that row can never pass (ONODE-106 TC-015/TC-017, 29 Dec 2026).
+   - ✅ GOOD: Steps `Execute SQL: INSERT INTO passes (id, …) VALUES (<dynamic_id>, …)` · ExpectedResult `SQL accepted` · Post-Assertions `Execute SQL: SELECT count(*) FROM pass_registry WHERE id = <dynamic_id> -> Expected: 1`
    - **A USER THAT MUST LOG IN IS SEEDED THROUGH THE SIGN-UP ENDPOINT, NEVER BY SQL** — a session
      cookie is SIGNED with the app's secret. No INSERT can forge one, and a `password_hash` you
      invent cannot be logged in as, so a case that seeds a user by SQL and then calls a

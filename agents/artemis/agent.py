@@ -85,6 +85,8 @@ def _csv_expectations(csv_path: str) -> dict:
                 "body_values": body_values,
                 # a database rule the row proves by a refused direct write
                 "constraints": re.findall(r"SQL rejected by constraint '(\w+)'", expected, re.I),
+                # …and a direct write the database TAKES, proven by reading back its effect (OLY-55)
+                "sql_accepted": bool(re.match(r"\s*SQL accepted\s*$", expected, re.I)),
                 # a mobile row: the texts the person must see on the device
                 "screen": [s.strip() for blob in re.findall(r"Screen shows\s*\[(.*?)\]", expected,
                                                             re.S | re.I)
@@ -373,6 +375,14 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
         if want["mock"] and "mock.arm(" not in scope:
             problems.append(f"{case_id}: the row arms an external reply (Mock …) but the test never "
                             f"calls `mock.arm(...)` — the app talks to an unstubbed service")
+        if want.get("sql_accepted"):
+            if "db.exec(" not in body:
+                problems.append(f"{case_id}: the CSV's Steps are a direct write the database accepts "
+                                f"(SQL accepted) — the test never makes it: `await db.exec(...)`")
+            if re.search(r"\.rejects\.", body):
+                problems.append(f"{case_id}: the CSV says the database ACCEPTS this write — the test "
+                                f"expects it to be refused (`.rejects`). Await the write and assert its "
+                                f"Post-Assertions; if the row is wrong, dispute it (dispute_test_row)")
         for name in want.get("constraints", []):
             if name not in body:
                 problems.append(f"{case_id}: the CSV expects the constraint '{name}' to refuse the "
