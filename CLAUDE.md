@@ -475,6 +475,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (Steps = the write, Post-Assertions must read back its effect; Artemis's spec must `db.exec` it, never `.rejects`),
   and `checked_exit` refuses an answer that admits a note is right, a row corrected or a save blocked.
   `evals/test_db_rule_rows.py`, `evals/test_advisor_notes.py`.
+  **A card's test design reaches QA main with its code (29 Dec 2026, OLY-56).** The CSV PR used to merge at gate 2
+  while the app PR was open; ONODE-106's own rows became "delivered" at once and each fix needed `modifies.cases`
+  (two extra design rounds). Now `testcsv.approved` holds the PR; `on_code_merged` (before Hermes) and
+  `on_deploy_done` merge every open `feature/<KEY>-Athena-*` PR of the card (`_merge_card_csv_prs`, found by the
+  card, not Athena's current branch). `CSV_MERGE_AT=approved` restores the old timing. `evals/test_csv_publish.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

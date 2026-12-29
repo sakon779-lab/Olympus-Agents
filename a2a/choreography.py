@@ -1279,13 +1279,77 @@ def _merge_athena_csv_pr(key: str) -> str:
         return f"merge error: {e}"
 
 
+def _csv_merge_at() -> str:
+    """When an approved test design reaches QA main: 'code' (default) = when the card's CODE
+    merges; 'approved' = at gate 2, as before OLY-56. Read through settings-free env on purpose:
+    a person flips it for one run."""
+    v = (os.getenv("CSV_MERGE_AT") or "code").strip().lower()
+    return v if v in ("code", "approved") else "code"
+
+
+def _merge_card_csv_prs(key: str) -> str:
+    """Merge every OPEN test-design PR of THIS card (head `feature/<KEY>-Athena-*`), found by the
+    card — Athena's workspace may be on another card's branch by the time the code merges (a
+    person can take days to merge a PR that waits for them). Then refresh Artemis's checkout.
+
+    OLY-56 (29 Dec 2026): the CSV used to merge at gate 2 while the app PR was still open. ONODE-106's
+    rows reached QA main before its code did; every later fix of the card's OWN rows was then a
+    'delivered row' the contract had to declare in modifies.cases — two extra design rounds for
+    rows nobody had ever run. Held until the code merges, the card's rows are the card's work and a
+    revision updates the open PR (git_setup_workspace resumes the branch)."""
+    import json as _json
+    import subprocess
+    key = str(key or "").strip().upper()
+    settings.CURRENT_AGENT_NAME = "Athena"
+    ws = settings.AGENT_WORKSPACE
+    if not os.path.isdir(ws):
+        return "no Athena workspace — nothing to merge"
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--state", "open", "--limit", "200",
+                            "--json", "number,headRefName"], cwd=ws, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            return f"open test-design PRs could not be listed: {(r.stderr or '').strip()[:200]}"
+        prefix = f"feature/{key}-athena".lower()
+        prs = sorted((p for p in _json.loads(r.stdout or "[]")
+                      if str(p.get("headRefName") or "").lower().startswith(prefix)),
+                     key=lambda p: int(p.get("number") or 0))
+    except Exception as e:  # noqa: BLE001
+        return f"open test-design PRs could not be listed: {e}"
+    if not prs:
+        return "no open test-design PR"
+    done, failed = [], []
+    for p in prs:
+        num, branch = str(p["number"]), p["headRefName"]
+        m = subprocess.run(["gh", "pr", "merge", num, "--merge", "--delete-branch"],
+                           cwd=ws, capture_output=True, text=True, timeout=90)
+        if m.returncode == 0 or _pr_merged(num, ws):     # a 502 on the branch delete is not a failed merge
+            done.append(f"#{num}")
+        else:
+            failed.append(f"#{num} ({branch}): {(m.stderr or '').strip()[:160]}")
+    if done:
+        settings.CURRENT_AGENT_NAME = "Artemis"
+        a_ws = settings.AGENT_WORKSPACE
+        if os.path.isdir(a_ws):
+            run_git_cmd("git fetch origin", cwd=a_ws, timeout=60, check=False)
+            run_git_cmd("git checkout -B main origin/main", cwd=a_ws, timeout=60, check=False)
+            run_git_cmd("git reset --hard origin/main", cwd=a_ws, timeout=60, check=False)
+    out = (f"merged test-design PR {', '.join(done)} and refreshed Artemis's checkout" if done else "")
+    if failed:
+        out = (out + "; " if out else "") + "merge failed: " + "; ".join(failed)
+    return out
+
+
 def on_testcsv_approved(event):
-    """Test design cleared review — publish it, then the QA-design branch is verified."""
+    """Test design cleared review. Its PR is HELD until the card's code merges (OLY-56) —
+    `_merge_card_csv_prs` at code.merged; `CSV_MERGE_AT=approved` merges here as before."""
     key = _key(event)
     if event.get("payload", {}).get("no_acceptance"):
         logger.info(f"✅ testcsv.approved for {key} — no acceptance obligations, no test design to publish")
         return []
-    outcome = _merge_athena_csv_pr(key)
+    if _csv_merge_at() == "approved":
+        outcome = _merge_athena_csv_pr(key)
+    else:
+        outcome = "the test-design PR stays open until the card's code merges (code.merged publishes it)"
     logger.info(f"✅ testcsv.approved for {key} — test coverage verified by Themis | {outcome}")
     return []
 
@@ -1328,6 +1392,9 @@ def on_testcsv_rejected(event):
 
 def on_code_merged(event):
     key = _key(event)
+    # the card's approved test design reaches QA main together with its code (OLY-56)
+    if _csv_merge_at() == "code":
+        logger.info(f"📋 {key}: test design — {_merge_card_csv_prs(key)}")
     settings.CURRENT_AGENT_NAME = "Hermes"
     from agents.hermes.agent import run_hermes_deploy
     res = run_hermes_deploy(key)
@@ -1354,6 +1421,10 @@ def on_code_merged(event):
 def on_deploy_done(event):
     from core.amend_scope import parse_red, revision_request
     key = _key(event)
+    # a chain entered at deploy.done never passed code.merged: publish the card's held test design
+    # before Artemis reads it from main (OLY-56; nothing open = nothing done)
+    if _csv_merge_at() == "code":
+        logger.info(f"📋 {key}: test design — {_merge_card_csv_prs(key)}")
     # no acceptance obligations → no card suite to write; the deploy still has to prove nothing
     # else broke: the QA repo's API regression, no LLM (core.ci.regression_now)
     if _no_qa_work(key):

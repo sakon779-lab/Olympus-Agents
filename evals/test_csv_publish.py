@@ -25,8 +25,8 @@ import a2a.choreography as ch
 FAILURES = []
 
 
-def check(name, condition):
-    print(("  PASS " if condition else "  FAIL ") + name)
+def check(name, condition, detail=""):
+    print(("  PASS " if condition else "  FAIL ") + name + (f"  [{detail}]" if detail and not condition else ""))
     if not condition:
         FAILURES.append(name)
 
@@ -114,15 +114,71 @@ try:
         ch._label_ai_merged = orig_label
     FAKE_BRANCH = "feature/SCRUM-37-Athena-qa_x\n"
 
-    print("== handler เรียกใช้จริงตอน testcsv.approved ==")
+    print("== OLY-56: gate 2 approval HOLDS the CSV PR; the card's code merging publishes it ==")
     called = []
     orig_merge = ch._merge_athena_csv_pr
     ch._merge_athena_csv_pr = lambda k: called.append(k) or "merged x"
     try:
+        os.environ.pop("CSV_MERGE_AT", None)
         ch.on_testcsv_approved({"payload": {"issue_key": "SCRUM-37"}})
-        check("approval publishes the CSV", called == ["SCRUM-37"])
+        check("default: approval merges nothing (ONODE-106's rows reached QA main before its code)", called == [])
+        os.environ["CSV_MERGE_AT"] = "approved"
+        ch.on_testcsv_approved({"payload": {"issue_key": "SCRUM-37"}})
+        check("CSV_MERGE_AT=approved: approval publishes the CSV, as before", called == ["SCRUM-37"])
     finally:
+        os.environ.pop("CSV_MERGE_AT", None)
         ch._merge_athena_csv_pr = orig_merge
+
+    import json as _json
+    import tempfile as _tf
+    OPEN = [{"number": 380, "headRefName": "feature/ONODE-106-Athena-auto_b"},
+            {"number": 375, "headRefName": "feature/ONODE-106-Athena-auto_a"},
+            {"number": 377, "headRefName": "feature/ONODE-1060-Athena-x"},
+            {"number": 376, "headRefName": "feature/ONODE-107-Athena-y"},
+            {"number": 378, "headRefName": "feature/ONODE-106-hephaestus-design"}]
+
+    def run_list(*a, **kw):
+        cmd = a[0]
+        SUBPROC.append(cmd)
+        if cmd[:3] == ["gh", "pr", "list"]:
+            r = FakeCompleted(rc=0); r.stdout = _json.dumps(OPEN); return r
+        return FakeCompleted()
+    _sp.run = run_list
+    _ws = _tf.mkdtemp()
+    _orig_ws = type(settings).AGENT_WORKSPACE
+    type(settings).AGENT_WORKSPACE = property(lambda self: _ws)
+    try:
+        GIT_CALLS.clear(); SUBPROC.clear()
+        FAKE_BRANCH = "feature/ONODE-200-Athena-other\n"   # Athena has moved on to another card
+        out = ch._merge_card_csv_prs("onode-106")
+        merged = [c[3] for c in SUBPROC if c[:3] == ["gh", "pr", "merge"]]
+        check("the card's open test-design PRs are found by the CARD, not Athena's current branch",
+              merged == ["375", "380"], merged)
+        check("...ONODE-1060 / ONODE-107 / the developer's PR are not touched",
+              not {"377", "376", "378"} & set(merged), merged)
+        check("...and Artemis's checkout is refreshed", any("reset --hard origin/main" in c for c, _ in GIT_CALLS))
+        check("...the outcome names what merged", "#375" in out and "#380" in out, out)
+        OPEN[:] = []
+        SUBPROC.clear()
+        check("nothing open -> nothing merged, said so",
+              ch._merge_card_csv_prs("ONODE-106") == "no open test-design PR"
+              and not any(c[:3] == ["gh", "pr", "merge"] for c in SUBPROC))
+
+        import agents.hermes.agent as _hermes
+        _orig_deploy = _hermes.run_hermes_deploy
+        order = []
+        _orig_cards = ch._merge_card_csv_prs
+        ch._merge_card_csv_prs = lambda k: order.append(("csv", k)) or "merged test-design PR #1"
+        _hermes.run_hermes_deploy = lambda k: order.append(("deploy", k)) or "✅ deployed"
+        try:
+            ch.on_code_merged({"payload": {"issue_key": "ONODE-106"}})
+            check("code.merged publishes the test design BEFORE Hermes deploys",
+                  order[:2] == [("csv", "ONODE-106"), ("deploy", "ONODE-106")], order)
+        finally:
+            _hermes.run_hermes_deploy = _orig_deploy
+            ch._merge_card_csv_prs = _orig_cards
+    finally:
+        type(settings).AGENT_WORKSPACE = _orig_ws
 finally:
     ch.run_git_cmd = orig_git
     _sp.run = orig_run
