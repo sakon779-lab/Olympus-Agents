@@ -356,12 +356,53 @@ def _contract_only_note(workspace: str, key: str = None) -> str:
     names = [n.strip().replace("\\", "/") for n in out.splitlines() if n.strip() and not n.startswith("fatal")]
     if not names or not all(n.startswith(".olympus/contracts/") for n in names):
         return ""
+    # (2) is COMPUTED, never searched for (OLY-57, ONODE-106 29 Dec 2026: the revision moved B19 to
+    # unit; told "if an obligation is uncited, write a test", Hephaestus spent 48 git greps looking
+    # for [B19] — which other cards' tests also cite — and the round ended with no PR)
+    uncited, own_files = _contract_only_uncited(workspace, key)
+    if uncited is None:
+        step2 = ("(2) if the revision added or re-layered an obligation that no delivered test cites, write "
+                 "ONE citing unit test")
+    elif uncited:
+        where = f" (this card's test file: {own_files[0]})" if own_files else ""
+        step2 = ("(2) these unit-layer ids are cited by NO test of this card — computed, do not search for "
+                 "them: " + "; ".join(f"[{o.id}] {o.text[:140]}" for o in uncited[:6])
+                 + f". Write ONE test per id{where}, its NAME carrying the id in brackets")
+    else:
+        step2 = "(2) every unit-layer id is already cited by this card's tests — nothing to write"
     return (f"\n\n♻️ CONTRACT-ONLY REVISION ROUND: this branch changes nothing but {names} — the card's code "
             f"is already delivered on main. Do NOT re-implement it and do NOT re-read it file by file. "
-            f"Your whole job, in this order: (1) run the test suite ONCE; (2) if the revision added or "
-            f"re-layered an obligation that no delivered test cites, write ONE citing unit test; "
+            f"Your whole job, in this order: (1) run the test suite ONCE; {step2}; "
             f"(3) git_commit (only if you wrote one), git_push, create_pr, task_complete. A branch that "
             f"carries only the contract commit still needs its PR — open it. Anything beyond this is waste.")
+
+
+def _contract_only_uncited(workspace: str, key: str = None):
+    """(unit obligations no test OF THIS CARD cites, the card's test files) — None when it cannot be
+    told. 'Of this card' = a tracked test file whose path names the key: an [id] in another card's
+    test is that card's obligation (ONODE-106's B19 vs get-pass-revision-obligations' [B19])."""
+    try:
+        from core.test_obligations import unit_coverage
+        from core.tools.git_ops import run_git_cmd
+        key = (key or _issue_key_from_workspace(workspace) or "").strip().upper()
+        if not key:
+            return None, []
+        contract = _card_contract(workspace, key)
+        if not contract:
+            return None, []
+        files = str(run_git_cmd("git ls-files", cwd=workspace, check=False) or "").splitlines()
+        own = [f.strip() for f in files
+               if key.lower() in f.lower() and re.search(r"\.(test|spec)\.|(^|/)tests?/|_test\.py$", f)]
+        texts = []
+        for f in own:
+            try:
+                with open(os.path.join(workspace, f), encoding="utf-8", errors="replace") as fh:
+                    texts.append(fh.read())
+            except OSError:
+                continue
+        return unit_coverage(contract, texts)["missing"], own
+    except Exception:  # noqa: BLE001 — the note falls back to the general wording
+        return None, []
 
 
 def _issue_key_from_workspace(workspace: str) -> str:

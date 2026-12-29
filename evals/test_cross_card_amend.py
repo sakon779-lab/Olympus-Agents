@@ -1132,6 +1132,20 @@ try:
     note = _hp._contract_only_note("ws", "ONODE-29")
     check("only the contract on the branch → the note: run once, cite if needed, open the PR",
           "CONTRACT-ONLY REVISION ROUND" in note and "create_pr" in note and "ONODE-29.json" in note, note)
+    # OLY-57 (ONODE-106, 29 Dec 2026): the uncited unit ids are COMPUTED from this card's own test
+    # files and named — told only "cite if needed", Hephaestus grepped for [B19] 48 times, no PR
+    import types as _ty10
+    _ob = _ty10.SimpleNamespace(id="B19", text="the quarantine script keeps working")
+    _ucu = _hp._contract_only_uncited
+    try:
+        _hp._contract_only_uncited = lambda ws, key=None: ([_ob], ["tests/onode-29.test.ts"])
+        note = _hp._contract_only_note("ws", "ONODE-29")
+        check("…and names each uncited unit id, computed, with the card's own test file",
+              "[B19]" in note and "do not search" in note and "tests/onode-29.test.ts" in note, note)
+        _hp._contract_only_uncited = lambda ws, key=None: ([], ["tests/onode-29.test.ts"])
+        check("…every id cited → 'nothing to write'", "nothing to write" in _hp._contract_only_note("ws", "ONODE-29"))
+    finally:
+        _hp._contract_only_uncited = _ucu
     _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ".olympus/contracts/ONODE-29.json\nsrc/routes/passes.ts\n"
     check("a source change on the branch → no note", _hp._contract_only_note("ws", "ONODE-29") == "")
     _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ""
