@@ -490,6 +490,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   Same day: Prometheus's live dry-run (`schema_gate.dryrun_sql`) no longer replays the card's `schema_changes` on a
   database whose `databasechangelog` already ran them — a one-sentence revision after the deploy was refused four
   times as "constraint … already exists". `evals/test_dryrun_after_deploy.py`.
+  **The developer is not started again on a contract he already delivered (29 Dec 2026, OLY-58).** Every Athena-only
+  revision ends in `testcsv.approved`, which started Hephaestus each time (ONODE-106: one run for nothing, one 52-step
+  "no code written" on a merged branch). The chain records the contract fingerprint of his last FINISHED round
+  (`logs/chain/dev_rounds.json`); same contract + no app defect waiting = no round (code merged → `code.merged`, else
+  the PR waits). A revised contract, a defect, an unreadable contract or `HEPHAESTUS_SKIP_SAME_CONTRACT=0` runs him.
+  `evals/test_dev_round_skip.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

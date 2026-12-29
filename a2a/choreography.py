@@ -552,6 +552,19 @@ def on_design_approved_hephaestus(event):
         return _deliver_contract_branch(key)
     if _measurement_only(key):
         return _deliver_contract_branch(key, kind="measurement")
+    # The developer already FINISHED a round on this very contract (OLY-58, 29 Dec 2026): every
+    # Athena-only revision — a gate-2 rejection, a person's --why on the test design — reaches
+    # testcsv.approved and used to start him again. ONODE-106: a CSV-only round ran him for nothing
+    # (gate 3 re-approved an unchanged diff); another ran him on a merged branch for 52 steps,
+    # "no code written". Same contract + no app defect waiting = nothing for him to do.
+    if not _APP_DEFECTS.get(key) and _dev_round_current(key):
+        if _card_code_merged(key):
+            logger.info(f"⏭️ {key}: the developer's last finished round delivered this very contract and the "
+                        f"code is merged — no developer round; on to deploy/QA")
+            return [make_event("code.merged", {"issue_key": key, "already_merged": True, "csv_only": True})]
+        logger.info(f"⏭️ {key}: the developer's last finished round delivered this very contract; its PR "
+                    f"waits for review/merge — no developer round")
+        return []
     # A round that only corrected disputed CSV rows changes no code. ONODE-53 (9 Nov 2026): every
     # dispute-only Athena round still started a full Hephaestus LLM round. It re-read the card,
     # re-ran the tests, found nothing to change and ended with "nothing new to review". When the
@@ -582,6 +595,7 @@ def on_design_approved_hephaestus(event):
         # whatever the workspace happened to diff to (SCRUM-37 round 2) and muddied the verdict log
         logger.warning(f"gate3 skipped for {key}: Hephaestus round did not finish cleanly")
         return []
+    _dev_round_done(key)
 
     # A round with NOTHING new for a card whose code already shipped (a test-design-only revision:
     # ONODE-35 r5, 8 Nov 2026 — the CSV retired two rows, the code was merged in r4) has no PR to
@@ -1617,6 +1631,58 @@ _MAINT_GATE3_ROUNDS: dict = {}   # gate-3 rejections of a maintenance card's con
 
 def _disputes_file() -> str:
     return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "csv_disputes.json")
+
+
+def _dev_rounds_file() -> str:
+    return os.path.join(os.getenv("CHAIN_STATE_DIR") or os.path.join("logs", "chain"), "dev_rounds.json")
+
+
+def _contract_print(key: str):
+    """A fingerprint of the card's published contract (None when it cannot be read)."""
+    import hashlib
+    import json
+    try:
+        from core.tools.apollo_client import get_design_contract
+        c = get_design_contract(key)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(c, dict) or not c:
+        return None
+    return hashlib.sha1(json.dumps(c, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _dev_rounds() -> dict:
+    import json
+    try:
+        path = _dev_rounds_file()
+        return json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _dev_round_done(key: str) -> None:
+    """Remember the contract the developer's FINISHED round delivered (persisted across processes)."""
+    import json
+    fp = _contract_print(key)
+    if not fp:
+        return
+    data = _dev_rounds()
+    data[key] = fp
+    try:
+        os.makedirs(os.path.dirname(_dev_rounds_file()), exist_ok=True)
+        with open(_dev_rounds_file(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except OSError as e:
+        logger.warning(f"developer round of {key} not recorded: {e}")
+
+
+def _dev_round_current(key: str) -> bool:
+    """Did the developer's last finished round deliver the contract that is published NOW?
+    Unknown (no record, contract unreadable) = no: he runs. HEPHAESTUS_SKIP_SAME_CONTRACT=0 = always run."""
+    if os.getenv("HEPHAESTUS_SKIP_SAME_CONTRACT", "1") == "0":
+        return False
+    done = _dev_rounds().get(key)
+    return bool(done) and done == _contract_print(key)
 
 
 def _csv_only_file() -> str:
