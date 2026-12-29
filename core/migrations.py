@@ -90,6 +90,9 @@ _DROP_CONSTRAINT = re.compile(r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+DROP\s+CONS
 _CREATE_TABLE = re.compile(r"^\s*CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
 _CREATE_INDEX = re.compile(r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
 _ADD_COLUMN = re.compile(r"^\s*ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+COLUMN\s+(?!IF\s+NOT\s+EXISTS)([A-Za-z_]\w*)\b", re.I)
+# OLY-54: a plain CREATE TRIGGER (CREATE OR REPLACE needs nothing) and a dollar-quoted body
+_CREATE_TRIGGER = re.compile(r"^\s*CREATE\s+TRIGGER\s+([A-Za-z_]\w*)\s+.*?\bON\s+([A-Za-z_]\w*)\b", re.I | re.S)
+_DOLLAR_QUOTE = re.compile(r"\$[A-Za-z_]*\$")
 
 
 def precondition(stmt: str) -> str:
@@ -113,6 +116,10 @@ def precondition(stmt: str) -> str:
     if m:
         return ("expectedResult:0 SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
                 f"AND table_name = '{m.group(1).lower()}' AND column_name = '{m.group(2).lower()}'")
+    m = _CREATE_TRIGGER.match(stmt)
+    if m:
+        return ("expectedResult:0 SELECT count(*) FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid "
+                f"WHERE g.tgname = '{m.group(1).lower()}' AND c.relname = '{m.group(2).lower()}'")
     return ""
 
 
@@ -128,9 +135,12 @@ def statements(contract: Optional[dict]) -> Tuple[List[str], List[str]]:
 
 
 _UNDO_SHAPE = re.compile(
-    r"^\s*(?:DROP\s+(?:TABLE|INDEX|SEQUENCE|VIEW)\b"
+    r"^\s*(?:DROP\s+(?:TABLE|INDEX|SEQUENCE|VIEW|FUNCTION|TRIGGER)\b"
     r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+(?:COLUMN|CONSTRAINT)\b"
     r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\b)", re.I)   # ADD CONSTRAINT undoes a DROP CONSTRAINT
+
+
+EMPTY_UNDO = "empty"           # Liquibase's own word for a changeset with nothing to undo
 
 
 def rollback_problems(contract: Optional[dict]) -> List[str]:
@@ -154,10 +164,26 @@ def rollback_problems(contract: Optional[dict]) -> List[str]:
     if len(undo) != len(changes):
         problems.append(f"schema_rollback has {len(undo)} statement(s) for {len(changes)} schema_changes — one "
                         f"undo per change, in the same order (rollback[i] undoes changes[i]).")
+    from core.schema_gate import created_tables
+    mine = created_tables(changes)
     for i, u in enumerate(undo):
+        if u.lower() == EMPTY_UNDO:
+            # OLY-54: two changes have nothing of their own to undo — the DROP TRIGGER IF EXISTS before
+            # a CREATE TRIGGER (that CREATE's undo drops it), and a backfill of a table this contract
+            # creates (that table's undo drops its rows). Anything else declared `empty` loses data.
+            ch = changes[i] if i < len(changes) else ""
+            prelude = re.match(r"^\s*DROP\s+TRIGGER\s+IF\s+EXISTS\b", ch, re.I)
+            fill = re.match(r"^\s*INSERT\s+INTO\s+([A-Za-z_]\w*)", ch, re.I)
+            if not (prelude or (fill and fill.group(1).lower() in mine)):
+                problems.append(f"schema_rollback[{i}] is `empty`, which only a DROP TRIGGER IF EXISTS before its "
+                                f"CREATE, or a backfill of a table this contract creates, may be — `{ch[:100]}` "
+                                f"needs a statement that undoes it.")
+            continue
         if not _UNDO_SHAPE.match(u):
             problems.append(f"schema_rollback[{i}] is not an undo: `{u[:100]}`. An undo DROPs what its change "
-                            f"added (table / column / index / constraint) or ADDs back the constraint it dropped.")
+                            f"added (table / column / index / constraint / function / trigger) or ADDs back the "
+                            f"constraint it dropped; a backfill of a table this contract creates, or the DROP "
+                            f"TRIGGER IF EXISTS before a CREATE TRIGGER, has the undo `{EMPTY_UNDO}`.")
         elif i < len(changes) and _stmt(u).lower() == _stmt(changes[i]).lower():
             problems.append(f"schema_rollback[{i}] repeats its own change — it must undo it.")
     return problems
@@ -175,12 +201,14 @@ def changeset_sql(key: str, contract: Optional[dict]) -> str:
            f"-- {key}: generated from the design contract's schema_changes / schema_rollback",
            "-- (core/migrations.py). Do not edit: change the contract; a new card adds a new file.", ""]
     for i, s in enumerate(changes, 1):
-        out.append(f"--changeset {AUTHOR}:{key}-{i}")
+        # a dollar-quoted body holds its own `;` — Liquibase must not split it (OLY-54)
+        out.append(f"--changeset {AUTHOR}:{key}-{i}" + (" splitStatements:false" if _DOLLAR_QUOTE.search(s) else ""))
         pre = precondition(s)
         if pre:
             out += ["--preconditions onFail:MARK_RAN onError:HALT", f"--precondition-sql-check {pre}"]
         out.append(s + ";")
-        out.append(f"--rollback {undo[i - 1]};" if i - 1 < len(undo) else "--rollback empty")
+        u = undo[i - 1] if i - 1 < len(undo) else EMPTY_UNDO
+        out.append("--rollback empty" if u.lower() == EMPTY_UNDO else f"--rollback {u};")
         out.append("")
     return "\n".join(out)
 
@@ -407,10 +435,11 @@ def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], w
     delivered = delivered_card_text(workspace, cfg, key) if workspace else ""
     if is_baseline(delivered):
         return []                        # a baseline card: its schema is history, not this revision's
-    problems = rollback_problems(contract)
+    problems = rollback_problems(contract) + hand_written_changeset(contract, cfg)
     if problems or not workspace:
         return problems
     want = changeset_sql(key, contract)
+    problems += shipped_object_clashes(contract, [t for t in delivered_sql(workspace, cfg) if t.strip() != delivered.strip()])
     if delivered.strip() and delivered.strip() != want.strip() and not never_deployed(key, cfg, workspace, delivered):
         problems.append(
             f"{card_rel(cfg, key)} is already on main and this revision changes schema_changes / "
@@ -418,6 +447,78 @@ def contract_problems(key: str, contract: Optional[dict], cfg: Optional[Dict], w
             f"(the migration tool refuses a changed changeset). Keep both lists exactly as delivered — "
             + ("this revision now declares none; " if not want.strip() else "")
             + "a further schema change belongs to a NEW card, which adds its own file.")
+    return problems
+
+
+_FUNC_NAME = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_][\w.]*)\s*\(", re.I)
+_TRIG_NAME = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+([A-Za-z_]\w*)\s+.*?\bON\s+([A-Za-z_]\w*)\b", re.I | re.S)
+
+
+def shipped_object_clashes(contract: Optional[dict], shipped_sql: List[str]) -> List[str]:
+    """A function or trigger this contract creates that ANOTHER card's delivered changeset already
+    creates (OLY-54). CREATE OR REPLACE FUNCTION would silently rewrite a function a delivered card
+    relies on, and a plain CREATE TRIGGER of a name the table already has is MARK_RAN by its
+    precondition — the change would never run and nothing would say so. Both are a person's call."""
+    changes, _undo = statements(contract)
+    shipped = "\n".join(shipped_sql or [])
+    if not changes or not shipped:
+        return []
+    have_f = {m.group(1).lower() for m in _FUNC_NAME.finditer(shipped)}
+    have_t = {(m.group(1).lower(), m.group(2).lower()) for m in _TRIG_NAME.finditer(shipped)}
+    problems = []
+    for st in changes:
+        m = _FUNC_NAME.match(st)
+        if m and m.group(1).lower() in have_f:
+            problems.append(f"function {m.group(1)} already ships in another card's changeset — CREATE OR REPLACE "
+                            f"would rewrite what that card relies on. Give this card's function its own name.")
+        m = _TRIG_NAME.match(st)
+        if m and (m.group(1).lower(), m.group(2).lower()) in have_t:
+            problems.append(f"trigger {m.group(1)} on {m.group(2)} already ships in another card's changeset — "
+                            f"this CREATE would be skipped as already there and never run. Give it its own name.")
+    return problems
+
+
+_HAND_WORDS = re.compile(
+    r"by hand|hand[- ]?(?:written|edited|made|coded)|manual(?:ly)?\b|written (?:directly )?in(?:to)? (?:this|the) "
+    r"(?:file|changeset)|ด้วยมือ|เขียนเอง|แก้เอง", re.I)
+_NEGATION = re.compile(r"(?:\bdo\s+not|\bdon'?t|\bnever|\bnot|\bno|ห้าม|อย่า|ไม่)\W*(?:\w+\W+){0,2}$", re.I)
+
+
+def _asks_by_hand(text: str) -> bool:
+    """A by-hand phrase that is not negated — "do not edit by hand" (ONODE-95 wrote "do not hand-edit")
+    is the right instruction, not a request."""
+    return any(not _NEGATION.search(text[max(0, m.start() - 30):m.start()]) for m in _HAND_WORDS.finditer(text))
+
+
+_PROCEDURAL_WORDS = re.compile(r"\b(?:triggers?|functions?|backfill(?:s|ed)?|procedures?)\b|ทริกเกอร์|ฟังก์ชัน", re.I)
+_PROCEDURAL_STMT = re.compile(r"^\s*(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|TRIGGER)|INSERT\s+INTO)\b", re.I)
+
+
+def hand_written_changeset(contract: Optional[dict], cfg: Optional[Dict]) -> List[str]:
+    """files_to_touch entries that ask for the card's changeset to be WRITTEN rather than generated
+    (OLY-54, gate 1 and Prometheus's save). The file is generated from schema_changes /
+    schema_rollback and the developer's Definition of Done refuses any hand edit of it
+    (completion.changelog_matches_contract) — ONODE-104's first design asked for "the sync triggers
+    written by hand in this file" and the next stage was certain to refuse the round. An entry that
+    names the changelog folder is refused when it says by hand, or when it names a trigger / function
+    / backfill the contract's schema_changes do not declare. Naming the file as generated is fine."""
+    if not cfg or not isinstance(contract, dict):
+        return []
+    folder = changelog_dir(cfg).strip("/").lower() + "/"
+    declares = any(_PROCEDURAL_STMT.match(str(s)) for s in contract.get("schema_changes") or [])
+    problems = []
+    for raw in contract.get("files_to_touch") or []:
+        text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        if folder not in text.replace("\\", "/").lower():
+            continue
+        if _asks_by_hand(text) or (_PROCEDURAL_WORDS.search(text) and not declares):
+            problems.append(
+                f"files_to_touch asks for the changeset to be written: “{text[:160]}”. The file under {folder} is "
+                f"GENERATED from schema_changes / schema_rollback at publish, and the developer's Definition of "
+                f"Done refuses a hand edit of it. Declare every function (CREATE OR REPLACE FUNCTION … AS $$ … $$), "
+                f"trigger (CREATE TRIGGER …) and backfill (INSERT INTO <a table this contract creates> … ON "
+                f"CONFLICT DO NOTHING) in schema_changes with its undo in schema_rollback, and name the file in "
+                f"files_to_touch only as generated.")
     return problems
 
 

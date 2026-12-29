@@ -470,8 +470,123 @@ _ADDITIVE_RE = re.compile(
     # ONODE-102 (26 Dec 2026): contract.declared_keys_created demands the statement that creates a
     # declared key while this gate refused every FOREIGN KEY — no contract could pass both, and
     # Prometheus sent the same refused save seven times until max_steps.
-    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+FOREIGN\s+KEY\b)",
+    r"|ALTER\s+TABLE\s+[A-Za-z_]\w*\s+ADD\s+CONSTRAINT\s+[A-Za-z_]\w*\s+FOREIGN\s+KEY\b"
+    # OLY-54 (29 Dec 2026): a function, a trigger and an idempotent fill of a table this contract
+    # creates. ONODE-104's first design — a shared parent table pass_registry kept in step with
+    # passes and passes_quarantine by triggers, its existing ids filled once — was right and could
+    # not be delivered: none of the three had a way in, so Prometheus wrote "the triggers written by
+    # hand in the changeset file", which the developer's Definition of Done forbids. Each form has
+    # its own conditions in validate_schema_changes (`_procedural_problems`).
+    r"|CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b"
+    r"|CREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\b"
+    r"|DROP\s+TRIGGER\s+IF\s+EXISTS\b"
+    r"|INSERT\s+INTO\b)",
     re.IGNORECASE)
+
+# ── OLY-54: procedural schema (functions, triggers, a backfill) ───────────────────────────────
+_FUNCTION_RE = re.compile(r"^\s*CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_][\w.]*)\s*\(", re.I)
+_DOLLAR_BODY_RE = re.compile(r"(\$[A-Za-z_]*\$)(.*?)\1", re.S)
+_TRIGGER_RE = re.compile(
+    r"^\s*CREATE\s+(OR\s+REPLACE\s+)?TRIGGER\s+([A-Za-z_]\w*)\s+.*?\bON\s+([A-Za-z_]\w*)\b"
+    r".*?\bEXECUTE\s+(?:FUNCTION|PROCEDURE)\s+([A-Za-z_][\w.]*)\s*\(", re.I | re.S)
+_DROP_TRIGGER_RE = re.compile(r"^\s*DROP\s+TRIGGER\s+IF\s+EXISTS\s+([A-Za-z_]\w*)\s+ON\s+([A-Za-z_]\w*)\b", re.I)
+_INSERT_TARGET_RE = re.compile(r"^\s*INSERT\s+INTO\s+([A-Za-z_]\w*)\b", re.I)
+_ON_CONFLICT_NOTHING_RE = re.compile(r"\bON\s+CONFLICT\b[^;]*?\bDO\s+NOTHING\b", re.I | re.S)
+_CREATED_TABLE_RE = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)", re.I)
+# what a function body WRITES — reads are free; a write to a delivered table is a data change
+_BODY_WRITE_RE = re.compile(
+    r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?([A-Za-z_]\w*)", re.I)
+# plpgsql's dynamic SQL — a string the gate cannot read is a write it cannot judge
+_DYNAMIC_SQL_RE = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b)", re.I)
+
+
+def created_tables(stmts) -> set:
+    """Tables these statements CREATE — the tables a contract owns outright, whose rows and
+    triggers change no delivered card's behaviour."""
+    return {m.group(1).lower() for s in stmts or [] if isinstance(s, str)
+            for m in [_CREATED_TABLE_RE.match(s)] if m}
+
+
+def function_body(stmt: str) -> str:
+    """The dollar-quoted body of a CREATE FUNCTION statement, "" when it has none."""
+    m = _DOLLAR_BODY_RE.search(stmt or "")
+    return m.group(2) if m else ""
+
+
+def _reason_names(breaking_changes, table: str) -> bool:
+    """Does a breaking_changes entry name `table`? A trigger on a delivered table changes what
+    every write to it does, so the reason must say which table it is about."""
+    import json as _json
+    text = _json.dumps(breaking_changes or [], ensure_ascii=False).lower()
+    return re.search(rf"\b{re.escape(table.lower())}\b", text) is not None
+
+
+def _procedural_problems(stmts, breaking_changes) -> list:
+    """The conditions on a function, a trigger and a backfill (OLY-54). [] when none applies."""
+    stmts = [s for s in stmts or [] if isinstance(s, str) and s.strip()]
+    mine = created_tables(stmts)
+    errors = []
+    for i, s in enumerate(stmts):
+        short = " ".join(s.split())[:160]
+        m = _FUNCTION_RE.match(s)
+        if m:
+            if not m.group(1):
+                errors.append(f"schema_changes: write 'CREATE OR REPLACE FUNCTION' so the statement can run "
+                              f"again on a database that already has it. Offending: {short}")
+            body = function_body(s)
+            if not body:
+                errors.append(f"schema_changes: a function's body is dollar-quoted (AS $$ … $$) — the "
+                              f"changeset generator keeps a $$ body in one changeset. Offending: {short}")
+            if re.search(r"--", body):
+                errors.append(f"schema_changes: no `--` comment inside a function body — the generator writes "
+                              f"each statement on one line, where a comment would swallow the rest of the "
+                              f"body. Put the explanation in notes. Offending: {short}")
+            if _DYNAMIC_SQL_RE.search(body):
+                errors.append(f"schema_changes: a function body may not use EXECUTE (dynamic SQL) — what it "
+                              f"writes cannot be read until it runs. Offending: {short}")
+            foreign = sorted({w.group(1).lower() for w in _BODY_WRITE_RE.finditer(body)} - mine)
+            if foreign:
+                errors.append(f"schema_changes: function {m.group(2)} writes {', '.join(foreign)}, which this "
+                              f"contract does not create. A function may READ any table but WRITE only the "
+                              f"tables this contract's own CREATE TABLE makes — changing rows of a delivered "
+                              f"table is a person's decision, never a contract's. Offending: {short}")
+            continue
+        m = _TRIGGER_RE.match(s)
+        if m:
+            table = m.group(3).lower()
+            if table not in mine and not _reason_names(breaking_changes, table):
+                errors.append(f"schema_changes: trigger {m.group(2)} fires on {table}, a delivered table — it "
+                              f"changes what every write to {table} does, so a 'breaking_changes' entry must "
+                              f"name {table} and say why (as a dropped constraint does). Offending: {short}")
+            continue
+        if re.match(r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\b", s, re.I):
+            errors.append(f"schema_changes: a trigger reads `CREATE [OR REPLACE] TRIGGER name {{BEFORE|AFTER}} "
+                          f"… ON table FOR EACH ROW EXECUTE FUNCTION fn()`. Offending: {short}")
+            continue
+        m = _DROP_TRIGGER_RE.match(s)
+        if m:
+            name, table = m.group(1).lower(), m.group(2).lower()
+            later = any((t := _TRIGGER_RE.match(x)) and t.group(2).lower() == name and t.group(3).lower() == table
+                        for x in stmts[i + 1:])
+            if not later:
+                errors.append(f"schema_changes: DROP TRIGGER IF EXISTS {name} ON {table} only as the step "
+                              f"before a CREATE TRIGGER of the same name on the same table — dropping a "
+                              f"trigger for good removes behaviour a delivered card may rely on, a person's "
+                              f"decision. Offending: {short}")
+            continue
+        if re.match(r"^\s*DROP\s+TRIGGER\b", s, re.I):
+            continue                       # without IF EXISTS: refused as not additive
+        m = _INSERT_TARGET_RE.match(s)
+        if m:
+            table = m.group(1).lower()
+            if table not in mine:
+                errors.append(f"schema_changes: INSERT INTO {table} — a backfill may fill only a table this "
+                              f"contract creates; adding rows to a delivered table changes data other cards "
+                              f"read, a person's decision. Offending: {short}")
+            elif not _ON_CONFLICT_NOTHING_RE.search(s):
+                errors.append(f"schema_changes: a backfill must end with ON CONFLICT … DO NOTHING so it can "
+                              f"run again on a database that already has the rows. Offending: {short}")
+    return errors
 _DROP_CONSTRAINT_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+[A-Za-z_]\w*\s+DROP\s+CONSTRAINT\b", re.IGNORECASE)
 _ADD_CHECK_RE = re.compile(
@@ -507,9 +622,12 @@ def validate_schema_changes(stmts, breaking_changes=None) -> list:
         if not _ADDITIVE_RE.match(s):
             errors.append(
                 f"schema_changes: NOT additive — only 'ALTER TABLE x ADD COLUMN ...', "
-                f"'CREATE TABLE ...', 'CREATE INDEX ...', 'ALTER TABLE x DROP CONSTRAINT ...' or "
-                f"'ALTER TABLE x ADD CONSTRAINT c CHECK|FOREIGN KEY … NOT VALID' are allowed "
-                f"(DROP COLUMN/RENAME/retype break already-delivered cards). "
+                f"'CREATE TABLE ...', 'CREATE INDEX ...', 'ALTER TABLE x DROP CONSTRAINT ...', "
+                f"'ALTER TABLE x ADD CONSTRAINT c CHECK|FOREIGN KEY … NOT VALID', "
+                f"'CREATE OR REPLACE FUNCTION …', 'CREATE [OR REPLACE] TRIGGER …', "
+                f"'DROP TRIGGER IF EXISTS …' (before its CREATE) or 'INSERT INTO <a table this "
+                f"contract creates> … ON CONFLICT DO NOTHING' are allowed "
+                f"(DROP COLUMN/RENAME/retype/DELETE/UPDATE break already-delivered cards). "
                 f"Offending: {s.strip()[:160]}")
         if _DROP_CONSTRAINT_RE.match(s):
             if "IF EXISTS" not in s.upper():
@@ -545,6 +663,7 @@ def validate_schema_changes(stmts, breaking_changes=None) -> list:
             errors.append(
                 f"schema_changes: a NOT NULL column needs a DEFAULT — existing rows in the live "
                 f"table cannot be backfilled by ALTER alone. Offending: {s.strip()[:160]}")
+    errors += _procedural_problems(stmts, breaking_changes)
     return errors
 
 
@@ -614,6 +733,15 @@ def apply_schema_changes(issue_key: str, stmts, breaking_changes=None, uri: str 
                         cur.execute("SELECT 1 FROM pg_constraint WHERE conname = %s", (m.group(2),))
                         if cur.fetchone():
                             skipped.append(m.group(2))
+                            continue
+                    # nor a plain CREATE TRIGGER (OLY-54): the trigger the first deploy made is kept
+                    t = _TRIGGER_RE.match(s)
+                    if t and not t.group(1):
+                        cur.execute("SELECT 1 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid "
+                                    "WHERE g.tgname = %s AND c.relname = %s",
+                                    (t.group(2).lower(), t.group(3).lower()))
+                        if cur.fetchone():
+                            skipped.append(t.group(2))
                             continue
                     cur.execute(s)
             conn.commit()

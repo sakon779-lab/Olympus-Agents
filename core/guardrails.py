@@ -672,6 +672,14 @@ _REG = [
        "Gate 3 approves, but leaves for a person to merge, a PR whose branch touches a path the project reviews before merge (review.human_paths; default: the declared migrations changelog folder) - whatever the gate-3 mode.",
        "a database change runs on every environment the moment it merges: ONODE-95 dropped a key and added none, ONODE-102 put two keys on one column and every normal cancellation answered 500 - both approved at gates 1 and 3 and merged by the AI",
        {"Themis": ("a2a.choreography:on_code_ready_review", ("review.human_paths", "_human_hold"))}),
+    _g("review.changeset_generated", "review",
+       "In a project that versions its database, files_to_touch never asks for the card's changeset "
+       "to be written by hand: every function, trigger and backfill is declared in schema_changes (with "
+       "its undo in schema_rollback) and the file is generated from them.",
+       "29 Dec 2026, OLY-54: ONODE-104's first design put \"the sync triggers written by hand in this "
+       "file\" in files_to_touch — the developer's Definition of Done refuses any hand edit of the "
+       "generated changeset, and gate 1 did not see the two contradict",
+       {"Themis": ("agents.themis.agent:review_design", ("review.changeset_generated", "_hand_written("))}),
     _g("review.declared_keys_created", "review",
        "Gate 1 re-checks that every foreign key the rules declare is created by some schema statement.",
        "a contract can reach the KB without the save gate; gate 3's LLM saw ONODE-95's missing key in 1 replay of 3",

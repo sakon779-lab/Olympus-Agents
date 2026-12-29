@@ -600,6 +600,14 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
     # statement — ONODE-95 shipped only the DROP, and gate 3's reviewer saw it in 1 replay of 3
     from core.declared_constraints import problems as _fk_problems
     gaps += _fk_problems(contract)
+    # review.changeset_generated (29 Dec 2026, OLY-54): files_to_touch may not ask for the card's
+    # changeset to be written by hand — it is generated, and the developer's DoD refuses a hand edit
+    # (ONODE-104's first design: "the sync triggers written by hand in this file")
+    try:
+        from core.migrations import declared as _mg_declared, hand_written_changeset as _hand_written
+        gaps += _hand_written(contract, _mg_declared(issue_key))
+    except ValueError:
+        pass                     # an unknown migrations tool is the deploy's to report, loudly
 
     if gaps:
         return _result("design", {"verdict": "REJECT", "gaps": gaps, "summary": "failed structural gate"})

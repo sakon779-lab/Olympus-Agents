@@ -174,6 +174,17 @@ Output ONE JSON object with EXACTLY these keys:
     when a constraint of that name already exists. A DB rule goes HERE, never into a `migrations/`
     file: nothing runs such a file, so the rule silently never reaches the database (ONODE-12).
     FORBIDDEN: DROP / RENAME / retype — those break already-delivered cards and need a human decision.
+  - A rule only the database can keep (a shared parent table kept in step with two others, a value
+    derived on every write) may be declared as a FUNCTION, a TRIGGER and a BACKFILL — each one entry:
+    `CREATE OR REPLACE FUNCTION f() RETURNS trigger AS $$ BEGIN … END; $$ LANGUAGE plpgsql` (the body
+    may READ any table and WRITE only tables this contract's own CREATE TABLE makes; no `--` comment,
+    no EXECUTE), `CREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW EXECUTE FUNCTION f()` (a trigger on a
+    table that already ships needs a `breaking_changes` entry naming that table and why), and
+    `INSERT INTO <a table this contract creates> (…) SELECT … ON CONFLICT DO NOTHING`. Undo: `DROP
+    FUNCTION IF EXISTS f()`, `DROP TRIGGER IF EXISTS t ON x`, and for the backfill `empty` (its table's
+    own undo drops the rows). Never ask for anything to be written by hand in the changeset file — it is
+    generated from these lists, and the developer may not edit it. DELETE / UPDATE of rows that ship
+    stay a person's.
   - `ADD COLUMN` must use `IF NOT EXISTS` (deploys re-run; must no-op) and a `NOT NULL` column must
     carry a `DEFAULT` (existing live rows cannot be backfilled by ALTER alone).
   - Example: `["ALTER TABLE owners ADD COLUMN IF NOT EXISTS subscription_fee INTEGER NOT NULL DEFAULT 300"]`

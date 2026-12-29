@@ -1386,6 +1386,23 @@ a `migrations/` folder nothing ran, and the contracts. The user chose **Liquibas
   revision correct a changeset on main when main's file is NOT what main's contract generates (so the deploy refused
   it) AND no database the deploy updates carries a changeset of the card (`never_deployed`, `applied_in` reads each
   `databasechangelog`; unreadable = refused). `evals/test_changelog_dod.py`.
+- **A function, a trigger and a backfill have a way in (29 Dec 2026, OLY-54).** ONODE-104's first design (a shared
+  parent `pass_registry` kept in step with passes and passes_quarantine by triggers, filled once) was right and could
+  not ship: the schema gate refused all three, the DoD forbids hand-editing the generated changeset, and a `$$` body
+  needs `splitStatements:false`. Now `schema_changes` may carry `CREATE OR REPLACE FUNCTION … AS $$ … $$` (the body
+  reads any table, WRITES only tables this contract creates; no `--` comment, no EXECUTE), `CREATE [OR REPLACE]
+  TRIGGER` (on a delivered table a `breaking_changes` entry must NAME that table), `DROP TRIGGER IF EXISTS` only before
+  a CREATE of the same trigger, and `INSERT INTO <a table this contract creates> … ON CONFLICT DO NOTHING`
+  (`schema_gate._procedural_problems`); DELETE / UPDATE / TRUNCATE / DROP COLUMN / RENAME / retype stay refused. Undo:
+  DROP FUNCTION / DROP TRIGGER, and `empty` only for that DROP TRIGGER prelude or such a backfill. The generator
+  writes `splitStatements:false` on a dollar-quoted statement, `--rollback empty`, and a pg_trigger precondition for a
+  plain CREATE TRIGGER (the direct-apply path skips an existing one too). `contract.schema_versioned` also refuses a
+  function or trigger another card's changeset already creates (`shipped_object_clashes` — CREATE OR REPLACE would
+  rewrite it; a MARK_RAN would never run), and `review.changeset_generated` (gate 1) + the same save gate refuse a
+  files_to_touch entry that asks for the changeset to be written by hand (`hand_written_changeset`, negations such as
+  ONODE-95's "do not hand-edit" excepted). Over the 49 delivered ONODE contracts none is flagged. Live on ONODE's real
+  changelog + the fixture on a throwaway Postgres 16: empty DB, DB with data, re-run, rollback, forward — 16/16
+  (`evals/fixtures/oly54/`, `evals/test_procedural_schema.py`).
 
 ## Roadmap (from PLAN.md)
 

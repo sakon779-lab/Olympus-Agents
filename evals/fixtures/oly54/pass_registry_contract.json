@@ -1,0 +1,36 @@
+{
+  "ticket": "ONODE-999",
+  "summary": "OLY-54 fixture: ONODE-104's first design (26 Dec 2026), the shared parent table pass_registry kept in step with passes and passes_quarantine by triggers and filled once, as it stands after ONODE-104 dropped ONODE-102's two keys (the ONODE-106 shape).",
+  "schema_changes": [
+    "CREATE TABLE IF NOT EXISTS pass_registry (id integer PRIMARY KEY)",
+    "CREATE OR REPLACE FUNCTION pass_registry_add() RETURNS trigger AS $$ BEGIN INSERT INTO pass_registry (id) VALUES (NEW.id) ON CONFLICT DO NOTHING; RETURN NEW; END; $$ LANGUAGE plpgsql",
+    "CREATE OR REPLACE FUNCTION pass_registry_remove() RETURNS trigger AS $$ BEGIN IF NOT EXISTS (SELECT 1 FROM passes WHERE id = OLD.id) AND NOT EXISTS (SELECT 1 FROM passes_quarantine WHERE id = OLD.id) THEN DELETE FROM pass_registry WHERE id = OLD.id; END IF; RETURN OLD; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS pass_registry_add_passes ON passes",
+    "CREATE TRIGGER pass_registry_add_passes AFTER INSERT ON passes FOR EACH ROW EXECUTE FUNCTION pass_registry_add()",
+    "CREATE TRIGGER pass_registry_add_quarantine AFTER INSERT ON passes_quarantine FOR EACH ROW EXECUTE FUNCTION pass_registry_add()",
+    "CREATE TRIGGER pass_registry_remove_passes AFTER DELETE ON passes FOR EACH ROW EXECUTE FUNCTION pass_registry_remove()",
+    "CREATE TRIGGER pass_registry_remove_quarantine AFTER DELETE ON passes_quarantine FOR EACH ROW EXECUTE FUNCTION pass_registry_remove()",
+    "INSERT INTO pass_registry (id) SELECT id FROM passes UNION SELECT id FROM passes_quarantine ON CONFLICT DO NOTHING",
+    "ALTER TABLE pass_cancellations ADD CONSTRAINT pass_cancellations_pass_id_registry_fkey FOREIGN KEY (pass_id) REFERENCES pass_registry(id) ON DELETE CASCADE NOT VALID"
+  ],
+  "schema_rollback": [
+    "DROP TABLE IF EXISTS pass_registry",
+    "DROP FUNCTION IF EXISTS pass_registry_add()",
+    "DROP FUNCTION IF EXISTS pass_registry_remove()",
+    "empty",
+    "DROP TRIGGER IF EXISTS pass_registry_add_passes ON passes",
+    "DROP TRIGGER IF EXISTS pass_registry_add_quarantine ON passes_quarantine",
+    "DROP TRIGGER IF EXISTS pass_registry_remove_passes ON passes",
+    "DROP TRIGGER IF EXISTS pass_registry_remove_quarantine ON passes_quarantine",
+    "empty",
+    "ALTER TABLE pass_cancellations DROP CONSTRAINT IF EXISTS pass_cancellations_pass_id_registry_fkey"
+  ],
+  "breaking_changes": [
+    {"field": "passes", "reason": "two AFTER INSERT/DELETE triggers on passes keep pass_registry in step: every insert adds its id, a delete removes it unless the id is in passes_quarantine"},
+    {"field": "passes_quarantine", "reason": "the same two triggers on passes_quarantine, so a quarantined pass stays a valid parent of its cancellation"}
+  ],
+  "files_to_touch": [
+    "db/changelog/cards/ONODE-999.sql (generated from schema_changes / schema_rollback at publish)",
+    "tests/onode-999-pass-registry.test.ts (new unit tests)"
+  ]
+}
