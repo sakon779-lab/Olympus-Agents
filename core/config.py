@@ -325,6 +325,11 @@ class Settings(BaseSettings):
     # (PLRS-103 = 12k+) ทำให้ reviewer เห็นครึ่งเดียวแล้ว REJECT ว่า "verify ไม่ได้" ซึ่งถูกหลัก
     # แต่เป็น false reject เชิงปฏิบัติ. 48000 chars ≈ 16k tokens — ยังพอดีทั้ง pod และ hosted.
     THEMIS_GATE3_DIFF_CAP: int = int(os.getenv("THEMIS_GATE3_DIFF_CAP", "48000"))
+    # how much of the Design Contract a Themis LLM reviewer reads (OLY-60, 30 Dec 2026): gate 1 cut it
+    # at 6,000 and gate 3 at 4,000 characters while every delivered ONODE contract is longer (median
+    # 12,462, max 27,102) — gate 3's deciding reviewer had never read a whole contract, and gate 1's
+    # advisor kept reporting the contract "truncated"
+    THEMIS_CONTRACT_CAP: int = int(os.getenv("THEMIS_CONTRACT_CAP", "40000"))
 
     # =========================================================
     # 💸 RUN TOKEN CAP (SCRUM-61)

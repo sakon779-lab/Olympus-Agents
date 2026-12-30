@@ -506,6 +506,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   <KEY> --resume-paused` once DeepSeek's free `/user/balance` says `is_available` (another provider: the wait it named
   has passed), never while a chain runs, never for a Done card; the halted agent continues its own job from its
   checkpoint (`chain_pause.take`). `python -m core.chain_pause` lists what is paused. `evals/test_chain_pause.py`.
+  **Three small gate fixes (30 Dec 2026, OLY-60).** (1) Two checks that refuse each other's fix stop the round:
+  ONODE-102's saves alternated between the additive schema gate (refusing its FOREIGN KEY) and the declared-keys gate
+  (refusing the contract without it) seven times, and the identical-rejection counter never passed 1.
+  `prometheus._flip_flop` counts the alternating suffix of the round's rejection signatures (`rejection_sigs`, kept
+  in the checkpoint): at 4 the designer is told to stop with "BLOCKED: two checks refuse each other" quoting both, at
+  `MAX_IDENTICAL_REJECTIONS` (6) the round stops. (2) A Themis LLM reviewer reads the whole contract
+  (`themis._contract_text`, `THEMIS_CONTRACT_CAP` 40000): gate 1 cut it at 6,000 and gate 3 — the reviewer that
+  DECIDES — at 4,000 characters while all 51 delivered ONODE contracts are longer (median 12,462); gate 1's advisor
+  kept calling the contract "truncated". (3) `qa_isolation`'s bare-name claim counts a variable only in a sentence
+  that SETS something, after the verb (`_set_mentions`): ONODE-15's "mock gateway slower than
+  PAYMENT_GATEWAY_TIMEOUT_MS" explains a test, and a revision of ONODE-15 would have been refused (Hermes would halt).
+  `evals/test_rejection_flip_flop.py`, `evals/test_qa_isolation_at_save.py` §1b.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

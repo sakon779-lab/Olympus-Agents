@@ -2504,6 +2504,41 @@ def _count_rejection(text, last: str, count: int):
     return (sig, count + 1) if sig == last else (sig, 1)
 
 
+def _flip_flop(sigs) -> int:
+    """How many of the last save rejections alternate between exactly TWO problem sets (0 = none).
+
+    ONODE-102 (26 Dec 2026) was refused seven times and never stopped: the additive schema gate
+    refused its `ADD CONSTRAINT … FOREIGN KEY`, the declared-keys gate refused the contract without
+    it, and the designer went back and forth — no two rejections in a row identical, so the
+    identical-rejection counter stayed at 1. Two checks that refuse each other's fix are a gate's
+    problem (or the card's), never the designer's next rewrite. OLY-60."""
+    tail = list(sigs or [])[-MAX_IDENTICAL_REJECTIONS:]
+    if not tail:
+        return 0
+    start = len(tail) - 1          # the alternating suffix tail[start:]
+    for j in range(len(tail) - 2, -1, -1):
+        if tail[j] == tail[j + 1] or (j + 2 < len(tail) and tail[j] != tail[j + 2]):
+            break
+        start = j
+    n = len(tail) - start
+    return n if n >= 4 and len(set(tail[start:])) == 2 else 0
+
+
+def _flip_flop_escalation(n: int) -> str:
+    return (f"⚠️ THE LAST {n} REJECTIONS ALTERNATE BETWEEN TWO CHECKS: fixing what one names brings "
+            f"back what the other names. Read both problems above side by side. If no contract can "
+            f"satisfy both, do not rewrite again — call task_complete with a summary starting "
+            f"\"BLOCKED: two checks refuse each other\" and quote both; a person decides which gate or "
+            f"which part of the card has to move. It is accepted as a BLOCKED verdict.")
+
+
+def _stopped_on_flip_flop(n: int, sigs) -> str:
+    a, b = list(dict.fromkeys(list(sigs)[-n:]))[:2]
+    return (f"❌ BLOCKED — two checks refused each other's fix {n}× in a row (fixing one brought back "
+            f"the other); the round was stopped — a gate or the card has to move, not another rewrite. "
+            f"Rejection A: {a[:400]} … Rejection B: {b[:400]}")
+
+
 def _rejection_escalation(n: int) -> str:
     return (f"⚠️ THIS IS REJECTION #{n} WITH THE IDENTICAL PROBLEMS. "
             f"You are rewriting the whole contract each turn and putting the same "
@@ -2804,7 +2839,7 @@ def _themis_verdict(issue_key: str) -> dict | None:
 from core.loop_graph import Done, Halt, Next, pack_locals  # noqa: E402
 from core.loop_graph import run_loop as _run_loop, checkpoint_state as _checkpoint_state  # noqa: E402
 
-_STATE_KEYS = ('history', 'contract_saved', 'contract_published', 'final_result', 'no_action_turns', 'max_no_action', 'refused_reads_in_a_row', 'last_save_rejection', 'repeated_rejections', 'seen_reads', 'card_description')
+_STATE_KEYS = ('history', 'contract_saved', 'contract_published', 'final_result', 'no_action_turns', 'max_no_action', 'refused_reads_in_a_row', 'last_save_rejection', 'repeated_rejections', 'rejection_sigs', 'seen_reads', 'card_description')
 _EXTRA_KEYS = ()
 
 
@@ -2864,6 +2899,7 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     max_no_action = int(os.getenv("MAX_NO_ACTION_TURNS", "3"))
     refused_reads_in_a_row = 0
     last_save_rejection, repeated_rejections = None, 0
+    rejection_sigs = []  # every save rejection's signature this round, for _flip_flop (OLY-60)
     seen_reads = {}  # guarded by _read_guard — see its docstring for the PLRS-71 story
     card_description = ""  # filled by the first get_jira_issue; see _check_card_literals
     st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
@@ -2885,6 +2921,7 @@ def _turn(st: dict) -> dict:
     refused_reads_in_a_row = st["refused_reads_in_a_row"]
     last_save_rejection = st["last_save_rejection"]
     repeated_rejections = st["repeated_rejections"]
+    rejection_sigs = list(st.get("rejection_sigs") or [])  # absent in a checkpoint before OLY-60
     seen_reads = st["seen_reads"]
     card_description = st["card_description"]
     step = st["step"]
@@ -2995,11 +3032,18 @@ def _turn(st: dict) -> dict:
                 missing = _cut_reply_message(content)
                 last_save_rejection, repeated_rejections = _count_rejection(
                     missing, last_save_rejection, repeated_rejections)
+                rejection_sigs.append(last_save_rejection)
+                flips = _flip_flop(rejection_sigs)
                 if repeated_rejections >= MAX_IDENTICAL_REJECTIONS:
                     print(f"⛔ BLOCKED: the same save rejection {repeated_rejections}× — the round is stopped")
                     raise Done(_stopped_on_rejection(repeated_rejections, last_save_rejection))
+                if flips >= MAX_IDENTICAL_REJECTIONS:
+                    print(f"⛔ BLOCKED: two save rejections alternated {flips}× — the round is stopped")
+                    raise Done(_stopped_on_flip_flop(flips, rejection_sigs))
                 if repeated_rejections >= 3:
                     missing = f"{missing}\n\n" + _rejection_escalation(repeated_rejections)
+                elif flips:
+                    missing = f"{missing}\n\n" + _flip_flop_escalation(flips)
                 print("⚠️ " + missing.splitlines()[0][:160])
                 history.append({"role": "assistant", "content": _shorten_runs(content)})
                 history.append({"role": "user", "content": missing})
@@ -3046,12 +3090,20 @@ def _turn(st: dict) -> dict:
         if action in ("save_design_contract", "revise_design_contract") and not res.get("success"):
             last_save_rejection, repeated_rejections = _count_rejection(
                 result_for_ai, last_save_rejection, repeated_rejections)
+            rejection_sigs.append(last_save_rejection)
+            flips = _flip_flop(rejection_sigs)
             if repeated_rejections >= MAX_IDENTICAL_REJECTIONS:
                 print(f"⛔ BLOCKED: the same save rejection {repeated_rejections}× — the round is stopped")
                 raise Done(_stopped_on_rejection(repeated_rejections, last_save_rejection))
+            if flips >= MAX_IDENTICAL_REJECTIONS:
+                print(f"⛔ BLOCKED: two save rejections alternated {flips}× — the round is stopped")
+                raise Done(_stopped_on_flip_flop(flips, rejection_sigs))
             if repeated_rejections >= 3:
                 result_for_ai = f"{result_for_ai}\n\n" + _rejection_escalation(repeated_rejections)
                 print(f"⚠️ same save rejection ×{repeated_rejections} — escalated the re-ask")
+            elif flips:
+                result_for_ai = f"{result_for_ai}\n\n" + _flip_flop_escalation(flips)
+                print(f"⚠️ two save rejections alternate ×{flips} — told the designer to stop or report")
 
         # Cache read results so a repeat request can be answered with the content itself —
         # after compact_history squashes the original, "it's in your history" stops being true.

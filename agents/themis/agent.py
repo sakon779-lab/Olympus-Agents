@@ -708,7 +708,7 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
                 "hazard ignored in edge_cases.")
     from core.untrusted import fence as _fence   # tool.untrusted_fenced: the judge reads the card as data
     ctx = (f"REQUIREMENT:\n{_fence(requirement, 'jira card', issue_key)}\n\n"
-           f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:6000]}{note}")
+           f"DESIGN CONTRACT (JSON):\n{_contract_text(contract)}{note}")
 
     advice = _judge(_skill("20-design-review.md"), ctx)
     approved = {"verdict": "APPROVE", "gaps": [],
@@ -721,6 +721,19 @@ def review_design(issue_key: str, pre_ui: bool = False) -> dict:
         res["advisory"] = advice["gaps"]
         logger.info(f"Themis[design] advisory (non-blocking): {advice['gaps']}")
     return res
+
+
+def _contract_text(contract) -> str:
+    """The Design Contract as an LLM reviewer reads it: whole, up to THEMIS_CONTRACT_CAP. Gate 1 cut it
+    at 6,000 and gate 3 at 4,000 characters (OLY-60): 45 and 51 of the 51 delivered ONODE contracts
+    were longer, so the deciding gate-3 reviewer judged diffs against a contract it never finished
+    reading. A cut, when the cap is reached, says it is the pipeline's, not the contract's."""
+    text = json.dumps(contract, ensure_ascii=False)
+    cap = settings.THEMIS_CONTRACT_CAP
+    if len(text) <= cap:
+        return text
+    return (text[:cap] + f"\n[… the pipeline cut this view at {cap:,} of {len(text):,} characters; the "
+                         f"contract itself is complete — do not report it as truncated]")
 
 
 # --- checkpoint 2: test design ----------------------------------------------
@@ -1257,7 +1270,7 @@ def review_code(issue_key: str, changes: str) -> dict:
         return _result("code", {"verdict": "APPROVE", "gaps": [],
                                 "summary": f"bookkeeping revision of delivered code — only {sorted(keys)} changed "
                                            f"(machine-verified against origin/main); no behaviour to review"})
-    ctx = (f"DESIGN CONTRACT (JSON):\n{json.dumps(contract, ensure_ascii=False)[:4000]}\n\n"
+    ctx = (f"DESIGN CONTRACT (JSON):\n{_contract_text(contract)}\n\n"
            f"{scope}{machine}CODE CHANGE:\n{changes[:settings.THEMIS_GATE3_DIFF_CAP]}")
     return _result("code", dict(_judge(_skill("40-code-review.md"), ctx), engine="llm"))
 

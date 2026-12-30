@@ -18,6 +18,24 @@ import re
 _ENV_NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
 _ENV_CLAIM = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")\s*=\s*([\w.\-]+)")
 _ENV_MENTION = re.compile(r"(?<![\w-])(" + _ENV_NAME + r")(?![\w-])")
+# A bare name is a claim only where its sentence SETS something and the name comes after the verb
+# (OLY-60, 30 Dec 2026). ONODE-15's "QA proves only the timeout path (mock gateway slower than
+# PAYMENT_GATEWAY_TIMEOUT_MS -> 502)" names a variable to explain a test, and the gate read it as a
+# setting the compose lacked — a revision of ONODE-15 would have been refused, and Hermes would halt.
+_SET_VERB = re.compile(r"\b(?:sets?|setting|raises?|raised|lifts?|lifted|configur\w*|overrides?|"
+                       r"exports?|pins?|pinned)\b", re.I)
+_SENTENCE = re.compile(r"(?<=[.;!?])\s+|\n+")
+
+
+def _set_mentions(text: str):
+    """UPPER_SNAKE names a sentence claims to set ("sets X and Y high"), in order."""
+    for sentence in _SENTENCE.split(text or ""):
+        verb = _SET_VERB.search(sentence)
+        if not verb:
+            continue
+        for m in _ENV_MENTION.finditer(sentence):
+            if m.start() > verb.start():
+                yield m.group(1)
 
 
 def gaps(contract: dict, compose_text: str, compose_name: str = "the QA compose") -> list:
@@ -33,10 +51,10 @@ def gaps(contract: dict, compose_text: str, compose_name: str = "the QA compose"
                 named.add(m.group(1))
             # a variable the claim NAMES without a value ("sets X and Y high enough") is a claim
             # about the compose too: it must set it, whatever value it picks
-            for m in _ENV_MENTION.finditer(text):
-                if m.group(1) not in named:
-                    claims.append((m.group(1), None, what))
-                    named.add(m.group(1))
+            for name in _set_mentions(text):
+                if name not in named:
+                    claims.append((name, None, what))
+                    named.add(name)
     # `qa_env` (ONODE-42, 9 Nov 2026): the configuration the card's endpoint needs to answer at
     # all — a token QA's tests send. The compose must set it TO THAT VALUE (a default is enough);
     # the value is never printed (it may be a credential).

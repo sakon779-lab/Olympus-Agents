@@ -57,6 +57,19 @@ check("qa_env not set -> a gap; set to its value -> none",
       and qi.gaps({"qa_env": {"PASSES_RATE_LIMIT_MAX": "1000000"}}, COMPOSE) == [])
 check("no compose text -> nothing refused", qi.gaps(BAD, "") == [])
 
+print("\n== 1b. a name that explains a test is not a setting (OLY-60, ONODE-15) ==")
+ONODE15 = ("QA compose sets PASSES_RATE_LIMIT_MAX=1000000 so no QA test can open the breaker; the breaker "
+           "itself is proven by unit tests with a fake clock. QA proves only the timeout path (mock gateway "
+           "slower than PAYMENT_GATEWAY_TIMEOUT_MS -> 502, no row).")
+g = qi.gaps({"shared_state": [{"what": "breaker", "qa_isolation": ONODE15}]}, COMPOSE)
+check("ONODE-15's 'slower than PAYMENT_GATEWAY_TIMEOUT_MS' is not a claim", g == [], g)
+g = qi.gaps({"shared_state": [{"what": "x", "qa_isolation":
+                               "The QA compose sets PASSES_RATE_LIMIT_MAX and RECONCILIATION_RATE_LIMIT_MAX high."}]}, COMPOSE)
+check("'sets X and Y high' still claims both (Y unset -> one gap)", len(g) == 1 and g[0].startswith("RECONCILIATION"), g)
+g = qi.gaps({"shared_state": [{"what": "x", "qa_isolation":
+                               "PAYMENT_GATEWAY_TIMEOUT_MS is what the timeout test waits past; the compose raises nothing."}]}, COMPOSE)
+check("a name BEFORE the verb is not what the sentence sets", g == [], g)
+
 print("\n== 2. the save-time gate ==")
 _orig = qi.compose_on_main
 try:
