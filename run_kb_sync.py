@@ -187,6 +187,11 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
     rc, out = runner(["tools.vuln_watch"])
     report["steps"]["vuln"] = {"ok": rc in (0, 3), "new": rc == 3, "tail": out[-400:]}
 
+    # a chain a spent provider balance stopped resumes when the provider answers (OLY-59: ONODE-107
+    # sat in To Do after DeepSeek's 402 on 29 Dec until a person asked what was left)
+    rc, out = runner(["core.chain_pause", "--resume"])
+    report["steps"]["paused"] = {"ok": rc == 0, "tail": out[-400:]}
+
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
     rc, out = runner(["tools.sync_ticket_status", "--check"])
     clean = rc == 0 and bool(re.search(r"postgres 0 stale, neo4j 0 stale", out))

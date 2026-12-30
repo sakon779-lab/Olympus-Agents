@@ -385,6 +385,28 @@ _QUOTA_RE = _re.compile(r"Server returned (?:429|402)\b|insufficient_quota|Insuf
 _LONG_RE = _re.compile(r"per ?day|PerDay|daily|insufficient|balance|billing", _re.I)
 _RETRY_RE = _re.compile(r"retry in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:([\d.]+)s)?", _re.I)
 _SPENT = {}     # (agent, model) -> epoch until which the primary is skipped
+# OLY-59 (30 Dec 2026): the LAST spent quota each agent met, whatever the fallback did. ONODE-107's
+# chain met DeepSeek's 402 "Insufficient Balance" on 29 Dec, resumed once 90 s later into the same
+# 402 and stopped; nothing ever came back for it. The chain reads this to tell "the money is spent"
+# (pause, record, resume when the provider answers) from a stumble a resume can cure.
+_LAST_SPENT = {}  # agent -> {"ts", "until", "model", "base_url", "error"}
+LONG_SPENT_S = 600   # a quota spent at least this long is not worth a resume in the same chain
+
+
+def spent_since(agent: str, since: float):
+    """The spent quota `agent` met at or after `since` (epoch), or None."""
+    rec = _LAST_SPENT.get((agent or "").lower())
+    return dict(rec) if rec and rec.get("ts", 0) >= since else None
+
+
+def _note_spent(agent: str, cfg: dict, resp) -> None:
+    wait = quota_spent(resp)
+    if wait:
+        now = time.time()
+        _LAST_SPENT[(agent or "").lower()] = {"ts": now, "until": now + wait, "wait_s": wait,
+                                    "model": (cfg or {}).get("model"),
+                                    "base_url": (cfg or {}).get("base_url"),
+                                    "error": str(resp)[:300]}
 
 
 def quota_spent(resp) -> float:
@@ -478,6 +500,8 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
                   f"until ~{until}", flush=True)
             resp = _query_qwen_impl(messages, _cfg=fb, **kw)
             used_model = fb["model"]
+    _note_spent(primary.get("agent") or agent,
+                fb if used_model == (fb or {}).get("model") else primary, resp)
     try:
         from core.history_recorder import record_call
         record_call(messages, resp, agent=primary.get('agent') or agent, model=used_model)
@@ -711,6 +735,10 @@ def query_qwen_with_retry(messages: list, max_attempts: int = 3, **kwargs) -> st
         if content.strip().startswith("Error:"):
             last_error = content.strip()
             logger.warning(f"⚠️ LLM transport error (attempt {attempt + 1}/{max_attempts}): {last_error}")
+            # a spent balance or a daily cap answers the same in 5 s (OLY-59: three 402s in a row)
+            if quota_spent(last_error) >= LONG_SPENT_S:
+                logger.warning("⏸️ the provider says its quota/balance is spent — not asked again")
+                break
             if attempt < max_attempts - 1:
                 time.sleep(5 * (attempt + 1))
             continue

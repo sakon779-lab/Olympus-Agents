@@ -63,8 +63,23 @@ if __name__ == "__main__":
         if not why:
             print("❌ --why needs the reason as its argument", flush=True)
             sys.exit(2)
+    # --resume-paused (OLY-59): the event and payload a spent provider balance stopped, recorded in
+    # core/chain_pause.py; the agent that halted continues its own job from its checkpoint
+    resume_paused = "--resume-paused" in argv
+    if resume_paused:
+        argv.remove("--resume-paused")
     key = argv[0] if len(argv) > 0 else "SCRUM-37"
     entry = argv[1] if len(argv) > 1 else "design.requested"
+    paused_payload = None
+    if resume_paused:
+        from core import chain_pause
+        rec = chain_pause.get(key)
+        if not rec:
+            print(f"❌ no paused chain recorded for {key} (python -m core.chain_pause)", flush=True)
+            sys.exit(2)
+        entry, paused_payload = rec["event"], dict(rec.get("payload") or {})
+        print(f"▶️ resuming {key}'s paused chain at {entry} ({rec.get('agent')} job {rec.get('job_id')})",
+              flush=True)
     # ui.requested too (ONODE-53, 9 Nov 2026): a person's design decision goes to Iris as her gap
     # design.approved too (OLY-55, 29 Dec 2026): a person's reason why delivered test rows are wrong
     # reaches the test designer as her revision's gaps (ONODE-106 TC-015/017 on QA main)
@@ -99,6 +114,8 @@ if __name__ == "__main__":
     # (21 Dec 2026: ONODE-82/83 printed "500 events" and other runs' event types all along).
     before = {e.get("id") for e in BUS.log}
     payload = {"issue_key": key, "run_id": run_id}
+    if paused_payload:
+        payload = {**paused_payload, "issue_key": key, "run_id": run_id}
     if why:
         payload.update({"gaps": [why], "summary": "a revision requested by a person",
                         "requested_by": "a human reviewer"})

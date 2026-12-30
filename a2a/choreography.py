@@ -57,18 +57,50 @@ def _run_resuming(run_fn, task: str, agent: str, key: str, **kw):
     chain quiesced, and a person had to restart it — the checkpoint had everything."""
     import time
     import uuid
+    from core import chain_pause
+    from core.llm_client import spent_since, LONG_SPENT_S
     job_id = f"{agent.lower()[:4]}_{key.lower().replace('-', '')}_{uuid.uuid4().hex[:6]}"
-    res = run_fn(task, job_id=job_id, **kw)
+    t0 = time.time()
+    res = None
+    paused_job = chain_pause.take(key, agent)   # OLY-59: a chain resumed after a spent balance
+    if paused_job:
+        logger.warning(f"▶️ {agent} continues {key} from its paused job {paused_job}")
+        res = run_fn(task, job_id=paused_job, resume=True, **kw)
+        if isinstance(res, str) and res.startswith("❌ Cannot"):
+            logger.warning(f"⚠️ {res[:160]} — a fresh round instead")
+            res = run_fn(task, job_id=job_id, **kw)
+        else:
+            job_id = paused_job
+    else:
+        res = run_fn(task, job_id=job_id, **kw)
     tries = 0
     while res is None and tries < CHAIN_RESUMES and not _run_cap_reached():
+        spent = spent_since(agent, t0)
+        if spent and spent.get("wait_s", 0) >= LONG_SPENT_S:
+            break   # a spent balance answers the same in 90 s — pause below, resume when it is back
         tries += 1
         logger.warning(f"⏸️ {agent} halted on {key} (job {job_id}) — resuming from its checkpoint in "
                        f"{CHAIN_RESUME_DELAY_S}s ({tries}/{CHAIN_RESUMES})")
         time.sleep(CHAIN_RESUME_DELAY_S)
         res = run_fn(task, job_id=job_id, resume=True, **kw)
     if res is None:
-        logger.error(f"⏸️ {agent} still halted on {key} after {tries} resume(s) — the chain pauses; "
-                     f"resume by hand: job_id={job_id!r}")
+        spent = spent_since(agent, t0)
+        if spent and spent.get("wait_s", 0) >= LONG_SPENT_S:
+            from a2a.bus import CURRENT
+            chain_pause.record(key, agent, job_id, getattr(CURRENT, "event", None), spent)
+            logger.error(f"⏸️ {agent} halted on {key}: the provider says its quota/balance is spent "
+                         f"({spent.get('model')}). Paused and recorded — the KB sync round resumes it "
+                         f"when the provider answers (python -m core.chain_pause)")
+            try:
+                from core.tools.jira_ops import add_issue_comment
+                add_issue_comment(key, f"⏸️ The chain paused at {agent}: the model provider says its quota "
+                                       f"or balance is spent ({spent.get('model')}). It resumes on its own "
+                                       f"when the provider answers again (core/chain_pause.py).")
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            logger.error(f"⏸️ {agent} still halted on {key} after {tries} resume(s) — the chain pauses; "
+                         f"resume by hand: job_id={job_id!r}")
     return res
 
 

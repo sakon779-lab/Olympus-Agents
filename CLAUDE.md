@@ -496,6 +496,16 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (`logs/chain/dev_rounds.json`); same contract + no app defect waiting = no round (code merged → `code.merged`, else
   the PR waits). A revised contract, a defect, an unreadable contract or `HEPHAESTUS_SKIP_SAME_CONTRACT=0` runs him.
   `evals/test_dev_round_skip.py`.
+  **A chain the provider's money stopped resumes on its own (30 Dec 2026, OLY-59, `core/chain_pause.py`).** ONODE-107
+  (a vuln fix card the daemon started) met DeepSeek's 402 "Insufficient Balance" at Prometheus's first call on 29 Dec;
+  the retry wrapper asked three times, the chain resumed once into the same 402 and stopped, and the card sat in To Do
+  after the top-up until a person asked. Now `query_qwen_with_retry` stops at a spent quota (`quota_spent` ≥
+  `LONG_SPENT_S` 600 s), `llm_client.spent_since(agent, t)` tells the chain, and `_run_resuming` RECORDS the round
+  (card, agent, job id, the event it handled with its payload → `logs/chain/paused.json`) instead of resuming it, with
+  one card comment. Every KB sync round (`paused` step, `python -m core.chain_pause --resume`) starts `run_fullchain.py
+  <KEY> --resume-paused` once DeepSeek's free `/user/balance` says `is_available` (another provider: the wait it named
+  has passed), never while a chain runs, never for a Done card; the halted agent continues its own job from its
+  checkpoint (`chain_pause.take`). `python -m core.chain_pause` lists what is paused. `evals/test_chain_pause.py`.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

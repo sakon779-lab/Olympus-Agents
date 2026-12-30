@@ -19,6 +19,10 @@ import traceback
 
 from a2a.store import make_store
 
+# the event the CURRENT handler thread is handling — a round that must be resumed later records it
+# (core/chain_pause.py, OLY-59). One handler per thread, so a thread-local is exact.
+CURRENT = threading.local()
+
 logger = logging.getLogger("A2A.bus")
 
 
@@ -80,6 +84,7 @@ class EventBus:
     def _run_handler(self, handler, event: dict):
         name = getattr(handler, "__name__", str(handler))
         last_err = None
+        CURRENT.event = event
         for attempt in range(self.max_attempts):
             try:
                 follow_ups = handler(event) or []
