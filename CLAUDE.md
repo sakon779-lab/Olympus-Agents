@@ -993,6 +993,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   says so, and sends a rule only a fixed calendar date can show (month-end, leap year) to `unit`: Athena's gate
   still refuses absolute timestamps in a QA row. `evals/test_date_examples.py`,
   `evals/incidents/2026-11-16-onode58-dates.md`.
+- **One card, end to end, on one page (30 Dec 2026, OLY-64, `tools/trace_card.py`).** `python -m tools.trace_card
+  <KEY> [--out PATH]` writes a requirement traceability matrix as ONE self-contained HTML file (no script, nothing
+  fetched; default `logs/trace/<KEY>.html`): the card (Jira, else the KB) → its contract's obligations with their
+  layer → the CSV rows on QA origin/main that cite each in `Covers` → each row's TestScript (GitHub line link) and
+  TestRun history from the KB → the PRs carrying the key → the red team's rounds and findings. Every acceptance
+  obligation is covered / failing / a GAP; unit and inherited ones are folded. No LLM, read only; card and row text is
+  escaped (outsider-written). Made for showing a person "requirement X was tested, how, and did it pass" without five
+  tools. ONODE-72: 58 obligations, QA 20/20 covered, 21/21 pass. Run it from the main checkout (the security logs are
+  read relative to the code). `evals/test_trace_card.py`.
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is
