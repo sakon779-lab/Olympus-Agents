@@ -228,7 +228,11 @@ Each server (`server_apollo.py`, `server_athena.py`, `server_artemis.py`, `serve
   and one nobody fixed are printed, never blocking; OSV down never blocks. **A hole in what already ships becomes
   ONE fix card per package version** (27 Nov, `vuln_kb.fix_cards`, run by `vuln_watch` after each round; the user
   chose "card + chain on its own"): only for a NEW exposure (the baseline was a person's batch — OLY's 34 were
-  upgraded by hand that day), only for projects in `VULN_CARD_PROJECTS` (.env: ONODE,OLY; MVPIT report only), and
+  upgraded by hand that day) — or one already on record that stops a branch only NOW (30 Dec 2026, OLY-63,
+  `vuln_kb.why_now_blocking` → the round's `now_blocking`: a fixed release published, a CISA KEV listing, a severity
+  that rose; said once, ledger event `blocking`, the card says why now; a person lowering the block line opens
+  nothing) — before, a hole first seen with no fix was never "new" again (OLY's orjson 3.13.0: 1 CRITICAL + 2 HIGH,
+  no fixed version on 30 Dec), only for projects in `VULN_CARD_PROJECTS` (.env: ONODE,OLY; MVPIT report only), and
   only what `stops_branch` would stop. No LLM: the card (made like the epic's newest card, labels security +
   dependency) names every hole, the fixed releases, `vuln_watch --show` as its Done-when and "no behaviour change,
   no acceptance obligation" as its scope — written to pass gate 0. Its chain starts on its own where the project's

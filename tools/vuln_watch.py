@@ -74,6 +74,8 @@ def main() -> int:
     else:
         for e in vk.order(rep["new"]):
             print("  🆕 " + vk.line(e))
+        for e in vk.order(rep.get("now_blocking") or []):
+            print(f"  ⬆️ blocking now ({e['why_now']}): " + vk.line(e))
         for e in rep["gone"]:
             print(f"  ✅ gone: {e['repo']} {e['package']}@{e['version']} {e['id']}")
     for err in rep["errors"]:
@@ -94,8 +96,8 @@ def main() -> int:
         print(f"  ⚠️ round not kept: {type(e).__name__}: {str(e)[:160]}")
     if rep["errors"]:
         return 1
-    if rep["new"] and not rep["baseline"]:
-        print(f"{len(rep['new'])} new exposure(s)")
+    if (rep["new"] or rep.get("now_blocking")) and not rep["baseline"]:
+        print(f"{len(rep['new'])} new exposure(s), {len(rep.get('now_blocking') or [])} blocking only now")
         return 3
     print(CLEAN_PHRASE)
     return 0

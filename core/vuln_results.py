@@ -81,6 +81,7 @@ def record_round(report: Dict, cards: Optional[List[Dict]] = None, source: str =
            "exposures": len(exp), "by_repo": by_repo,
            "new": [_slim(e) for e in report.get("new") or []][:200],
            "gone": [_slim(e) for e in report.get("gone") or []][:200],
+           "now_blocking": [{**_slim(e), "why_now": e.get("why_now")} for e in report.get("now_blocking") or []][:200],
            "cards": [{k: d.get(k) for k in ("group", "card", "action", "auto", "proof", "start") if k in d}
                      for d in cards or []],
            "errors": list(report.get("errors") or [])[:20], "ok": not report.get("errors")}

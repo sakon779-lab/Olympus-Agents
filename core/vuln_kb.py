@@ -360,7 +360,8 @@ def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Opti
     st.setdefault("asked", {})          # dep_key → [{id, modified}] (OSV's answer when last asked)
     st.setdefault("advisories", {})     # id → brief
     st.setdefault("exposures", {})      # "<repo>|<dep_key>|<id>" → exposure
-    report = {"at": _now(), "errors": [], "asked": 0, "fetched": 0, "delta": {}, "new": [], "gone": []}
+    report = {"at": _now(), "errors": [], "asked": 0, "fetched": 0, "delta": {}, "new": [], "gone": [],
+              "now_blocking": []}
 
     # 1. what we ship
     shipped: Dict[str, List[Dict]] = {}          # dep_key → [dep with repo]
@@ -478,8 +479,16 @@ def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Opti
     first_seen = {ek: e.get("first_seen") for ek, e in st["exposures"].items()}
     for ek, e in now.items():
         e["first_seen"] = first_seen.get(ek) or report["at"]
-        if ek not in st["exposures"]:
+        old = st["exposures"].get(ek)
+        if old is None:
             report["new"].append(e)
+            continue
+        why = why_now_blocking(old, e)
+        if why:
+            e["blocking_since"], e["why_now"] = report["at"], why
+            report["now_blocking"].append(e)
+        elif old.get("blocking_since"):
+            e["blocking_since"], e["why_now"] = old["blocking_since"], old.get("why_now")
     report["gone"] = [e for ek, e in st["exposures"].items() if ek not in now]
     baseline = not st.get("baseline_at")
     st["exposures"] = now
@@ -489,12 +498,14 @@ def sync(repos: Optional[List[Tuple[str, str, Optional[str]]]] = None, net: Opti
     report["baseline"] = baseline
     _save(st)
 
-    if report["new"] or report["gone"]:
+    if report["new"] or report["gone"] or report["now_blocking"]:
         try:
             with open(ledger_path(), "a", encoding="utf-8") as f:
                 for e in report["new"]:
                     f.write(json.dumps({"event": "baseline" if baseline else "new", "at": report["at"], **e},
                                        ensure_ascii=False) + "\n")
+                for e in report["now_blocking"]:
+                    f.write(json.dumps({"event": "blocking", "at": report["at"], **e}, ensure_ascii=False) + "\n")
                 for e in report["gone"]:
                     f.write(json.dumps({"event": "gone", "at": report["at"], **e}, ensure_ascii=False) + "\n")
         except OSError as e:
@@ -651,6 +662,25 @@ def stops_branch(e: Dict) -> bool:
     return bool(e.get("fixed")) and (bool(e.get("kev")) or sev in block_severities())
 
 
+def why_now_blocking(old: Dict, e: Dict) -> str:
+    """Why a hole already on record stops a branch NOW when it did not before (OLY-63) — said only
+    for a change in the hole's own facts: a fixed release published, an entry in CISA KEV, a higher
+    severity. A hole first seen with no fix was never "new" again, so the fix card it deserves the
+    day a fix ships was never opened (OLY's orjson: one CRITICAL and two HIGH with no fixed
+    version). A change of the block threshold is a person's act on the baseline and opens nothing."""
+    if not stops_branch(e) or stops_branch(old):
+        return ""
+    why = []
+    if e.get("fixed") and not old.get("fixed"):
+        why.append(f"a fixed release was published ({', '.join(e['fixed'][:3])})")
+    if e.get("kev") and not old.get("kev"):
+        why.append("it was added to CISA KEV (exploited in the wild)")
+    was, now = (old.get("severity") or "UNKNOWN").upper(), (e.get("severity") or "UNKNOWN").upper()
+    if _RANK.get(now, 5) < _RANK.get(was, 5):
+        why.append(f"its severity rose {was} → {now}")
+    return "; ".join(why)
+
+
 def how_to_move(e: Dict) -> str:
     fix = ", ".join((e.get("fixed") or [])[:3]) or "?"
     if (e.get("severity") or "").upper() == "MALICIOUS":
@@ -739,7 +769,9 @@ def card_text(es: List[Dict]) -> Tuple[str, str]:
     summary = (f"[SECURITY] {e0['package']} {e0['version']} → a fixed release "
                f"({len(es)} published hole(s): {', '.join(ids[:2])}{'…' if len(ids) > 2 else ''})")
     holes = "\n".join(f"- {e['id']} [{e.get('severity')}{' · KEV' if e.get('kev') else ''}] "
-                      f"{(e.get('summary') or '').strip()[:140]} — {e['url']}" for e in es)
+                      f"{(e.get('summary') or '').strip()[:140]} — {e['url']}"
+                      + (f" (on record since {(e.get('first_seen') or '')[:10]}; blocking now: {e['why_now']})"
+                         if e.get("why_now") else "") for e in es)
     body = (
         "สิ่งที่ต้องการ / What is wanted\n"
         f"{e0['repo']} ships {e0['package']}@{e0['version']} ({e0['file']}, {kind}). The vulnerability KB "
@@ -913,15 +945,16 @@ def advance_cards(*, start=None, prove=None, comment=None, say=print) -> List[Di
 
 def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None, start=None,
               prove=None, has_qa=None, projects: Optional[List[str]] = None, say=print) -> List[Dict]:
-    """Turn the round's NEW shipped holes into fix cards (the baseline never: it was a person's
-    batch), prove each on the project's QA stack where there is one (tools/vuln_prove: Ares), then
+    """Turn the round's NEW shipped holes — and the holes already on record that stop a branch only
+    now (a fix was published, KEV listed them, severity rose: `now_blocking`, OLY-63) — into fix
+    cards (the baseline never: it was a person's batch), prove each on the project's QA stack where there is one (tools/vuln_prove: Ares), then
     start its chain where the project's auto_fix admits it. Every round also moves the cards
     already open one step (advance_cards) and notes a card whose holes are gone from main."""
     create, comment, like = create or _jira_create, comment or _jira_comment, like or _jira_like
     decide, has_qa = decide or _decide, has_qa or _has_qa
     cards = _load().get("cards") or {}
     done: List[Dict] = []
-    new = [] if report.get("baseline") else report.get("new") or []
+    new = [] if report.get("baseline") else (report.get("new") or []) + (report.get("now_blocking") or [])
     for g, es in card_groups(new, projects).items():
         rec = cards.get(g)
         if rec and not rec.get("gone_at"):
@@ -929,6 +962,7 @@ def fix_cards(report: Dict, *, create=None, comment=None, like=None, decide=None
             if fresh:
                 comment(rec["card"], "🛡️ vulnerability KB: more published hole(s) in the same version:\n"
                         + "\n".join(f"- {e['id']} [{e.get('severity')}] {(e.get('summary') or '')[:140]} — {e['url']}"
+                                    + (f" (blocking now: {e['why_now']})" if e.get("why_now") else "")
                                     for e in fresh))
                 update_card(g, ids=rec.get("ids", []) + [e["id"] for e in fresh])
                 done.append({"group": g, "card": rec["card"], "action": "commented"})

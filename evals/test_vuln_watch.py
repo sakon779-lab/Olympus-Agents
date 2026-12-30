@@ -225,6 +225,48 @@ def main():
               "an unreadable repo keeps its exposures (unknown is not fixed)")
         net.broken = set()
 
+        print("6b. a hole on record that blocks only now (OLY-63)")
+        net.advs["GHSA-later"] = adv("GHSA-later", "npm", "left-pad", "9", "2026-11-26T09:00:00")
+        nofix = adv("GHSA-nf", "PyPI", "aiohttp", "x", "2026-11-27T01:00:00", sev="HIGH")
+        nofix["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]           # nobody has fixed it
+        net.advs["GHSA-nf"] = nofix
+        net.feed["PyPI"].insert(0, ("2026-11-27T01:00:00Z", "GHSA-nf"))
+        net.index["PyPI|aiohttp|3.13.3"] = [("GHSA-a1", "2026-11-02T00:00:00.000001Z"),
+                                            ("GHSA-nf", "2026-11-27T01:00:00.000001Z")]
+        r = vk.sync(repos, net)
+        nf = [e for e in r["new"] if e["id"] == "GHSA-nf"]
+        check(not r["errors"] and nf and nf[0]["fixed"] == [] and not vk.stops_branch(nf[0]),
+              f"first seen with no fix: new, never blocking ({r['errors']})")
+        check(not vk.card_groups(r["new"], ["APP"]), "so no fix card that round")
+        r = vk.sync(repos, net)
+        check(not r["new"] and not r["now_blocking"], "a quiet round says nothing again")
+        fixed = adv("GHSA-nf", "PyPI", "aiohttp", "3.14.5", "2026-11-28T01:00:00", sev="HIGH")
+        net.advs["GHSA-nf"] = fixed
+        net.feed["PyPI"].insert(0, ("2026-11-28T01:00:00Z", "GHSA-nf"))
+        net.index["PyPI|aiohttp|3.13.3"][1] = ("GHSA-nf", "2026-11-28T01:00:00.000001Z")
+        r = vk.sync(repos, net)
+        nb = r["now_blocking"]
+        check(not r["new"] and [e["id"] for e in nb] == ["GHSA-nf"] and "fixed release was published (3.14.5)" in nb[0]["why_now"],
+              f"the day a fix ships it blocks NOW, with the reason ({[(e['id'], e.get('why_now')) for e in nb]})")
+        check(list(vk.card_groups(nb, ["APP"])) == [vk.group_of(nb[0])], "and is card-worthy")
+        with open(vk.ledger_path(), encoding="utf-8") as f:
+            check(any(json.loads(x)["event"] == "blocking" for x in f), "the ledger says so once")
+        r = vk.sync(repos, net)
+        check(not r["now_blocking"], "said once, not every round")
+        held = vk._load()["exposures"]
+        check(any(e.get("why_now") for e in held.values()), "the reason stays on the exposure")
+        base_e = {"severity": "MEDIUM", "fixed": ["2"], "kev": False, "dev": False}
+        check("severity rose MEDIUM → HIGH" in vk.why_now_blocking(base_e, {**base_e, "severity": "HIGH"}),
+              "a severity that rose to the block line blocks now")
+        check("CISA KEV" in vk.why_now_blocking(base_e, {**base_e, "kev": True}), "a KEV listing blocks now")
+        check(vk.why_now_blocking({**base_e, "severity": "HIGH"}, {**base_e, "severity": "CRITICAL"}) == "",
+              "a hole that already blocked is not news")
+        check(vk.why_now_blocking(base_e, {**base_e, "dev": True, "kev": True}) == "", "a dev tool's hole never blocks")
+        os.environ["VULN_BLOCK_SEVERITY"] = "MEDIUM"
+        r = vk.sync(repos, net)
+        os.environ.pop("VULN_BLOCK_SEVERITY", None)
+        check(not r["now_blocking"], "a person lowering the block line opens nothing from the baseline")
+
         print("10. one exposure per hole")
         A = {"GHSA-x": {"severity": "HIGH", "aliases": ["CVE-1", "PYSEC-9"]},
              "PYSEC-9": {"severity": "UNKNOWN", "aliases": ["CVE-1", "GHSA-x"]},
@@ -425,6 +467,14 @@ def main():
         n = len(made)
         vk.fix_cards({"baseline": True, "new": [ex("APP", "zz", "1.0.0", "GHSA-9")], "gone": [], "exposures": []}, **kw)
         check(len(made) == n, "the baseline opens no card (it was a person's batch)")
+        n0 = len(made)
+        late = {**ex("APP", "orjson", "3.13.0", "GHSA-late", sev="CRITICAL"),
+                "why_now": "a fixed release was published (3.14.0)", "first_seen": "2026-12-01T00:00:00"}
+        vk.fix_cards({"baseline": False, "new": [], "now_blocking": [late], "gone": [], "exposures": [late]}, **kw)
+        check(len(made) == n0 + 1 and "orjson 3.13.0" in made[-1]["summary"]
+              and "blocking now: a fixed release was published (3.14.0)" in made[-1]["body"]
+              and "on record since 2026-12-01" in made[-1]["body"],
+              "12d. a hole that blocks only now (OLY-63) gets its card, saying why now")
 
         print("12a. the proof round (tools/vuln_prove, Ares stubbed)")
         import tools.vuln_prove as vp
