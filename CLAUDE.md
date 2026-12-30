@@ -518,6 +518,21 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   that SETS something, after the verb (`_set_mentions`): ONODE-15's "mock gateway slower than
   PAYMENT_GATEWAY_TIMEOUT_MS" explains a test, and a revision of ONODE-15 would have been refused (Hermes would halt).
   `evals/test_rejection_flip_flop.py`, `evals/test_qa_isolation_at_save.py` §1b.
+  **A guard that cannot decide refuses (30 Dec 2026, OLY-61; after arXiv 2612.22175 — 16% of 2,639 public agent
+  hooks fail open, 94/100 Bash hooks pass malformed input).** Olympus's own fail-open points, found by reading the
+  guard paths: a role.md that did not parse made every hook of that agent vanish (`guard_runtime.active_hooks`) AND
+  granted every registered tool (`roles.refuse_undeclared_tool`); a hook that raised took the round down or lost a
+  tool's result after it ran; the pre-write checks treated a TIMEOUT (`pytest --collect-only`, `robot --dryrun`,
+  `npx playwright test --list`) as "guard unavailable" and let the write through. Now: role.md present but
+  unreadable → every tool refused (a MISSING file is still "not an Olympus agent" — evals drive fake agents); a
+  declared hook that cannot be imported, a before-hook that raises or answers a non-verdict → Block, the tool does
+  not run; an after-hook that raises → the result is kept with a note that it is unchecked, except a platform
+  invariant's (`tool.untrusted_fenced`), whose output is WITHHELD; policy unreadable → enforce; a check that times
+  out refuses (`file_ops._guard_timeout_refusal`). Deliberate fail-open kept, by name: no binary to run the check
+  (no pytest / robot / node) is no verdict about the file. Every fault is a `guard_fires` row with outcome `error`.
+  `evals/test_guards_fail_closed.py` injects the faults (all 21 real hooks × malformed calls, broken role, unloadable
+  hook, non-verdict, broken policy, raising after-hooks, raising/refusing/timing-out pre-write checks with a canary
+  file) and counts FAIL-OPEN and CANARY — both 0.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

@@ -339,18 +339,27 @@ def refuse_undeclared_tool(agent: str, action: str) -> str:
 
     Called first thing in every agent's execute_tool_dynamic. A tool registered in code but not
     granted is a capability the agent does not have — the role file (and the project's stack)
-    decides, and this is where that decision is executed rather than merely written down. Fails
-    open if the role file cannot be read (a missing role must not take a running agent down)."""
+    decides, and this is where that decision is executed rather than merely written down.
+    A role file that is MISSING means no Olympus agent (nothing declared, nothing refused); one that
+    is present but cannot be read REFUSES every tool (OLY-61, 30 Dec 2026 — it used to fail open,
+    so a YAML typo in role.md granted the agent every registered tool)."""
     if action in NEVER_GRANT:
         return (f"❌ REFUSED: '{action}' is never granted to any Olympus agent — it executes "
                 f"arbitrary code. Write the test as a script and run it through the project's "
                 f"declared runner instead.")
     try:
-        role = load_role(agent)
         stack = stack_for(agent)
+    except Exception:  # noqa: BLE001 — an unreadable project manifest = the role's default stack
+        stack = None
+    try:
+        role = load_role(agent)
         allowed = effective_tools(agent, stack)
-    except Exception:  # noqa: BLE001
-        return ""
+    except Exception as e:  # noqa: BLE001
+        if not os.path.isfile(role_path(agent)):
+            return ""
+        return (f"🛑 REFUSED (fail-closed): {agent}'s role file (agents/{agent.lower()}/role.md) "
+                f"cannot be read ({type(e).__name__}: {str(e)[:160]}), so no tool can be checked against "
+                f"it and none runs. This is the platform's fault, not yours: report it in your summary.")
     if action in allowed:
         return ""
     why = (f" ('{action}' belongs to another stack; this card's stack is '{stack}')"

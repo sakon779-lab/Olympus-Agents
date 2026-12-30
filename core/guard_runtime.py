@@ -23,9 +23,13 @@ Not every guardrail moves: a guard is a hook when it sits on the tool boundary. 
 (no-action, intervention, nothing-written) and the guards inside tools (write guards, git push)
 already run where they must; their registry entries say `hooks={}` and stay where they are.
 """
+import logging
+import os
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 _LOCAL = threading.local()
 
@@ -92,21 +96,75 @@ def run_state(name: str) -> Dict[str, Any]:
 
 
 # ─────────────────────────────────────────────────────────────── the runner
+# ── a guard that cannot decide refuses (OLY-61, 30 Dec 2026) ───────────────────────────────────
+# After arXiv 2612.22175: 16% of 2,639 public agent hook scripts fail OPEN, and 94 of 100 Bash hooks
+# let a call through when fed malformed input. Olympus's own: a role file that did not parse made
+# every hook of that agent vanish silently (`except: return []`), and a hook that raised took the
+# whole round down (before) or lost a tool's result after it had run (after). Now:
+#   * role.md present but unreadable → every tool of that agent is refused (a missing file is still
+#     "not an Olympus agent": evals drive fake agents; the role eval keeps every real agent's file);
+#   * a declared guard whose hook cannot be loaded → refuses (before) / is reported (after);
+#   * a before_tool hook that raises or answers something that is not a verdict → Block, the tool
+#     does not run;
+#   * an after_tool hook that raises → the tool HAS run, so its result stays with a note saying it is
+#     unchecked — except a platform invariant's (tool.untrusted_fenced), whose unchecked output is
+#     withheld: card text that could not be fenced never reaches the model.
+FAULT = "error"      # guard_fires outcome for a guard that failed to decide
+
+
+def _role_file_present(agent: str) -> bool:
+    try:
+        from core.roles import role_path
+        return os.path.isfile(role_path(agent))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _refusing_hook(gid: str, why: str):
+    def hook(ctx):
+        return Block(f"🛑 REFUSED (fail-closed): {why} — no tool runs until it is fixed. This is the "
+                     f"platform's fault, not yours: report it in your summary.")
+    hook.__name__ = f"refuse_{gid}"
+    return hook
+
+
+def _raising_hook(why: str):
+    def hook(ctx):
+        raise RuntimeError(why)
+    return hook
+
+
 def active_hooks(agent: str, point: str, stack: Optional[str]):
     """(guardrail id, hook function) for `point`, in role order, filtered by stack."""
     from core.guardrails import REGISTRY, applies, resolve
     from core.roles import load_role
     try:
         role = load_role(agent)
-    except Exception:  # noqa: BLE001 — no role file: nothing declared, nothing runs
-        return []
+    except Exception as e:  # noqa: BLE001
+        if not _role_file_present(agent):
+            return []        # not an Olympus agent: nothing declared, nothing runs
+        why = f"{agent}'s role file cannot be read ({type(e).__name__}: {str(e)[:160]})"
+        return [("runtime.role_tools", _refusing_hook("runtime.role_tools", why))] \
+            if point == "before_tool" else []
     out = []
     for gid in role.guardrails:
         g = REGISTRY.get(gid)
         if not g or agent not in g.sites or point not in g.hooks or not applies(g, stack):
             continue
-        out.append((gid, resolve(g.hooks[point])))
+        try:
+            out.append((gid, resolve(g.hooks[point])))
+        except Exception as e:  # noqa: BLE001
+            why = f"guardrail {gid}'s {point} hook {g.hooks[point]} cannot be loaded ({type(e).__name__}: {e})"
+            out.append((gid, _refusing_hook(gid, why) if point == "before_tool" else _raising_hook(why)))
     return out
+
+
+def _mode(gid: str) -> str:
+    try:
+        from core.policy import mode_for
+        return mode_for(gid)
+    except Exception:  # noqa: BLE001 — policy unreadable = the guard enforces
+        return "enforce"
 
 
 def run_tool(agent: str, action: str, args: Dict[str, Any],
@@ -217,31 +275,69 @@ def recall_unframed(agent: str, before: list, after: list) -> bool:
 def _run_tool(agent: str, action: str, args: Dict[str, Any],
               execute: Callable[[str, Dict[str, Any]], Dict[str, Any]], **info) -> Dict[str, Any]:
     from core.roles import stack_for
-    stack = stack_for(agent)
+    from core.guard_fires import fired
+    try:
+        stack = stack_for(agent)
+    except Exception:  # noqa: BLE001 — the stack is an input to the hooks, never a reason to skip them
+        stack = None
     state = _state()
-    from core.policy import mode_for
     notes = []
     for gid, hook in active_hooks(agent, "before_tool", stack):
-        mode = mode_for(gid)
+        mode = _mode(gid)
         if mode == "off":
             continue
-        verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info))
+        try:
+            verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info))
+        except Exception as e:  # noqa: BLE001 — a guard that cannot decide refuses (OLY-61)
+            fired(gid, FAULT, agent=agent, detail=f"{action}: {type(e).__name__}")
+            logger.warning(f"🛑 {agent}: guard {gid} raised on {action} — refused: {type(e).__name__}: {e}")
+            return {"success": False, "blocked": True, "guardrail": gid, "guard_error": True,
+                    "output": (f"🛑 REFUSED (fail-closed): guardrail {gid} could not check this call "
+                               f"({type(e).__name__}: {str(e)[:200]}), so the tool was NOT run. Check the "
+                               f"arguments you sent (types, required fields) and send the call again; if it "
+                               f"keeps failing, report it in your summary — it is the platform's fault.")}
+        if verdict is not None and not isinstance(verdict, (Block, Note)):
+            fired(gid, FAULT, agent=agent, detail=f"{action}: verdict {type(verdict).__name__}")
+            return {"success": False, "blocked": True, "guardrail": gid, "guard_error": True,
+                    "output": (f"🛑 REFUSED (fail-closed): guardrail {gid} answered something that is not a "
+                               f"verdict ({type(verdict).__name__}), so the tool was NOT run. Report it in "
+                               f"your summary — it is the platform's fault.")}
+        if isinstance(verdict, Note):
+            if verdict.text:
+                notes.append(verdict.text)
+            continue
         if isinstance(verdict, Block):
-            from core.guard_fires import fired   # OLY-52: which guardrail refused, recorded
-            fired(gid, "advisory" if mode == "advisory" else "block", agent=agent, detail=action)
+            fired(gid, "advisory" if mode == "advisory" else "block", agent=agent, detail=action)  # OLY-52
             if mode == "advisory":       # the project chose to be told, not stopped
                 notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.message}")
                 continue
             return {"success": False, "output": verdict.message, "blocked": True, "guardrail": gid}
     res_data = execute(action, args)
     raw = res_data.get("output") if isinstance(res_data, dict) else None
+    if not isinstance(res_data, dict):     # a tool that answered a bare string is still an answer
+        res_data = {"success": True, "output": "" if res_data is None else str(res_data)}
     for gid, hook in active_hooks(agent, "after_tool", stack):
-        mode = mode_for(gid)
+        mode = _mode(gid)
         if mode == "off":
             continue
-        verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info, res_data))
+        try:
+            verdict = hook(GuardCtx(agent, action, args, stack, state.setdefault(gid, {}), info, res_data))
+        except Exception as e:  # noqa: BLE001 — the tool has run; say its result is unchecked (OLY-61)
+            fired(gid, FAULT, agent=agent, detail=f"{action}: {type(e).__name__}")
+            logger.warning(f"⚠️ {agent}: after-guard {gid} raised on {action}: {type(e).__name__}: {e}")
+            from core.policy import INVARIANTS
+            if gid in INVARIANTS:
+                res_data = dict(res_data, success=False, guard_error=True,
+                                output=(f"🛑 OUTPUT WITHHELD (fail-closed): {action} ran, but platform guardrail "
+                                        f"{gid} could not check its answer ({type(e).__name__}), and an "
+                                        f"unchecked answer of this kind is never shown. Report it in your "
+                                        f"summary — it is the platform's fault."))
+                raw = None
+            else:
+                notes.append(f"⚠️ guardrail {gid} could not check this result ({type(e).__name__}: "
+                             f"{str(e)[:160]}) — the tool DID run; treat what it did as unchecked.")
+            continue
         if isinstance(verdict, (Rewrite, Note)) and (not isinstance(verdict, Note) or verdict.text):
-            from core.guard_fires import fired
             fired(gid, "note" if isinstance(verdict, Note) else ("advisory" if mode == "advisory" else "rewrite"),
                   agent=agent, detail=action)
         if isinstance(verdict, Rewrite):

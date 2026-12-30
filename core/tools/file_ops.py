@@ -852,8 +852,10 @@ def _robot_write_guard(full_path: str, new_content: str) -> str:
                     "'No keyword with name ...' → you called a keyword that does not exist: use the "
                     "shared keywords or define yours in a *** Keywords *** section in THIS file. "
                     "Then resend the FULL corrected file." + syntax_hint)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return None  # dry-run infrastructure unavailable — never block writes on the guard itself
+    except subprocess.TimeoutExpired:
+        return _guard_timeout_refusal("robot --dryrun", 120)   # OLY-61: a timeout is not the guard's absence
+    except (FileNotFoundError, OSError):
+        return None  # fail-open (deliberate): no robot to run is no verdict about the file
     finally:
         try:
             os.remove(tmp)
@@ -897,8 +899,10 @@ def _pytest_collect_guard(full_path: str, new_content: str) -> str:
                     + tail +
                     "\nFix the import/name it complains about (undefined symbol at module level, "
                     "wrong import path) and resend the FULL corrected file.")
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return None  # guard infrastructure unavailable — never block writes on the guard itself
+    except subprocess.TimeoutExpired:
+        return _guard_timeout_refusal("pytest --collect-only", 90)   # OLY-61: a timeout is not the guard's absence
+    except (FileNotFoundError, OSError):
+        return None  # fail-open (deliberate): no pytest to run is no verdict about the file
     finally:
         try:
             os.remove(tmp)
@@ -1070,7 +1074,8 @@ def _playwright_write_guard(full_path: str, new_content: str) -> str:
     compiles the file and collects its tests without opening a browser, so a syntax error, a bad
     import or a spec with zero tests is caught at write time instead of costing a live round.
     Only files that look like specs AND sit under a playwright.config.* are checked. Fails OPEN
-    when node/npx is missing or times out — a guard must never block work on its own absence."""
+    when node/npx is missing — a guard must never block work on its own absence; a TIMEOUT refuses
+    (OLY-61): a spec that cannot be listed in 180 s is no evidence the file loads."""
     import subprocess
     if not _PLAYWRIGHT_SPEC.search(full_path or ""):
         return None
@@ -1099,8 +1104,10 @@ def _playwright_write_guard(full_path: str, new_content: str) -> str:
                     + out[-1800:] +
                     "\nFix the compile/import error (or add at least one `test(...)`), then resend "
                     "the FULL corrected file.")
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return None  # node/npx unavailable — never block writes on the guard itself
+    except subprocess.TimeoutExpired:
+        return _guard_timeout_refusal("npx playwright test --list", 180)   # OLY-61: not the guard's absence
+    except (FileNotFoundError, OSError):
+        return None  # fail-open (deliberate): no node/npx is no verdict about the file
     finally:
         try:
             os.remove(tmp)
@@ -1141,6 +1148,18 @@ def _ts_write_guard(full_path: str, new_content: str) -> str:
 
 
 _ADVISORY: list = []      # notes from write guards a project made advisory, for the next tool output
+
+
+def _guard_timeout_refusal(what: str, seconds: int) -> str:
+    """OLY-61 (30 Dec 2026): a pre-write check that TIMES OUT used to pass the write ("guard
+    infrastructure unavailable"). A timeout is not the guard's absence: a file whose collection or
+    dry-run does not finish would hang the real run too. After arXiv 2612.22175 (16% of public agent
+    hooks fail open). A missing binary still passes — no tool is no verdict about the file."""
+    return (f"❌ REJECTED (fail-closed) — `{what}` did not finish within {seconds}s on this file, so "
+            f"nothing shows it can even be loaded. The file was NOT changed. Look for work done at "
+            f"import/module level (a network call, a loop, a sleep, a heavy top-level computation) and "
+            f"move it into a test or a fixture. If the file is fine and the machine was only slow, "
+            f"send the same write once more.")
 
 
 def _policed(gid: str, run):
