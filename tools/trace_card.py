@@ -297,6 +297,17 @@ def _e(x) -> str:
     return html.escape(str(x if x is not None else ""), quote=True)
 
 
+def _local(ts) -> str:
+    """'YYYY-MM-DD HH:MM' in this machine's time zone (the KB stores UTC: 05:11 read as the morning)."""
+    if not ts:
+        return ""
+    try:
+        t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        return (t.astimezone() if t.tzinfo else t).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(ts)[:16].replace("T", " ")
+
+
 def _status_chip(st: Optional[str]) -> str:
     st = (st or "NOT RUN").upper()
     cls = {"PASS": "c-pass", "FAIL": "c-fail"}.get(st, "c-neutral")
@@ -327,7 +338,7 @@ def render(d: Dict) -> str:
         ("ok" if s["rows"] and s["scripted"] == s["rows"] else "warn", "Test scripts", str(s["scripted"]),
          "เขียนเป็นสคริปต์อัตโนมัติแล้ว"),
         (res_cls, "Latest result", f'{s["pass"]}/{s["rows"]}',
-         f'ผ่าน · แดง {s["fail"]} · ยังไม่รัน {s["not_run"]}<br>{_e(s["last_run"][:16].replace("T", " "))}'),
+         f'ผ่าน · แดง {s["fail"]} · ยังไม่รัน {s["not_run"]}<br>{_e(_local(s["last_run"]))}'),
         ("bad" if open_f else ("ok" if sec["rounds"] else "info"), "Red team", str(len(sec["rounds"])),
          f'รอบโจมตี · {probes} probes · finding เปิดอยู่ {len(open_f)}'),
     ]
@@ -370,7 +381,7 @@ def render(d: Dict) -> str:
         body = "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in fields if v)
         body += (f'<dt>Test script</dt><dd>{a(surl, (script or "") + (":" + str(kb["line"]) if kb.get("line") else ""))}'
                  f'<br><span class="mono">{_e(kb.get("test"))}</span></dd>' if script else "<dt>Test script</dt><dd>—</dd>")
-        body += (f'<dt>ผลรัน · runs</dt><dd>ล่าสุด {_e((kb.get("at") or "")[:16].replace("T", " "))} '
+        body += (f'<dt>ผลรัน · runs</dt><dd>ล่าสุด {_e(_local(kb.get("at")))} '
                  f'<span class="mono">{_e(kb.get("run_id"))}</span> ({_e(kb.get("source"))}) · ทั้งหมด {_e(hist)}</dd>')
         cases_html.append(
             f'<details class="case" id="{_e(r.get("CaseID"))}"><summary><span class="mono">{_e(r.get("CaseID"))}</span>'

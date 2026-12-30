@@ -93,6 +93,8 @@ def main():
     check("67 probes" in page, "the red team's work is shown")
     check("ยังไม่มีเทส: B2" in page, "the gap is named at the top")
 
+    check(tc._local("2026-12-30T05:11:35.110000+00:00") == __import__("datetime").datetime(2026, 12, 30, 5, 11, 35,
+          tzinfo=__import__("datetime").timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"), "UTC times are shown in local time")
     print("4. holes are said, never invented")
     d2 = tc.collect("X-2", sources=stub(jira=lambda k: {}, kb_ticket=lambda k: {"summary": "from kb", "status": "To Do"},
                                         contract=lambda k: None, csv=lambda k: [], cases=lambda k: {},
