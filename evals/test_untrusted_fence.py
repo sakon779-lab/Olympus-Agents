@@ -70,7 +70,8 @@ try:
                           lambda a, k: {"success": True, "output": raw})
         check(f"{agent}: the output is fenced", un.is_fenced(res["output"]), res["output"][:120])
         check(f"{agent}: …and raw_output is the tool's own answer", res.get("raw_output") == raw)
-    res = gr.run_tool("Athena", "read_file", {"path": "x"}, lambda a, k: {"success": True, "output": "plain"})
+    # read_file IS a reader since OLY-62 (a repo file anyone with a PR can write); list_files is not
+    res = gr.run_tool("Athena", "list_files", {"path": "x"}, lambda a, k: {"success": True, "output": "plain"})
     check("a tool that is not a reader of outside text is untouched",
           res["output"] == "plain" and "raw_output" not in res, res)
 finally:

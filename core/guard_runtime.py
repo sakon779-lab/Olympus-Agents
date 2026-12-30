@@ -312,11 +312,15 @@ def _run_tool(agent: str, action: str, args: Dict[str, Any],
                 notes.append(f"ℹ️ advisory ({gid}, project policy): {verdict.message}")
                 continue
             return {"success": False, "output": verdict.message, "blocked": True, "guardrail": gid}
-    res_data = execute(action, args)
+    from core.untrusted import unneutralize
+    res_data = execute(action, unneutralize(args))   # OLY-62: a fenced file copied into an edit still matches
     raw = res_data.get("output") if isinstance(res_data, dict) else None
     if not isinstance(res_data, dict):     # a tool that answered a bare string is still an answer
         res_data = {"success": True, "output": "" if res_data is None else str(res_data)}
-    for gid, hook in active_hooks(agent, "after_tool", stack):
+    # the fence wraps what the other after-hooks have already read and said (OLY-62): a hook that
+    # reads "Repo gates: PASSED" at the start of the output must see the output, not the marker
+    after = sorted(active_hooks(agent, "after_tool", stack), key=lambda gh: gh[0] == "tool.untrusted_fenced")
+    for gid, hook in after:
         mode = _mode(gid)
         if mode == "off":
             continue

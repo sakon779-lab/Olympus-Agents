@@ -51,6 +51,7 @@ guardrails:
 - runtime.one_action_per_turn
 - loop.no_action_cap
 - tool.sql_read_only
+- tool.untrusted_fenced
 consumes:
 - artifact: jira_ticket
   via: sync_ticket / sync_recent_tickets

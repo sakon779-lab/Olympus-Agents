@@ -140,7 +140,9 @@ try:
           and "TC-001" in res["output"])
     res = GR.run_tool("Artemis", "read_file", {"file_path": "test_designs/PLRS-9.csv"},
                       fake_exec({"read_file": "CaseID,Expected\nTC-1,Lot not found"}))
-    check("a CSV that merely contains 'not found' is left alone", res["output"].startswith("CaseID"))
+    # left alone by the no-CSV hook; the repo-file fence (OLY-62) still wraps it, the rows untouched
+    check("a CSV that merely contains 'not found' is left alone", "\nCaseID,Expected\nTC-1,Lot not found\n" in res["output"]
+          and "CSV NOT FOUND" not in res["output"], res["output"][:200])
 finally:
     gops.run_git_cmd, fops.read_file = orig_git, orig_read
 

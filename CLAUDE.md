@@ -533,6 +533,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `evals/test_guards_fail_closed.py` injects the faults (all 21 real hooks × malformed calls, broken role, unloadable
   hook, non-verdict, broken policy, raising after-hooks, raising/refusing/timing-out pre-write checks with a canary
   file) and counts FAIL-OPEN and CANARY — both 0.
+  **Every answer outsiders can write is fenced, by who writes it (30 Dec 2026, OLY-62; the brief's reading of arXiv
+  2612.43005).** The fence covered the card, the KB and the mockups; a repo file anyone with a PR writes, a program's
+  output (a test run prints the app's answers and data), the app Ares attacks and the KB Apollo itself reads reached
+  the model bare. The taint is one registry, `core/untrusted.SOURCES` (tool → card | kb | repo | run | target |
+  records), each kind with its own header saying who wrote it (`WHO`); the hook reads it, Apollo declares the
+  guardrail now, a failed RUN is fenced too (a red test prints the app's output), and the fence runs after every
+  other after-hook (a hook reading "Repo gates: PASSED" at the start sees the output, not the marker). A fenced file
+  copied into an edit still matches: `run_tool` restores broken action keys in a tool's ARGUMENTS
+  (`untrusted.unneutralize` — the loop parses actions from the reply, never from an argument).
+  `evals/test_fence_sources.py`: every granted tool is a source or named as Olympus-written with its reason (a new
+  tool fails until classified); 50 planted answers through 8 agents' source tools — UNFENCED 40 before, 0 after;
+  EXECUTED (a lazy reply echoing the answer has the planted action parsed) 0.
 - **Playwright suites do the row's whole world (since 3 Nov 2026).** The QA repo's
   `resources/playwright/fixtures.ts` is the TS twin of `keywords.robot`: `api` (sends this test's
   `X-Request-Id`), `db` (`exec`/`rows`/`value`), `mock` (`arm`/`received`/`clear`, scoped to the

@@ -921,22 +921,28 @@ def spec_fidelity_before(ctx):
 
 
 # ─────────────────────────────────────────────────────────── tool.untrusted_fenced (every reader)
-UNTRUSTED_READS = ("get_jira_issue", "ask_apollo", "read_card_mockups")
+from core.untrusted import SOURCES as _SOURCES
+UNTRUSTED_READS = tuple(_SOURCES)       # OLY-62: the registry in core/untrusted.py decides
 
 
 def untrusted_fenced_after(ctx):
     """Card / KB / mockup text reaches the model between markers that say people outside the run
     wrote it (core/untrusted.py, spotlighting by delimiting). The code that parses the tool's
     output reads `raw_output` (guard_runtime keeps it when a hook changes `output`)."""
-    if ctx.action not in UNTRUSTED_READS or not (ctx.result or {}).get("success", True):
+    from core.untrusted import fence, flags, is_fenced, record, source_of
+    kind = source_of(ctx.action)
+    # a FAILED read of the card says nothing an outsider wrote; a failed RUN prints the test's and
+    # the app's output — the part most worth fencing (OLY-62)
+    if not kind or (kind in ("card", "kb", "repo") and not (ctx.result or {}).get("success", True)):
         return None
-    from core.untrusted import fence, flags, is_fenced, record
     out = str((ctx.result or {}).get("output", ""))
     if not out.strip() or is_fenced(out):
         return None
-    where = str((ctx.args or {}).get("issue_key") or (ctx.args or {}).get("question") or "")[:80]
+    a = ctx.args if isinstance(ctx.args, dict) else {}
+    where = str(a.get("issue_key") or a.get("question") or a.get("file_path") or a.get("path")
+                or a.get("command") or "")[:80]
     found = flags(out)
     if found:
         print(f"⚠️ instruction-shaped text in {ctx.action} ({where}): {[k for k, _ in found]}")
         record(ctx.action, where, found, ctx.agent)
-    return Rewrite(fence(out, ctx.action, where))
+    return Rewrite(fence(out, ctx.action, where, kind))
