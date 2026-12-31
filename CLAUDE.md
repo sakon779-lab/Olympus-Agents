@@ -1024,6 +1024,19 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   person's call). `MODEL_RATES_JSON` was set the same day to DeepSeek's OFF-PEAK flash price (0.15 / 0.003 / 0.6; peak
   is 2×), with `deepseek-reasoner` billed at flash — it is not on DeepSeek's price page (the user's call). The gateway
   reads the rates at `docker compose -f docker-compose.a2a.yml up -d gateway`. `evals/test_cards_hub.py`.
+- **A home page for every role (31 Dec 2026, OLY-66, `a2a/hub.py`).** http://127.0.0.1:8100 opens `/home`: what waits
+  for a person, what is in flight, the headline numbers, with a role switcher (everyone, executive, PO/BA, QA, dev,
+  ops, security, newcomer) that changes what is shown. "Waiting for you" is only records Olympus already keeps —
+  `logs/chain/paused.json`, unacknowledged `daemon_incidents.jsonl`, findings held for a person (refuted, or triage
+  primitive/unclear), a card whose newest verdict is gate 0's refusal, and PRs labelled needs-human-review (open) /
+  ai-merged (one queue item) / review-problem. GitHub needs a token the gateway does not hold, so the KB sync round
+  writes `logs/hub/github.json` (step `hub`, `python -m a2a.hub --github`). "In flight" = a card with chain events in
+  the last 7 days that is not finished on the board; its stage is its newest event (`hub.EVENT_STEP`), its blocker a
+  record (paused chain, PR for a person, red QA, approved-not-merged where gate 3 is not auto) or silence past 2 h
+  (stalled, never a made-up reason). Bus timestamps are the emitting process's local time. Agents keep their Greek
+  names with the job in brackets (`hub.ROLE_NAMES`). Every page links `/theme.css` (warm grey + sage, Anuphan; the
+  user chose it 31 Dec after the dark/gold look read as generated) — a page that grows its own `:root` fails
+  `evals/test_cards_hub.py`. The Live page lost the retired merge watcher's chip. `evals/test_hub_home.py`.
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is

@@ -77,14 +77,18 @@ check("newer activity → rewrite; older → keep; a naive Neo4j time is read as
 
 print("4. the gateway serves every page behind one tab bar")
 cl = TestClient(g.app)
-for path in ("/monitor", "/cards", "/dashboards"):
+for path in ("/home", "/monitor", "/cards", "/dashboards"):
     r = cl.get(path)
     body = r.text
-    check(f"{path} answers with the tab bar", r.status_code == 200 and 'href="/cards"' in body
-          and 'href="/dashboards"' in body and 'href="/monitor"' in body, str(r.status_code))
+    check(f"{path} answers with the tab bar and the one theme", r.status_code == 200 and 'href="/cards"' in body
+          and 'href="/dashboards"' in body and 'href="/monitor"' in body and 'href="/home"' in body
+          and '<link rel="stylesheet" href="/theme.css">' in body and ":root{" not in body, str(r.status_code))
+r = cl.get("/theme.css")
+check("/theme.css is served as CSS", r.status_code == 200 and "text/css" in r.headers.get("content-type", "")
+      and "--accent:" in r.text)
 
 r = cl.get("/", headers={"accept": "text/html,application/xhtml+xml"}, follow_redirects=False)
-check("a browser at the root is sent to the monitor", r.status_code == 307 and r.headers.get("location") == "/monitor",
+check("a browser at the root is sent to the home page (OLY-66)", r.status_code == 307 and r.headers.get("location") == "/home",
       str(r.status_code))
 r = cl.get("/", headers={"accept": "application/json"})
 check("a program at the root still gets the JSON service card", r.status_code == 200

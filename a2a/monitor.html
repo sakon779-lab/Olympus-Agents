@@ -1,18 +1,7 @@
 <!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Olympus — Live Monitor</title>
+<link rel="stylesheet" href="/theme.css">
 <style>
-:root{--bg:#0d1015;--panel:#151a21;--panel2:#1b222c;--line:#2a3340;--text:#e9e4d8;--muted:#9aa3ad;
---gold:#d9a441;--pass:#4caf7d;--fail:#e05c5c;--hep:#e07a5f;--athena:#7fb069;
---artemis:#6fc2b0;--prom:#c9a0dc;--hermes:#6fa8dc;--review:#d98ca8;--mono:ui-monospace,Consolas,monospace;}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
-font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
-header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
-position:sticky;top:0;background:var(--bg);z-index:5}
-header .b{font-family:var(--mono);letter-spacing:2px;color:var(--gold);font-size:14px}
-nav.tabs{display:flex;gap:4px;margin-left:10px}
-nav.tabs a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;padding:5px 12px;border-radius:999px;border:1px solid transparent}
-nav.tabs a:hover{color:var(--text);border-color:var(--line)}
-nav.tabs a.on{color:var(--bg);background:var(--gold);font-weight:700}
 header .tokrate{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--gold);display:flex;gap:14px;align-items:center}
 header .tokrate b{color:var(--text);font-variant-numeric:tabular-nums}
 header .tokrate .sub{color:var(--muted);padding-left:14px;border-left:1px solid var(--line)}
@@ -26,7 +15,7 @@ h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mute
 border-radius:6px;padding:12px 14px;transition:box-shadow .3s,background .3s}
 .node.active{background:var(--panel2);box-shadow:0 0 0 2px var(--c,var(--gold)),0 0 22px -6px var(--c,var(--gold))}
 .node.done{opacity:.92}
-.node .role{font-size:9.5px;letter-spacing:1.2px;text-transform:uppercase;font-weight:700;
+.node .role{font-size:12px;font-weight:600;
 color:var(--c,var(--gold));opacity:.85;margin-bottom:3px}
 .node .n{font-weight:700;color:var(--c,var(--gold));font-size:15px}
 .node .r{font-size:11.5px;color:var(--muted);margin-top:2px}
@@ -77,8 +66,8 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 /* red team / blue team — Ares finds, Aegis closes (4 Nov 2026) */
 .foundation.sec{border-left-color:var(--fail)}
 .foundation.sec .f-label{color:var(--text)}
-.foundation.sec .red{color:#e05c5c}.foundation.sec .blue{color:#5b9bd5}
-.foundation.sec .dot2.r{background:#e05c5c}.foundation.sec .dot2.b{background:#5b9bd5}
+.foundation.sec .red{color:var(--fail)}.foundation.sec .blue{color:var(--now-ink)}
+.foundation.sec .dot2.r{background:var(--fail)}.foundation.sec .dot2.b{background:var(--now)}
 .foundation.sec .sev-critical b,.foundation.sec .sev-high b{color:var(--fail)}
 .foundation.sec .sev-medium b{color:var(--gold)}
 .foundation.sec .open-list{flex-basis:100%;font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
@@ -106,20 +95,20 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .rdot{width:8px;height:8px;border-radius:50%;background:var(--pass);display:inline-block;animation:pulse 1.4s infinite}
 .lp-body{margin:0;padding:12px 14px;max-height:340px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--text);white-space:pre-wrap;word-break:break-word}
 .ops{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 2px}
-.chip{font-family:var(--mono);font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:rgba(255,255,255,.02)}
+.chip{font-family:var(--mono);font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:var(--panel)}
 .chip b{color:var(--text);font-weight:600}
-.chip.ok{border-color:rgba(74,222,128,.35)}.chip.ok b{color:var(--pass)}
-.chip.warn{border-color:rgba(250,204,21,.45)}.chip.warn b{color:var(--gold)}
-.chip.bad{border-color:rgba(248,113,113,.5)}.chip.bad b{color:var(--fail)}
+.chip.ok{border-color:var(--pass-bar)}.chip.ok b{color:var(--pass)}
+.chip.warn{border-color:var(--wait)}.chip.warn b{color:var(--wait-ink)}
+.chip.bad{border-color:var(--fail)}.chip.bad b{color:var(--fail)}
 </style></head><body>
-<header><span class="b">OLYMPUS</span>
-<nav class="tabs"><a class="on" href="/monitor">Live</a><a href="/cards">Cards</a><a href="/dashboards">Dashboards</a></nav>
+<header class="top"><a class="brand" href="/home">OLYMPUS</a>
+<nav class="tabs" aria-label="หน้า"><a href="/home">หน้าแรก</a><a class="on" href="/monitor">Live</a><a href="/cards">การ์ด</a><a href="/dashboards">แดชบอร์ด</a></nav>
 <span class="tokrate" id="tokrate"></span>
-<span class="live"><span class="dot"></span>polling /events</span></header>
+<span class="live"><span class="dot"></span>polling /events</span></header><div class="meander" aria-hidden="true"></div>
 <main>
 <h2>Pipeline — งานอยู่ที่ agent ไหน</h2>
 <div class="ctl">
-<input id="ticket" placeholder="SCRUM-37" value="SCRUM-37" spellcheck="false">
+<input id="ticket" placeholder="ONODE-123" spellcheck="false">
 <select id="entry" title="เริ่มที่สเตจไหน">
  <option value="design.requested">Full chain — Prometheus → …</option>
  <option value="design.approved">Resume: Athena + Hephaestus</option>
@@ -133,7 +122,7 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 <span class="ctl-status" id="ctlstatus">…</span>
 </div>
 <div class="ctl">
-<input id="syncticket" placeholder="PLRS-8" spellcheck="false">
+<input id="syncticket" placeholder="ONODE-123" spellcheck="false">
 <button id="syncbtn" class="sync">⟳ Sync to KB</button>
 <span class="ctl-status" id="syncstatus">Apollo sync · Jira → Postgres + Neo4j + vector</span>
 </div>
@@ -158,12 +147,12 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </div>
 </main>
 <script>
-const NODES=[{id:'prometheus',n:'Prometheus',role:'SA · Solution Architect',r:'design contract',c:'var(--prom)'},
-{id:'themis',n:'Themis',role:'Review · tier-2 gate',r:'gate: design · tests · code',c:'var(--review)'},
-{id:'athena',n:'Athena',role:'QA · Test Designer',r:'test cases → CSV',c:'var(--athena)'},
-{id:'hephaestus',n:'Hephaestus',role:'Dev · Developer',r:'code → PR',c:'var(--hep)'},
-{id:'hermes',n:'Hermes',role:'DevOps · Deploy',r:'→ QA env :8001',c:'var(--hermes)'},
-{id:'artemis',n:'Artemis',role:'QA · Test Automation',r:'Robot Framework',c:'var(--artemis)'}];
+const NODES=[{id:'prometheus',n:'Prometheus',role:'ออกแบบระบบ',r:'design contract',c:'var(--prom)'},
+{id:'themis',n:'Themis',role:'ผู้ตรวจด่าน',r:'ด่าน 1 · 2 · 3',c:'var(--review)'},
+{id:'athena',n:'Athena',role:'ออกแบบเทส',r:'เทสเคส → CSV',c:'var(--athena)'},
+{id:'hephaestus',n:'Hephaestus',role:'นักพัฒนา',r:'โค้ด → PR',c:'var(--hep)'},
+{id:'hermes',n:'Hermes',role:'deploy',r:'ขึ้นเครื่อง QA',c:'var(--hermes)'},
+{id:'artemis',n:'Artemis',role:'รันเทส',r:'รันเทสบน QA',c:'var(--artemis)'}];
 const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':['athena','hephaestus'],
 'design.rejected':'themis','testcsv.ready':'themis','testcsv.approved':'athena','testcsv.rejected':'themis',
 'code.ready':'themis','code.reviewed':'themis','code.approved':'themis','code.rejected':'themis',
@@ -397,9 +386,8 @@ async function opsRefresh(){
    chips.push(chip(pm==='auto'?'ok':pm==='off'?'':'warn','gate3 '+p+': <b>'+pm+'</b>'+(pm==='auto'?' 🔀 merge เอง':'')));});
   chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3'+(gk.length?' อื่นๆ':'')+': <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')
     +' <a href="#" onclick="cycleGate3(\''+g+'\');return false" title="สลับโหมด: off → advisory → blocking → auto" style="color:inherit;text-decoration:underline">เปลี่ยน</a>'));
-  var w=o.watcher||{};
-  if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'+dbtn('merge_watcher','stop','■')));
-  else chips.push(chip('warn','👁️ watcher: <b>offline</b> — merge มือจะไม่ deploy เอง'+dbtn('merge_watcher','start','▶ start')));
+  // the merge watcher is retired (OLY-66; last poll 24 Aug 2026): its chip only ever said "offline".
+  // A person who merges a PR the chain left to them runs `python run_fullchain.py <KEY> code.merged`.
   var k=o.kb_sync||{};
   if(k.alive)chips.push(chip(k.ok&&k.drift_clean?'ok':'warn','🔄 KB sync: <b>'+ago(k.last_round_age_s)+' ago</b>'+(k.drift_clean?'':' · ⚠️ drift')+dbtn('kb_sync','stop','■')));
   else chips.push(chip('warn','🔄 KB sync: <b>offline</b> — jira/status อาจ drift'+dbtn('kb_sync','start','▶ start')));

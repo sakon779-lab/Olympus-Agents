@@ -197,6 +197,11 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
     rc, out = runner(["tools.trace_card", "--refresh"])
     report["steps"]["trace"] = {"ok": rc == 0, "tail": out[-400:]}
 
+    # the home page's PRs waiting for a person (needs-human-review / ai-merged / review-problem):
+    # the gateway holds no GitHub token, so the host writes logs/hub/github.json here (OLY-66)
+    rc, out = runner(["a2a.hub", "--github"])
+    report["steps"]["hub"] = {"ok": rc == 0, "tail": out[-400:]}
+
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
     rc, out = runner(["tools.sync_ticket_status", "--check"])
     clean = rc == 0 and bool(re.search(r"postgres 0 stale, neo4j 0 stale", out))

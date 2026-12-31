@@ -1,0 +1,239 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Olympus — หน้าแรก</title>
+<link rel="stylesheet" href="/theme.css">
+<style>
+.roles{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 28px;border-bottom:1px solid var(--line)}
+.roles .lbl{color:var(--muted);font-size:13px;margin-right:4px}
+.roles button{min-height:38px;padding:6px 14px;border-radius:4px;border:1px solid var(--line2);background:transparent;color:var(--text2);font:inherit;cursor:pointer}
+.roles button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.wrap{display:flex;flex-wrap:wrap;gap:26px;padding:24px 28px 48px;align-items:flex-start}
+main{flex:999 1 640px;min-width:0;display:flex;flex-direction:column;gap:26px}
+aside{flex:1 1 340px;max-width:440px;min-width:0}
+h1{margin:0;font-size:27px;line-height:1.25;font-weight:600;text-wrap:balance}
+h2{margin:0;font-size:18px;font-weight:600}
+.lead{margin:2px 0 0;color:var(--muted);max-width:72ch}
+.sechead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:10px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.tile{padding:15px 20px;display:flex;flex-direction:column;gap:4px;box-shadow:-1px 0 0 var(--line),0 -1px 0 var(--line)}
+.tile .l{color:var(--muted);font-size:13px}.tile .v{font-size:29px;font-weight:600;line-height:1.15}.tile .n{color:var(--muted);font-size:12.5px}
+.inbox{padding:18px 20px;display:flex;flex-direction:column;gap:10px;border-color:var(--line2)}
+.item{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:11px 14px;border-radius:4px;background:var(--panel2)}
+.item .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.item .body{flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.item .t{font-weight:600}.item .d{color:var(--text2);font-size:14px;overflow-wrap:anywhere}
+.item code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--panel);padding:2px 6px;border-radius:3px;color:var(--text2)}
+.tbl{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:4px}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:12.5px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--panel2);white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tbody tr:last-child td{border-bottom:0}
+td.key{white-space:nowrap;font-weight:500}
+.strip{display:flex;gap:3px;margin-bottom:4px;min-width:150px}.strip span{flex:1;height:8px;border-radius:4px;background:var(--idle)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted);margin-bottom:8px}
+.legend i{display:inline-block;width:14px;height:6px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.charts{display:flex;flex-wrap:wrap;gap:18px}.chart{flex:1 1 360px;min-width:0;padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.hbar{display:grid;grid-template-columns:minmax(150px,46%) 1fr 58px;align-items:center;gap:10px;font-size:13.5px}
+.hbar .track{height:11px;background:var(--panel2);border-radius:0 5px 5px 0}.hbar .fill{height:11px;background:var(--chart);border-radius:0 5px 5px 0}
+.hbar:hover .fill{background:var(--chart-2)}
+.cols{display:flex;align-items:flex-end;gap:8px;height:170px;border-bottom:1px solid var(--line2);padding-top:12px}
+.cols div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%;font-size:12px}
+.cols b{display:block;width:100%;max-width:28px;background:var(--chart);border-radius:4px 4px 0 0}
+.cols div:hover b{background:var(--chart-2)}
+.xl{display:flex;gap:8px}.xl span{flex:1;text-align:center;font-size:11.5px;color:var(--muted)}
+.rows{padding:18px 20px;display:flex;flex-direction:column}
+.row{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}.row .k{flex:1 1 260px;min-width:0}.row .v{flex:1 1 260px;min-width:0;color:var(--text2);font-size:14px;overflow-wrap:anywhere}
+.chain{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.chain li{padding:13px 16px;display:flex;flex-direction:column;gap:3px}.chain .s{font-size:12px;color:var(--muted)}.chain .w{font-weight:600}
+.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.gloss div{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:11px 14px}
+.gloss b{color:var(--accent)}
+.ask{overflow:hidden}.ask .hd{padding:14px 18px;background:var(--chrome);border-bottom:1px solid var(--chrome-line)}
+.ask .bd{padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.ask li{color:var(--text2);font-size:14px;padding:7px 10px;border:1px dashed var(--line2);border-radius:4px;list-style:none}
+.ask ul{margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.err{color:var(--wait-ink);font-size:13px}
+.empty{color:var(--muted);margin:0}
+[hidden]{display:none!important}
+</style></head><body>
+<header class="top"><a class="brand" href="/home">OLYMPUS</a><span class="sub">ทีม AI ที่ส่งงานซอฟต์แวร์ตั้งแต่การ์ดถึงผลเทส</span>
+<nav class="tabs" aria-label="หน้า"><a class="on" href="/home">หน้าแรก</a><a href="/monitor">Live</a><a href="/cards">การ์ด</a><a href="/dashboards">แดชบอร์ด</a></nav>
+<label class="muted" style="margin-left:auto;display:flex;align-items:center;gap:8px">โปรเจกต์
+<select id="project" style="min-height:36px;padding:4px 10px;border-radius:4px;border:1px solid var(--line2);background:var(--panel);color:var(--text)"></select></label>
+</header><div class="meander" aria-hidden="true"></div>
+<div class="roles" role="group" aria-label="ดูในมุมของ"><span class="lbl">ดูในมุมของ</span><span id="roles" style="display:contents"></span></div>
+<div class="wrap">
+<main>
+  <div><h1 id="q"></h1><p class="lead" id="sub"></p></div>
+  <div class="tiles" id="tiles"></div>
+  <section id="sec-wait" class="panel inbox" aria-labelledby="wait-h">
+    <div class="sechead" style="margin:0"><h2 id="wait-h">รอคุณตัดสิน</h2><span class="muted">งานที่ AI หยุดรอคน: PR, finding, chain ที่หยุด, incident, การ์ดที่ยังไม่พร้อม</span></div>
+    <div id="wait"></div>
+  </section>
+  <section id="sec-flight" aria-labelledby="flight-h">
+    <div class="sechead"><h2 id="flight-h">งานที่กำลังวิ่ง</h2><span class="muted">การ์ดที่มี event ใน 7 วันและยังไม่ Done — อยู่ขั้นไหน นานเท่าไร ติดอะไร</span></div>
+    <div class="legend" id="legend"></div>
+    <div class="tbl"><table style="min-width:760px"><thead><tr><th style="width:12%">การ์ด</th><th style="width:27%">เรื่อง</th><th style="width:25%">ขั้นตอน</th><th style="width:10%">อยู่มา</th><th style="width:26%">ติดอะไร</th></tr></thead><tbody id="flight"></tbody></table></div>
+  </section>
+  <section id="sec-exec" aria-label="แนวโน้ม">
+    <div class="charts">
+      <div class="panel chart"><div><h2>ค่า LLM แยกตามบทบาท</h2><p class="lead" id="cost-sub"></p></div><div id="costs" style="display:flex;flex-direction:column;gap:9px"></div></div>
+      <div class="panel chart"><div><h2>การ์ดที่มีงานเดินในแต่ละสัปดาห์</h2><p class="lead">12 สัปดาห์ล่าสุด · นับการ์ดที่ agent ทำงานในสัปดาห์นั้น</p></div><div class="cols" id="weeks"></div><div class="xl" id="weeksx"></div></div>
+    </div>
+    <p class="panel" style="margin:16px 0 0;padding:12px 16px;color:var(--text2);font-size:14px">ตัวเลขนี้ยังไม่รวมเวลาที่คนใช้รีวิว และนับเฉพาะโมเดลที่มีราคาใน MODEL_RATES_JSON — ราคาของ deepseek-reasoner เป็นการประมาณ</p>
+  </section>
+  <section id="sec-panel" class="panel rows" aria-labelledby="panel-h"><h2 id="panel-h" style="margin-bottom:6px"></h2><div id="panel"></div></section>
+  <section id="sec-new" aria-labelledby="new-h">
+    <div class="sechead"><h2 id="new-h">การ์ดหนึ่งใบเดินทางยังไง</h2></div>
+    <ol class="chain" id="chain"></ol>
+    <div class="gloss" style="margin-top:14px">
+      <div><b>W</b> ตัวอย่างการทำงาน → เทสระดับ unit (นักพัฒนา)</div><div><b>E</b> error ที่ประกาศ → unit ทุกกรณี + QA กรณีละครั้ง</div>
+      <div><b>X</b> กรณีขอบ → เทสระดับ unit</div><div><b>B</b> กฎธุรกิจ → เทส QA อย่างน้อยกฎละหนึ่งเคส</div>
+      <div><b>ด่าน 0–3</b> การ์ดพร้อมไหม · contract · เทสเคส · โค้ด</div><div><b>หน้า trace</b> requirement → เทส → ผล → ภาพหน้าจอ → ค่าใช้จ่าย ของการ์ดหนึ่งใบ</div>
+    </div>
+  </section>
+  <section id="sec-done" aria-labelledby="done-h">
+    <div class="sechead"><h2 id="done-h">ส่งมอบล่าสุด</h2><span class="muted">กดการ์ดเพื่อดูหน้า trace</span></div>
+    <div class="tbl"><table style="min-width:620px"><thead><tr><th style="width:13%">การ์ด</th><th style="width:55%">เรื่อง</th><th style="width:16%">เทส QA</th><th style="width:16%">ค่า LLM</th></tr></thead><tbody id="done"></tbody></table></div>
+  </section>
+  <p class="err" id="errors" hidden></p>
+</main>
+<aside><section class="panel ask" aria-labelledby="ask-h">
+  <div class="hd"><h2 id="ask-h" style="font-size:16px">ถาม Apollo <span class="muted" style="font-weight:400">(คลังความรู้)</span></h2>
+  <span class="muted">ถามเป็นภาษาคน ได้คำตอบพร้อมลิงก์ไปของจริง</span></div>
+  <div class="bd"><p class="chip warn" style="align-self:flex-start;white-space:normal">ยังไม่เปิดใช้ — กำลังต่อสายในการ์ด OLY-67</p>
+  <span class="muted">คำถามที่คนในมุมนี้ถามบ่อย (จะกดถามได้เมื่อเปิดใช้)</span><ul id="asks"></ul></div>
+</section></aside>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function el(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(k==='style')e.style.cssText=v;else if(k==='text')e.textContent=v;else e.setAttribute(k,v);}for(const c of kids){if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(String(c)));}return e;}
+const usd=x=>x==null?'—':'$'+(x<1?x.toFixed(2):x.toFixed(2));
+function ago(s){if(s==null)return'—';if(s<3600)return Math.max(1,Math.round(s/60))+' นาที';if(s<172800)return Math.round(s/3600)+' ชม.';return Math.round(s/86400)+' วัน';}
+function since(iso){if(!iso)return null;const t=Date.parse(iso);return isNaN(t)?null:(Date.now()-t)/1000;}
+const thDate=iso=>{const d=new Date(iso+'T00:00:00');return d.toLocaleDateString('th-TH',{day:'numeric',month:'short'});};
+const ROLES=[
+ ['all','ทุกคน','วันนี้มีอะไรต้องรู้','สิ่งที่รอคนตัดสิน ตัวเลขหลัก และการ์ดที่กำลังวิ่ง',['ตอนนี้มีการ์ดไหนติดอยู่บ้าง','เดือนนี้ส่งงานได้เท่าไร ใช้เงินเท่าไร','ระบบยังเดินอยู่ไหม']],
+ ['exec','ผู้บริหาร','คุ้มไหม ส่งงานได้เร็วขึ้นไหม เสี่ยงอะไร','แนวโน้มที่ตัดสินใจได้ในหน้าเดียว',['เดือนนี้ส่งงานได้เท่าไร ใช้เงินเท่าไร','เงินส่วนใหญ่หมดไปกับขั้นไหน','การ์ดไหนแพงที่สุด เพราะอะไร']],
+ ['po','PO / BA','ฟีเจอร์ของฉันถึงไหน ติดอะไร ทำตรงที่ขอไหม','ความคืบหน้าต่อการ์ด เหตุผลที่ติด และหลักฐานว่าตรง requirement',['การ์ดนี้ทำครบตามที่ขอไหม','ฟีเจอร์นี้ไปถึงไหนแล้ว','ตอนนี้มีการ์ดไหนติดอยู่บ้าง']],
+ ['qa','QA','ครอบคลุมพอไหม อะไรเปราะ','ผลเทส การ์ดที่มีเคสแดง และสิ่งที่รอ QA',['Regression ล่าสุดเป็นยังไง','Requirement ไหนยังไม่มีเทส','เคสไหนแดงอยู่ เพราะอะไร']],
+ ['dev','Dev / Tech lead','PR ไหนต้องดู AI ตัดสินถูกไหม','PR ที่รอคน และเหตุผลล่าสุดที่ด่านปฏิเสธ',['PR ไหนรอฉันรีวิว','ถ้าแก้ฟังก์ชันนี้จะกระทบอะไร','ทำไมด่านส่งการ์ดนี้กลับ']],
+ ['ops','ดูแลระบบ','ระบบยังเดินอยู่ไหม','KB sync, regression, chain ที่หยุด และ incident — รายละเอียดสดอยู่ที่หน้า Live',['ระบบยังเดินอยู่ไหม','มี incident ค้างไหม','วันนี้ใช้ token ไปเท่าไร']],
+ ['sec','Security','ปลอดภัยแค่ไหน','finding ที่เปิดอยู่และที่รอคนตัดสิน',['มี finding รอฉันตัดสินไหม','Dependency ไหนมีรู','red team โจมตีจริงกี่รอบ']],
+ ['new','น้องใหม่','ระบบนี้ทำงานยังไง','การ์ดหนึ่งใบผ่านใครบ้าง และศัพท์ที่จะได้ยินบ่อย',['Olympus ทำงานยังไง','W / E / X / B คืออะไร','ด่าน 0 ถึง 3 คืออะไร']]];
+const SHOW={all:['wait','flight','done'],exec:['exec','done'],po:['wait','flight','done'],qa:['wait','panel','done'],dev:['wait','panel','flight'],ops:['wait','panel'],sec:['wait','panel'],new:['new']};
+const WAIT_ROLES=k=>({paused:['ops','po'],incident:['ops'],finding:['sec'],gate0:['po'],'pr-review':['dev','po'],'pr-problem':['dev'],'pr-queue':['dev']}[k]||[]);
+const DOT={paused:'var(--wait)',incident:'var(--wait)',finding:'var(--fail)',gate0:'var(--wait)','pr-review':'var(--wait)','pr-problem':'var(--fail)','pr-queue':'var(--accent)'};
+let role=new URLSearchParams(location.search).get('role')||localStorage.getItem('olympus.role')||'all';
+if(!ROLES.find(r=>r[0]===role))role='all';
+let D=null;
+
+function tile(l,v,n,color){return el('div',{class:'tile'},el('span',{class:'l',text:l}),el('span',{class:'v num',text:v,style:color?'color:'+color:''}),el('span',{class:'n',text:n||''}));}
+function tilesFor(r){
+ const h=D.headline,o=D.ops||{},t=o.tests||{},w=D.waiting,fl=D.in_flight;
+ const green=t.total?(t.failed===0):null,mainV=green==null?'—':(green?'เขียว':'แดง'),mainN=t.total?(t.passed+'/'+t.total+' · '+(t.run_id||'')):'ยังไม่มีผล regression';
+ const mainC=green==null?'':(green?'var(--pass)':'var(--fail)');
+ const kb=o.kb_sync||{},g3=(o.gate3_projects||{})[D.project]||o.gate3_mode||'—';
+ const sec=(D.security&&D.security.findings)||[],openF=sec.filter(f=>!['closed','false_positive'].includes(f.status)).reduce((a,f)=>a+f.n,0),closedF=sec.filter(f=>f.status==='closed').reduce((a,f)=>a+f.n,0);
+ const cnt=k=>w.filter(i=>i.kind===k).reduce((a,i)=>a+(i.count||1),0);
+ return {
+  all:[tile('การ์ดที่ส่งมอบ',h.done,'จาก '+h.cards+' การ์ดที่ agent ทำ'),tile('ค่า LLM เฉลี่ยต่อการ์ด',usd(h.per_card),'รวม '+usd(h.usd)),tile('main ตอนนี้',mainV,mainN,mainC),tile('รอคนตัดสิน',w.length,w.length?'ดูกล่องด้านล่าง':'ไม่มีงานค้าง')],
+  exec:[tile('การ์ดที่ส่งมอบ',h.done,D.project),tile('ค่า LLM รวม',usd(h.usd),'ยังไม่รวมเวลาคน'),tile('เฉลี่ยต่อการ์ด',usd(h.per_card),'ราคาตาม MODEL_RATES_JSON'),tile('คุณภาพ main',t.total?t.passed+'/'+t.total:'—',mainV==='—'?'':'regression '+mainV,mainC)],
+  po:[tile('การ์ดที่ Done',h.done,D.project),tile('กำลังวิ่ง',fl.length,'มี event ใน 7 วัน'),tile('ติดอยู่',fl.filter(f=>f.blocked.length).length,'มีสิ่งที่รอคนหรือรอแก้',fl.some(f=>f.blocked.length)?'var(--wait-ink)':''),tile('เทส QA ของการ์ด',h.pass+'/'+h.cases,h.fail?h.fail+' เคสแดง':'ผ่านทั้งหมด',h.fail?'var(--fail)':'var(--pass)')],
+  qa:[tile('regression ล่าสุด',t.total?t.passed+'/'+t.total:'—',t.run_id||'',mainC),tile('เคส QA ที่ผูกกับการ์ด',h.cases,D.project),tile('เคสที่แดงอยู่',h.fail,h.fail?'ดูรายการด้านล่าง':'ไม่มี',h.fail?'var(--fail)':'var(--pass)'),tile('เทสที่แกว่ง (flaky)','—','ยังไม่เก็บข้อมูลพอจะนับ','var(--muted)')],
+  dev:[tile('PR รอคนรีวิว',cnt('pr-review'),'needs-human-review',cnt('pr-review')?'var(--wait-ink)':''),tile('AI merge แล้ว รอย้อนดู',cnt('pr-queue'),'ป้าย ai-merged'),tile('ด่าน 3 ของ '+D.project,g3,g3==='auto'?'AI merge เอง ยกเว้นงาน DB':'คนเป็นคน merge'),tile('การ์ดที่ติดหรือเงียบ',fl.filter(f=>f.blocked.length||f.stalled).length,'ในงานที่กำลังวิ่ง')],
+  ops:[tile('KB sync',kb.alive?(kb.ok?'ปกติ':'มีขั้นล้ม'):'ไม่เดิน',kb.last_round_age_s!=null?'รอบล่าสุด '+ago(kb.last_round_age_s)+'ก่อน':'',kb.alive&&kb.ok?'var(--pass)':'var(--wait-ink)'),tile('drift',kb.drift_clean?'สะอาด':'ไม่ตรง','Jira ↔ git ↔ KB',kb.drift_clean?'var(--pass)':'var(--wait-ink)'),tile('regression ล่าสุด',mainV,mainN,mainC),tile('chain ที่หยุดรอ',cnt('paused'),'เงินผู้ให้บริการหมด',cnt('paused')?'var(--wait-ink)':'')],
+  sec:[tile('finding ที่ยังเปิด',openF,'ทุกโปรเจกต์',openF?'var(--fail)':'var(--pass)'),tile('รอคนตัดสิน',cnt('finding'),'Aegis พักไว้ให้คน'),tile('ปิดแล้ว',closedF,'replay ซ้ำทุกคืน'),tile('Ares + Aegis วันนี้',((D.security&&D.security.today)?Object.values(D.security.today).reduce((a,b)=>a+b,0):0).toLocaleString()+' token','')],
+  new:[tile('agent ในทีม','10','แต่ละตัวมีงานเดียว'),tile('ด่านตรวจ','4','ด่าน 0 ถึง 3'),tile('ชนิดของข้อสัญญา','4','W · E · X · B'),tile('การ์ดที่ส่งมอบแล้ว',h.done,'ทุกใบมีหน้า trace ให้ตามดู')]}[r];
+}
+function renderWait(){
+ const box=$('wait');box.replaceChildren();
+ const items=D.waiting.filter(i=>role==='all'||WAIT_ROLES(i.kind).includes(role));
+ if(!items.length){box.append(el('p',{class:'empty',text:role==='all'?'ไม่มีอะไรรอคนตัดสินตอนนี้':'ไม่มีอะไรรอคุณในมุมนี้'}));return;}
+ for(const i of items){
+  const act=i.href?el('a',{class:'btn',href:i.href,target:'_blank',rel:'noopener',text:'เปิด'}):(i.card&&i.kind!=='pr-queue'?el('a',{class:'btn',href:'/trace/'+i.card,text:'ดูการ์ด'}):null);
+  box.append(el('div',{class:'item'},el('span',{class:'dot','aria-hidden':'true',style:'background:'+(DOT[i.kind]||'var(--accent)')}),
+   el('div',{class:'body'},el('span',{class:'t',text:i.title}),el('span',{class:'d',text:i.detail}),i.cmd?el('span',{class:'d'},'คำสั่ง: ',el('code',{text:i.cmd})):null),act));
+ }
+ if(D.github_at){const a=since(D.github_at);box.append(el('span',{class:'muted',text:'PR อัปเดตจาก GitHub '+ago(a)+'ก่อน (ทุกรอบ KB sync)'}));}
+}
+function renderFlight(){
+ const lg=$('legend');lg.replaceChildren(el('span',{text:'ขั้น: '+D.stages.join(' · ')}));
+ for(const[c,t]of[['var(--pass-bar)','เสร็จ'],['var(--now)','กำลังทำ'],['var(--wait)','รอคน / ติด'],['var(--idle)','ยังไม่ถึง']])lg.append(el('span',{},el('i',{style:'background:'+c}),t));
+ const tb=$('flight');tb.replaceChildren();
+ if(!D.in_flight.length){tb.append(el('tr',{},el('td',{colspan:'5',class:'empty',text:'ไม่มีการ์ดที่กำลังวิ่งใน 7 วันที่ผ่านมา'})));return;}
+ for(const f of D.in_flight){
+  const bad=f.blocked.length>0,strip=el('div',{class:'strip',title:f.stage_name});
+  D.stages.forEach((s,i)=>strip.append(el('span',{style:i<f.stage?'background:var(--pass-bar)':i===f.stage?'background:'+(bad?'var(--wait)':'var(--now)'):''})));
+  const why=bad?f.blocked.join(' · '):(f.stalled?'ไม่มีความเคลื่อนไหว '+ago(f.age_s)+' — ดูหน้า Live':'ไม่ติด');
+  tb.append(el('tr',{},el('td',{class:'key'},el('a',{href:'/trace/'+f.key,text:f.key})),el('td',{text:f.summary||'—'}),
+   el('td',{},strip,el('span',{style:'font-size:13px;color:'+(bad?'var(--wait-ink)':'var(--now-ink)'),text:f.doing})),
+   el('td',{class:'num',text:ago(f.age_s)}),el('td',{style:bad||f.stalled?'color:var(--wait-ink)':'color:var(--text2)',text:why})));
+ }
+}
+function renderDone(){
+ const tb=$('done');tb.replaceChildren();
+ if(!D.delivered.length){tb.append(el('tr',{},el('td',{colspan:'4',class:'empty',text:'ยังไม่มีการ์ดที่ Done'})));return;}
+ for(const c of D.delivered){
+  const k=c.trace?el('a',{href:'/trace/'+c.key,text:c.key}):c.key;
+  const tests=c.cases?(c.pass+'/'+c.cases+(c.fail?' แดง '+c.fail:' ผ่าน')):'—';
+  tb.append(el('tr',{},el('td',{class:'key'},k),el('td',{text:c.summary||''}),el('td',{class:'num',style:'color:'+(c.fail?'var(--fail)':c.cases?'var(--pass)':'var(--muted)'),text:tests}),el('td',{class:'num',text:usd(c.usd)})));
+ }
+}
+function renderExec(){
+ const cb=D.exec.cost_by_agent,max=Math.max(...cb.map(a=>a.usd),0.0001),tot=cb.reduce((a,b)=>a+b.usd,0);
+ $('cost-sub').textContent=D.project+' ทั้งหมด · รวม '+usd(tot);
+ const box=$('costs');box.replaceChildren();
+ for(const a of cb){box.append(el('div',{class:'hbar',title:a.agent+(a.role?' ('+a.role+')':'')+': '+usd(a.usd)+' · '+Math.round(a.usd/(tot||1)*100)+'% · '+a.calls.toLocaleString()+' calls'},
+  el('span',{style:'white-space:nowrap;overflow:hidden;text-overflow:ellipsis'},a.agent+' ',el('span',{class:'muted',text:a.role?'('+a.role+')':''})),
+  el('div',{class:'track'},el('div',{class:'fill',style:'width:'+Math.max(1,a.usd/max*100)+'%'})),el('span',{class:'num',style:'text-align:right',text:usd(a.usd)})));}
+ if(!cb.length)box.append(el('p',{class:'empty',text:'ยังไม่มีข้อมูลค่าใช้จ่าย'}));
+ const wk=D.exec.weeks,wm=Math.max(...wk.map(w=>w.cards),1),cols=$('weeks'),xs=$('weeksx');cols.replaceChildren();xs.replaceChildren();
+ for(const w of wk){cols.append(el('div',{title:'สัปดาห์ '+thDate(w.week)+': '+w.cards+' การ์ด'},el('span',{class:'num',text:w.cards}),el('b',{style:'height:'+Math.max(3,Math.round(w.cards/wm*120))+'px'})));xs.append(el('span',{text:thDate(w.week)}));}
+}
+function prow(k,v,dot,chip){return el('div',{class:'row'},el('span',{'aria-hidden':'true',style:'width:8px;height:8px;border-radius:50%;flex-shrink:0;align-self:center;background:'+dot}),el('span',{class:'k',text:k}),el('span',{class:'v',text:v}),chip?el('span',{class:'chip '+chip[0],text:chip[1]}):null);}
+function renderPanel(){
+ const box=$('panel'),o=D.ops||{},t=o.tests||{};box.replaceChildren();
+ const ok='var(--pass-bar)',warn='var(--wait)',bad='var(--fail)';
+ if(role==='qa'){$('panel-h').textContent='ผลเทสของ '+D.project;
+  box.append(prow('Regression ล่าสุด',t.total?(t.passed+'/'+t.total+' · '+(t.run_id||'')+' · '+(t.started_at||'')):'ยังไม่มีผล',t.failed?bad:ok));
+  for(const f of D.failing)box.append(prow(f.key+' — '+f.summary,f.fail+' จาก '+f.cases+' เคสแดง',bad,['bad','แดง']));
+  if(!D.failing.length)box.append(prow('เคส QA ของทุกการ์ด','ไม่มีเคสที่แดงอยู่',ok));
+  box.append(prow('เทสที่แกว่ง (flaky)','ยังตอบไม่ได้ — ยังไม่ได้เก็บผลแยกรายครั้งพอจะนับ','var(--idle)'));}
+ else if(role==='dev'){$('panel-h').textContent='ด่านล่าสุดที่ปฏิเสธ · '+D.project;
+  const G={gate0:'ด่าน 0',gate1:'ด่าน 1','gate1-pre':'ด่าน 1 (ตอนบันทึก)',gate2:'ด่าน 2',gate3:'ด่าน 3'};
+  for(const r of D.rejects)box.append(prow(r.card+' · '+(G[r.gate]||r.gate)+' · '+(r.engine==='llm'?'LLM':'machine check'),(r.reasons[0]||r.check||'').slice(0,240),warn,['warn',r.at.slice(0,10)]));
+  if(!D.rejects.length)box.append(prow('ไม่มีการปฏิเสธที่บันทึกไว้','',ok));}
+ else if(role==='ops'){$('panel-h').textContent='สุขภาพระบบ';const kb=o.kb_sync||{};
+  box.append(prow('KB sync (Jenkins · Olympus-KB-Sync)',kb.alive?((kb.ok?'ผ่าน':'มีขั้นล้ม')+' · รอบล่าสุด '+ago(kb.last_round_age_s)+'ก่อน · drift '+(kb.drift_clean?'สะอาด':'ไม่ตรง')):'ไม่เดิน — ดู Jenkins',kb.alive&&kb.ok?ok:warn));
+  box.append(prow('Regression ล่าสุด',t.total?(t.passed+'/'+t.total+' · '+(t.run_id||'')+' · '+(t.started_at||'')):'ยังไม่มีผล',t.failed?bad:ok));
+  for(const[p,m]of Object.entries(o.gate3_projects||{}))box.append(prow('ด่าน 3 ของ '+p,m==='auto'?'auto — AI merge เอง ยกเว้น PR ที่แตะ db/changelog':m,m==='auto'?'var(--accent)':'var(--idle)'));
+  box.append(prow('ปุ่ม Run / Stop บนหน้า Live','ใช้ได้เมื่อเปิด python run_engine.py บนเครื่องนี้','var(--idle)'));
+  box.append(prow('PR จาก GitHub',D.github_at?'อัปเดต '+ago(since(D.github_at))+'ก่อน':'ยังไม่มี snapshot — รอบ KB sync จะเขียนให้',D.github_at?ok:warn));}
+ else if(role==='sec'){$('panel-h').textContent='Finding ที่ยังเปิด';const s=D.security||{};
+  for(const f of (s.open||[]))box.append(prow(f.id+' — '+(f.title||''),(f.severity||'')+' · '+f.status+(f.fix_card?' · การ์ดแก้ '+f.fix_card:''),f.severity==='critical'||f.severity==='high'?bad:warn,['bad',f.severity||'?']));
+  if(!(s.open||[]).length)box.append(prow('ไม่มี finding ที่ยังเปิด',s.available===false?'อ่านตาราง security_findings ไม่ได้':'ทุกตัวปิดหรือปัดแล้ว',s.available===false?warn:ok));
+  box.append(prow('ช่องโหว่ใน dependency','ดู Jenkins · Olympus-Vulnerabilities และ Grafana · Vulnerabilities','var(--idle)'));}
+}
+const CHAIN=[['Themis (ผู้ตรวจด่าน)','ด่าน 0: การ์ดพร้อมไหม บอกหรือยังว่าเสร็จคืออะไร','var(--review)'],['Prometheus (ออกแบบระบบ)','เขียน design contract: endpoint, error, กฎธุรกิจ, schema','var(--prom)'],['Iris (UX/UI)','ออกแบบหน้าจอและ mockup — เฉพาะการ์ดที่มีหน้าจอ','var(--accent-ink)'],['Themis (ผู้ตรวจด่าน)','ด่าน 1: ตรวจ contract ด้วย machine check','var(--review)'],['Athena (ออกแบบเทส) + Hephaestus (นักพัฒนา)','ทำพร้อมกัน: เทสเคส QA / โค้ดแบบ TDD เขียนเทสแดงก่อน','var(--athena)'],['Themis (ผู้ตรวจด่าน)','ด่าน 2 ตรวจเทสเคส · ด่าน 3 ตรวจโค้ดแล้ว merge','var(--review)'],['Hermes (deploy) → Artemis (รันเทส)','ขึ้นเครื่อง QA แล้วรันเทสทั้งชุด','var(--hermes)'],['Ares (red team) → Aegis (blue team)','โจมตีของที่ deploy · finding ที่ replay ได้กลายเป็นการ์ดแก้','var(--hep)']];
+function renderNew(){const ol=$('chain');ol.replaceChildren();CHAIN.forEach((c,i)=>ol.append(el('li',{class:'panel'},el('span',{class:'s',text:'ขั้นที่ '+(i+1)}),el('span',{class:'w',style:'color:'+c[2],text:c[0]}),el('span',{style:'color:var(--text2);font-size:14px',text:c[1]}))));}
+function render(){
+ const r=ROLES.find(x=>x[0]===role);
+ $('roles').replaceChildren(...ROLES.map(x=>{const b=el('button',{type:'button','aria-pressed':String(x[0]===role),text:x[1]});b.onclick=()=>{role=x[0];localStorage.setItem('olympus.role',role);render();};return b;}));
+ $('q').textContent=r[2];$('sub').textContent=r[3];
+ $('asks').replaceChildren(...r[4].map(q=>el('li',{text:q})));
+ if(!D)return;
+ $('tiles').replaceChildren(...tilesFor(role));
+ for(const s of['wait','flight','exec','panel','new','done'])$('sec-'+s).hidden=!SHOW[role].includes(s);
+ renderWait();renderFlight();renderDone();renderExec();renderPanel();renderNew();
+ const e=$('errors');e.hidden=!D.errors.length;e.textContent=D.errors.length?'บางส่วนอ่านไม่ได้: '+D.errors.join(' · '):'';
+}
+async function load(p){
+ try{const r=await fetch('/home/data'+(p?'?project='+encodeURIComponent(p):''));D=await r.json();}
+ catch(e){$('errors').hidden=false;$('errors').textContent='gateway ไม่ตอบ: '+e;return;}
+ const sel=$('project');sel.replaceChildren(...D.projects.map(x=>{const o=el('option',{value:x,text:x});if(x===D.project)o.selected=true;return o;}));
+ render();
+}
+$('project').onchange=e=>{localStorage.setItem('olympus.project',e.target.value);load(e.target.value);};
+render();load(new URLSearchParams(location.search).get('project')||localStorage.getItem('olympus.project')||'');
+setInterval(()=>load($('project').value),60000);
+</script></body></html>

@@ -67,15 +67,16 @@ else:
 
 @app.get("/")
 def index(request: Request):
-    """A person's browser goes to the monitor (OLY-65: http://127.0.0.1:8100 is "the one place to
-    look" and answered with this JSON); a program asking for JSON still gets the service card."""
+    """A person's browser goes to the home page (OLY-65 sent it to the monitor; OLY-66 gave every
+    role a home that answers what waits for a person); a program asking for JSON still gets the
+    service card."""
     if "text/html" in (request.headers.get("accept") or ""):
         from fastapi.responses import RedirectResponse
-        return RedirectResponse("/monitor", status_code=307)
+        return RedirectResponse("/home", status_code=307)
     return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
             "event_types": list(CHOREOGRAPHY),
             "store": BUS.store.name, "choreography": "on" if CHOREOGRAPHY_ON else "off",
-            "endpoints": ["/monitor", "/cards", "/dashboards", "/trace/{key}", "/health", "/agents",
+            "endpoints": ["/home", "/home/data", "/monitor", "/cards", "/dashboards", "/trace/{key}", "/health", "/agents",
                           "/agents/{name}/.well-known/agent.json",
                           "POST /events", "/events", "/events/deadletter",
                           "POST /webhooks/github"]}
@@ -247,6 +248,20 @@ def _page(name: str) -> str:
         return f.read()
 
 
+@app.get("/theme.css")
+def theme_css():
+    """OLY-66: one stylesheet for every page (warm grey + sage, Anuphan) — four pages each with
+    their own :root had drifted into four looks."""
+    from fastapi.responses import Response
+    return Response(_page("theme.css"), media_type="text/css")
+
+
+@app.get("/home", response_class=HTMLResponse)
+def home_page():
+    """OLY-66: what waits for a person, what is in flight, the headline numbers — per role."""
+    return _page("home.html")
+
+
 @app.get("/cards", response_class=HTMLResponse)
 def cards_page():
     """OLY-65: every card the chain worked on, one row each, with a link to its trace page."""
@@ -259,24 +274,40 @@ def dashboards_page():
     return _page("dashboards.html")
 
 
+def _rates() -> dict:
+    import json as _json
+    try:
+        return _json.loads(os.getenv("MODEL_RATES_JSON", "{}")) or {}
+    except Exception:
+        return {}
+
+
+def _retired() -> list:
+    return [p.strip().upper() for p in _env_value("KB_RETIRED_PROJECTS", "").split(",") if p.strip()]
+
+
+def _pg():
+    import psycopg2
+    return psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
+                            port=int(os.getenv("TOKEN_DB_PORT", "5432")),
+                            dbname=os.getenv("TOKEN_DB_NAME", "olympus"),
+                            user=os.getenv("TOKEN_DB_USER", "postgres"),
+                            password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"), connect_timeout=4)
+
+
 @app.get("/cards/data")
 def cards_data():
     """The card list (a2a.cards — the one definition), plus whether each has a trace page yet."""
-    import json as _json
+    rows, errors = _load_cards()
+    return {"cards": rows, "errors": errors, "unpriced_note": "a model with no MODEL_RATES_JSON rate is left out of USD"}
+
+
+def _load_cards():
     from a2a import cards as _cards
-    try:
-        rates = _json.loads(os.getenv("MODEL_RATES_JSON", "{}")) or {}
-    except Exception:
-        rates = {}
-    retired = [p for p in _env_value("KB_RETIRED_PROJECTS", "").split(",") if p.strip()]
+    rates, retired = _rates(), _retired()
     errors, pg, rows = [], None, []
     try:
-        import psycopg2
-        pg = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
-                              port=int(os.getenv("TOKEN_DB_PORT", "5432")),
-                              dbname=os.getenv("TOKEN_DB_NAME", "olympus"),
-                              user=os.getenv("TOKEN_DB_USER", "postgres"),
-                              password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"), connect_timeout=4)
+        pg = _pg()
     except Exception as e:
         errors.append(f"postgres: {str(e)[:120]}")
     try:
@@ -297,7 +328,68 @@ def cards_data():
             pg.close()
     for r in rows:
         r["trace"] = _trace_file(r["key"]) is not None
-    return {"cards": rows, "errors": errors, "unpriced_note": "a model with no MODEL_RATES_JSON rate is left out of USD"}
+    return rows, errors
+
+
+@app.get("/home/data")
+def home_data(project: str = ""):
+    """OLY-66: the home page in one answer. Every part is best-effort: a store that does not answer
+    leaves its part empty and is named in `errors`, never a 500."""
+    import datetime as _dt
+    from a2a import hub, cards as _cards
+    retired = _retired()
+    root = next((b for b in _state_roots() if os.path.isdir(os.path.join(b, "logs"))), _state_roots()[-1])
+    rows, errors = _load_cards()
+    projects = sorted({r["project"] for r in rows})
+    project = (project or "").upper() or ("ONODE" if "ONODE" in projects else (projects[0] if projects else ""))
+    snap = hub.github_snapshot(root)
+    items = hub.local_items(root, retired) + hub.github_items(snap, retired)
+    try:
+        ops = ops_status()
+    except Exception as e:  # noqa: BLE001
+        ops = {}
+        errors.append(f"ops: {str(e)[:120]}")
+    statuses = {r["key"]: r.get("status") or "" for r in rows}
+    flight = hub.in_flight(list(BUS.log), statuses, items, _dt.datetime.now(_tz()).replace(tzinfo=None),
+                           gate3=ops.get("gate3_projects") or {})
+    exec_ = {"cost_by_agent": [], "weeks": []}
+    try:
+        pg = _pg()
+        try:
+            with pg, pg.cursor() as cur:
+                cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
+                cur.execute(hub.COST_BY_AGENT_SQL, (project + "-%",))
+                exec_["cost_by_agent"] = hub.cost_by_agent(cur.fetchall(), _rates(), _cards.price)
+                cur.execute(hub.WEEKS_SQL, (project + "-%",))
+                exec_["weeks"] = [{"week": w, "cards": int(n)} for w, n in cur.fetchall()]
+        finally:
+            pg.close()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"postgres: {str(e)[:120]}")
+    done = sorted((r for r in rows if r["project"] == project and (r.get("status") or "").lower() == "done"),
+                  key=lambda r: r.get("last") or "", reverse=True)[:6]
+    mine = [i for i in items if not i["project"] or i["project"] == project]
+    summary = {r["key"]: r.get("summary") or "" for r in rows}
+    for f in flight:
+        f["summary"] = summary.get(f["key"], "")
+    failing = [{"key": r["key"], "summary": r.get("summary") or "", "fail": r.get("fail") or 0, "cases": r.get("cases") or 0}
+               for r in rows if r["project"] == project and (r.get("fail") or 0) > 0]
+    return {"project": project, "projects": projects,
+            "headline": hub.headline(rows, project), "waiting": mine,
+            "in_flight": [f for f in flight if f["project"] == project],
+            "delivered": done, "failing": failing, "exec": exec_, "ops": ops,
+            "rejects": hub.recent_rejects(root, project), "security": security_stats(),
+            "github_at": (snap or {}).get("at"), "stages": hub.STAGES, "roles": hub.ROLE_NAMES,
+            "errors": errors}
+
+
+def _tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(os.getenv("DASHBOARD_TZ", "Asia/Bangkok"))
+    except Exception:  # noqa: BLE001
+        import datetime as _dt
+        return _dt.timezone(_dt.timedelta(hours=7))
 
 
 def _trace_file(key: str):
