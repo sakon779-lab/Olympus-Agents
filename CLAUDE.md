@@ -1001,7 +1001,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   obligation is covered / failing / a GAP; unit and inherited ones are folded. No LLM, read only; card and row text is
   escaped (outsider-written). Made for showing a person "requirement X was tested, how, and did it pass" without five
   tools. ONODE-72: 58 obligations, QA 20/20 covered, 21/21 pass. Run it from the main checkout (the security logs are
-  read relative to the code). `evals/test_trace_card.py`.
+  read relative to the code). **What was delivered, how it answered, and what it cost (31 Dec 2026):** the page also
+  shows the card's approved screenshots (QA origin/main `baselines/*/<KEY>-<CaseID>.png`, empty margins trimmed,
+  embedded) in a gallery and in each test case; the LLM cost per agent (`agent_token_usage` for the card ×
+  `MODEL_RATES_JSON` — a model with no rate is named and left out of the USD, never guessed); and with `--evidence` it
+  RUNS the card's Playwright specs now against the deployed QA stack (Olympus's regression clone at origin/main, clean
+  tree only, json reporter to a temp folder — nothing reaches the KB or results/) with `--trace on`, and every test
+  case shows the HTTP calls its test made: method, path, status, request and response bodies (`trace_calls` reads the
+  trace zip; MockServer control calls left out). ONODE-72: 21/21 live, 22 calls, $0.044 plus Prometheus's
+  deepseek-reasoner, which has no rate. `evals/test_trace_card.py`.
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is

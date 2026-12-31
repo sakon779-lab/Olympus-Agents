@@ -4,6 +4,7 @@ No network, no store: every source is a stub. Checks the matrix verdicts (covere
 unit / inherited), the summary numbers, that outsider-written text is escaped, and that the page
 is self-contained (nothing fetched).
 """
+import json
 import os
 import re
 import sys
@@ -57,6 +58,17 @@ def stub(**over):
                            "merged": "2026-11-19", "url": "https://github.com/o/app/pull/90", "labels": ["ai-merged"]}],
         "security": lambda k: {"findings": [], "rounds": [{"ts": "t", "kind": "card", "outcome": "finished", "probes": 67}]},
         "links": lambda: {"jira": "https://jira.example", "qa": "o/qa"},
+        "tokens": lambda k: [
+            {"agent": "Prometheus", "model": "unpriced-model", "calls": 41, "input": 1820343, "cached": 1765760,
+             "output": 104488, "first": "2026-11-19T04:28:53+00:00", "last": "2026-11-19T04:40:02+00:00"},
+            {"agent": "Hephaestus", "model": "m-flash", "calls": 43, "input": 1978893, "cached": 1934976,
+             "output": 17434, "first": "2026-11-19T04:41:39+00:00", "last": "2026-11-19T04:47:06+00:00"}],
+        "rates": lambda: {"m-flash": {"in": 0.14, "cached_in": 0.0028, "out": 0.28}},
+        "shots": lambda k: {"TC-001": "data:image/png;base64,iVBORw0KGgo="},
+        "evidence": lambda k, rows: {"ran_at": "2026-12-31T13:31:00+07:00", "commit": "544f194", "cases": {
+            "TC-001": {"status": "PASS", "duration_ms": 494, "calls": [
+                {"method": "POST", "path": "/passes/7/cancel", "status": 200,
+                 "req": '{"plate": "<b>x</b>"}', "resp": '{"status": "CANCELLED"}'}]}}},
     }
     base.update(over)
     return base
@@ -102,6 +114,62 @@ def main():
     p2 = tc.render(d2)
     check(d2["card"]["from"] == "kb" and "from kb" in p2, "no Jira → the KB's copy, and the page says where from")
     check("ไม่มี design contract" in p2 and "ยังไม่มี test design" in p2, "no contract / no CSV is said")
+
+    print("6. cost per agent, screenshots, and what a live run sent and got back")
+    d6 = tc.collect("X-1", sources=stub(), evidence=True)
+    co = d6["cost"]
+    heph = next(r for r in co["rows"] if r["agent"] == "Hephaestus")
+    want = (1978893 - 1934976) / 1e6 * 0.14 + 1934976 / 1e6 * 0.0028 + 17434 / 1e6 * 0.28
+    check(abs(heph["usd"] - want) < 1e-9, "a priced row = fresh input + cached input + output at the configured rate")
+    check(co["usd"] == heph["usd"] and co["unpriced"] == ["unpriced-model"],
+          "a model with no rate is not guessed: left out of USD and named")
+    check(co["span_s"] == 18 * 60 + 13, "the time the agents worked = first call to last call")
+    p6 = tc.render(d6)
+    check("ค่าใช้จ่ายของการ์ดนี้" in p6 and "ไม่มีอัตรา" in p6 and "unpriced-model" in p6, "the cost table names the unpriced model")
+    check("หน้าจอที่ส่งมอบ" in p6 and p6.count("data:image/png;base64,iVBORw0KGgo=") == 2,
+          "a screenshot shows in the gallery and in its test case")
+    check("POST /passes/7/cancel" in p6 and "&lt;b&gt;x&lt;/b&gt;" in p6 and "<b>x</b>" not in p6,
+          "a live call is shown with its bodies, escaped")
+    check("ผ่าน 1/1" in p6, "the live run's verdict is at the top of the test cases")
+    p_off = tc.render(tc.collect("X-1", sources=stub()))
+    check("ยิงจริง" not in p_off, "no --evidence = nothing is run, nothing claimed")
+
+    try:
+        import io as _io
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (1280, 900), (245, 246, 245))
+        ImageDraw.Draw(im).rectangle((40, 30, 400, 260), fill=(20, 90, 80))
+        buf = _io.BytesIO()
+        im.save(buf, "PNG")
+        small = Image.open(_io.BytesIO(tc._trim(buf.getvalue())))
+        check(small.width < 450 and small.height < 300, "a page shot is cut to what the screen shows")
+        check(tc._trim(b"not a png") == b"not a png", "a picture that cannot be read is kept as it was")
+    except ImportError:
+        print("  (Pillow missing — trim not checked)")
+
+    print("7. a real Playwright trace is read: method, path, status, bodies; MockServer control calls left out")
+    import zipfile
+    zp = os.path.join(tempfile.mkdtemp(), "trace.zip")
+    net = [{"type": "resource-snapshot", "snapshot": {
+               "request": {"method": "POST", "url": "http://localhost:8006/passes/9/cancel",
+                           "postData": {"text": "", "_file": "resources/a.json"}},
+               "response": {"status": 409, "content": {"_file": "resources/b.json"}}}},
+           {"type": "resource-snapshot", "snapshot": {
+               "request": {"method": "GET", "url": "http://localhost:8006/passes/9"},
+               "response": {"status": 200, "content": {"_sha1": "c.json"}}}},
+           {"type": "resource-snapshot", "snapshot": {
+               "request": {"method": "PUT", "url": "http://localhost:1087/mockserver/expectation", "postData": {"text": "{}"}},
+               "response": {"status": 201, "content": {}}}}]
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("0-trace.network", "\n".join(json.dumps(x) for x in net))
+        z.writestr("resources/a.json", '{"plate":"กข 1234"}')
+        z.writestr("resources/b.json", '{"detail":"pass already cancelled"}')
+        z.writestr("resources/c.json", '{"status":"CANCELLED"}')
+    calls = tc.trace_calls(zp)
+    check(len(calls) == 2 and calls[0]["method"] == "POST" and calls[0]["path"] == "/passes/9/cancel"
+          and calls[0]["status"] == 409, "the app call is read and the mock's control call is not")
+    check("กข 1234" in calls[0]["req"] and "already cancelled" in calls[0]["resp"], "request and response bodies are read")
+    check("CANCELLED" in calls[1]["resp"], "a response stored the older way (_sha1) is read too")
 
     print("5. the CLI writes one file")
     out = os.path.join(tempfile.mkdtemp(), "x.html")
