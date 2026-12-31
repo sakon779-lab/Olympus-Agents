@@ -1,0 +1,50 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Olympus — Dashboards</title>
+<style>
+:root{--bg:#0d1015;--panel:#151a21;--panel2:#1b222c;--line:#2a3340;--text:#e9e4d8;--muted:#9aa3ad;
+--gold:#d9a441;--pass:#4caf7d;--fail:#e05c5c;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header .b{font-family:var(--mono);letter-spacing:2px;color:var(--gold);font-size:14px}
+nav.tabs{display:flex;gap:4px;margin-left:10px}
+nav.tabs a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;padding:5px 12px;border-radius:999px;border:1px solid transparent}
+nav.tabs a:hover{color:var(--text);border-color:var(--line)}
+nav.tabs a.on{color:var(--bg);background:var(--gold);font-weight:700}
+main{max-width:1180px;margin:0 auto;padding:22px;display:grid;gap:24px}
+h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+a.card{display:grid;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px;color:var(--text);text-decoration:none}
+a.card:hover{background:var(--panel2);border-color:var(--gold)}
+a.card:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+a.card .t{font-weight:650}
+a.card .d{color:var(--muted);font-size:12.5px}
+a.card .m{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)}
+.dot.ok{background:var(--pass)}.dot.bad{background:var(--fail)}.dot.warn{background:var(--gold)}
+.muted{color:var(--muted);font-size:12.5px}
+</style></head><body>
+<header><span class="b">OLYMPUS</span>
+<nav class="tabs"><a href="/monitor">Live</a><a href="/cards">Cards</a><a class="on" href="/dashboards">Dashboards</a></nav></header>
+<main>
+<section><h2>Grafana · ตัวเลขย้อนหลัง</h2><div class="grid" id="dash"><span class="muted">โหลด…</span></div></section>
+<section><h2>Jenkins · งานที่รันตามเวลา</h2><div class="grid" id="jobs"><span class="muted">โหลด…</span></div>
+<p class="muted" id="jobnote"></p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// a dashboard says what it answers in its own JSON `description` (one source); the big ones first
+function jobDot(j){const c=(j.color||'').replace('_anime','');return c==='blue'?'ok':c==='red'?'bad':c==='yellow'?'warn':''}
+async function load(){
+ const d=await (await fetch('/dashboards/data')).json();
+ const ds=(d.dashboards||[]).slice().sort((a,b)=>(b.panels-a.panels)||a.title.localeCompare(b.title));
+ $('dash').innerHTML=ds.map(x=>`<a class="card" target="_blank" rel="noopener" href="${esc(d.grafana)}/d/${encodeURIComponent(x.uid||'')}">
+  <span class="t">${esc(x.title)}</span><span class="d">${esc(x.description||'')}</span>
+  <span class="m">${x.panels} panels</span></a>`).join('')||'<span class="muted">ไม่พบ dashboard</span>';
+ $('jobs').innerHTML=(d.jobs||[]).map(j=>`<a class="card" target="_blank" rel="noopener" href="${esc(d.jenkins)}/job/${encodeURIComponent(j.name)}/">
+  <span class="t"><span class="dot ${jobDot(j)}"></span>${esc(j.name)}</span>
+  <span class="m">${j.number?'#'+j.number+' · '+esc(j.result||'running')+' · '+new Date(j.ts).toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'}):''}</span></a>`).join('')||'<span class="muted">ไม่พบ job</span>';
+ $('jobnote').textContent=d.jobs_from==='files'?'Jenkins ไม่ตอบ — แสดงเฉพาะ job ที่นิยามในรีโปนี้ ไม่มีสถานะ':'สถานะจาก Jenkins: เขียว = ผ่าน · เหลือง = UNSTABLE · แดง = ล้ม';
+}
+load().catch(e=>{$('dash').textContent='โหลดไม่ได้: '+e});
+</script></body></html>

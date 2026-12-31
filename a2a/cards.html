@@ -1,0 +1,87 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Olympus — Cards</title>
+<style>
+:root{--bg:#0d1015;--panel:#151a21;--panel2:#1b222c;--line:#2a3340;--text:#e9e4d8;--muted:#9aa3ad;
+--gold:#d9a441;--pass:#4caf7d;--fail:#e05c5c;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header .b{font-family:var(--mono);letter-spacing:2px;color:var(--gold);font-size:14px}
+nav.tabs{display:flex;gap:4px;margin-left:10px}
+nav.tabs a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;padding:5px 12px;border-radius:999px;border:1px solid transparent}
+nav.tabs a:hover{color:var(--text);border-color:var(--line)}
+nav.tabs a.on{color:var(--bg);background:var(--gold);font-weight:700}
+main{max-width:1180px;margin:0 auto;padding:22px;display:grid;gap:18px}
+h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.tile .n{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.tile .l{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar select,.bar input{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit}
+.bar input{min-width:260px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:860px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.6px;text-transform:uppercase;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tr:hover td{background:var(--panel2)}
+td.key{font-family:var(--mono);white-space:nowrap}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-family:var(--mono);font-size:13px}
+a{color:var(--gold)} a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.chip{font-family:var(--mono);font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chip.ok{color:var(--pass);border-color:rgba(76,175,125,.45)}.chip.bad{color:var(--fail);border-color:rgba(224,92,92,.5)}
+.chip.warn{color:var(--gold);border-color:rgba(217,164,65,.5)}
+.muted{color:var(--muted);font-size:12.5px}
+.err{color:var(--gold);font-family:var(--mono);font-size:12px}
+</style></head><body>
+<header><span class="b">OLYMPUS</span>
+<nav class="tabs"><a href="/monitor">Live</a><a class="on" href="/cards">Cards</a><a href="/dashboards">Dashboards</a></nav></header>
+<main>
+<div class="tiles" id="tiles"></div>
+<div class="bar"><h2>การ์ดที่ chain ทำ</h2>
+<select id="proj" aria-label="โปรเจกต์"></select>
+<input id="q" placeholder="ค้นหา key หรือชื่อการ์ด" aria-label="ค้นหา">
+<span class="muted" id="count"></span></div>
+<div class="panel"><table><thead><tr><th>Card</th><th>ชื่อ</th><th>สถานะ</th><th>เทส QA</th><th>LLM calls</th><th>ค่าใช้จ่าย</th><th>ล่าสุด</th><th>Trace</th></tr></thead>
+<tbody id="rows"><tr><td colspan="8" class="muted">โหลด…</td></tr></tbody></table></div>
+<p class="muted">ค่าใช้จ่าย = อัตราใน MODEL_RATES_JSON ($ ต่อ 1M token) · โมเดลที่ไม่มีอัตราไม่ถูกรวม และมีเครื่องหมาย * ·
+หน้า trace สร้างบนเครื่องโดยรอบ KB sync (การ์ดที่มีงานใหม่) หรือ <span style="font-family:var(--mono)">python -m tools.trace_card &lt;KEY&gt; [--evidence]</span></p>
+<p class="err" id="err"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let ALL=[];
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd=x=>x==null?'—':(x>=0.995?'$'+x.toFixed(2):x>=0.01?'$'+x.toFixed(3):'$'+x.toFixed(4));
+const day=s=>s?new Date(s).toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'}):'—';
+function statusChip(s){const v=(s||'').toLowerCase();const c=v==='done'?'ok':(v.includes('progress')||v.includes('review'))?'warn':'';return s?`<span class="chip ${c}">${esc(s)}</span>`:'—'}
+function tests(r){if(!r.cases)return '<span class="muted">—</span>';const c=r.fail?'bad':(r.pass===r.cases?'ok':'warn');
+ return `<span class="chip ${c}">${r.pass}/${r.cases}${r.fail?' · แดง '+r.fail:''}</span>`}
+function render(){
+ const p=$('proj').value,q=$('q').value.trim().toLowerCase();
+ const rows=ALL.filter(r=>(!p||r.project===p)&&(!q||r.key.toLowerCase().includes(q)||(r.summary||'').toLowerCase().includes(q)));
+ $('count').textContent=rows.length+' ใบ';
+ $('rows').innerHTML=rows.map(r=>`<tr><td class="key">${r.trace?`<a href="/trace/${esc(r.key)}">${esc(r.key)}</a>`:esc(r.key)}</td>
+  <td>${esc(r.summary)||'<span class="muted">(ไม่มีใน KB)</span>'}</td><td>${statusChip(r.status)}</td><td>${tests(r)}</td>
+  <td class="num">${r.calls||'—'}</td><td class="num">${usd(r.usd)}${r.unpriced&&r.unpriced.length?' *':''}</td>
+  <td class="num">${esc(day(r.last))}</td>
+  <td>${r.trace?`<a href="/trace/${esc(r.key)}">เปิด</a>`:'<span class="muted">ยังไม่สร้าง</span>'}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">ไม่มีการ์ด</td></tr>';
+ const sum=(f)=>rows.reduce((a,r)=>a+(f(r)||0),0);
+ const priced=rows.filter(r=>r.usd!=null);
+ const t=[['การ์ด',rows.length],['เทส QA ผ่าน',sum(r=>r.pass)+' / '+sum(r=>r.cases)],['เทสแดง',sum(r=>r.fail)],
+  ['LLM calls',sum(r=>r.calls).toLocaleString()],['ค่าใช้จ่ายรวม',usd(priced.length?sum(r=>r.usd):null)],
+  ['เฉลี่ยต่อการ์ด',usd(priced.length?sum(r=>r.usd)/priced.length:null)]];
+ $('tiles').innerHTML=t.map(([l,n])=>`<div class="tile"><div class="l">${l}</div><div class="n">${esc(n)}</div></div>`).join('');
+}
+async function load(){
+ try{const d=await (await fetch('/cards/data')).json();ALL=d.cards||[];
+  $('err').textContent=(d.errors||[]).join(' · ');
+  const ps=[...new Set(ALL.map(r=>r.project))].sort();
+  const prev=$('proj').value||new URLSearchParams(location.search).get('project')||(ps.includes('ONODE')?'ONODE':'');
+  $('proj').innerHTML='<option value="">ทุกโปรเจกต์</option>'+ps.map(p=>`<option${p===prev?' selected':''}>${esc(p)}</option>`).join('');
+  render();
+ }catch(e){$('err').textContent='โหลดไม่ได้: '+e}
+}
+$('proj').addEventListener('change',render);$('q').addEventListener('input',render);
+load();
+</script></body></html>

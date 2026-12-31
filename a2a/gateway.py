@@ -237,6 +237,128 @@ def monitor():
         return f.read()
 
 
+def _page(name: str) -> str:
+    with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
+        return f.read()
+
+
+@app.get("/cards", response_class=HTMLResponse)
+def cards_page():
+    """OLY-65: every card the chain worked on, one row each, with a link to its trace page."""
+    return _page("cards.html")
+
+
+@app.get("/dashboards", response_class=HTMLResponse)
+def dashboards_page():
+    """OLY-65: the Grafana dashboards and Jenkins jobs, named and grouped, one click each."""
+    return _page("dashboards.html")
+
+
+@app.get("/cards/data")
+def cards_data():
+    """The card list (a2a.cards — the one definition), plus whether each has a trace page yet."""
+    import json as _json
+    from a2a import cards as _cards
+    try:
+        rates = _json.loads(os.getenv("MODEL_RATES_JSON", "{}")) or {}
+    except Exception:
+        rates = {}
+    retired = [p for p in _env_value("KB_RETIRED_PROJECTS", "").split(",") if p.strip()]
+    errors, pg, rows = [], None, []
+    try:
+        import psycopg2
+        pg = psycopg2.connect(host=os.getenv("TOKEN_DB_HOST", "host.docker.internal"),
+                              port=int(os.getenv("TOKEN_DB_PORT", "5432")),
+                              dbname=os.getenv("TOKEN_DB_NAME", "olympus"),
+                              user=os.getenv("TOKEN_DB_USER", "postgres"),
+                              password=os.getenv("TOKEN_DB_PASSWORD", "secretpassword"), connect_timeout=4)
+    except Exception as e:
+        errors.append(f"postgres: {str(e)[:120]}")
+    try:
+        from neo4j import GraphDatabase
+        with GraphDatabase.driver(os.getenv("NEO4J_URI", "bolt://localhost:7687"),
+                                  auth=(os.getenv("NEO4J_USER", "neo4j"), os.getenv("NEO4J_PASSWORD", "password"))) as drv:
+            with drv.session() as session:
+                rows = _cards.load(pg, session, rates, retired)
+    except Exception as e:
+        errors.append(f"neo4j: {str(e)[:120]}")
+        if pg is not None:
+            try:
+                rows = _cards.load(pg, None, rates, retired)
+            except Exception as e2:
+                errors.append(f"postgres: {str(e2)[:120]}")
+    finally:
+        if pg is not None:
+            pg.close()
+    for r in rows:
+        r["trace"] = _trace_file(r["key"]) is not None
+    return {"cards": rows, "errors": errors, "unpriced_note": "a model with no MODEL_RATES_JSON rate is left out of USD"}
+
+
+def _trace_file(key: str):
+    import re as _re
+    if not _re.fullmatch(r"[A-Z][A-Z0-9]*-\d+", key or ""):
+        return None
+    for base in _state_roots():
+        p = os.path.join(base, "logs", "trace", f"{key}.html")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+@app.get("/trace/{key}", response_class=HTMLResponse)
+def trace_page(key: str):
+    """A card's trace page (tools.trace_card writes logs/trace/<KEY>.html on the host; the KB sync
+    round keeps them fresh). The page is self-contained and escapes everything outsiders wrote."""
+    import html as _html
+    key = (key or "").strip().upper()
+    p = _trace_file(key)
+    if p:
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    k = _html.escape(key)
+    return HTMLResponse(
+        f"<!doctype html><meta charset=utf-8><title>{k}</title><body style='font:15px system-ui;padding:40px'>"
+        f"<p>ยังไม่มีหน้า trace ของ <b>{k}</b></p><p>สร้างบนเครื่อง:</p>"
+        f"<pre>python -m tools.trace_card {k}</pre><p>(ใส่ <code>--evidence</code> เพื่อรันเทสสดแล้วเก็บ request/response)</p>"
+        f"<p><a href='/cards'>← กลับไปหน้า Cards</a></p>", status_code=404)
+
+
+@app.get("/dashboards/data")
+def dashboards_data():
+    """Grafana dashboards from the repo's provisioning folder (title, uid, description) and the host
+    Jenkins jobs, read from the files that define them — never a list kept here by hand."""
+    import glob as _glob
+    import json as _json
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    dash = []
+    for f in sorted(_glob.glob(os.path.join(root, "grafana", "dashboards", "*.json"))):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = _json.load(fh)
+            dash.append({"title": d.get("title") or os.path.basename(f), "uid": d.get("uid"),
+                         "description": d.get("description") or "", "panels": len(d.get("panels") or []),
+                         "tags": d.get("tags") or []})
+        except Exception:
+            continue
+    jobs, jobs_from = [], "jenkins"
+    try:   # Jenkins's own list (its jobs come from two repos); the host job files are the fallback
+        import urllib.request as _u
+        base = os.getenv("JENKINS_INTERNAL_URL", "http://host.docker.internal:8080").rstrip("/")
+        url = base + "/api/json?tree=jobs%5Bname,color,lastBuild%5Bnumber,timestamp,result%5D%5D"
+        with _u.urlopen(url, timeout=4) as r:
+            for j in _json.loads(r.read().decode("utf-8")).get("jobs") or []:
+                lb = j.get("lastBuild") or {}
+                jobs.append({"name": j.get("name"), "color": j.get("color") or "",
+                             "result": lb.get("result"), "number": lb.get("number"), "ts": lb.get("timestamp")})
+    except Exception:
+        jobs_from = "files"
+        jobs = [{"name": os.path.splitext(os.path.basename(f))[0]}
+                for f in sorted(_glob.glob(os.path.join(root, "jenkins", "host", "jobs", "*.xml")))]
+    return {"grafana": os.getenv("GRAFANA_URL", "http://localhost:3000"), "dashboards": dash,
+            "jenkins": os.getenv("JENKINS_URL", "http://localhost:8080"), "jobs": jobs, "jobs_from": jobs_from}
+
+
 @app.get("/security/stats")
 def security_stats():
     """The red/blue team box on /monitor: findings by status and severity (security_findings, the
@@ -391,13 +513,9 @@ def token_breakdown(days: int = 7):
         rates = {}
 
     def _cost(model, inp, cached, out):
-        r = rates.get(model)
-        if not r:
-            return None
-        fresh = max(int(inp or 0) - int(cached or 0), 0)
-        return round(fresh / 1e6 * float(r.get("in", 0))
-                     + int(cached or 0) / 1e6 * float(r.get("cached_in", r.get("in", 0)))
-                     + int(out or 0) / 1e6 * float(r.get("out", 0)), 4)
+        from a2a.cards import price           # the one price formula (trace pages, /cards)
+        v = price(model, inp, cached, out, rates)
+        return None if v is None else round(v, 4)
 
     host = os.getenv("TOKEN_DB_HOST", "host.docker.internal")
     port = int(os.getenv("TOKEN_DB_PORT", "5432"))

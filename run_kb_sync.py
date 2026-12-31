@@ -192,6 +192,11 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
     rc, out = runner(["core.chain_pause", "--resume"])
     report["steps"]["paused"] = {"ok": rc == 0, "tail": out[-400:]}
 
+    # every card's trace page (Jira → contract → tests → results → cost) on /cards, rewritten when
+    # the card has new activity (OLY-65). Read only; never runs tests.
+    rc, out = runner(["tools.trace_card", "--refresh"])
+    report["steps"]["trace"] = {"ok": rc == 0, "tail": out[-400:]}
+
     # ถ้อยคำ report คือ contract ของ tool แต่ละตัว — เทียบตรงตัว ไม่เดา keyword กว้างๆ
     rc, out = runner(["tools.sync_ticket_status", "--check"])
     clean = rc == 0 and bool(re.search(r"postgres 0 stale, neo4j 0 stale", out))

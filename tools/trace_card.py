@@ -1,6 +1,7 @@
 """One card, end to end, on one page: Jira → design contract → test design → test script → result (OLY-64).
 
     python -m tools.trace_card <KEY> [--out PATH] [--open] [--evidence]
+    python -m tools.trace_card --refresh [--max N]     # the KB sync round: rewrite stale pages
 
 A requirement traceability matrix built from what Olympus already keeps, no LLM: the card (Jira, else
 the KB), its design contract (git, `contract_store.contract_from_git`) and the obligation ids it
@@ -375,13 +376,9 @@ SOURCES: Dict[str, Callable] = {"jira": _jira, "kb_ticket": _kb_ticket, "contrac
 
 
 def price(t: Dict, rates: Dict) -> Optional[float]:
-    """USD for one ledger row at the configured rate (fresh input, cached input, output); None = no rate."""
-    r = rates.get(t.get("model"))
-    if not r:
-        return None
-    fresh = max(int(t.get("input") or 0) - int(t.get("cached") or 0), 0)
-    return (fresh / 1e6 * float(r.get("in", 0)) + int(t.get("cached") or 0) / 1e6 * float(r.get("cached_in", r.get("in", 0)))
-            + int(t.get("output") or 0) / 1e6 * float(r.get("out", 0)))
+    """USD for one ledger row at the configured rate; None = no rate (a2a.cards.price, the one formula)."""
+    from a2a.cards import price as _price
+    return _price(t.get("model"), t.get("input"), t.get("cached"), t.get("output"), rates)
 
 
 # ── the model ──────────────────────────────────────────────────────────────────────────────────
@@ -741,7 +738,7 @@ def render(d: Dict) -> str:
     return f"""<!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{_e(key)} — traceability</title>
 <style>{_CSS}</style></head><body><main>
-<header><span class="eyebrow">Requirement traceability · Jira → contract → test design → script → result</span>
+<header><span class="eyebrow"><a href="/cards">← การ์ดทั้งหมด</a> · Requirement traceability · Jira → contract → test design → script → result</span>
 <h1><span class="key">{_e(key)}</span>{_e(card["summary"])}</h1>
 <div class="meta"><span class="chip c-accent">{_e(card["status"])}</span><span>{_e(card["type"])}</span>
 {('<span>· ' + a(jira_url, "เปิดใน Jira") + '</span>') if jira_url else ''}
@@ -764,16 +761,87 @@ inherited = การ์ดเดิมที่ ship แล้วพิสู�
 </main></body></html>"""
 
 
+def _page_path(key: str) -> str:
+    return os.path.join(ROOT, "logs", "trace", f"{key}.html")
+
+
+def _when(ts) -> Optional[_dt.datetime]:
+    """An ISO time from Postgres (aware) or Neo4j (often naive, stored as UTC) → aware."""
+    if not ts:
+        return None
+    try:
+        t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")[:32])
+    except ValueError:
+        try:
+            t = _dt.datetime.fromisoformat(str(ts)[:19])
+        except ValueError:
+            return None
+    return t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+
+
+def stale(cards: List[Dict], mtime_of: Callable[[str], Optional[float]]) -> List[str]:
+    """Cards whose page is missing, or older than the card's newest activity (a test run, an LLM
+    call). Newest activity first — the order the list already has."""
+    out = []
+    for c in cards:
+        m = mtime_of(c["key"])
+        last = _when(c.get("last"))
+        if m is None or (last and last > _dt.datetime.fromtimestamp(m, _dt.timezone.utc)):
+            out.append(c["key"])
+    return out
+
+
+def refresh(limit: int) -> int:
+    """Rewrite the trace pages that are stale (`stale`), at most `limit` per call — the KB sync round
+    calls this every round, so a backlog drains over a few rounds. Never runs tests (--evidence is a
+    person's command: it drives the QA stack)."""
+    from a2a import cards as C
+    from core.config import env_value
+    from core.token_usage import _connect
+    from core.tools.neo4j_ops import get_neo4j_driver
+    retired = [p for p in (env_value("KB_RETIRED_PROJECTS") or "").split(",") if p.strip()]
+    pg = _connect()
+    try:
+        with get_neo4j_driver().session() as session:
+            cards = C.load(pg, session, _rates(), retired)
+    finally:
+        pg.close()
+    todo = stale(cards, lambda k: os.path.getmtime(_page_path(k)) if os.path.isfile(_page_path(k)) else None)
+    done, failed = [], []
+    for key in todo[:limit]:
+        try:
+            d = collect(key)
+            os.makedirs(os.path.dirname(_page_path(key)), exist_ok=True)
+            with open(_page_path(key), "w", encoding="utf-8") as f:
+                f.write(render(d))
+            done.append(key)
+        except Exception as e:                          # noqa: BLE001
+            failed.append(f"{key}: {str(e)[:80]}")
+    print(f"trace pages: {len(cards)} cards · {len(todo)} stale · rewrote {len(done)}"
+          + (f" ({', '.join(done)})" if done else "") + (f" · {len(todo) - len(done) - len(failed)} left for the next round"
+                                                          if len(todo) > limit else "")
+          + (f" · FAILED {failed}" if failed else ""))
+    return 1 if failed and not done else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("key")
+    ap.add_argument("key", nargs="?")
+    ap.add_argument("--refresh", action="store_true",
+                    help="rewrite every stale page (missing, or older than the card's newest activity)")
+    ap.add_argument("--max", type=int, default=int(os.getenv("TRACE_REFRESH_MAX", "15")),
+                    help="pages per --refresh (default 15)")
     ap.add_argument("--out", help="where to write the page (default logs/trace/<KEY>.html)")
     ap.add_argument("--open", action="store_true", help="open it in the default browser")
     ap.add_argument("--evidence", action="store_true",
                     help="run the card's Playwright specs now against QA and show each request/response")
     a = ap.parse_args(argv)
+    if a.refresh:
+        return refresh(a.max)
+    if not a.key:
+        ap.error("a card key, or --refresh")
     d = collect(a.key, evidence=a.evidence)
-    out = a.out or os.path.join(ROOT, "logs", "trace", f"{d['key']}.html")
+    out = a.out or _page_path(d["key"])
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(render(d))

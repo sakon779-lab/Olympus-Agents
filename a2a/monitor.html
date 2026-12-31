@@ -9,6 +9,10 @@ font:14px/1.5 "Segoe UI","Leelawadee UI",sans-serif}
 header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
 position:sticky;top:0;background:var(--bg);z-index:5}
 header .b{font-family:var(--mono);letter-spacing:2px;color:var(--gold);font-size:14px}
+nav.tabs{display:flex;gap:4px;margin-left:10px}
+nav.tabs a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;padding:5px 12px;border-radius:999px;border:1px solid transparent}
+nav.tabs a:hover{color:var(--text);border-color:var(--line)}
+nav.tabs a.on{color:var(--bg);background:var(--gold);font-weight:700}
 header .tokrate{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--gold);display:flex;gap:14px;align-items:center}
 header .tokrate b{color:var(--text);font-variant-numeric:tabular-nums}
 header .tokrate .sub{color:var(--muted);padding-left:14px;border-left:1px solid var(--line)}
@@ -108,7 +112,8 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 .chip.warn{border-color:rgba(250,204,21,.45)}.chip.warn b{color:var(--gold)}
 .chip.bad{border-color:rgba(248,113,113,.5)}.chip.bad b{color:var(--fail)}
 </style></head><body>
-<header><span class="b">OLYMPUS · LIVE MONITOR</span>
+<header><span class="b">OLYMPUS</span>
+<nav class="tabs"><a class="on" href="/monitor">Live</a><a href="/cards">Cards</a><a href="/dashboards">Dashboards</a></nav>
 <span class="tokrate" id="tokrate"></span>
 <span class="live"><span class="dot"></span>polling /events</span></header>
 <main>

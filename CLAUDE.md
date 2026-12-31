@@ -1010,6 +1010,20 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   case shows the HTTP calls its test made: method, path, status, request and response bodies (`trace_calls` reads the
   trace zip; MockServer control calls left out). ONODE-72: 21/21 live, 22 calls, $0.044 plus Prometheus's
   deepseek-reasoner, which has no rate. `evals/test_trace_card.py`.
+- **One place to look (31 Dec 2026, OLY-65).** The gateway (http://127.0.0.1:8100) serves three pages behind one tab
+  bar: **Live** (`/monitor`, as before), **Cards** (`/cards` — every card the chain worked on, per project, newest
+  activity first: Jira status, QA tests pass/fail, LLM calls, cost, a link to its trace page) and **Dashboards**
+  (`/dashboards` — every Grafana dashboard read from `grafana/dashboards/*.json`, described by its own JSON
+  `description`, and Jenkins's jobs with their last build, from Jenkins's API, else `jenkins/host/jobs`). `/trace/<KEY>`
+  serves `logs/trace/<KEY>.html`. The card list is ONE module, `a2a/cards.py` (a card = LLM calls in
+  agent_token_usage or test cases in the KB, a Jira-shaped key, project not in KB_RETIRED_PROJECTS), read by the gateway
+  and by `tools.trace_card --refresh`, which the KB sync round runs every round (step `trace`): it rewrites the pages
+  that are missing or older than the card's newest activity, `TRACE_REFRESH_MAX` (15) per round, never with
+  `--evidence` (that drives the QA stack — a person's command). `a2a.cards.price` is the one price formula (the token
+  panels and the trace page). Grafana panels are linked, not embedded (embedding needs Grafana's anonymous access — a
+  person's call). `MODEL_RATES_JSON` was set the same day to DeepSeek's OFF-PEAK flash price (0.15 / 0.003 / 0.6; peak
+  is 2×), with `deepseek-reasoner` billed at flash — it is not on DeepSeek's price page (the user's call). The gateway
+  reads the rates at `docker compose -f docker-compose.a2a.yml up -d gateway`. `evals/test_cards_hub.py`.
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is
