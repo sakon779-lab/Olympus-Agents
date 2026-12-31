@@ -714,6 +714,8 @@ def ops_status():
                                 connect_timeout=4)
         try:
             with conn, conn.cursor() as cur:
+                # the chip shows wall-clock time like every other panel (it read UTC: "22:22" for a 05:22 run)
+                cur.execute("SET TIME ZONE %s", (os.getenv("DASHBOARD_TZ", "Asia/Bangkok"),))
                 cur.execute("SELECT run_id, total, passed, failed, started_at FROM test_runs "
                             "WHERE NOT infra_failure ORDER BY started_at DESC LIMIT 1")
                 row = cur.fetchone()

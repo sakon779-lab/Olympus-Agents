@@ -9,6 +9,7 @@ cases for it, its key looks like a Jira key, and its project is not retired (KB_
 """
 from __future__ import annotations
 
+import datetime as _dt
 import re
 from typing import Dict, Iterable, List, Optional
 
@@ -41,6 +42,24 @@ RETURN t.id AS key, count(tc) AS cases,
 TICKETS_CYPHER = "MATCH (t:Ticket) WHERE t.id IN $keys RETURN t.id AS key, t.summary AS summary, t.status AS status, t.type AS type"
 
 
+def utc_iso(ts) -> str:
+    """One time format for both stores: Postgres hands back aware datetimes in the session's zone,
+    the KB stores naive UTC strings (Neo4j toString, nanoseconds and all). Both → 'YYYY-MM-DDTHH:MM:SS+00:00',
+    so the newest-first order and the browser's local time are right."""
+    if not ts:
+        return ""
+    if isinstance(ts, _dt.datetime):
+        t = ts
+    else:
+        raw = str(ts).replace("Z", "+00:00")
+        m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?([+-]\d\d:\d\d)?$", raw)
+        if not m:
+            return str(ts)
+        t = _dt.datetime.fromisoformat(m.group(1) + (m.group(3) or ""))
+    t = t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+    return t.astimezone(_dt.timezone.utc).isoformat(timespec="seconds")
+
+
 def costs(rows: Iterable, rates: Dict) -> Dict[str, Dict]:
     """COST_SQL rows → key: {calls, tokens, usd (priced part), unpriced [models], last}."""
     out: Dict[str, Dict] = {}
@@ -53,8 +72,7 @@ def costs(rows: Iterable, rates: Dict) -> Dict[str, Dict]:
             c["unpriced"] = sorted(set(c["unpriced"]) | {model})
         else:
             c["usd"] = (c["usd"] or 0.0) + usd
-        ts = last.isoformat() if hasattr(last, "isoformat") else str(last or "")
-        c["last"] = max(c["last"], ts)
+        c["last"] = max(c["last"], utc_iso(last))
     return out
 
 
@@ -68,11 +86,11 @@ def merge(cost: Dict[str, Dict], tests: Dict[str, Dict], tickets: Dict[str, Dict
         if not m or m.group(1) in gone:
             continue
         c, t, k = cost.get(key) or {}, tests.get(key) or {}, tickets.get(key) or {}
-        last = max(c.get("last") or "", t.get("last_run") or "")
+        last = max(c.get("last") or "", utc_iso(t.get("last_run")))
         rows.append({"key": key, "project": m.group(1), "summary": k.get("summary") or "",
                      "status": k.get("status") or "", "type": k.get("type") or "",
                      "cases": int(t.get("cases") or 0), "pass": int(t.get("pass") or 0), "fail": int(t.get("fail") or 0),
-                     "last_run": t.get("last_run") or "", "calls": c.get("calls", 0), "tokens": c.get("tokens", 0),
+                     "last_run": utc_iso(t.get("last_run")), "calls": c.get("calls", 0), "tokens": c.get("tokens", 0),
                      "usd": c.get("usd"), "unpriced": c.get("unpriced", []), "last": last})
     return sorted(rows, key=lambda r: (r["last"], r["key"]), reverse=True)
 

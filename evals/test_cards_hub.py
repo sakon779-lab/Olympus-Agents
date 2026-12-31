@@ -58,6 +58,14 @@ check("a retired project and a non-key are left out", "SOB2-3" not in keys and "
 check("newest activity first", keys[0] == "ONODE-2", str(keys))
 check("a card's fields come through", rows[1]["summary"] == "buy" and rows[1]["status"] == "Done" and rows[0]["fail"] == 1)
 
+check("both stores' times end up as UTC ISO (a +07:00 Postgres time, a naive Neo4j time with nanoseconds)",
+      C.utc_iso(dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.timezone(dt.timedelta(hours=7)))) == "2026-12-31T05:00:00+00:00"
+      and C.utc_iso("2026-12-30T22:22:40.123456789") == "2026-12-30T22:22:40+00:00")
+mixed = C.merge({"P-1": {"calls": 1, "last": C.utc_iso(dt.datetime(2026, 12, 31, 3, tzinfo=dt.timezone(dt.timedelta(hours=7))))}},
+                {"P-2": {"cases": 1, "last_run": "2026-12-30T22:00:00.5"}}, {})
+check("newest first across stores (22:00 UTC beats 03:00+07:00 = 20:00 UTC)", [r["key"] for r in mixed] == ["P-2", "P-1"],
+      str([(r["key"], r["last"]) for r in mixed]))
+
 print("3. stale pages: missing, or older than the card's newest activity")
 now = dt.datetime(2026, 12, 31, 6, tzinfo=UTC).timestamp()
 cards = [{"key": "A-1", "last": "2026-12-31T07:00:00+00:00"}, {"key": "A-2", "last": "2026-12-31T05:00:00+00:00"},
