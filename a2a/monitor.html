@@ -386,8 +386,11 @@ async function opsRefresh(){
    if(o.watcher)o.watcher.alive=!!(d.merge_watcher&&d.merge_watcher.running);
    if(o.kb_sync)o.kb_sync.alive=!!(d.kb_sync&&d.kb_sync.running);
   }catch(e){}
-  var g=o.gate3_mode||'off';
-  chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3: <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')
+  var g=o.gate3_mode||'off', gp=o.gate3_projects||{}, gk=Object.keys(gp);
+  // per-project modes first (THEMIS_<P>_GATE3_MODE) — a project's own mode is what its cards get
+  gk.forEach(function(p){var pm=gp[p];
+   chips.push(chip(pm==='auto'?'ok':pm==='off'?'':'warn','gate3 '+p+': <b>'+pm+'</b>'+(pm==='auto'?' 🔀 merge เอง':'')));});
+  chips.push(chip(g==='auto'?'ok':g==='off'?'':'warn','gate3'+(gk.length?' อื่นๆ':'')+': <b>'+g+'</b>'+(g==='auto'?' 🔀 merge เอง':'')
     +' <a href="#" onclick="cycleGate3(\''+g+'\');return false" title="สลับโหมด: off → advisory → blocking → auto" style="color:inherit;text-decoration:underline">เปลี่ยน</a>'));
   var w=o.watcher||{};
   if(w.alive)chips.push(chip('ok','👁️ watcher: <b>'+ago(w.last_poll_age_s)+' ago</b> · seen '+(w.seen_prs||0)+' PRs'+dbtn('merge_watcher','stop','■')));

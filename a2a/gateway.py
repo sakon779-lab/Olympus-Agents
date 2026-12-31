@@ -491,6 +491,37 @@ def _env_value(name: str, default: str = "") -> str:
     return default
 
 
+def _env_matching(prefix: str, suffix: str) -> dict:
+    """Every `<prefix><X><suffix>=value` in the process env and the repo's .env, keyed by X
+    (the process env wins). Gate 3's mode is set per project as THEMIS_<P>_GATE3_MODE; the
+    monitor chip showed only the global THEMIS_GATE3_MODE, so ONODE (auto) read "advisory"."""
+    import re as _re
+    pat = _re.compile(r"^" + _re.escape(prefix) + r"([A-Z0-9]+)" + _re.escape(suffix) + r"=(.*)$")
+    found = {}
+    try:
+        from core.config import ENV_FILE as _shared
+        candidates = (_shared,)
+    except Exception:
+        candidates = ("/app/.env",
+                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   ".env"))
+    for env_path in candidates:
+        try:
+            with open(env_path, encoding="utf-8") as f:
+                for line in f:
+                    m = pat.match(line.strip())
+                    if m and m.group(2).strip():
+                        found[m.group(1)] = m.group(2).split("#", 1)[0].strip()
+            break
+        except OSError:
+            continue
+    for k, v in os.environ.items():
+        m = pat.match(f"{k}={v}")
+        if m and v.strip():
+            found[m.group(1)] = v.strip()
+    return found
+
+
 def _state_roots():
     """Where logs/ lives: /app in the container (the checkout is mounted there), else the
     checkout this file is in. c88a047 rewrote these loops as .env finders and left `base`
@@ -506,6 +537,9 @@ def ops_status():
     latest regression verdict (กรอง infra-fail ตาม SCRUM-57), และ token cap ที่ตั้งไว้."""
     out = {"gate3_mode": _env_value("THEMIS_GATE3_MODE", "off"),
            "run_token_cap": int(_env_value("RUN_TOKEN_CAP", "4000000") or 0)}
+    retired = {p.strip().upper() for p in _env_value("KB_RETIRED_PROJECTS", "").split(",") if p.strip()}
+    out["gate3_projects"] = {p: m for p, m in sorted(_env_matching("THEMIS_", "_GATE3_MODE").items())
+                             if p not in retired}
 
     # merge watcher — state file ถูกเขียนทุกรอบ poll ⇒ mtime = last poll
     interval = int(_env_value("MERGE_WATCH_INTERVAL_S", "120") or 120)

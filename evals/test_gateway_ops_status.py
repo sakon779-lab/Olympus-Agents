@@ -67,6 +67,22 @@ with tempfile.TemporaryDirectory() as root:
     check("watcher and kb sync not alive",
           d.get("watcher", {}).get("alive") is False and d.get("kb_sync", {}).get("alive") is False, str(d))
 
+print("§3 gate 3's mode is shown per project (THEMIS_<P>_GATE3_MODE), retired projects left out")
+os.environ["THEMIS_ZZTEST_GATE3_MODE"] = "auto"
+os.environ["THEMIS_ZZOLD_GATE3_MODE"] = "blocking"
+os.environ["KB_RETIRED_PROJECTS"] = "ZZOLD"
+try:
+    r = TestClient(g.app).get("/ops/status")
+finally:
+    for k in ("THEMIS_ZZTEST_GATE3_MODE", "THEMIS_ZZOLD_GATE3_MODE", "KB_RETIRED_PROJECTS"):
+        os.environ.pop(k, None)
+gp = r.json().get("gate3_projects", {}) if r.status_code == 200 else {}
+check("a project's own mode is listed", gp.get("ZZTEST") == "auto", str(gp))
+check("a retired project is not", "ZZOLD" not in gp, str(gp))
+check("the global key is not read as a project", "" not in gp and "THEMIS" not in gp, str(gp))
+html = open(os.path.join(os.path.dirname(g.__file__), "monitor.html"), encoding="utf-8").read()
+check("the monitor chip reads gate3_projects", "gate3_projects" in html)
+
 print()
 if failures:
     print(f"❌ {len(failures)} failed: {failures}")
