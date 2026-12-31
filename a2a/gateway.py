@@ -491,6 +491,14 @@ def _env_value(name: str, default: str = "") -> str:
     return default
 
 
+def _state_roots():
+    """Where logs/ lives: /app in the container (the checkout is mounted there), else the
+    checkout this file is in. c88a047 rewrote these loops as .env finders and left `base`
+    undefined, so /ops/status answered 500 from 29 Oct to 31 Dec 2026 and every ops chip on
+    /monitor read "gateway ไม่ตอบ"."""
+    return ("/app", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 @app.get("/ops/status")
 def ops_status():
     """SCRUM-61: สถานะปฏิบัติการที่หน้า monitor ไม่เคยมีท่อให้เห็น —
@@ -502,14 +510,7 @@ def ops_status():
     # merge watcher — state file ถูกเขียนทุกรอบ poll ⇒ mtime = last poll
     interval = int(_env_value("MERGE_WATCH_INTERVAL_S", "120") or 120)
     watcher = {"alive": False}
-    try:   # ใน slim image ไม่มี core/ — import พลาดแล้วถอยไปใช้ของเดิม ไม่ก๊อปตรรกะมาไว้ที่นี่
-        from core.config import ENV_FILE as _shared
-        candidates = (_shared,)
-    except Exception:
-        candidates = ("/app/.env",
-                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   ".env"))
-    for env_path in candidates:
+    for base in _state_roots():
         path = os.path.join(base, "logs", "merge_watcher_state.json")
         if os.path.exists(path):
             try:
@@ -529,14 +530,7 @@ def ops_status():
     # KB sync daemon (SCRUM-62) — state file ต่อรอบ; mtime = last round
     kb_interval = int(_env_value("KB_SYNC_INTERVAL_S", "1800") or 1800)
     kb = {"alive": False}
-    try:   # ใน slim image ไม่มี core/ — import พลาดแล้วถอยไปใช้ของเดิม ไม่ก๊อปตรรกะมาไว้ที่นี่
-        from core.config import ENV_FILE as _shared
-        candidates = (_shared,)
-    except Exception:
-        candidates = ("/app/.env",
-                      os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   ".env"))
-    for env_path in candidates:
+    for base in _state_roots():
         path = os.path.join(base, "logs", "kb_sync_state.json")
         if os.path.exists(path):
             try:
