@@ -83,6 +83,13 @@ for path in ("/monitor", "/cards", "/dashboards"):
     check(f"{path} answers with the tab bar", r.status_code == 200 and 'href="/cards"' in body
           and 'href="/dashboards"' in body and 'href="/monitor"' in body, str(r.status_code))
 
+r = cl.get("/", headers={"accept": "text/html,application/xhtml+xml"}, follow_redirects=False)
+check("a browser at the root is sent to the monitor", r.status_code == 307 and r.headers.get("location") == "/monitor",
+      str(r.status_code))
+r = cl.get("/", headers={"accept": "application/json"})
+check("a program at the root still gets the JSON service card", r.status_code == 200
+      and r.json().get("service") == "Olympus A2A Gateway" and "/cards" in r.json().get("endpoints", []))
+
 print("5. /trace/<KEY> serves the page the host wrote; a missing one says how to make it")
 root = tempfile.mkdtemp()
 os.makedirs(os.path.join(root, "logs", "trace"))

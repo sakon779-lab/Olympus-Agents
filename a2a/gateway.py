@@ -66,11 +66,16 @@ else:
 
 
 @app.get("/")
-def index():
+def index(request: Request):
+    """A person's browser goes to the monitor (OLY-65: http://127.0.0.1:8100 is "the one place to
+    look" and answered with this JSON); a program asking for JSON still gets the service card."""
+    if "text/html" in (request.headers.get("accept") or ""):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/monitor", status_code=307)
     return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
             "event_types": list(CHOREOGRAPHY),
             "store": BUS.store.name, "choreography": "on" if CHOREOGRAPHY_ON else "off",
-            "endpoints": ["/monitor", "/health", "/agents",
+            "endpoints": ["/monitor", "/cards", "/dashboards", "/trace/{key}", "/health", "/agents",
                           "/agents/{name}/.well-known/agent.json",
                           "POST /events", "/events", "/events/deadletter",
                           "POST /webhooks/github"]}
