@@ -1,0 +1,131 @@
+/* Ask Apollo — on every gateway page (OLY-68). The question goes with the asker's role (the home page's
+   role switcher, localStorage 'olympus.role'), the project and what this page shows, to the ask service
+   on THIS machine (127.0.0.1:8091, a2a/ask.py). Nodes are built one by one and every text is set as text, never parsed as HTML. */
+(function () {
+  if (window.__olympusAsk) return; window.__olympusAsk = true;
+  const ROLES = [['all', 'ทุกคน'], ['exec', 'ผู้บริหาร'], ['po', 'PO / BA'], ['qa', 'QA'], ['dev', 'Dev / Tech lead'],
+    ['ops', 'ดูแลระบบ'], ['sec', 'Security'], ['new', 'น้องใหม่']];
+  const SUGGEST = {
+    all: ['ตอนนี้มีอะไรรอคนตัดสินบ้าง', 'หน้านี้บอกอะไรฉัน'],
+    exec: ['เดือนนี้ส่งมอบไปกี่การ์ด ใช้เงินเท่าไหร่', 'มีอะไรเสี่ยงที่ต้องรู้ไหม'],
+    po: ['การ์ดไหนติดอยู่และติดเพราะอะไร', 'การ์ดที่ด่าน 0 ไม่รับ ต้องเขียนอะไรเพิ่ม'],
+    qa: ['มีเคสไหนแดงอยู่ และแดงเพราะแอปหรือเทส', 'regression ล่าสุดเป็นยังไง'],
+    dev: ['PR ไหนควรรีวิวก่อน', 'ด่าน 3 ปฏิเสธล่าสุดเพราะอะไร'],
+    ops: ['daemon กับ Jenkins ปกติไหม', 'มี chain ที่หยุดรออยู่ไหม'],
+    sec: ['มี finding ที่ยังเปิดอยู่ไหม', 'มีช่องโหว่ใน dependency ที่ต้องแก้ไหม'],
+    new: ['Olympus ทำงานยังไงตั้งแต่การ์ดถึงผลเทส', 'ด่าน 0 ถึง 3 ต่างกันยังไง'],
+  };
+  const PAGE_SUGGEST = [[/^\/trace\//, 'การ์ดนี้ผ่านครบไหม มีอะไรขาด'], [/^\/monitor/, 'ตอนนี้ chain กำลังทำอะไรอยู่'],
+    [/^\/cards/, 'การ์ดไหนใช้เงินมากที่สุด เพราะอะไร'], [/^\/dashboards/, 'แดชบอร์ดไหนควรดูเรื่องอะไร']];
+  const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
+  const URL_ = location.protocol + '//' + location.hostname + ':' + (window.OLYMPUS_ASK_PORT || 8091) + '/ask';
+
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'text') e.textContent = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+    }
+    for (const c of kids) if (c != null) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return e;
+  }
+  const role = () => localStorage.getItem('olympus.role') || 'all';
+  const project = () => (document.getElementById('project') || document.getElementById('proj') || {}).value
+    || new URLSearchParams(location.search).get('project') || localStorage.getItem('olympus.project') || '';
+
+  /* What the person sees: the page may say it itself (window.olympusAskContext), else its visible text. */
+  function pageText() {
+    if (typeof window.olympusAskContext === 'function') { try { return String(window.olympusAskContext()); } catch (e) { } }
+    const parts = [];
+    for (const n of document.body.children) {
+      if (n.id === 'ask-drawer' || n.id === 'ask-fab' || n.tagName === 'SCRIPT' || n.tagName === 'STYLE') continue;
+      const t = (n.innerText || '').trim(); if (t) parts.push(t);
+    }
+    return (document.title + '\n' + parts.join('\n')).replace(/\n{3,}/g, '\n\n').slice(0, 6000);
+  }
+
+  /* An answer is text; URLs and /trace/ paths in it become links. */
+  function render(box, text) {
+    box.replaceChildren();
+    const re = /(https?:\/\/[^\s)\]>"']+|\/trace\/[A-Z][A-Z0-9]*-\d+)/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      box.append(text.slice(last, m.index));
+      box.append(el('a', { href: m[0], target: m[0].startsWith('http') ? '_blank' : '_self', rel: 'noopener', text: m[0] }));
+      last = m.index + m[0].length;
+    }
+    box.append(text.slice(last));
+  }
+
+  const fab = el('button', { id: 'ask-fab', type: 'button', class: 'ask-fab', 'aria-haspopup': 'dialog', 'aria-controls': 'ask-drawer' }, 'ถาม Apollo');
+  const sel = el('select', { id: 'ask-role', 'aria-label': 'ตอบในมุมของ' }, ...ROLES.map(r => el('option', { value: r[0], text: r[1] })));
+  const ta = el('textarea', { id: 'ask-q', rows: '3', maxlength: '800', placeholder: 'ถามเรื่องที่เห็นบนหน้านี้ หรือเรื่องของ Olympus' });
+  const send = el('button', { type: 'button', class: 'ask-send' }, 'ถาม');
+  const out = el('div', { class: 'ask-out', 'aria-live': 'polite' });
+  const sug = el('div', { class: 'ask-sug' });
+  const note = el('p', { class: 'ask-note' }, 'Apollo อ่านอย่างเดียว ตอบจากบันทึกของ Olympus พร้อมลิงก์ไปของจริง · ส่งสิ่งที่หน้านี้แสดงไปด้วยเพื่อให้เข้าใจบริบท');
+  const close = el('button', { type: 'button', class: 'ask-close', 'aria-label': 'ปิด' }, 'ปิด');
+  const drawer = el('aside', { id: 'ask-drawer', class: 'ask-drawer', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'ask-title', hidden: '' },
+    el('div', { class: 'ask-hd' }, el('h2', { id: 'ask-title', text: 'ถาม Apollo (คลังความรู้)' }), close),
+    el('label', { class: 'ask-row' }, 'ตอบในมุมของ ', sel), sug, ta,
+    el('div', { class: 'ask-row' }, send, el('span', { class: 'ask-note', text: 'Ctrl+Enter ส่ง' })), out, note);
+
+  function suggestions() {
+    const qs = [...(SUGGEST[sel.value] || SUGGEST.all)];
+    for (const [re, q] of PAGE_SUGGEST) if (re.test(location.pathname)) qs.unshift(q);
+    sug.replaceChildren(...qs.slice(0, 3).map(q => el('button', { type: 'button', class: 'ask-chip', onclick: () => { ta.value = q; ask(); } }, q)));
+  }
+  function open(q) {
+    sel.value = role(); suggestions(); drawer.hidden = false; fab.setAttribute('aria-expanded', 'true');
+    if (q) { ta.value = q; } ta.focus();
+    if (!local) { out.className = 'ask-out warn'; out.textContent = 'ถามได้จากเครื่องที่รัน Olympus เท่านั้น (เปิดหน้านี้ที่ http://127.0.0.1:8100)'; send.disabled = true; }
+  }
+  function shut() { drawer.hidden = true; fab.setAttribute('aria-expanded', 'false'); fab.focus(); }
+
+  async function ask() {
+    const q = ta.value.trim(); if (!q || send.disabled) return;
+    send.disabled = true; out.className = 'ask-out busy'; out.textContent = 'Apollo กำลังค้นบันทึก… (ปกติไม่เกินหนึ่งนาที)';
+    try {
+      const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, role: sel.value, page: location.pathname, project: project(), context: pageText() }) });
+      const d = await r.json();
+      out.className = 'ask-out' + (r.ok && d.ok !== false ? '' : ' warn');
+      render(out, r.ok ? d.answer : (d.error || ('ตอบไม่ได้ (' + r.status + ')')));
+    } catch (e) {
+      out.className = 'ask-out warn';
+      out.textContent = 'ติดต่อ Apollo ไม่ได้ — บริการถามตอบยังไม่เปิด (python -m a2a.ask) · watchdog จะเปิดให้ภายใน 15 นาที';
+    } finally { send.disabled = !local; }
+  }
+
+  fab.onclick = () => drawer.hidden ? open() : shut();
+  close.onclick = shut; send.onclick = ask;
+  sel.onchange = () => { localStorage.setItem('olympus.role', sel.value); suggestions(); };
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(); } });
+  drawer.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+  window.olympusAsk = open;
+  const CSS = `
+.ask-fab{position:fixed;right:20px;bottom:20px;z-index:50;min-height:44px;padding:0 18px;border-radius:22px;border:0;
+ background:var(--accent,#536d5b);color:var(--on-accent,#fff);font:600 15px Anuphan,system-ui,sans-serif;cursor:pointer;
+ box-shadow:0 2px 8px rgba(40,44,38,.25)}
+.ask-drawer{position:fixed;right:20px;bottom:76px;z-index:50;width:min(440px,calc(100vw - 40px));max-height:calc(100vh - 110px);
+ overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:6px;background:var(--panel,#f4f2ed);
+ color:var(--text,#2e302c);border:1px solid var(--line,#d8d5cb);box-shadow:0 6px 24px rgba(40,44,38,.22);
+ font:15px/1.55 Anuphan,system-ui,sans-serif}
+.ask-drawer[hidden]{display:none}
+.ask-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}.ask-hd h2{margin:0;font-size:16px}
+.ask-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.ask-drawer select,.ask-drawer textarea{font:inherit;color:inherit;background:var(--bg,#e6e3dc);border:1px solid var(--line,#d8d5cb);border-radius:4px;padding:6px 8px}
+.ask-drawer textarea{width:100%;box-sizing:border-box;resize:vertical}
+.ask-sug{display:flex;flex-wrap:wrap;gap:6px}
+.ask-chip{font:inherit;font-size:13px;padding:4px 10px;border-radius:14px;border:1px solid var(--line,#d8d5cb);background:var(--panel2,#ebe9e2);color:inherit;cursor:pointer;text-align:left}
+.ask-send{font:inherit;font-weight:600;min-height:36px;padding:0 16px;border-radius:4px;border:0;background:var(--accent,#536d5b);color:var(--on-accent,#fff);cursor:pointer}
+.ask-send:disabled{opacity:.55;cursor:default}
+.ask-close{font:inherit;font-size:14px;min-height:32px;padding:0 10px;border-radius:4px;border:1px solid var(--line,#d8d5cb);background:transparent;color:inherit;cursor:pointer}
+.ask-out{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px;padding:10px 12px;border-radius:4px;background:var(--bg,#e6e3dc);min-height:1em}
+.ask-out:empty{display:none}.ask-out.busy{color:var(--muted,#63665e)}.ask-out.warn{color:var(--wait-ink,#8a4f17)}
+.ask-out a{color:var(--accent-ink,#3e5646)}
+.ask-note{margin:0;font-size:12.5px;color:var(--muted,#63665e)}
+.ask-fab:focus-visible,.ask-drawer :focus-visible{outline:2px solid var(--accent,#536d5b);outline-offset:2px}`;
+  document.head.append(el('style', { id: 'ask-style' }, CSS));
+  const mount = () => document.body.append(fab, drawer);
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', mount) : mount();
+})();

@@ -71,9 +71,14 @@ def get_db_connection():
                     # "การ์ดใบนี้ใช้ token เท่าไหร่" ไม่ได้ทั้งที่ข้อมูลอยู่ตรงหน้า (เจอ 2026-08-04)
                     # ตัวเลขที่ถามบ่อยมี consult_agent_effort ตอบแบบ fixed query อยู่แล้ว —
                     # ตารางนี้เปิดไว้สำหรับคำถามที่ยังไม่มีรายงานสำเร็จรูป
+                    # OLY-68 (1 Jan 2027): the records the home page shows were out of reach — gate
+                    # verdicts, security findings, perf runs, the vulnerability KB's results and the
+                    # daily project metrics. All read-only (tool.sql_read_only).
                     include_tables=['jira_knowledge', 'test_runs', 'test_case_results',
                                     'jira_status_history', 'ticket_cycle_times',
-                                    'agent_token_usage'],
+                                    'agent_token_usage', 'gate_verdicts', 'security_findings',
+                                    'perf_runs', 'vuln_exposures', 'vuln_rounds', 'vuln_proofs',
+                                    'project_daily_metrics'],
                     view_support=True  # ticket_cycle_times เป็น VIEW
                 )
     return _CACHED_DB
@@ -379,6 +384,18 @@ def ask_tech_lead(question: str, epic_key: str = None) -> str:
 
 # หมายเหตุ: sync_ticket/sync_recent_tickets เคยหลุดจาก registry ตอน refactor (4c62082)
 # ทำให้ prompt โฆษณา tool ที่ loop เรียกไม่ได้ — ห้ามลบออกโดยไม่แก้ prompt ให้ตรงกัน
+def get_olympus_status(project: str = "") -> str:
+    """What waits for a person, what is in flight and why, the headline numbers — the home page's data."""
+    from core.olympus_facts import olympus_status
+    return olympus_status(project)
+
+
+def explain_olympus(topic: str) -> str:
+    """How Olympus works — an agent, a gate, a word on a page — from its own docs, with file:line."""
+    from core.olympus_facts import explain_olympus as _explain
+    return _explain(topic)
+
+
 TOOLS = {
     "ask_guru": ask_guru,
     "ask_database_analyst": ask_database_analyst,
@@ -389,16 +406,32 @@ TOOLS = {
     "sync_ticket": sync_ticket_to_knowledge_base,
     "sync_recent_tickets": sync_recent_tickets,
     "sync_codebase_to_graph": sync_codebase_to_graph,
-    "get_test_results": get_test_results
+    "get_test_results": get_test_results,
+    "get_olympus_status": get_olympus_status,
+    "explain_olympus": explain_olympus,
 }
 
 
 from core.guard_runtime import run_tool  # noqa: E402  (guardrails run from the role file)
 
 
+# Tools that WRITE the KB. A question asked from a page (a2a/ask.py sets APOLLO_READ_ONLY=1) only reads:
+# a person asking "what is ONODE-110?" must not re-sync an epic's codebase as a side effect (OLY-68).
+_WRITE_TOOLS = ("sync_ticket", "sync_recent_tickets", "sync_codebase_to_graph")
+
+
 def execute_tool_dynamic(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool_name not in TOOLS:
         return {"success": False, "output": f"Error: Unknown tool '{tool_name}'"}
+    if tool_name in _WRITE_TOOLS and os.getenv("APOLLO_READ_ONLY") == "1":
+        try:
+            from core import guard_fires
+            guard_fires.fired("tool.ask_read_only", outcome="block", agent="Apollo")
+        except Exception:  # noqa: BLE001 — recording never decides
+            pass
+        return {"success": False, "output": f"Refused (read-only question): `{tool_name}` changes the knowledge "
+                                            f"base, and a question asked from a page only reads. Answer from "
+                                            f"what the KB holds now, and say if it may be out of date."}
     try:
         func = TOOLS[tool_name]
         raw_result = str(func(**args))
@@ -479,6 +512,16 @@ You are equipped with a hybrid architecture. You must choose the correct tool ba
    - Keywords: "ผลรัน", "ผลเทส", "test result", "pass", "fail", "รอบล่าสุด", "build".
    - Returns the latest runs (build number, when, per-TC status, error messages).
    - NOT for test design/coverage — use search_test_cases_by_vector or get_ticket_automation_coverage for those.
+
+11. `get_olympus_status(project)`
+   - Use: the STATE OF OLYMPUS NOW — what waits for a person, which card is running or stuck and why,
+     delivered count, cost per card, whether the daemon and the regression are healthy.
+   - Keywords: "รออะไร", "ค้าง", "กำลังวิ่ง", "ติด", "เงียบ", "ต้องทำอะไร", "waiting", "stuck", "status".
+   - project: a Jira prefix (ONODE, OLY) or "" for the default.
+12. `explain_olympus(topic)`
+   - Use: HOW OLYMPUS WORKS — an agent (Themis, Athena…), a gate (ด่าน 0–3), a word on a page
+     (ai-merged, stalled, CONTRACT, Covers, red team), why a rule exists.
+   - Returns the paragraphs of Olympus's docs with `file:line` — cite them.
 
 RESPONSE FORMAT (JSON ONLY):
 { "action": "tool_name", "args": { ... } }

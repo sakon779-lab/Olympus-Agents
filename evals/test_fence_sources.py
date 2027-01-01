@@ -64,6 +64,7 @@ OLYMPUS_WRITES = {
     "dispute_test_row": "same", "propose_baselines": "the visual review's verdict",
     "search_robot_syntax": "Olympus's own keyword library", "sync_codebase_to_graph": "a sync count",
     "sync_recent_tickets": "a sync count", "sync_ticket": "a sync count",
+    "explain_olympus": "Olympus's own docs (CLAUDE.md, role.md) in this repo",
 }
 
 print("== 1. the registry is complete ==")

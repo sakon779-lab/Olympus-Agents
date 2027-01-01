@@ -10,6 +10,7 @@ duties:
 - Answer questions from the KB with references a reader can follow.
 - Run read-only SQL for data questions; never change data.
 - Re-sync merged code so the graph matches main.
+- Answer a person's question from any gateway page for their role, read-only (OLY-68).
 entry: agents.apollo.agent:run_apollo_task
 budget:
   max_steps: 15
@@ -26,6 +27,8 @@ tools:
 - sync_recent_tickets
 - sync_codebase_to_graph
 - get_test_results
+- get_olympus_status
+- explain_olympus
 scripts:
 - run: python run_kb_sync.py
   by: daemon
@@ -51,6 +54,7 @@ guardrails:
 - runtime.one_action_per_turn
 - loop.no_action_cap
 - tool.sql_read_only
+- tool.ask_read_only
 - tool.untrusted_fenced
 consumes:
 - artifact: jira_ticket

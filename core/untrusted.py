@@ -89,6 +89,8 @@ SOURCES = {
     "ask_apollo": "kb", "ask_guru": "kb", "ask_tech_lead": "kb", "ask_database_analyst": "kb",
     "search_test_cases_by_vector": "kb", "get_ticket_automation_coverage": "kb", "trace_code_impact": "kb",
     "get_test_results": "kb",
+    # the home page's data: card and PR titles people wrote, beside Olympus's own numbers (OLY-68)
+    "get_olympus_status": "card",
     # a file in a project repo — whoever can open a pull request wrote it
     "read_file": "repo", "read_source": "repo", "read_source_file": "repo", "get_design_system": "repo",
     # a program's output — the repo's code, the app under test, its data and its dependencies

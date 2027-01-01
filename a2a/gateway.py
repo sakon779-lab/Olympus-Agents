@@ -76,7 +76,7 @@ def index(request: Request):
     return {"service": "Olympus A2A Gateway", "agents": list(AGENT_CARDS),
             "event_types": list(CHOREOGRAPHY),
             "store": BUS.store.name, "choreography": "on" if CHOREOGRAPHY_ON else "off",
-            "endpoints": ["/home", "/home/data", "/monitor", "/cards", "/dashboards", "/trace/{key}", "/health", "/agents",
+            "endpoints": ["/home", "/home/data", "/ask.js", "/monitor", "/cards", "/dashboards", "/trace/{key}", "/health", "/agents",
                           "/agents/{name}/.well-known/agent.json",
                           "POST /events", "/events", "/events/deadletter",
                           "POST /webhooks/github"]}
@@ -256,6 +256,17 @@ def theme_css():
     return Response(_page("theme.css"), media_type="text/css")
 
 
+ASK_TAG = '<script src="/ask.js" defer></script>'
+
+
+@app.get("/ask.js")
+def ask_js():
+    """OLY-68: the "ask Apollo" box every page carries. It calls the ask service on the person's own
+    machine (127.0.0.1:8091, a2a/ask.py) — the gateway holds no LLM key and forwards nothing."""
+    from fastapi.responses import Response
+    return Response(_page("ask.js"), media_type="application/javascript")
+
+
 @app.get("/home", response_class=HTMLResponse)
 def home_page():
     """OLY-66: what waits for a person, what is in flight, the headline numbers — per role."""
@@ -412,7 +423,10 @@ def trace_page(key: str):
     p = _trace_file(key)
     if p:
         with open(p, encoding="utf-8") as f:
-            return f.read()
+            page = f.read()
+        # the trace page is a file the KB sync round writes; the ask box is added as it is served, so
+        # every page — old ones too — can be asked about (OLY-68)
+        return page.replace("</body>", ASK_TAG + "</body>", 1) if "</body>" in page else page + ASK_TAG
     k = _html.escape(key)
     return HTMLResponse(
         f"<!doctype html><meta charset=utf-8><title>{k}</title><body style='font:15px system-ui;padding:40px'>"

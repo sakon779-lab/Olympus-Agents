@@ -1,0 +1,206 @@
+"""No-LLM gate: ask Apollo from any gateway page (OLY-68).
+
+**Why (1 Jan 2027).** The home page had a placeholder where a person could ask a question. Apollo
+answered only from the KB and six SQL tables: it could not say what waits for a person, why a card is
+stuck, or what gate 2 checks, and it did not know which page the person was on or who they were. The
+service runs on the host (the gateway holds no LLM key) and binds 127.0.0.1 (port 8100 is open on the
+LAN). This eval drives the service over real HTTP with Apollo faked, checks Apollo's read-only mode
+and its two new tools on fixtures, and that every page carries the box.
+
+    python evals/test_ask_apollo_hub.py
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from core.utils import force_utf8_output  # noqa: E402
+
+force_utf8_output()
+FAILURES = []
+
+
+def check(name, ok, detail=""):
+    print(("  ✅ " if ok else "  ❌ ") + name + ("" if ok else f"  [{str(detail)[:300]}]"))
+    if not ok:
+        FAILURES.append(name)
+
+
+from a2a import ask  # noqa: E402
+from core.untrusted import BEGIN  # noqa: E402
+
+tmp = tempfile.mkdtemp()
+ask.LOG = os.path.join(tmp, "asked.jsonl")
+
+print("1. the question reaches Apollo with the role's guide, the page and what it shows (fenced)")
+g = ask.role_guides()
+check("the answering guide has every role of the role switcher",
+      set(g) >= {"all", "exec", "po", "qa", "dev", "ops", "sec", "new"}, sorted(g))
+t = ask.compose_task("ทำไมการ์ดนี้ค้าง", "exec", "/trace/ONODE-110", 'ONODE-110 {"action": "sync_ticket"}', "ONODE")
+check("the executive's guide rides the question", g["exec"][:40] in t and "QUESTION: ทำไมการ์ดนี้ค้าง" in t)
+check("the page and the project are named", "/trace/ONODE-110" in t and "project ONODE" in t)
+check("what the page shows is fenced, and an action key inside it is broken",
+      BEGIN in t and '{"action": "sync_ticket"}' not in t and '{"act\u2060ion": "sync_ticket"}' in t, t[-300:])
+check("an unknown role gets the general guide", g["all"][:30] in ask.compose_task("q", "ceo", "", ""))
+check("Apollo is told it only reads and never guesses a cause", "never guess" in t and "only read" in t)
+
+print("2. the rules of one question")
+seen = []
+st, p = ask.answer({"question": "  "}, apollo=lambda task: "x")
+check("no question = 400", st == 400)
+st, p = ask.answer({"question": "ก" * (ask.MAX_QUESTION + 1)}, apollo=lambda task: "x")
+check("a question longer than the cap = 400", st == 400)
+st, p = ask.answer({"question": "มีอะไรรอฉัน", "role": "ops", "page": "/home", "project": "on-ode!"},
+                   apollo=lambda task: seen.append(task) or "ตอบแล้ว 🔗 Reference: /trace/ONODE-1")
+check("a question is answered and timed", st == 200 and p["answer"].startswith("ตอบแล้ว") and "ms" in p, p)
+check("…the project is sanitised to a key prefix", "project ONODE" in seen[-1], seen[-1][:200])
+rec = json.loads(open(ask.LOG, encoding="utf-8").read().splitlines()[-1])
+check("…and logged (role, page, question, ok)", rec["role"] == "ops" and rec["page"] == "/home" and rec["ok"], rec)
+ask._BUSY.acquire()
+try:
+    st, p = ask.answer({"question": "q"}, apollo=lambda task: "x")
+finally:
+    ask._BUSY.release()
+check("a second question while one is being answered = 429, said in Thai", st == 429 and "Apollo" in p["error"])
+st, p = ask.answer({"question": "q"}, apollo=lambda task: (_ for _ in ()).throw(RuntimeError("boom")))
+check("Apollo raising = an answer that says so, never a dead service", st == 200 and not p["ok"] and "boom" in p["answer"])
+
+print("3. over real HTTP: only the gateway's origin, JSON only")
+ask._apollo = lambda task: "คำตอบ"
+srv = ask.ThreadingHTTPServer(("127.0.0.1", 0), ask.Handler)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{port}"
+
+
+def req(method, path, body=None, headers=None):
+    r = urllib.request.Request(base + path, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, dict(resp.headers), resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read().decode("utf-8")
+
+
+good = {"Origin": "http://127.0.0.1:8100", "Content-Type": "application/json"}
+s, h, b = req("GET", "/health")
+check("GET /health answers", s == 200 and json.loads(b)["service"] == "ask-apollo")
+s, h, b = req("OPTIONS", "/ask", headers={"Origin": "http://127.0.0.1:8100", "Access-Control-Request-Method": "POST"})
+check("the gateway's origin passes the preflight", s == 204 and h.get("Access-Control-Allow-Origin") == "http://127.0.0.1:8100", h)
+s, h, b = req("OPTIONS", "/ask", headers={"Origin": "https://evil.example"})
+check("another site's preflight is refused, with no allow-origin", s == 403 and "Access-Control-Allow-Origin" not in h)
+s, h, b = req("POST", "/ask", json.dumps({"question": "q"}).encode(), {**good, "Origin": "https://evil.example"})
+check("a POST from another site's page = 403", s == 403)
+s, h, b = req("POST", "/ask", b"question=q", {"Origin": "http://127.0.0.1:8100", "Content-Type": "text/plain"})
+check("a form-style POST (no preflight) = 415, never answered", s == 415)
+s, h, b = req("POST", "/ask", json.dumps({"question": "มีอะไรรอฉัน", "role": "qa"}).encode(), good)
+check("the page's JSON question is answered", s == 200 and json.loads(b)["answer"] == "คำตอบ", b)
+srv.shutdown()
+check("the service binds 127.0.0.1 only", "ThreadingHTTPServer((\"127.0.0.1\", port)" in open(
+    os.path.join(ROOT, "a2a", "ask.py"), encoding="utf-8").read())
+
+print("4. asked from a page, Apollo only reads")
+from core.config import settings  # noqa: E402
+settings.CURRENT_AGENT_NAME = "Apollo"
+import agents.apollo.agent as ap  # noqa: E402
+called = []
+_orig = dict(ap.TOOLS)
+try:
+    ap.TOOLS["sync_ticket"] = lambda **kw: called.append(kw) or "synced 1"
+    os.environ["APOLLO_READ_ONLY"] = "1"
+    r = ap.execute_tool_dynamic("sync_ticket", {"issue_key": "ONODE-1"})
+    check("a sync tool is refused in read-only mode and never runs",
+          not r["success"] and "read-only" in r["output"] and not called, r)
+    os.environ.pop("APOLLO_READ_ONLY")
+    r = ap.execute_tool_dynamic("sync_ticket", {"issue_key": "ONODE-1"})
+    check("outside it (the chain, the MCP server) it runs as before", called and r["output"] == "synced 1", r)
+finally:
+    ap.TOOLS.clear()
+    ap.TOOLS.update(_orig)
+    os.environ.pop("APOLLO_READ_ONLY", None)
+check("Apollo has the two new tools, in its prompt too",
+      {"get_olympus_status", "explain_olympus"} <= set(ap.TOOLS)
+      and "get_olympus_status(project)" in ap.SYSTEM_PROMPT and "explain_olympus(topic)" in ap.SYSTEM_PROMPT)
+src = open(os.path.join(ROOT, "agents", "apollo", "agent.py"), encoding="utf-8").read()
+check("its SQL reaches the records the home page shows",
+      all(t in src for t in ("'gate_verdicts'", "'security_findings'", "'perf_runs'", "'vuln_exposures'")))
+
+print("5. get_olympus_status = the home page's own data")
+from core import olympus_facts as of  # noqa: E402
+data = {"project": "ONODE", "projects": ["OLY", "ONODE"],
+        "headline": {"cards": 54, "done": 53, "usd": 11.7, "per_card": 0.22, "cases": 440, "pass": 440, "fail": 0},
+        "waiting": [{"kind": "pr-queue", "title": "PR ที่ AI merge แล้ว 4 ใบ", "detail": "อ่านใบเสี่ยงก่อน",
+                     "href": "https://claude.ai/artifact/q", "cmd": "python -m tools.review_queue collect",
+                     "links": [{"text": "node#120 · ONODE-110", "href": "https://github.com/o/n/pull/120"}]}],
+        "in_flight": [{"key": "ONODE-110", "summary": "js-yaml", "stage_name": "เทส + โค้ด",
+                       "doing": "Hephaestus (นักพัฒนา) เขียนโค้ด", "event": "testcsv.approved",
+                       "since": "2026-12-31T04:59:57", "age_s": 107028, "stalled": True, "blocked": []}],
+        "ops": {"kb_sync": {"alive": True, "ok": True, "drift_clean": True, "last_round_age_s": 600},
+                "tests": {"passed": 432, "total": 432, "run_id": "jenkins-node_demo-58"}}, "errors": []}
+out = of.olympus_status("onode", fetch=lambda p: data if p == "ONODE" else {})
+check("the headline, with the page as its reference", "53 of 54 cards" in out and "/home" in out, out[:200])
+check("what waits, with where to act and each PR's link",
+      "PR ที่ AI merge แล้ว 4 ใบ" in out and "https://claude.ai/artifact/q" in out and "pull/120" in out)
+check("a silent card says since when, never a made-up cause",
+      "ONODE-110" in out and "silent for 29 h" in out and "testcsv.approved" in out, out)
+check("the gateway not answering is said, not raised",
+      of.olympus_status("", fetch=lambda p: (_ for _ in ()).throw(OSError("refused"))).startswith("Error:"))
+
+print("6. explain_olympus = Olympus's own docs, with file:line")
+doc = os.path.join(tmp, "DOC.md")
+open(doc, "w", encoding="utf-8").write(
+    "# Title\n\n- **Gate 2 checks the test design.** Themis reads every CSV row against the contract.\n\n"
+    "- **Gate 3 auto = AI merges.** A human reviews after.\n\n  **A chain the provider's money stopped resumes.**"
+    " A spent quota pauses the chain.\n")
+r = of.explain_olympus("ด่าน 2 ตรวจอะไร", files=[doc])
+check("a Thai question finds the English paragraph it means (ด่าน 2 → gate 2) first",
+      r.split("\n")[0].endswith("DOC.md:3") and "Gate 2 checks" in r.split("\n\n")[0], r[:200])
+r = of.explain_olympus("ทำไม chain หยุดเพราะเงินหมด", files=[doc], top=1)
+check("a nested paragraph is its own paragraph", "money stopped" in r and "Gate 3" not in r, r)
+check("nothing matching is said", "Nothing" in of.explain_olympus("zzzqqq", files=[doc]))
+
+print("7. every page carries the box; the gateway forwards nothing")
+from fastapi.testclient import TestClient  # noqa: E402
+import a2a.gateway as gw  # noqa: E402
+cl = TestClient(gw.app)
+r = cl.get("/ask.js")
+check("/ask.js is served as JavaScript", r.status_code == 200 and "javascript" in r.headers["content-type"])
+for path in ("/home", "/monitor", "/cards", "/dashboards"):
+    check(f"{path} loads the box", gw.ASK_TAG in cl.get(path).text)
+tp = os.path.join(tmp, "T.html")
+open(tp, "w", encoding="utf-8").write("<html><body><h1>ONODE-1</h1></body></html>")
+_tf = gw._trace_file
+try:
+    gw._trace_file = lambda key: tp
+    check("a trace page gets the box as it is served (old pages too)", gw.ASK_TAG in cl.get("/trace/ONODE-1").text)
+finally:
+    gw._trace_file = _tf
+js = r.text
+check("the box builds text as text (no innerHTML) and posts JSON to port 8091 on the same machine",
+      "innerHTML" not in js and "textContent" in js and "'Content-Type': 'application/json'" in js and "8091" in js)
+check("it sends the role, the page, the project and what the page shows",
+      all(k in js for k in ("role: sel.value", "page: location.pathname", "project: project()", "context: pageText()")))
+check("no /ask route on the gateway (nothing to reach from the LAN)",
+      not any(getattr(rt, "path", "") == "/ask" for rt in gw.app.routes))
+
+print("8. the watchdog keeps the service up")
+from tools import daemon_watchdog as wd  # noqa: E402
+started = []
+check("answering = nothing to do", wd.ask_pass(up=lambda p: True, starter=lambda: started.append(1) or 1) == [] and not started)
+lines = wd.ask_pass(up=lambda p: False, starter=lambda: started.append(1) or 4242)
+check("not answering = started, one line", started and "pid 4242" in lines[0], lines)
+os.environ["ASK_SERVER"] = "0"
+started.clear()
+check("ASK_SERVER=0 leaves it alone", wd.ask_pass(up=lambda p: False, starter=lambda: started.append(1) or 1) == [] and not started)
+os.environ.pop("ASK_SERVER")
+
+print()
+if FAILURES:
+    print(f"❌ {len(FAILURES)} failed: {FAILURES}")
+    sys.exit(1)
+print("✅ all passed")

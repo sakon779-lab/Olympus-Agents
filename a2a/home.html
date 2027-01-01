@@ -21,6 +21,7 @@ h2{margin:0;font-size:18px;font-weight:600}
 .item .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 .item .body{flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:2px}
 .item .t{font-weight:600}.item .d{color:var(--text2);font-size:14px;overflow-wrap:anywhere}
+.linkish{font:inherit;text-align:left;background:none;border:0;padding:2px 0;color:var(--accent-ink);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .item .acts{display:flex;flex-wrap:wrap;gap:8px}
 .item .links{margin:4px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:14px}
 .item .links a{color:var(--accent);overflow-wrap:anywhere}
@@ -103,8 +104,7 @@ td.key{white-space:nowrap;font-weight:500}
 <aside><section class="panel ask" aria-labelledby="ask-h">
   <div class="hd"><h2 id="ask-h" style="font-size:16px">ถาม Apollo <span class="muted" style="font-weight:400">(คลังความรู้)</span></h2>
   <span class="muted">ถามเป็นภาษาคน ได้คำตอบพร้อมลิงก์ไปของจริง</span></div>
-  <div class="bd"><p class="chip warn" style="align-self:flex-start;white-space:normal">ยังไม่เปิดใช้ — กำลังต่อสายในการ์ด OLY-67</p>
-  <span class="muted">คำถามที่คนในมุมนี้ถามบ่อย (จะกดถามได้เมื่อเปิดใช้)</span><ul id="asks"></ul></div>
+  <div class="bd"><span class="muted">คำถามที่คนในมุมนี้ถามบ่อย — กดเพื่อถาม หรือใช้ปุ่ม "ถาม Apollo" มุมขวาล่างได้ทุกหน้า</span><ul id="asks"></ul></div>
 </section></aside>
 </div>
 <script>
@@ -228,7 +228,7 @@ function render(){
  const r=ROLES.find(x=>x[0]===role);
  $('roles').replaceChildren(...ROLES.map(x=>{const b=el('button',{type:'button','aria-pressed':String(x[0]===role),text:x[1]});b.onclick=()=>{role=x[0];localStorage.setItem('olympus.role',role);render();};return b;}));
  $('q').textContent=r[2];$('sub').textContent=r[3];
- $('asks').replaceChildren(...r[4].map(q=>el('li',{text:q})));
+ $('asks').replaceChildren(...r[4].map(q=>{const b=el('button',{type:'button',class:'linkish',text:q});b.onclick=()=>window.olympusAsk&&window.olympusAsk(q);return el('li',{},b);}));
  if(!D)return;
  $('tiles').replaceChildren(...tilesFor(role));
  for(const s of['wait','flight','exec','panel','new','done'])$('sec-'+s).hidden=!SHOW[role].includes(s);
@@ -244,4 +244,4 @@ async function load(p){
 $('project').onchange=e=>{localStorage.setItem('olympus.project',e.target.value);load(e.target.value);};
 render();load(new URLSearchParams(location.search).get('project')||localStorage.getItem('olympus.project')||'');
 setInterval(()=>load($('project').value),60000);
-</script></body></html>
+</script><script src="/ask.js" defer></script></body></html>

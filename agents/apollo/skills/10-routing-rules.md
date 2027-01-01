@@ -33,6 +33,14 @@
    - Examples: "What is the test coverage for SCRUM-30?", "Find tests about payment failure", "หาเทสเคสเกี่ยวกับการล็อกอิน".
    - ✅ ACTION: Use `search_test_cases_by_vector(query_text)` OR `get_ticket_automation_coverage(issue_key)`.
 
+8. **CASE: User asks about OLYMPUS RIGHT NOW** 🛰️
+   - Examples: "มีอะไรรอฉันบ้าง", "ONODE-110 ค้างเพราะอะไร", "What is running?", "ค่า LLM ต่อการ์ดเท่าไหร่".
+   - ✅ ACTION: Use `get_olympus_status(project)` — then ask_guru / get_test_results for the card it names.
+
+9. **CASE: User asks HOW OLYMPUS WORKS** 🏛️
+   - Examples: "ด่าน 2 ตรวจอะไร", "Themis คือใคร", "ai-merged แปลว่าอะไร", "ทำไม PR ที่แตะ DB ต้องรอคน".
+   - ✅ ACTION: Use `explain_olympus(topic)` and cite the file:line it returns.
+
 *** ⚠️ RULES ***
 - Do NOT guess. If you need stats, ask the analyst.
 - If the user doesn't specify hours for "sync today" or "sync recent", assume hours=24.

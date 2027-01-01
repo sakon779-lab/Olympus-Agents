@@ -639,6 +639,32 @@ def check(now: float = None, starter=start, killer=_kill_tree, notifier=notify,
     return out
 
 
+def _ask_up(port: int) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:   # noqa: S310
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ask_start() -> int:
+    from core import detached
+    return detached.spawn(["-m", "a2a.ask"], os.path.join(ROOT, "logs", "ask", "server.log"), cwd=ROOT)
+
+
+def ask_pass(up=None, starter=None) -> list:
+    """The ask-Apollo service (a2a/ask.py, OLY-68) answers, or is started. Not a daemon whose absence
+    loses work — no incident, one line. `ASK_SERVER=0` leaves it alone."""
+    if os.getenv("ASK_SERVER", "1") == "0":
+        return []
+    port = int(os.getenv("ASK_PORT") or 8091)
+    if (up or _ask_up)(port):
+        return []
+    pid = (starter or _ask_start)()
+    return [f"ask service did not answer on 127.0.0.1:{port} — started (pid {pid})"]
+
+
 def brief() -> str:
     """For the SessionStart hook: nothing when all is well, else what a person must hear."""
     lines = []
@@ -733,7 +759,7 @@ def main(argv=None) -> int:
         for r in rows:
             print(f"  {r['at']} {r['daemon']} {r['what']} {_human(r.get('quiet_s'))} → {r['action']} pid {r.get('new_pid')}")
         return 0
-    for line in check():
+    for line in check() + ask_pass():
         print(line)
     return 0
 

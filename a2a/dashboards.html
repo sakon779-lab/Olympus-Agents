@@ -39,4 +39,4 @@ async function load(){
  $('jobnote').textContent=d.jobs_from==='files'?'Jenkins ไม่ตอบ — แสดงเฉพาะ job ที่นิยามในรีโปนี้ ไม่มีสถานะ':'สถานะจาก Jenkins: เขียว = ผ่าน · เหลือง = UNSTABLE · แดง = ล้ม';
 }
 load().catch(e=>{$('dash').textContent='โหลดไม่ได้: '+e});
-</script></body></html>
+</script><script src="/ask.js" defer></script></body></html>

@@ -1039,6 +1039,20 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `evals/test_cards_hub.py`. The Live page lost the retired merge watcher's chip. Every item has a button to where a
   person acts (1 Jan 2027: the ai-merged queue had none) — the review queue page with each PR linked, the card on the
   board (`JIRA_URL`, the address only, passed to the container), the PR, the trace page. `evals/test_hub_home.py`.
+- **Ask Apollo from any page (1 Jan 2027, OLY-68, `a2a/ask.py`, `a2a/ask.js`).** Every gateway page — home, Live, cards,
+  dashboards, each trace page (the box is added as the file is served) — has an "ถาม Apollo" button. The question goes
+  with the asker's role (the home page's switcher), the project and what the page shows (its visible text, or the
+  page's own `window.olympusAskContext()`), fenced for Apollo (outsiders wrote the card titles on it). The answering
+  guide per role is `a2a/ask_roles.md` — words, not code. The service runs on the HOST at 127.0.0.1:8091 (`python -m
+  a2a.ask`; the watchdog starts it when `/health` does not answer, `ASK_SERVER=0` off): the gateway holds no LLM key
+  and its port 8100 is open on the LAN, so the page calls the host directly and nothing can be asked from another
+  machine. Only the gateway's origin, JSON only (no preflight-free form POST from another site), one question at a
+  time, every question logged to `logs/ask/asked.jsonl`. Asked from a page Apollo only reads (`APOLLO_READ_ONLY=1`,
+  `tool.ask_read_only`: its sync tools are refused). Apollo gained `get_olympus_status` (the home page's own data:
+  what waits, what runs and since when — `core/olympus_facts.py`), `explain_olympus` (the paragraphs of CLAUDE.md and
+  every role.md that match, with `file:line`; Thai words for Olympus's parts are mapped to the docs' English), and
+  its SQL now reaches gate_verdicts, security_findings, perf_runs, vuln_* and project_daily_metrics.
+  `evals/test_ask_apollo_hub.py` (the service over real HTTP, Apollo faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is
