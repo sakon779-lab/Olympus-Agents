@@ -41,6 +41,12 @@
    - Examples: "ด่าน 2 ตรวจอะไร", "Themis คือใคร", "ai-merged แปลว่าอะไร", "ทำไม PR ที่แตะ DB ต้องรอคน".
    - ✅ ACTION: Use `explain_olympus(topic)` and cite the file:line it returns.
 
+11. **CASE: User asks what a GATE decided, a FINDING, a VULNERABILITY or a PERF run** 🗂️
+   - Examples: "ด่าน 3 ปฏิเสธการ์ดไหนล่าสุด เพราะอะไร", "มี finding ที่ยังเปิดอยู่ไหม", "p95 ของ POST /passes เป็นยังไง".
+   - ✅ ACTION: Use `ask_database_analyst` — tables gate_verdicts (issue_key, gate 'gate0'..'gate3', engine, verdict,
+     reasons, decided_at), security_findings, vuln_exposures / vuln_rounds / vuln_proofs, perf_runs. The KB's text
+     search (ask_guru) does not hold these records.
+
 10. **CASE: User asks about PAST TEST FAILURES** 🔴
    - Examples: "เทสรอบที่ fail ล่าสุดเรื่องอะไร", "regression เคยแดงเมื่อไหร่", "What broke the suite last time?".
    - ✅ ACTION: Use `get_recent_failures(project, runs)` — never answer "no failure on record" from the current state.

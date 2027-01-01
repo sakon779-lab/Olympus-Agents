@@ -228,6 +228,8 @@ check("a topic needs the tool whose record holds it: gate verdicts are SQL, a KB
 check("a past question on no known topic needs any record tool",
       ask.looked_gap("การ์ดนี้เคยแก้ไขเมื่อไหร่", "ไม่พบบันทึก", ["ask_guru"]) == ""
       and ask.looked_gap("การ์ดนี้เคยแก้ไขเมื่อไหร่", "ไม่พบบันทึก", ["get_olympus_status"]) != "")
+check("'I do not know' counts as saying it is not there",
+      ask.looked_gap("ด่าน 3 ปฏิเสธการ์ดไหนล่าสุด", "ผมไม่รู้คำตอบที่แน่ชัด", ["ask_guru"]) != "")
 check("a round whose tools cannot be read is not judged", ask.looked_gap("fail ล่าสุด", "ไม่มีบันทึก", None) == "")
 
 print("6d. 👍/👎: recorded by answer id, the latest vote counts, the report lists every 👎 with its question")

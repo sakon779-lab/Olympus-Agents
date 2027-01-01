@@ -65,6 +65,8 @@ TOPICS = [
      "ask_database_analyst on perf_runs"),
 ]
 _ABSENT = re.compile(r"ไม่มี(?:บันทึก|ข้อมูล|ประวัติ|รอบ|เคส|การ)|ไม่พบ|ไม่เจอ|ยังไม่เคย|ไม่เคย|ไม่ได้เก็บ|บอกไม่ได้|"
+                     r"ไม่รู้|ไม่ทราบ|ยืนยัน(?:ได้)?ไม่ได้|ไม่(?:ได้|สามารถ)ยืนยัน|ไม่แน่ใจ|"
+                     r"(?:do not|don't) know|not sure|unknown|"
                      r"no (?:record|data|history|failure)|not on record|nothing (?:on record|recorded)|"
                      r"never (?:failed|been|ran|run|recorded)|(?:can ?not|cannot|couldn't|could not) (?:find|tell)", re.I)
 
