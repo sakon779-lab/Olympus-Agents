@@ -819,17 +819,8 @@ def _decide(card: str, es: List[Dict]) -> Tuple[bool, str]:
 
 
 def _spawn(args: List[str], log_name: str) -> None:
-    import sys
-    log_dir = os.path.join(ROOT, "logs", "chain")
-    os.makedirs(log_dir, exist_ok=True)
-    flags = 0
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP \
-            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-    with open(os.path.join(log_dir, log_name), "ab") as out:
-        subprocess.Popen([sys.executable, *args], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, creationflags=flags,
-                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    from core import detached          # outlives the Jenkins build that runs the round (OLY-67)
+    detached.spawn(args, os.path.join(ROOT, "logs", "chain", log_name), cwd=ROOT)
 
 
 def _start_chain(card: str) -> Tuple[bool, str]:

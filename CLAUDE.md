@@ -1150,7 +1150,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `--security-nightly`, marks the day). Jobs run in THIS checkout via `OLYMPUS_HOME` from the agent's environment —
   never a container copy (Olympus-QA-Sync's job-level `EMBEDDING_MODEL=nomic` drifted 7 weeks). The agent
   (`tools/jenkins_agent.py run`, secret fetched per start, passed as `@file`) is what the watchdog keeps alive in
-  that mode; the rounds are only watched (`late` = alarm once per outage, nothing started).   The agent has its OWN scheduled task `Olympus-Jenkins-Agent` (`python -m tools.jenkins_agent install`, a person
+  that mode; the rounds are only watched (`late` = alarm once per outage, nothing started).
+  **What a round starts outlives the build (1 Jan 2027, OLY-67, `core/detached.py`).** Jenkins kills every process
+  that carries the build's cookie (`JENKINS_NODE_COOKIE`, `BUILD_ID`) when the build ends, whatever process group or
+  job it breaks away into: ONODE-110's vuln fix chain, started by the round at 04:58 on 31 Dec 2026, died at
+  05:00:15.7 — the millisecond KB-Sync #1985 finished — and the home page showed it silent for 30 h. The vuln fix
+  chain, Ares's proof and a paused chain's resume now start through `detached.spawn`, which leaves those variables
+  behind. `evals/test_detached_outlives_build.py` (a real child).   The agent has its OWN scheduled task `Olympus-Jenkins-Agent` (`python -m tools.jenkins_agent install`, a person
   runs it once): at logon + every 5 min (ignored while running), restart on failure, no time limit; the watchdog
   starts that task instead of a child of itself — as its child the agent sat in a job object and a Claude app
   restart killed it (11 Nov 2026, 17:15). `evals/test_jenkins_host.py`.

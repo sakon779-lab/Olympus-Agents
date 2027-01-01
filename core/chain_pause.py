@@ -152,16 +152,9 @@ def _card_done(key: str) -> bool:
 
 
 def _spawn(key: str) -> None:
-    log_dir = os.path.join(ROOT, "logs", "chain")
-    os.makedirs(log_dir, exist_ok=True)
-    flags = 0
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP \
-            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-    with open(os.path.join(log_dir, f"resumed_{key}.log"), "ab") as out:
-        subprocess.Popen([sys.executable, os.path.join(ROOT, "run_fullchain.py"), key, "--resume-paused"],
-                         cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         creationflags=flags, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    from core import detached          # outlives the Jenkins build that runs the round (OLY-67)
+    detached.spawn([os.path.join(ROOT, "run_fullchain.py"), key, "--resume-paused"],
+                   os.path.join(ROOT, "logs", "chain", f"resumed_{key}.log"), cwd=ROOT)
 
 
 def resume_pass(now: float = None, ask=None, spawn=None, done=None, lock_held=None) -> List[str]:
