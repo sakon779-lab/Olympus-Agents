@@ -34,22 +34,31 @@ logger = logging.getLogger("SyncStatusHistory")
 # New columns go LAST: CREATE OR REPLACE VIEW may add columns, never reorder them.
 VIEW_DDL = """
 CREATE OR REPLACE VIEW ticket_cycle_times AS
-SELECT h.issue_key,
+WITH s AS (
+    SELECT issue_key, MIN(changed_at) FILTER (WHERE new_value = 'In Progress') AS started_at
+    FROM jira_status_history
+    WHERE field_changed = 'status'
+    GROUP BY issue_key
+)
+SELECT s.issue_key,
        k.summary,
        k.story_point,
-       MIN(h.changed_at) FILTER (WHERE h.new_value = 'In Progress') AS started_at,
-       MAX(h.changed_at) FILTER (WHERE h.new_value = 'Done')        AS done_at,
-       ROUND((EXTRACT(EPOCH FROM (
-           MAX(h.changed_at) FILTER (WHERE h.new_value = 'Done')
-         - MIN(h.changed_at) FILTER (WHERE h.new_value = 'In Progress')
-       )) / 86400.0)::numeric, 2) AS cycle_days,
+       s.started_at,
+       d.done_at,
+       ROUND((EXTRACT(EPOCH FROM (d.done_at - s.started_at)) / 86400.0)::numeric, 2) AS cycle_days,
        k.issue_type,
        EXISTS (SELECT 1 FROM jira_knowledge p
                WHERE p.issue_key = k.parent_key AND p.issue_type IS DISTINCT FROM 'Epic') AS is_subtask
-FROM jira_status_history h
-JOIN jira_knowledge k ON k.issue_key = h.issue_key
-WHERE h.field_changed = 'status'
-GROUP BY h.issue_key, k.summary, k.story_point, k.issue_type, k.parent_key
+FROM s
+JOIN jira_knowledge k ON k.issue_key = s.issue_key
+-- the FIRST Done after work started: a card moved between projects (SCRUM -> OLY, 11 Nov 2026) was
+-- set back to To Do and Done again in a minute, and "last Done" read a one-day card as 330 days
+LEFT JOIN LATERAL (
+    SELECT MIN(h.changed_at) AS done_at
+    FROM jira_status_history h
+    WHERE h.issue_key = s.issue_key AND h.field_changed = 'status' AND h.new_value = 'Done'
+      AND (s.started_at IS NULL OR h.changed_at >= s.started_at)
+) d ON true
 """
 
 

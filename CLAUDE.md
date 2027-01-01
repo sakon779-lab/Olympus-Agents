@@ -1080,6 +1080,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   lookback>` (step `cycle`, Jira `status CHANGED AFTER`; `--project P` backfills, skipping the KB's own
   `<KEY>-DESIGN/-DEPLOY` rows), and the view carries `issue_type` + `is_subtask` (parent is not an Epic) so the panels
   count stories. ONODE does not estimate, so velocity shows cards done per week beside story points.
+  Cycle time = first In Progress → the FIRST Done after it: the SCRUM→OLY move (11 Nov 2026) set every moved card
+  back to To Do and Done again, and "last Done" read one-day cards as 330 days. DECO and MVPIT move cards To Do →
+  Done directly, so they have no cycle time to show.
   `evals/test_status_history_sync.py` (scratch database, Jira faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
