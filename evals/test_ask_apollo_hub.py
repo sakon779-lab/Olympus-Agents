@@ -164,6 +164,26 @@ r = of.explain_olympus("ทำไม chain หยุดเพราะเงิ�
 check("a nested paragraph is its own paragraph", "money stopped" in r and "Gate 3" not in r, r)
 check("nothing matching is said", "Nothing" in of.explain_olympus("zzzqqq", files=[doc]))
 
+print("6b. get_recent_failures = the KB's failed runs, with what merged just before")
+fake_run = [{"run": {"run_id": "olympus-9f27eed5", "source": "olympus", "started_at": "2026-12-26T08:21:11+00:00",
+                     "total": 430, "failed": 2, "infra_failure": False},
+             "cases": [{"uid": "ONODE-72::TC-001", "title": "cancel an ACTIVE pass"},
+                       {"uid": "ONODE-86::TC-001", "title": "read the cancellation"}],
+             "green_at": "2026-12-26T10:05:00+00:00", "green_run": "olympus-fe1ce7e9"}]
+seen_p = []
+out = of.recent_failures("onode", 2, graph=lambda p, n: seen_p.append((p, n)) or fake_run,
+                         errors=lambda r: {"ONODE-72::TC-001": "expected 200, got 500"},
+                         merged=lambda p, at: ["ac608ef 15:19 Merge pull request #115"] if p == "ONODE" else [])
+check("the run is told in Bangkok time, with its cards and cases", "2026-12-26 15:21 Bangkok" in out
+      and "ONODE-72 (1)" in out and "ONODE-86::TC-001" in out and seen_p == [("ONODE", 2)], out)
+check("the error text while it is kept, and when the suite was green again",
+      "expected 200, got 500" in out and "green again: 2026-12-26 17:05" in out)
+check("what merged just before is named as a lead, not proof", "#115" in out and "a lead, not proof" in out)
+check("no failed run = said", "No test run" in of.recent_failures("", graph=lambda p, n: []))
+check("the ask service tells Apollo the current state never shows the past",
+      "get_recent_failures" in ask.compose_task("q") and "never shows the past" in ask.compose_task("q"))
+check("Apollo has the tool", "get_recent_failures" in ap.TOOLS and "get_recent_failures(project, runs)" in ap.SYSTEM_PROMPT)
+
 print("7. every page carries the box; the gateway forwards nothing")
 from fastapi.testclient import TestClient  # noqa: E402
 import a2a.gateway as gw  # noqa: E402

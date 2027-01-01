@@ -58,8 +58,10 @@ def compose_task(question: str, role: str = "all", page: str = "", context: str 
              "HOW TO ANSWER: in the language of the question (Thai if it is in Thai). The answer first, in a "
              "few short lines; then what it rests on as 🔗 references a person can open (a URL, a file:line, "
              "a card key, a PR). Use get_olympus_status for what is waiting, running or stuck now and "
-             "explain_olympus for how Olympus works. If the records do not say, say you do not know — never "
-             "guess a cause. You only read here: nothing you do may change the knowledge base."]
+             "explain_olympus for how Olympus works, get_recent_failures for test runs that failed in the past. "
+             "Before you say a record does not exist, look with the tool that keeps it — the current state "
+             "never shows the past. If the records do not say, say you do not know — never guess a cause. You "
+             "only read here: nothing you do may change the knowledge base."]
     if context:
         parts.append("WHAT THE PAGE SHOWS NOW (the person is looking at this; use it to understand 'this', "
                      "'here', 'that card'):\n" + fence(context[:MAX_CONTEXT], "page", page or "gateway page"))

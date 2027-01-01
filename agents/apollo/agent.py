@@ -396,6 +396,12 @@ def explain_olympus(topic: str) -> str:
     return _explain(topic)
 
 
+def get_recent_failures(project: str = "", runs: int = 3) -> str:
+    """The newest test runs that had red cases: which cases, when green again, what merged just before."""
+    from core.olympus_facts import recent_failures
+    return recent_failures(project, runs)
+
+
 TOOLS = {
     "ask_guru": ask_guru,
     "ask_database_analyst": ask_database_analyst,
@@ -409,6 +415,7 @@ TOOLS = {
     "get_test_results": get_test_results,
     "get_olympus_status": get_olympus_status,
     "explain_olympus": explain_olympus,
+    "get_recent_failures": get_recent_failures,
 }
 
 
@@ -522,6 +529,12 @@ You are equipped with a hybrid architecture. You must choose the correct tool ba
    - Use: HOW OLYMPUS WORKS — an agent (Themis, Athena…), a gate (ด่าน 0–3), a word on a page
      (ai-merged, stalled, CONTRACT, Covers, red team), why a rule exists.
    - Returns the paragraphs of Olympus's docs with `file:line` — cite them.
+13. `get_recent_failures(project, runs)`
+   - Use: PAST test runs that had red cases — "รอบที่ fail ล่าสุด", "เคยแดงเมื่อไหร่", "พังล่าสุดเพราะอะไร",
+     "last failing run". The KB keeps every run; get_olympus_status shows only NOW, so it can never say
+     that no failure is on record.
+   - Returns each run's failed cases by card, when it was green again, and what merged on main just before
+     (a lead to name as such, not proof of the cause).
 
 RESPONSE FORMAT (JSON ONLY):
 { "action": "tool_name", "args": { ... } }

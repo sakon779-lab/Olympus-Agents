@@ -91,6 +91,8 @@ SOURCES = {
     "get_test_results": "kb",
     # the home page's data: card and PR titles people wrote, beside Olympus's own numbers (OLY-68)
     "get_olympus_status": "card",
+    # test case titles the agents wrote from cards, commit subjects from the project repo
+    "get_recent_failures": "kb",
     # a file in a project repo — whoever can open a pull request wrote it
     "read_file": "repo", "read_source": "repo", "read_source_file": "repo", "get_design_system": "repo",
     # a program's output — the repo's code, the app under test, its data and its dependencies

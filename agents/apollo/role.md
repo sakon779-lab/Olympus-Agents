@@ -29,6 +29,7 @@ tools:
 - get_test_results
 - get_olympus_status
 - explain_olympus
+- get_recent_failures
 scripts:
 - run: python run_kb_sync.py
   by: daemon

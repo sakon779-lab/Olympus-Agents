@@ -14,7 +14,7 @@ import json
 import os
 import re
 import urllib.request
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATEWAY = os.getenv("A2A_GATEWAY_URL") or "http://127.0.0.1:8100"
@@ -159,4 +159,118 @@ def explain_olympus(topic: str, top: int = 3, files: Optional[List[str]] = None)
     out = []
     for score, rel, line, text in scored[:top]:
         out.append(f"🔗 Reference: {rel}:{line}\n{text[:1400]}" + (" …" if len(text) > 1400 else ""))
+    return "\n\n".join(out)
+
+
+# ---------------------------------------------------------------- the test runs that failed
+
+def _bkk(iso: str) -> str:
+    """An ISO time (UTC in the graph) as Bangkok local, the time a person here reads."""
+    import datetime as _dt
+    try:
+        t = _dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        return t.astimezone(_dt.timezone(_dt.timedelta(hours=7))).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(iso)
+
+
+def _graph_failures(project: str, runs: int) -> List[dict]:
+    """The newest TestRuns with failed cases (the KB keeps every run; Postgres keeps ~1000 case rows)."""
+    from neo4j import GraphDatabase
+    from core.config import settings
+    d = GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
+    try:
+        with d.session() as s:
+            q = """MATCH (r:TestRun)-[e:EXECUTED]->(tc:TestCase) WHERE toUpper(e.status) IN ['FAIL','FAILED']
+                   AND ($p = '' OR tc.tc_uid STARTS WITH $p + '-')
+                   WITH r, collect({uid: tc.tc_uid, title: tc.title, file: tc.robot_file}) AS cases
+                   ORDER BY r.started_at DESC LIMIT $n
+                   OPTIONAL MATCH (g:TestRun) WHERE g.started_at > r.started_at AND g.failed = 0
+                   WITH r, cases, g ORDER BY g.started_at
+                   WITH r, cases, collect(g)[0] AS green
+                   RETURN properties(r) AS run, cases, green.started_at AS green_at, green.run_id AS green_run
+                   ORDER BY run.started_at DESC"""
+            return [dict(x) for x in s.run(q, p=project, n=runs)]
+    finally:
+        d.close()
+
+
+def _errors_of(run_id: str) -> Dict[str, str]:
+    """tc_uid -> the error text, while Postgres still keeps the run (its retention is ~1000 case rows)."""
+    try:
+        import sqlalchemy as sa
+        from core.config import settings
+        e = sa.create_engine(settings.DATABASE_URI)
+        with e.connect() as c:
+            rows = c.execute(sa.text("SELECT tc_uid, error_message FROM test_case_results WHERE run_id = :r "
+                                     "AND upper(status) IN ('FAIL','FAILED') AND error_message IS NOT NULL"),
+                             {"r": run_id}).fetchall()
+        return {r[0]: r[1] for r in rows}
+    except Exception:  # noqa: BLE001 — no error text is not an error
+        return {}
+
+
+def _merged_before(project: str, started_iso: str, minutes: int = 90) -> List[str]:
+    """Commits that reached the project's main in the `minutes` before a run — a lead, never proof."""
+    import datetime as _dt
+    import subprocess
+    from core.config import env_value, settings
+    if not project or not env_value(f"DEV_REPO_URL_{project}"):
+        return []
+    repo = settings.workspace_for("Apollo", f"{project}-1")
+    try:
+        t = _dt.datetime.fromisoformat(str(started_iso).replace("Z", "+00:00"))
+        since = (t - _dt.timedelta(minutes=minutes)).isoformat()
+        out = subprocess.run(["git", "-C", repo, "log", "origin/main", "--first-parent", f"--since={since}",
+                              f"--until={t.isoformat()}", "--format=%h|%cI|%s"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=20)
+        rows = [ln.split("|", 2) for ln in out.stdout.splitlines() if ln.count("|") >= 2]
+        return [f"{h} {_bkk(when)[-5:]} {subj}" for h, when, subj in rows][:8]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, errors: Callable = None,
+                    merged: Callable = None) -> str:
+    """The newest test runs that had red cases: when, which cases of which cards, their error text while
+    it is kept, when the suite was green again, and what merged on main just before. 1 Jan 2027 (OLY-68):
+    asked "what was the last failing run about", Apollo looked only at the current (green) state and said
+    no failure was on record — 468 runs were in the KB, the newest red one the ONODE-102 double-key merge."""
+    project = re.sub(r"[^A-Z0-9]", "", (project or "").upper())
+    runs = max(1, min(int(runs or 3), 10))
+    try:
+        found = (graph or _graph_failures)(project, runs)
+    except Exception as e:                                          # noqa: BLE001
+        return f"Error: the KB's test runs could not be read ({str(e)[:160]})."
+    if not found:
+        return f"No test run in the KB has a failed case{' of ' + project if project else ''}."
+    out = []
+    for f in found:
+        r, cases = f["run"], f["cases"]
+        cards: Dict[str, int] = {}
+        for c in cases:
+            k = str(c.get("uid") or "").split("::")[0]
+            cards[k] = cards.get(k, 0) + 1
+        errs = (errors or _errors_of)(r.get("run_id"))
+        head = (f"RUN {r.get('run_id')} ({r.get('source')}) at {_bkk(r.get('started_at'))} Bangkok: "
+                f"{r.get('failed')} of {r.get('total')} failed" + (" — marked an INFRASTRUCTURE failure"
+                                                                   if r.get("infra_failure") else ""))
+        lines = [head, "  cards hit: " + ", ".join(f"{k} ({n})" for k, n in sorted(cards.items(), key=lambda x: -x[1]))]
+        for c in cases[:20]:
+            lines.append(f"  - {c.get('uid')}: {str(c.get('title') or '')[:110]}"
+                         + (f"\n      error: {errs[c['uid']][:220]}" if errs.get(c.get("uid")) else ""))
+        if len(cases) > 20:
+            lines.append(f"  … {len(cases) - 20} more")
+        if not errs:
+            lines.append("  (the error text of this run is no longer kept: Postgres keeps the newest ~1000 case rows)")
+        lines.append(f"  green again: {_bkk(f['green_at'])} ({f['green_run']})" if f.get("green_at")
+                     else "  not green again since (no later run without failures)")
+        projs = sorted({k.split("-")[0] for k in cards if "-" in k})
+        for p in projs:
+            m = (merged or _merged_before)(p, r.get("started_at"))
+            if m:
+                lines.append(f"  merged on {p} main in the 90 min before (a lead, not proof): " + " | ".join(m))
+        for k in list(cards)[:4]:
+            lines.append(f"  🔗 Reference: {GATEWAY}/trace/{k}")
+        out.append("\n".join(lines))
     return "\n\n".join(out)
