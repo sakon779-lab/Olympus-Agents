@@ -1054,9 +1054,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   its SQL now reaches gate_verdicts, security_findings, perf_runs, vuln_* and project_daily_metrics.
   Same day, asked "what was the last failing run about", Apollo looked only at the current (green) state and said no
   failure was on record: Postgres keeps ~1000 case rows (about 3 regressions, the user's retention), the KB keeps every
-  run (468) without error text. `get_recent_failures` reads the KB's failed runs (cases by card, when green again),
+  run (468) and every failed case's error on its EXECUTED edge. `get_recent_failures` reads the KB's failed runs (cases by card, their errors, when green again),
   their error text while Postgres still has it, and what merged on the project's main in the 90 minutes before — a
-  lead it names as such (the newest: 26 Dec, 19 red two minutes after PR #115, the ONODE-102 double key). The ask
+  lead it names as such (the newest: 26 Dec, 19 red two minutes after PR #115, its errors "violates foreign key constraint …_quarantine_fkey"). The ask
   service tells Apollo to look with the tool that keeps a record before saying it does not exist.
   `evals/test_ask_apollo_hub.py` (the service over real HTTP, Apollo faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**

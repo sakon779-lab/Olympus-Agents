@@ -175,7 +175,8 @@ def _bkk(iso: str) -> str:
 
 
 def _graph_failures(project: str, runs: int) -> List[dict]:
-    """The newest TestRuns with failed cases (the KB keeps every run; Postgres keeps ~1000 case rows)."""
+    """The newest TestRuns with failed cases and each case's error text — the KB keeps every run and, on
+    the EXECUTED edge, the error of every failed case (tools/sync_test_results, since Jul 2026)."""
     from neo4j import GraphDatabase
     from core.config import settings
     d = GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
@@ -183,7 +184,7 @@ def _graph_failures(project: str, runs: int) -> List[dict]:
         with d.session() as s:
             q = """MATCH (r:TestRun)-[e:EXECUTED]->(tc:TestCase) WHERE toUpper(e.status) IN ['FAIL','FAILED']
                    AND ($p = '' OR tc.tc_uid STARTS WITH $p + '-')
-                   WITH r, collect({uid: tc.tc_uid, title: tc.title, file: tc.robot_file}) AS cases
+                   WITH r, collect({uid: tc.tc_uid, title: tc.title, file: tc.robot_file, error: e.error_message}) AS cases
                    ORDER BY r.started_at DESC LIMIT $n
                    OPTIONAL MATCH (g:TestRun) WHERE g.started_at > r.started_at AND g.failed = 0
                    WITH r, cases, g ORDER BY g.started_at
@@ -196,7 +197,8 @@ def _graph_failures(project: str, runs: int) -> List[dict]:
 
 
 def _errors_of(run_id: str) -> Dict[str, str]:
-    """tc_uid -> the error text, while Postgres still keeps the run (its retention is ~1000 case rows)."""
+    """tc_uid -> the error text from Postgres — only for a case whose KB edge has none (Postgres keeps
+    the newest ~1000 case rows; the KB keeps them all)."""
     try:
         import sqlalchemy as sa
         from core.config import settings
@@ -235,7 +237,8 @@ def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, er
     """The newest test runs that had red cases: when, which cases of which cards, their error text while
     it is kept, when the suite was green again, and what merged on main just before. 1 Jan 2027 (OLY-68):
     asked "what was the last failing run about", Apollo looked only at the current (green) state and said
-    no failure was on record — 468 runs were in the KB, the newest red one the ONODE-102 double-key merge."""
+    no failure was on record — 468 runs were in the KB with every failed case's error, the newest red one
+    the ONODE-102 double-key merge ("violates foreign key constraint …_quarantine_fkey")."""
     project = re.sub(r"[^A-Z0-9]", "", (project or "").upper())
     runs = max(1, min(int(runs or 3), 10))
     try:
@@ -251,18 +254,21 @@ def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, er
         for c in cases:
             k = str(c.get("uid") or "").split("::")[0]
             cards[k] = cards.get(k, 0) + 1
-        errs = (errors or _errors_of)(r.get("run_id"))
+        errs = {c["uid"]: c["error"] for c in cases if c.get("error")}
+        if len(errs) < len(cases):
+            errs = {**(errors or _errors_of)(r.get("run_id")), **errs}
         head = (f"RUN {r.get('run_id')} ({r.get('source')}) at {_bkk(r.get('started_at'))} Bangkok: "
                 f"{r.get('failed')} of {r.get('total')} failed" + (" — marked an INFRASTRUCTURE failure"
                                                                    if r.get("infra_failure") else ""))
         lines = [head, "  cards hit: " + ", ".join(f"{k} ({n})" for k, n in sorted(cards.items(), key=lambda x: -x[1]))]
         for c in cases[:20]:
+            err = " ".join(str(errs.get(c.get("uid")) or "").split())
             lines.append(f"  - {c.get('uid')}: {str(c.get('title') or '')[:110]}"
-                         + (f"\n      error: {errs[c['uid']][:220]}" if errs.get(c.get("uid")) else ""))
+                         + (f"\n      error: {err[:240]}" if err else ""))
         if len(cases) > 20:
             lines.append(f"  … {len(cases) - 20} more")
         if not errs:
-            lines.append("  (the error text of this run is no longer kept: Postgres keeps the newest ~1000 case rows)")
+            lines.append("  (no error text was recorded for this run's failed cases)")
         lines.append(f"  green again: {_bkk(f['green_at'])} ({f['green_run']})" if f.get("green_at")
                      else "  not green again since (no later run without failures)")
         projs = sorted({k.split("-")[0] for k in cards if "-" in k})
