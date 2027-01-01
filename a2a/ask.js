@@ -43,15 +43,19 @@
     return (document.title + '\n' + parts.join('\n')).replace(/\n{3,}/g, '\n\n').slice(0, 6000);
   }
 
-  /* An answer is text; URLs and /trace/ paths in it become links. */
+  /* An answer is text. URLs and /trace/ paths become links, **x** bold and `x` code — each built as a
+     node with its text set, never parsed as HTML. */
   function render(box, text) {
     box.replaceChildren();
-    const re = /(https?:\/\/[^\s)\]>"']+|\/trace\/[A-Z][A-Z0-9]*-\d+)/g;
+    const re = /(https?:\/\/[^\s)\]>"'`]+|\/trace\/[A-Z][A-Z0-9]*-\d+|\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
       box.append(text.slice(last, m.index));
-      box.append(el('a', { href: m[0], target: m[0].startsWith('http') ? '_blank' : '_self', rel: 'noopener', text: m[0] }));
-      last = m.index + m[0].length;
+      const t = m[0];
+      if (t.startsWith('**')) box.append(el('strong', { text: t.slice(2, -2) }));
+      else if (t.startsWith('`')) box.append(el('code', { text: t.slice(1, -1) }));
+      else box.append(el('a', { href: t, target: t.startsWith('http') ? '_blank' : '_self', rel: 'noopener', text: t }));
+      last = m.index + t.length;
     }
     box.append(text.slice(last));
   }
@@ -122,7 +126,7 @@
 .ask-close{font:inherit;font-size:14px;min-height:32px;padding:0 10px;border-radius:4px;border:1px solid var(--line,#d8d5cb);background:transparent;color:inherit;cursor:pointer}
 .ask-out{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px;padding:10px 12px;border-radius:4px;background:var(--bg,#e6e3dc);min-height:1em}
 .ask-out:empty{display:none}.ask-out.busy{color:var(--muted,#63665e)}.ask-out.warn{color:var(--wait-ink,#8a4f17)}
-.ask-out a{color:var(--accent-ink,#3e5646)}
+.ask-out a{color:var(--accent-ink,#3e5646)}.ask-out code{font:12.5px ui-monospace,Consolas,monospace;background:var(--panel,#f4f2ed);padding:1px 5px;border-radius:3px}
 .ask-note{margin:0;font-size:12.5px;color:var(--muted,#63665e)}
 .ask-fab:focus-visible,.ask-drawer :focus-visible{outline:2px solid var(--accent,#536d5b);outline-offset:2px}`;
   document.head.append(el('style', { id: 'ask-style' }, CSS));
