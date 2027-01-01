@@ -1072,6 +1072,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   tools.backfill_test_history [--apply]` refills it from the KB (insert only). `evals/test_test_history_retention.py`
   runs on a scratch database it drops.
   `evals/test_ask_apollo_hub.py` (the service over real HTTP, Apollo faked).
+  **The QA dashboard chooses what it shows (1 Jan 2027).** Grafana "Olympus QA Overview" has Project and "Test runs
+  from" selectors (multi, All by default); every panel follows them, latest-run panels count only the chosen
+  projects' cases, and the trend is a time series per source on the dashboard's time range. History is never
+  removed to tidy it (user: used for real, not a demo). Cycle time / velocity come from `jira_status_history`, which
+  nothing had updated since March: every KB sync round now runs `tools.sync_status_history --since-hours <its own
+  lookback>` (step `cycle`, Jira `status CHANGED AFTER`; `--project P` backfills, skipping the KB's own
+  `<KEY>-DESIGN/-DEPLOY` rows), and the view carries `issue_type` + `is_subtask` (parent is not an Epic) so the panels
+  count stories. ONODE does not estimate, so velocity shows cards done per week beside story points.
+  `evals/test_status_history_sync.py` (scratch database, Jira faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is

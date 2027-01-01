@@ -49,10 +49,17 @@ def get_recently_updated_issues(hours: int = 24, page_size: int = 100, max_total
     silently dropped everything past the 50 most-recently-updated tickets.) `max_total` is a
     safety ceiling; on a mid-pagination error we return what we gathered so far, not [].
     """
+    return search_issue_keys(f'updated >= "-{hours}h"', page_size=page_size, max_total=max_total,
+                             what=f"Jira updates (Last {hours} hours)")
+
+
+def search_issue_keys(where: str, page_size: int = 100, max_total: int = 5000, what: str = "Jira") -> list:
+    """Every issue key a JQL condition matches, retired projects left out, newest update first.
+    Shared by the KB's update sweep and the status-history sync (`status CHANGED AFTER …`)."""
     from core.project_epic import retired_projects
     retired = sorted(retired_projects())
     # an ended project stays out of the KB (KB_RETIRED_PROJECTS, 13 Nov 2026)
-    jql = (f'updated >= "-{hours}h"' + (f' AND project NOT IN ({", ".join(retired)})' if retired else "")
+    jql = (f'({where})' + (f' AND project NOT IN ({", ".join(retired)})' if retired else "")
            + " ORDER BY updated DESC")
     url = f"{settings.JIRA_URL}/rest/api/3/search/jql"
     auth = HTTPBasicAuth(settings.JIRA_EMAIL, settings.JIRA_API_TOKEN)
@@ -62,7 +69,7 @@ def get_recently_updated_issues(hours: int = 24, page_size: int = 100, max_total
     next_token = None
     page_num = 0
     try:
-        logger.info(f"🔎 Scanning Jira updates (Last {hours} hours) with JQL: {jql}")
+        logger.info(f"🔎 Scanning {what} with JQL: {jql}")
         while True:
             params = {"jql": jql, "maxResults": page_size, "fields": "key"}
             if next_token:
@@ -83,7 +90,7 @@ def get_recently_updated_issues(hours: int = 24, page_size: int = 100, max_total
             if data.get("isLast") or not next_token or not page or len(issue_keys) >= max_total:
                 break
 
-        logger.info(f"✅ Found {len(issue_keys)} updated tickets across {page_num} page(s).")
+        logger.info(f"✅ Found {len(issue_keys)} tickets across {page_num} page(s).")
         return issue_keys[:max_total]
 
     except Exception as e:

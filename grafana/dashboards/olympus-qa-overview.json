@@ -324,12 +324,13 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND(AVG(cycle_days),1) AS avg_cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring});",
+          "rawSql": "SELECT ROUND(AVG(cycle_days),1) AS avg_cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND NOT is_subtask AND split_part(issue_key,'-',1) IN (${project:sqlstring});",
           "refId": "A"
         }
       ],
       "title": "Avg Cycle Time (In Progress → Done)",
-      "type": "stat"
+      "type": "stat",
+      "description": "First In Progress → last Done, stories only (a card whose parent is not an Epic is a subtask and is left out). From jira_status_history, kept current by the KB sync round."
     },
     {
       "datasource": {
@@ -361,12 +362,13 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT issue_key, cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring}) ORDER BY done_at;",
+          "rawSql": "SELECT issue_key, cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND NOT is_subtask AND split_part(issue_key,'-',1) IN (${project:sqlstring}) ORDER BY done_at;",
           "refId": "A"
         }
       ],
       "title": "Cycle Time per Ticket (days)",
-      "type": "barchart"
+      "type": "barchart",
+      "description": "Stories only, ordered by when they reached Done."
     },
     {
       "datasource": {
@@ -397,12 +399,13 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT TO_CHAR(DATE_TRUNC('week', done_at), 'YYYY-MM-DD') AS week, SUM(story_point) AS sp_done FROM ticket_cycle_times WHERE done_at IS NOT NULL AND story_point IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring}) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT TO_CHAR(DATE_TRUNC('week', done_at), 'YYYY-MM-DD') AS week, SUM(story_point) AS sp_done, count(*) AS cards_done FROM ticket_cycle_times WHERE done_at IS NOT NULL AND NOT is_subtask AND split_part(issue_key,'-',1) IN (${project:sqlstring}) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "Velocity: Story Points Done per Week",
-      "type": "barchart"
+      "title": "Velocity: Done per Week",
+      "type": "barchart",
+      "description": "Story points and cards reaching Done per week. A project that does not estimate (ONODE) shows cards only."
     }
   ],
   "refresh": "5m",
@@ -418,7 +421,7 @@
   "timezone": "browser",
   "title": "Olympus QA Overview",
   "uid": "acfa5b5c-3fae-43e9-80a8-849365a41c6f",
-  "version": 4,
+  "version": 5,
   "templating": {
     "list": [
       {

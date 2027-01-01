@@ -76,7 +76,11 @@ jira_arg = [a for a in calls if a[0] == "tools.sync_jira_pipeline"][-1][1]
 code_arg = [a for a in calls if a[0] == "tools.sync_registered_code"][-1][1]
 check("the first round back asks Jira for the whole gap", jira_arg == "111", jira_arg)
 check("…and git too", code_arg == "111", code_arg)
-check("the state says how far it looked", rep["lookback_h"] == {"jira": 111, "code": 111}, rep.get("lookback_h"))
+check("the state says how far it looked", rep["lookback_h"] == {"jira": 111, "code": 111, "cycle": kb.LOOKBACK_H},
+      rep.get("lookback_h"))
+cycle_arg = [a for a in calls if a[0] == "tools.sync_status_history"][-1]
+check("the status-history step (new, no mark yet) looks back the default window",
+      cycle_arg[1:] == ["--since-hours", str(kb.LOOKBACK_H)], cycle_arg)
 check("jira succeeded → its mark moves to this round", rep["last_ok"]["jira"] == NOW.isoformat(timespec="seconds"))
 check("code FAILED → its mark stays at the old success", rep["last_ok"]["code"] == four_days["at"], rep["last_ok"])
 calls.clear()

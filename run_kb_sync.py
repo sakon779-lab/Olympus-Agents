@@ -163,18 +163,27 @@ def lookback_for(step: str, prev: dict, now: datetime) -> int:
     return max(LOOKBACK_H, min(MAX_CATCHUP_H, math.ceil(gap_h) + 1))
 
 
+# steps that read a window of time: each looks back to its own last success (lookback_for)
+WINDOWED = ("jira", "code", "cycle")
+
+
 def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = None) -> dict:
     """หนึ่งรอบ sync+check — คืน state dict (แยก runner ไว้ให้ eval ยิงแบบไม่แตะระบบจริง)"""
     now = now or datetime.now()
     prev = _previous_state()
     report = {"at": now.isoformat(timespec="seconds"), "steps": {}, "drift": {},
-              "lookback_h": {s: lookback_for(s, prev, now) for s in ("jira", "code")}}
+              "lookback_h": {s: lookback_for(s, prev, now) for s in WINDOWED}}
 
     rc, out = runner(["tools.sync_jira_pipeline", str(report["lookback_h"]["jira"])])  # positional: hours
     report["steps"]["jira"] = {"ok": rc == 0, "tail": out[-400:]}
 
     rc, out = runner(["tools.sync_ticket_status"])
     report["steps"]["status"] = {"ok": rc == 0, "tail": out[-400:]}
+
+    # status transitions of the cards whose status changed since this step last succeeded → the
+    # cycle-time / velocity panels and Apollo's SQL (OLY-68: nothing had run it since March)
+    rc, out = runner(["tools.sync_status_history", "--since-hours", str(report["lookback_h"]["cycle"])])
+    report["steps"]["cycle"] = {"ok": rc == 0, "tail": out[-400:]}
 
     # code merged OUTSIDE the chain (SOB2's own session, a person's hand) has no code.merged
     # event to ride on — every registered project's recent main is ingested here instead
@@ -249,7 +258,7 @@ def run_round(runner=_default_runner, with_probe: bool = False, now: datetime = 
     report["last_ok"] = {s: (report["at"] if report["steps"][s]["ok"]
                              else (prev.get("last_ok") or {}).get(s)
                              or ((prev.get("steps") or {}).get(s, {}).get("ok") and prev.get("at")) or None)
-                         for s in ("jira", "code")}
+                         for s in WINDOWED}
     report["ok"] = all(s["ok"] for s in report["steps"].values())
     report["drift_clean"] = all(d["clean"] for d in report["drift"].values())
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
