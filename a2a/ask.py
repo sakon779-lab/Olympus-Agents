@@ -50,7 +50,20 @@ RECORD_TOOLS = frozenset({"ask_guru", "ask_database_analyst", "ask_tech_lead", "
                           "get_recent_failures"})
 _PAST = re.compile(r"ล่าสุด|เคย|ครั้งก่อน|รอบก่อน|ที่แล้ว|ย้อนหลัง|ประวัติ|เมื่อไ[รห]|\blast\b|\bever\b|previous|"
                    r"history|\bago\b|\bwhen\b|yesterday|เมื่อวาน", re.I)
-_FAILED = re.compile(r"fail|แดง|พัง|ล้ม|ไม่ผ่าน|\bred\b|broke|regress", re.I)
+# a topic -> the tool whose record holds it. Searching the KB's text (ask_guru) is a record tool, but it
+# does not hold these: the same day Apollo answered "gate 3 ever rejected?" from ask_guru and said the KB
+# keeps no such list, while gate_verdicts held ONODE-96's rejection of 24 Dec.
+TOPICS = [
+    (re.compile(r"fail|แดง|พัง|ล้ม|ไม่ผ่าน|\bred\b|broke|regress", re.I), "get_recent_failures",
+     "get_recent_failures — the KB keeps every test run and the error of every failed case"),
+    (re.compile(r"ด่าน|gate|verdict|ปฏิเสธ|reject|approve|อนุมัติ", re.I), "ask_database_analyst",
+     "ask_database_analyst on table gate_verdicts (every gate's verdict: issue_key, gate, engine, verdict, "
+     "reasons, decided_at)"),
+    (re.compile(r"finding|ช่องโหว่|โจมตี|red team|security|vulnerab|advisory|cve", re.I), "ask_database_analyst",
+     "ask_database_analyst on security_findings / vuln_exposures / vuln_rounds / vuln_proofs"),
+    (re.compile(r"perf|k6|p95|ช้า|latency|throughput|capacity|โหลด", re.I), "ask_database_analyst",
+     "ask_database_analyst on perf_runs"),
+]
 _ABSENT = re.compile(r"ไม่มี(?:บันทึก|ข้อมูล|ประวัติ|รอบ|เคส|การ)|ไม่พบ|ไม่เจอ|ยังไม่เคย|ไม่เคย|ไม่ได้เก็บ|บอกไม่ได้|"
                      r"no (?:record|data|history|failure)|not on record|nothing (?:on record|recorded)|"
                      r"never (?:failed|been|ran|run|recorded)|(?:can ?not|cannot|couldn't|could not) (?:find|tell)", re.I)
@@ -63,8 +76,9 @@ def looked_gap(question: str, answer: str, tools) -> str:
     if tools is None or not _PAST.search(question or "") or not _ABSENT.search(answer or ""):
         return ""
     used = set(tools)
-    if _FAILED.search(question) and "get_recent_failures" not in used:
-        return "get_recent_failures — the KB keeps every test run and the error of every failed case"
+    for topic, tool, hint in TOPICS:
+        if topic.search(question):
+            return "" if tool in used else hint
     if used & RECORD_TOOLS:
         return ""
     return ("ask_database_analyst (gate verdicts, findings, perf runs, vulnerabilities, test runs) or "

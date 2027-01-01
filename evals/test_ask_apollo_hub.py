@@ -221,9 +221,13 @@ check("a round that looked in the record keeps its answer, 'none' included", cal
 calls.clear()
 ask.answer({"question": "มีเคสไหนแดงอยู่ตอนนี้"}, apollo=fake, tools_of=lambda j: ["get_olympus_status"])
 check("a question about NOW is not judged (the current state answers it)", calls == [""], calls)
-check("a past question on another topic needs any record tool, not the failures one",
-      ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนบ้าง", "ไม่พบบันทึก", ["ask_database_analyst"]) == ""
-      and "ask_database_analyst" in ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนบ้าง", "ไม่พบบันทึก", ["explain_olympus"]))
+check("a topic needs the tool whose record holds it: gate verdicts are SQL, a KB text search is not enough",
+      ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนล่าสุด", "KB ไม่มีบันทึก verdict", ["ask_database_analyst"]) == ""
+      and "gate_verdicts" in ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนล่าสุด", "KB ไม่มีบันทึก verdict",
+                                            ["get_olympus_status", "explain_olympus", "ask_guru"]))
+check("a past question on no known topic needs any record tool",
+      ask.looked_gap("การ์ดนี้เคยแก้ไขเมื่อไหร่", "ไม่พบบันทึก", ["ask_guru"]) == ""
+      and ask.looked_gap("การ์ดนี้เคยแก้ไขเมื่อไหร่", "ไม่พบบันทึก", ["get_olympus_status"]) != "")
 check("a round whose tools cannot be read is not judged", ask.looked_gap("fail ล่าสุด", "ไม่มีบันทึก", None) == "")
 
 print("6d. 👍/👎: recorded by answer id, the latest vote counts, the report lists every 👎 with its question")
