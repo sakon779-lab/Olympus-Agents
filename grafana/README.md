@@ -7,10 +7,17 @@ if Grafana's storage is wiped. `id` is stripped (env-specific); `uid` is the sta
 |------|-----------|
 | `dashboards/agent-token-usage.json` | Agent Token Usage — token spend per agent + **per project** (Jira key prefix), with a **Project** dropdown and time-range scoping |
 | `dashboards/olympus-qa-overview.json` | Olympus QA Overview |
-| `dashboards/pass-rate-percentage-per-issue-key.json` | Pass Rate % per Issue Key |
-| `dashboards/passed-vs-failed-tests-per-run.json` | Passed vs Failed Tests Per Run |
-| `dashboards/ticket-status.json` | Ticket Status |
-| `dashboards/test-story-points-per-ticket.json` | [Test] Story Points per Ticket |
+
+## A dashboard from a request (the code-gen path)
+Apollo's MCP tool `create_dashboard(request)` — and `python -m core.tools.grafana_ops "<request>"` —
+turns a plain-language request into ONE read-only SQL query (the schema is in `_SCHEMA_DOC`), runs it
+against Postgres to prove it works, then builds the dashboard through Grafana's API (tags
+`ai-generated`; the request is kept in its description). That dashboard lives only in Grafana's own
+storage. To keep it, export it as code: `python -m core.tools.grafana_ops --export <uid>` writes
+`dashboards/<slug>.json`, which provisioning loads on every Grafana — edit or move the file, not the UI.
+The four early outputs of this path (pass rate per issue key, passed vs failed per run, tickets by
+status, `[Test] Story Points per Ticket`) were removed on 1 Jan 2027; their JSON is in git history and
+`logs/kb_backups/grafana_20270101/`.
 
 ## Re-import
 - **UI:** Grafana → Dashboards → Import → upload/paste the JSON.
