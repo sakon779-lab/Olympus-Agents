@@ -71,7 +71,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND(100.0*passed/total,1) AS pass_rate, failed, 'build ' || build_number AS build FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1;",
+          "rawSql": "SELECT ROUND(100.0*passed/total,1) AS pass_rate, failed, source || ' #' || build_number AS build FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1;",
           "refId": "A"
         }
       ],
@@ -177,7 +177,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT tc_uid, status, duration_s, LEFT(error_message, 60) AS error FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1) ORDER BY tc_uid;",
+          "rawSql": "SELECT tc_uid, status, duration_s, LEFT(error_message, 60) AS error FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1) ORDER BY tc_uid;",
           "refId": "A"
         }
       ],
@@ -215,7 +215,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT issue_key, ROUND(100.0 * count(*) FILTER (WHERE status='PASS') / count(*), 1) AS pass_rate FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source='jenkins' ORDER BY started_at DESC LIMIT 1) AND issue_key IS NOT NULL GROUP BY issue_key ORDER BY issue_key;",
+          "rawSql": "SELECT issue_key, ROUND(100.0 * count(*) FILTER (WHERE status='PASS') / count(*), 1) AS pass_rate FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1) AND issue_key IS NOT NULL GROUP BY issue_key ORDER BY issue_key;",
           "refId": "A"
         }
       ],
