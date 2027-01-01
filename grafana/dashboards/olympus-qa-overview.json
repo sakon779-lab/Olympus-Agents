@@ -71,12 +71,13 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND(100.0*passed/total,1) AS pass_rate, failed, source || ' #' || build_number AS build FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1;",
+          "rawSql": "SELECT ROUND(100.0 * count(*) FILTER (WHERE r.status='PASS') / NULLIF(count(*),0), 1) AS pass_rate, count(*) FILTER (WHERE r.status='FAIL') AS failed, max(coalesce(t.source || ' #' || t.build_number, t.run_id)) AS build FROM test_case_results r JOIN test_runs t USING (run_id) WHERE r.run_id = (SELECT t.run_id FROM test_runs t WHERE t.source IN (${source:sqlstring}) AND t.run_id IN (SELECT run_id FROM test_case_results r WHERE split_part(r.issue_key,'-',1) IN (${project:sqlstring})) ORDER BY t.started_at DESC LIMIT 1) AND split_part(r.issue_key,'-',1) IN (${project:sqlstring});",
           "refId": "A"
         }
       ],
-      "title": "Latest Jenkins Run",
-      "type": "stat"
+      "title": "Latest Run",
+      "type": "stat",
+      "description": "The newest run among the chosen projects and sources; pass rate and failures count only the chosen projects' cases."
     },
     {
       "datasource": {
@@ -85,16 +86,18 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 60,
-            "lineWidth": 1
-          },
+          "unit": "percent",
+          "min": 0,
           "max": 100,
-          "unit": "percent"
-        }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
       },
       "gridPos": {
         "h": 6,
@@ -108,14 +111,26 @@
             "type": "postgres",
             "uid": "dffvuiku4xk3kc"
           },
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT run_id, ROUND(100.0*passed/total,1) AS pass_rate FROM test_runs ORDER BY started_at;",
+          "rawSql": "SELECT t.started_at AS time, t.source AS metric, ROUND(100.0 * count(*) FILTER (WHERE r.status='PASS') / NULLIF(count(*),0), 1) AS pass_rate FROM test_runs t JOIN test_case_results r USING (run_id) WHERE $__timeFilter(t.started_at) AND t.source IN (${source:sqlstring}) AND split_part(r.issue_key,'-',1) IN (${project:sqlstring}) GROUP BY t.run_id, t.started_at, t.source ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "Pass Rate per Build (trend)",
-      "type": "barchart"
+      "title": "Pass Rate per Run (trend)",
+      "type": "timeseries",
+      "description": "One line per source; follows the dashboard's time range.",
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
       "datasource": {
@@ -177,7 +192,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT tc_uid, status, duration_s, LEFT(error_message, 60) AS error FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1) ORDER BY tc_uid;",
+          "rawSql": "SELECT r.tc_uid, r.status, r.duration_s, LEFT(r.error_message, 60) AS error FROM test_case_results r WHERE r.run_id = (SELECT t.run_id FROM test_runs t WHERE t.source IN (${source:sqlstring}) AND t.run_id IN (SELECT run_id FROM test_case_results r WHERE split_part(r.issue_key,'-',1) IN (${project:sqlstring})) ORDER BY t.started_at DESC LIMIT 1) AND split_part(r.issue_key,'-',1) IN (${project:sqlstring}) ORDER BY r.tc_uid;",
           "refId": "A"
         }
       ],
@@ -215,7 +230,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT issue_key, ROUND(100.0 * count(*) FILTER (WHERE status='PASS') / count(*), 1) AS pass_rate FROM test_case_results WHERE run_id = (SELECT run_id FROM test_runs WHERE source LIKE 'jenkins%' ORDER BY started_at DESC LIMIT 1) AND issue_key IS NOT NULL GROUP BY issue_key ORDER BY issue_key;",
+          "rawSql": "SELECT r.issue_key, ROUND(100.0 * count(*) FILTER (WHERE r.status='PASS') / count(*), 1) AS pass_rate FROM test_case_results r WHERE r.run_id = (SELECT t.run_id FROM test_runs t WHERE t.source IN (${source:sqlstring}) AND t.run_id IN (SELECT run_id FROM test_case_results r WHERE split_part(r.issue_key,'-',1) IN (${project:sqlstring})) ORDER BY t.started_at DESC LIMIT 1) AND r.issue_key IS NOT NULL AND split_part(r.issue_key,'-',1) IN (${project:sqlstring}) GROUP BY r.issue_key ORDER BY r.issue_key;",
           "refId": "A"
         }
       ],
@@ -258,7 +273,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT status, count(*) AS tickets FROM jira_knowledge GROUP BY status;",
+          "rawSql": "SELECT status, count(*) AS tickets FROM jira_knowledge WHERE split_part(issue_key,'-',1) IN (${project:sqlstring}) GROUP BY status;",
           "refId": "A"
         }
       ],
@@ -309,7 +324,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ROUND(AVG(cycle_days),1) AS avg_cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL;",
+          "rawSql": "SELECT ROUND(AVG(cycle_days),1) AS avg_cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring});",
           "refId": "A"
         }
       ],
@@ -346,7 +361,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT issue_key, cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL ORDER BY done_at;",
+          "rawSql": "SELECT issue_key, cycle_days FROM ticket_cycle_times WHERE cycle_days IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring}) ORDER BY done_at;",
           "refId": "A"
         }
       ],
@@ -382,7 +397,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT TO_CHAR(DATE_TRUNC('week', done_at), 'YYYY-MM-DD') AS week, SUM(story_point) AS sp_done FROM ticket_cycle_times WHERE done_at IS NOT NULL AND story_point IS NOT NULL GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT TO_CHAR(DATE_TRUNC('week', done_at), 'YYYY-MM-DD') AS week, SUM(story_point) AS sp_done FROM ticket_cycle_times WHERE done_at IS NOT NULL AND story_point IS NOT NULL AND split_part(issue_key,'-',1) IN (${project:sqlstring}) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -403,5 +418,59 @@
   "timezone": "browser",
   "title": "Olympus QA Overview",
   "uid": "acfa5b5c-3fae-43e9-80a8-849365a41c6f",
-  "version": 3
+  "version": 4,
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Project",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "dffvuiku4xk3kc"
+        },
+        "query": "SELECT DISTINCT split_part(issue_key,'-',1) FROM (SELECT DISTINCT issue_key FROM test_case_results UNION SELECT issue_key FROM jira_knowledge UNION SELECT issue_key FROM ticket_cycle_times) k WHERE issue_key LIKE '%-%' ORDER BY 1",
+        "definition": "projects in test results, Jira and cycle times",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 1,
+        "sort": 1,
+        "description": "Every panel counts only cards of these projects."
+      },
+      {
+        "name": "source",
+        "label": "Test runs from",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "dffvuiku4xk3kc"
+        },
+        "query": "SELECT DISTINCT t.source FROM test_runs t WHERE t.run_id IN (SELECT run_id FROM test_case_results r WHERE split_part(r.issue_key,'-',1) IN (${project:sqlstring})) ORDER BY 1",
+        "definition": "sources of runs that hold the chosen projects' cases",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 1,
+        "sort": 1,
+        "description": "jenkins-* = a CI job; artemis = the tester's own runs; olympus = Olympus's regression clone; local = by hand."
+      }
+    ]
+  }
 }
