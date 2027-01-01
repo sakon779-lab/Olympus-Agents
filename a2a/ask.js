@@ -115,6 +115,7 @@
  color:var(--text,#2e302c);border:1px solid var(--line,#d8d5cb);box-shadow:0 6px 24px rgba(40,44,38,.22);
  font:15px/1.55 Anuphan,system-ui,sans-serif}
 .ask-drawer[hidden]{display:none}
+.ask-drawer>*{flex-shrink:0}
 .ask-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}.ask-hd h2{margin:0;font-size:16px}
 .ask-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
 .ask-drawer select,.ask-drawer textarea{font:inherit;color:inherit;background:var(--bg,#e6e3dc);border:1px solid var(--line,#d8d5cb);border-radius:4px;padding:6px 8px}
