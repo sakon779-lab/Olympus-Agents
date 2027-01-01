@@ -190,13 +190,22 @@ class RepeatedCallGuard:
         # the WHOLE args, hashed: a detached CSV / file body rides in args["content"], and a cut at
         # 300 chars made two saves of DIFFERENT content one call (ONODE-12: Athena's 4th corrected
         # CSV was skipped as a repeat of three earlier, different ones)
+        # A command that grows by repeating its own clause is the same call (OLY-67, ONODE-110 1 Jan
+        # 2027: each of ~25 run_commands was the last plus one more identical `console.log(...)`, each
+        # answered one more `null`; no two were identical and the round ended at step 52). Repeated
+        # clauses of a command, and repeated lines of an answer, count once.
+        if isinstance(args, dict) and isinstance(args.get("command"), str):
+            args = {**args, "command": "; ".join(dict.fromkeys(
+                c.strip() for c in args["command"].split(";") if c.strip()))}
         try:
             raw = _json.dumps(args, sort_keys=True, ensure_ascii=False)
         except Exception:
             raw = str(args)
         a = _hl.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
+        lines = [ln for i, ln in enumerate(str(result or "").splitlines())
+                 if i == 0 or ln != str(result or "").splitlines()[i - 1]]
         # ผลลัพธ์ยาวๆ ต่างกันแค่ timestamp/ตัวเลขเล็กน้อยไม่ควรนับเป็นคนละอย่าง — ตัดหัวมาพอ
-        return f"{action}|{a}|{' '.join(str(result or '').split())[:200]}"
+        return f"{action}|{a}|{' '.join(' '.join(lines).split())[:200]}"
 
     def record(self, action: str, args: dict, result) -> str:
         """คืนข้อความสั่งการเมื่อ call เดิม+ผลเดิมซ้ำถึงเพดาน ไม่งั้นคืน '' """

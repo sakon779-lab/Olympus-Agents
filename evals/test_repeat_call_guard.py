@@ -119,6 +119,20 @@ blocked = gh2.repeat_call_before(ctx)
 check("the guard hook's Block carries that message (Athena saw four blank results)",
       blocked is not None and "5 error(s)" in blocked.message)
 
+# OLY-67 (ONODE-110, 1 Jan 2027): each run_command was the last one plus one more identical clause,
+# each answered one more "null" — never identical, never caught, 25 steps gone
+g4 = RepeatedCallGuard(limit=3)
+clause = "console.log(JSON.stringify(l.packages['node_modules/x/node_modules/js-yaml']||null))"
+def _grow(n):
+    return {"command": 'node -e "const l=require(\'./mobile/package-lock.json\'); '
+            + "; ".join([clause] * n) + '"'}
+for n in (2, 3, 4):
+    g4.record("run_command", _grow(n), "[SUCCESS] Command Success:\n" + "\n".join(["null"] * n))
+check("a command that only grows by repeating its own clause is the same call, skipped at the limit",
+      g4.would_repeat("run_command", _grow(5)))
+check("a command with a DIFFERENT clause is not", not g4.would_repeat(
+    "run_command", {"command": 'node -e "const l=require(\'./mobile/package-lock.json\'); console.log(l.name)"'}))
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -1128,7 +1128,9 @@ import agents.hephaestus.agent as _hp  # noqa: E402
 import core.tools.git_ops as _go10  # noqa: E402
 _rg10 = _go10.run_git_cmd
 try:
-    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ".olympus/contracts/ONODE-29.json\n.olympus/contracts/ONODE-29.md\n"
+    _only_contract = ".olympus/contracts/ONODE-29.json\n.olympus/contracts/ONODE-29.md\n"
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: (".olympus/contracts/ONODE-29.json" if "ls-tree" in cmd
+                                                     else _only_contract)
     note = _hp._contract_only_note("ws", "ONODE-29")
     check("only the contract on the branch → the note: run once, cite if needed, open the PR",
           "CONTRACT-ONLY REVISION ROUND" in note and "create_pr" in note and "ONODE-29.json" in note, note)
@@ -1146,6 +1148,15 @@ try:
         check("…every id cited → 'nothing to write'", "nothing to write" in _hp._contract_only_note("ws", "ONODE-29"))
     finally:
         _hp._contract_only_uncited = _ucu
+    # OLY-67 (ONODE-110, 1 Jan 2027): a FIRST round's branch also carries only the contract; told "the
+    # code is already delivered — do not re-implement", the developer wrote nothing in 52 steps
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: "" if "ls-tree" in cmd else _only_contract
+    check("only the contract, but the card's contract is NOT on main (a first round) → no note",
+          _hp._contract_only_note("ws", "ONODE-29") == "" and _hp._contract_only_note("ws") == "")
+    _go10.run_git_cmd = lambda cmd, cwd=None, **kw: (".olympus/contracts/ONODE-29.json" if "ls-tree" in cmd
+                                                     else _only_contract)
+    check("…the key is read from the branch's file names when the call names none",
+          "CONTRACT-ONLY REVISION ROUND" in _hp._contract_only_note("ws"))
     _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ".olympus/contracts/ONODE-29.json\nsrc/routes/passes.ts\n"
     check("a source change on the branch → no note", _hp._contract_only_note("ws", "ONODE-29") == "")
     _go10.run_git_cmd = lambda cmd, cwd=None, **kw: ""

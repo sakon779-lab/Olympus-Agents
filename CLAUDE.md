@@ -1158,7 +1158,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   job it breaks away into: ONODE-110's vuln fix chain, started by the round at 04:58 on 31 Dec 2026, died at
   05:00:15.7 — the millisecond KB-Sync #1985 finished — and the home page showed it silent for 30 h. The vuln fix
   chain, Ares's proof and a paused chain's resume now start through `detached.spawn`, which leaves those variables
-  behind. `evals/test_detached_outlives_build.py` (a real child).   The agent has its OWN scheduled task `Olympus-Jenkins-Agent` (`python -m tools.jenkins_agent install`, a person
+  behind. `evals/test_detached_outlives_build.py` (a real child).
+  Restarted the same morning, ONODE-110's developer wrote nothing in 52 steps, for two reasons of Olympus's own: the
+  CONTRACT-ONLY REVISION note ("the card's code is already delivered on main — do NOT re-implement it") fired on a
+  FIRST round, whose branch also carries only the contract Prometheus published (ONODE-107 got it too) — it now fires
+  only when the card's contract is already on origin/main; and ~25 `run_command`s, each the last plus one more
+  identical clause, were never "the same call" — `RepeatedCallGuard` now counts repeated clauses of a command and
+  repeated lines of an answer once. `evals/test_cross_card_amend.py` §10, `evals/test_repeat_call_guard.py`.   The agent has its OWN scheduled task `Olympus-Jenkins-Agent` (`python -m tools.jenkins_agent install`, a person
   runs it once): at logon + every 5 min (ignored while running), restart on failure, no time limit; the watchdog
   starts that task instead of a child of itself — as its child the agent sat in a job object and a Claude app
   restart killed it (11 Nov 2026, 17:15). `evals/test_jenkins_host.py`.

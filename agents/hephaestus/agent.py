@@ -356,6 +356,21 @@ def _contract_only_note(workspace: str, key: str = None) -> str:
     names = [n.strip().replace("\\", "/") for n in out.splitlines() if n.strip() and not n.startswith("fatal")]
     if not names or not all(n.startswith(".olympus/contracts/") for n in names):
         return ""
+    # ...and only when the card WAS delivered: its contract is already on origin/main. A FIRST round's
+    # branch also carries nothing but the contract (Prometheus publishes it there), and this note told
+    # ONODE-107's and ONODE-110's developers "the card's code is already delivered on main — do NOT
+    # re-implement it" (OLY-67, 1 Jan 2027: ONODE-110 ended at step 52 with no code written).
+    import re as _re
+    keys = {key} if key else {m.group(1) for n in names
+                              for m in [_re.match(r"\.olympus/contracts/([A-Z][A-Z0-9]*-\d+)\.", n)] if m}
+    try:
+        on_main = all(str(run_git_cmd(f"git ls-tree --name-only origin/main .olympus/contracts/{k}.json",
+                                      cwd=workspace, check=False) or "").strip().endswith(f"{k}.json")
+                      for k in keys) if keys else False
+    except Exception:  # noqa: BLE001 — cannot tell = not told it was delivered
+        on_main = False
+    if not on_main:
+        return ""
     # (2) is COMPUTED, never searched for (OLY-57, ONODE-106 29 Dec 2026: the revision moved B19 to
     # unit; told "if an obligation is uncited, write a test", Hephaestus spent 48 git greps looking
     # for [B19] — which other cards' tests also cite — and the round ended with no PR)
