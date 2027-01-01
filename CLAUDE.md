@@ -1036,7 +1036,9 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   (stalled, never a made-up reason). Bus timestamps are the emitting process's local time. Agents keep their Greek
   names with the job in brackets (`hub.ROLE_NAMES`). Every page links `/theme.css` (warm grey + sage, Anuphan; the
   user chose it 31 Dec after the dark/gold look read as generated) — a page that grows its own `:root` fails
-  `evals/test_cards_hub.py`. The Live page lost the retired merge watcher's chip. `evals/test_hub_home.py`.
+  `evals/test_cards_hub.py`. The Live page lost the retired merge watcher's chip. Every item has a button to where a
+  person acts (1 Jan 2027: the ai-merged queue had none) — the review queue page with each PR linked, the card on the
+  board (`JIRA_URL`, the address only, passed to the container), the PR, the trace page. `evals/test_hub_home.py`.
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the
   correctness one; the reviewer that runs the code is the one that works). Read from the code first: gate 0 is

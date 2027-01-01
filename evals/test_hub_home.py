@@ -78,6 +78,14 @@ check("a refuted finding and an open one triaged unclear wait for a person; conf
 g0 = sorted(i["card"] for i in items if i["kind"] == "gate0")
 check("gate 0's refusal waits only while it is the card's newest verdict and it blocked", g0 == ["ONODE-8"], str(g0))
 check("each item names the command a person runs", all(i["cmd"] for i in items if i["kind"] != "pr-review"))
+check("every item has somewhere to go: a button with a label (31 Dec: the queue item had none)",
+      all(i["href"] and i["label"] for i in items), str([(i["kind"], i["href"]) for i in items if not i["href"]]))
+os.environ["JIRA_URL"] = "https://example.atlassian.net/"
+j = {i["kind"]: i for i in hub.local_items(root, retired=["SOB2"])}
+check("a card's item links the card on the board; gate 0's button opens it there (the refusal is a comment)",
+      j["gate0"]["jira"] == "https://example.atlassian.net/browse/ONODE-8" and j["gate0"]["href"] == j["gate0"]["jira"])
+os.environ.pop("JIRA_URL")
+check("no JIRA_URL = no Jira link, never a broken one", all(not i["jira"] for i in hub.local_items(root, retired=["SOB2"])))
 check("nothing from an empty folder", hub.local_items(tempfile.mkdtemp()) == [])
 
 print("2. PRs from the host's GitHub snapshot")
@@ -96,6 +104,9 @@ check("an OPEN needs-human-review PR is an item with its link; a merged one is n
 q = [i for i in gi if i["kind"] == "pr-queue"]
 check("ai-merged PRs are ONE queue item that counts them, across projects",
       len(q) == 1 and q[0]["count"] == 2 and "2 ใบ" in q[0]["title"] and q[0]["project"] == "")
+check("the queue opens the review queue page and links every PR in it, newest first",
+      q[0]["href"] == hub.review_queue_url() and q[0]["label"] == "เปิดคิวรีวิว"
+      and [l["text"].split(" ")[0] for l in q[0]["links"]] == ["node#119", "qa#378"])
 check("review-problem is its own item", [i["card"] for i in gi if i["kind"] == "pr-problem"] == ["ONODE-106"])
 check("a retired project's PR is not shown", all(i["card"] != "SOB2-3" for i in gi))
 check("no snapshot = no PR items, no error", hub.github_items(None) == [])

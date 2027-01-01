@@ -98,9 +98,26 @@ def _read_jsonl(path: str, tail: int = 0) -> List[dict]:
     return rows
 
 
-def _item(kind, roles, title, detail, card="", href="", cmd="", at=""):
+# Where a person acts on an item. The review queue is the claude.ai page where ai-merged PRs are read
+# and marked (CLAUDE.md "The human side of the review"); Jira is where gate 0 and the chain comment.
+REVIEW_QUEUE_URL = "https://claude.ai/artifact/4cWxCuWWADySwjLiy4Nde2"
+
+
+def review_queue_url() -> str:
+    return os.getenv("REVIEW_QUEUE_URL") or REVIEW_QUEUE_URL
+
+
+def jira_link(card: str) -> str:
+    base = (os.getenv("JIRA_URL") or "").rstrip("/")
+    return f"{base}/browse/{card}" if base and card else ""
+
+
+def _item(kind, roles, title, detail, card="", href="", cmd="", at="", label=""):
+    """One thing a person must decide. `href` = where they act (button `label`), `jira` = the card on
+    the board, `links` = the single records behind a grouped item. Every item has somewhere to go."""
     return {"kind": kind, "roles": roles, "title": title, "detail": detail, "card": card,
-            "project": project_of(card), "href": href, "cmd": cmd, "at": at}
+            "project": project_of(card), "href": href, "label": label or ("เปิด" if href else ""),
+            "jira": jira_link(card), "links": [], "cmd": cmd, "at": at}
 
 
 # ---------------------------------------------------------------- waiting for a person
@@ -117,7 +134,8 @@ def local_items(root: str, retired: Iterable[str] = ()) -> List[dict]:
         at = _dt.datetime.fromtimestamp(rec["paused_at"]).isoformat(timespec="seconds") if rec.get("paused_at") else ""
         out.append(_item("paused", ["ops", "po"], "Chain หยุดเพราะเงินของผู้ให้บริการ LLM หมด",
                          f"{key} · {named(agent.capitalize()) if agent else 'agent'} — จะรันต่อเองเมื่อเติมเงิน",
-                         card=key, cmd="python -m core.chain_pause", at=at))
+                         card=key, cmd="python -m core.chain_pause", at=at,
+                         href=jira_link(key) or f"/trace/{key}", label="เปิดการ์ด"))
 
     for r in _read_jsonl(os.path.join(logs, "daemon_incidents.jsonl")):
         if r.get("acked"):
@@ -127,7 +145,8 @@ def local_items(root: str, retired: Iterable[str] = ()) -> List[dict]:
         if r.get("recovered"):
             detail = (detail + " · กลับมาแล้ว").strip(" ·")
         out.append(_item("incident", ["ops"], f"Incident ที่ยังไม่มีคนรับทราบ — {what}", detail,
-                         cmd="python -m tools.daemon_watchdog --ack", at=str(r.get("at", ""))))
+                         cmd="python -m tools.daemon_watchdog --ack", at=str(r.get("at", "")),
+                         href="/monitor", label="ดูสถานะระบบ"))
 
     for f in _read_jsonl(os.path.join(logs, "security", "findings.jsonl")):
         tri = f.get("triage") if isinstance(f.get("triage"), dict) else {}
@@ -138,7 +157,8 @@ def local_items(root: str, retired: Iterable[str] = ()) -> List[dict]:
         why = "Aegis ว่าไม่ใช่ช่องโหว่ แต่คนนอก replay ได้" if f.get("status") == "refuted" else f"triage = {verdict}"
         out.append(_item("finding", ["sec"], f"Finding รอคนตัดสิน — {f.get('id')}",
                          f"{f.get('title', '')[:110]} · {why}", card=f.get("issue_key", ""),
-                         cmd=f"python -m tools.finding_decide {f.get('id')}", at=str(f.get("found_at", ""))))
+                         cmd=f"python -m tools.finding_decide {f.get('id')}", at=str(f.get("found_at", "")),
+                         href=f"/trace/{f.get('issue_key')}" if f.get("issue_key") else "", label="ดูการ์ดที่ถูกโจมตี"))
 
     newest: Dict[str, dict] = {}
     for v in _read_jsonl(os.path.join(logs, "gates", "verdicts.jsonl"), tail=4000):
@@ -151,7 +171,8 @@ def local_items(root: str, retired: Iterable[str] = ()) -> List[dict]:
             reasons = "; ".join(v.get("reasons") or [])[:160] or "ดูคอมเมนต์บนการ์ด"
             at = _dt.datetime.fromtimestamp(v["decided_at"]).isoformat(timespec="seconds") if v.get("decided_at") else ""
             out.append(_item("gate0", ["po"], "การ์ดยังไม่พร้อม — ด่าน 0 ไม่เริ่มงานให้", f"{k} · {reasons}",
-                             card=k, cmd=f"python -m core.card_ready {k}", at=at))
+                             card=k, cmd=f"python -m core.card_ready {k}", at=at,
+                             href=jira_link(k) or f"/trace/{k}", label="แก้การ์ดใน Jira" if jira_link(k) else "ดูการ์ด"))
     return [i for i in out if i["project"] not in retired]
 
 
@@ -170,11 +191,12 @@ def github_items(snapshot: Optional[dict], retired: Iterable[str] = ()) -> List[
         if "needs-human-review" in labels and pr.get("state") == "OPEN":
             out.append(_item("pr-review", ["dev", "po"], "PR แตะฐานข้อมูล รอคนรีวิวก่อน merge",
                              f"{card or ref} · {ref} — {pr.get('title', '')[:90]}", card=card,
-                             href=pr.get("url", ""), at=pr.get("createdAt", "")))
+                             href=pr.get("url", ""), at=pr.get("createdAt", ""), label="เปิด PR"))
         if "review-problem" in labels:
             out.append(_item("pr-problem", ["dev"], "PR ที่คนรีวิวแล้วเจอปัญหา — ยังไม่มีการ์ดแก้",
                              f"{card or ref} · {ref} — {pr.get('title', '')[:90]}", card=card,
-                             href=pr.get("url", ""), at=pr.get("mergedAt") or pr.get("createdAt", "")))
+                             href=pr.get("url", ""), at=pr.get("mergedAt") or pr.get("createdAt", ""),
+                             label="เปิด PR"))
         if "ai-merged" in labels:
             queue.append(pr)
     if queue:
@@ -182,9 +204,14 @@ def github_items(snapshot: Optional[dict], retired: Iterable[str] = ()) -> List[
         out.append(_item("pr-queue", ["dev"], f"PR ที่ AI merge แล้ว {len(queue)} ใบ ยังไม่มีคนย้อนดู",
                          "เรียงตามความเสี่ยงด้วย tools.review_queue — อ่านใบที่เสี่ยงสุดก่อน",
                          card=newest.get("card", ""), cmd="python -m tools.review_queue collect",
-                         at=newest.get("mergedAt", "")))
+                         at=newest.get("mergedAt", ""), href=review_queue_url(), label="เปิดคิวรีวิว"))
         out[-1]["project"] = ""          # a queue across projects
         out[-1]["count"] = len(queue)
+        out[-1]["jira"] = ""             # the newest card is not what the queue is about
+        out[-1]["links"] = [{"text": f"{p.get('repo', '').split('/')[-1]}#{p.get('number')}"
+                                     + (f" · {p['card']}" if p.get("card") else "")
+                                     + f" — {p.get('title', '')[:70]}", "href": p.get("url", "")}
+                            for p in sorted(queue, key=lambda p: p.get("mergedAt") or "", reverse=True)]
     return out
 
 

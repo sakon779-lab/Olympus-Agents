@@ -21,6 +21,9 @@ h2{margin:0;font-size:18px;font-weight:600}
 .item .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 .item .body{flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:2px}
 .item .t{font-weight:600}.item .d{color:var(--text2);font-size:14px;overflow-wrap:anywhere}
+.item .acts{display:flex;flex-wrap:wrap;gap:8px}
+.item .links{margin:4px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:14px}
+.item .links a{color:var(--accent);overflow-wrap:anywhere}
 .item code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--panel);padding:2px 6px;border-radius:3px;color:var(--text2)}
 .tbl{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:4px}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
@@ -150,9 +153,14 @@ function renderWait(){
  const items=D.waiting.filter(i=>role==='all'||WAIT_ROLES(i.kind).includes(role));
  if(!items.length){box.append(el('p',{class:'empty',text:role==='all'?'ไม่มีอะไรรอคนตัดสินตอนนี้':'ไม่มีอะไรรอคุณในมุมนี้'}));return;}
  for(const i of items){
-  const act=i.href?el('a',{class:'btn',href:i.href,target:'_blank',rel:'noopener',text:'เปิด'}):(i.card&&i.kind!=='pr-queue'?el('a',{class:'btn',href:'/trace/'+i.card,text:'ดูการ์ด'}):null);
+  const out=h=>/^https?:/.test(h)?{target:'_blank',rel:'noopener'}:{};
+  const acts=el('div',{class:'acts'});
+  if(i.href)acts.append(el('a',{class:'btn',href:i.href,...out(i.href),text:i.label||'เปิด'}));
+  if(i.card&&i.kind!=='pr-queue'&&i.href!=='/trace/'+i.card)acts.append(el('a',{class:'btn ghost',href:'/trace/'+i.card,text:'ดูการ์ด'}));
+  if(i.jira&&i.jira!==i.href)acts.append(el('a',{class:'btn ghost',href:i.jira,target:'_blank',rel:'noopener',text:'Jira'}));
+  const links=(i.links||[]).length?el('ul',{class:'links'},...i.links.map(l=>el('li',{},el('a',{href:l.href,target:'_blank',rel:'noopener',text:l.text})))):null;
   box.append(el('div',{class:'item'},el('span',{class:'dot','aria-hidden':'true',style:'background:'+(DOT[i.kind]||'var(--accent)')}),
-   el('div',{class:'body'},el('span',{class:'t',text:i.title}),el('span',{class:'d',text:i.detail}),i.cmd?el('span',{class:'d'},'คำสั่ง: ',el('code',{text:i.cmd})):null),act));
+   el('div',{class:'body'},el('span',{class:'t',text:i.title}),el('span',{class:'d',text:i.detail}),links,i.cmd?el('span',{class:'d'},'คำสั่ง: ',el('code',{text:i.cmd})):null),acts));
  }
  if(D.github_at){const a=since(D.github_at);box.append(el('span',{class:'muted',text:'PR อัปเดตจาก GitHub '+ago(a)+'ก่อน (ทุกรอบ KB sync)'}));}
 }
