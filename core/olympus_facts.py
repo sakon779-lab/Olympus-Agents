@@ -227,7 +227,13 @@ def _merged_before(project: str, started_iso: str, minutes: int = 90) -> List[st
                               f"--until={t.isoformat()}", "--format=%h|%cI|%s"],
                              capture_output=True, text=True, encoding="utf-8", timeout=20)
         rows = [ln.split("|", 2) for ln in out.stdout.splitlines() if ln.count("|") >= 2]
-        return [f"{h} {_bkk(when)[-5:]} {subj}" for h, when, subj in rows][:8]
+
+        def gap(when):
+            try:
+                return f"{int((t - _dt.datetime.fromisoformat(when)).total_seconds() // 60)} min before the run"
+            except ValueError:
+                return ""
+        return [f"{h} {_bkk(when)[-5:]} ({gap(when)}) {subj}" for h, when, subj in rows][:8]
     except Exception:  # noqa: BLE001
         return []
 
@@ -318,7 +324,7 @@ def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, er
         for p in projs:
             m = (merged or _merged_before)(p, r.get("started_at"))
             if m:
-                lines.append(f"  merged on {p} main in the 90 min before (a lead, not proof): " + " | ".join(m))
+                lines.append(f"  merged on {p} main shortly before (searched 90 min back; a lead, not proof): " + " | ".join(m))
         for c in cases[:20]:
             err = " ".join(str(errs.get(c.get("uid")) or "").split())
             lines.append(f"  - {c.get('uid')}: {str(c.get('title') or '')[:110]}"
