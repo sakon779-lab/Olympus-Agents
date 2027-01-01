@@ -161,6 +161,11 @@ check("approved but not merged blocks only where gate 3 does not merge by itself
       rows["OLY-5"]["blocked"] == ["ผ่านด่าน 3 แล้ว — รอคน merge"] and rows["ONODE-25"]["blocked"] == [])
 check("events older than the window and unknown event types are ignored", "ONODE-26" not in rows and "ONODE-28" not in rows)
 check("a waiting item for the card is its blocker", rows["ONODE-27"]["blocked"] == ["Chain หยุดเพราะเงินหมด"])
+q_rows = {r["key"]: r for r in hub.in_flight(events, {"ONODE-24": "Done"},
+                                              [{"card": "ONODE-21", "kind": "pr-queue", "title": "PR ที่ AI merge แล้ว 5 ใบ"},
+                                               {"card": "ONODE-21", "kind": "pr-problem", "title": "PR มีปัญหา"}], now)}
+check("the ai-merged queue and a reviewed problem hold no card back (1 Jan: ONODE-110 read 'blocked' while deploying)",
+      q_rows["ONODE-21"]["blocked"] == [], q_rows["ONODE-21"])
 order = [r["key"] for r in hub.in_flight(events, {"ONODE-24": "Done"}, items, now, gate3={"ONODE": "auto", "OLY": "advisory"})]
 check("blocked cards first, then stalled", order.index("ONODE-22") < order.index("ONODE-23") < order.index("ONODE-21"), str(order))
 

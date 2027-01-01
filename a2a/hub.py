@@ -221,6 +221,9 @@ def github_snapshot(root: str) -> Optional[dict]:
 
 # ---------------------------------------------------------------- in flight
 
+NOT_BLOCKING = ("pr-queue", "pr-problem")      # reviews after the merge: the chain does not wait on them
+
+
 def in_flight(events: List[dict], statuses: Dict[str, str], items: List[dict], now: _dt.datetime,
               window_days: int = 7, stall_h: float = 2.0, gate3: Optional[Dict[str, str]] = None) -> List[dict]:
     """One row per card with chain events in the window that is not finished on the board.
@@ -243,7 +246,10 @@ def in_flight(events: List[dict], statuses: Dict[str, str], items: List[dict], n
             last[key] = dict(e, _t=t)
     blockers: Dict[str, List[str]] = {}
     for i in items:
-        if i.get("card"):
+        # the ai-merged queue holds no card back — the AI merged and the card moves on; a person reads
+        # after. It carries the newest card's key only to sort by (1 Jan 2027: ONODE-110, deploying,
+        # was shown "blocked" by it, and Apollo repeated that to an executive)
+        if i.get("card") and i.get("kind") not in NOT_BLOCKING:
             blockers.setdefault(i["card"], []).append(i["title"])
     rows = []
     for key, e in last.items():
