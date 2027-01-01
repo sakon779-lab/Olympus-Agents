@@ -232,8 +232,51 @@ def _merged_before(project: str, started_iso: str, minutes: int = 90) -> List[st
         return []
 
 
+_NAMED = re.compile(r'\b(constraint|relation|column|table|index|function|trigger)\s+"([A-Za-z_][A-Za-z0-9_]{2,62})"', re.I)
+
+
+def named_objects(errors: List[str]) -> List[Tuple[str, str]]:
+    """(kind, name) of every database object an error names in quotes — `violates foreign key constraint
+    "x_fkey"`, `relation "y" does not exist` — most named first."""
+    seen: Dict[Tuple[str, str], int] = {}
+    for e in errors:
+        found = [(k.lower(), n) for k, n in _NAMED.findall(str(e or ""))]
+        # "insert on table T violates constraint C": the constraint is the news, the table only its host
+        specific = any(k not in ("table", "relation", "column") for k, _ in found)
+        for kind, name in found:
+            if specific and kind in ("table", "relation"):
+                continue
+            seen[(kind, name)] = seen.get((kind, name), 0) + 1
+    return [k for k, _ in sorted(seen.items(), key=lambda x: -x[1])][:4]
+
+
+def _introduced_by(project: str, name: str, before_iso: str) -> str:
+    """The first commit on the project's main (before the run) whose diff adds or removes `name` — git's
+    own pickaxe, no guess: "which change brought in the thing this error names"."""
+    import datetime as _dt
+    import subprocess
+    from core.config import env_value, settings
+    if not project or not env_value(f"DEV_REPO_URL_{project}"):
+        return ""
+    repo = settings.workspace_for("Apollo", f"{project}-1")
+    try:
+        t = _dt.datetime.fromisoformat(str(before_iso).replace("Z", "+00:00"))
+        out = subprocess.run(["git", "-C", repo, "log", "origin/main", "--reverse", f"--until={t.isoformat()}",
+                              f"-S{name}", "--format=%h|%cI|%s", "--name-only"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30)
+        lines = [ln for ln in out.stdout.splitlines()]
+        for i, ln in enumerate(lines):
+            if ln.count("|") >= 2:
+                h, when, subj = ln.split("|", 2)
+                files = [f for f in lines[i + 1:i + 6] if f and "|" not in f][:3]
+                return f"{h} {_bkk(when)} {subj}" + (f" ({', '.join(files)})" if files else "")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, errors: Callable = None,
-                    merged: Callable = None) -> str:
+                    merged: Callable = None, introduced: Callable = None) -> str:
     """The newest test runs that had red cases: when, which cases of which cards, their error text while
     it is kept, when the suite was green again, and what merged on main just before. 1 Jan 2027 (OLY-68):
     asked "what was the last failing run about", Apollo looked only at the current (green) state and said
@@ -261,6 +304,21 @@ def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, er
                 f"{r.get('failed')} of {r.get('total')} failed" + (" — marked an INFRASTRUCTURE failure"
                                                                    if r.get("infra_failure") else ""))
         lines = [head, "  cards hit: " + ", ".join(f"{k} ({n})" for k, n in sorted(cards.items(), key=lambda x: -x[1]))]
+        # EVIDENCE first: what the errors name, and the commit that brought it in; then what merged just before
+        projs = sorted({k.split("-")[0] for k in cards if "-" in k})
+        objs = named_objects(list(errs.values()))
+        for kind, name in objs:
+            for p in projs:
+                by = (introduced or _introduced_by)(p, name, r.get("started_at"))
+                if by:
+                    n = sum(1 for e in errs.values() if name in str(e))
+                    lines.append(f"  EVIDENCE: {n} of the errors name {kind} \"{name}\" — it was brought into {p} "
+                                 f"main by {by}. A schema object is the app's own change, not the environment.")
+                    break
+        for p in projs:
+            m = (merged or _merged_before)(p, r.get("started_at"))
+            if m:
+                lines.append(f"  merged on {p} main in the 90 min before (a lead, not proof): " + " | ".join(m))
         for c in cases[:20]:
             err = " ".join(str(errs.get(c.get("uid")) or "").split())
             lines.append(f"  - {c.get('uid')}: {str(c.get('title') or '')[:110]}"
@@ -271,11 +329,6 @@ def recent_failures(project: str = "", runs: int = 3, graph: Callable = None, er
             lines.append("  (no error text was recorded for this run's failed cases)")
         lines.append(f"  green again: {_bkk(f['green_at'])} ({f['green_run']})" if f.get("green_at")
                      else "  not green again since (no later run without failures)")
-        projs = sorted({k.split("-")[0] for k in cards if "-" in k})
-        for p in projs:
-            m = (merged or _merged_before)(p, r.get("started_at"))
-            if m:
-                lines.append(f"  merged on {p} main in the 90 min before (a lead, not proof): " + " | ".join(m))
         for k in list(cards)[:4]:
             lines.append(f"  🔗 Reference: {GATEWAY}/trace/{k}")
         out.append("\n".join(lines))

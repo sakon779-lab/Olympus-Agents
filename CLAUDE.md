@@ -1058,6 +1058,10 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   their error text while Postgres still has it, and what merged on the project's main in the 90 minutes before — a
   lead it names as such (the newest: 26 Dec, 19 red two minutes after PR #115, its errors "violates foreign key constraint …_quarantine_fkey"). The ask
   service tells Apollo to look with the tool that keeps a record before saying it does not exist.
+  Given the errors, Apollo still called the foreign-key error "setup or environment": the tool now reads the database
+  objects an error names in quotes (`olympus_facts.named_objects` — a constraint, trigger, function, index; a table only
+  when nothing more specific is named) and asks git which commit on main brought each in (`git log -S`), printed as
+  EVIDENCE above the cases — for 26 Dec, ONODE-102's design commit.
   `evals/test_ask_apollo_hub.py` (the service over real HTTP, Apollo faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the

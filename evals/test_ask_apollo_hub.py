@@ -181,6 +181,18 @@ check("each failed case's error from the KB edge; Postgres only fills a case the
       "quarantine_fkey" in out and "expected 200, got 500" in out)
 check("…and when the suite was green again", "green again: 2026-12-26 17:05" in out)
 check("what merged just before is named as a lead, not proof", "#115" in out and "a lead, not proof" in out)
+out2 = of.recent_failures("ONODE", 1, graph=lambda p, n: fake_run, errors=lambda r: {}, merged=lambda p, at: [],
+                          introduced=lambda p, name, at: "ac608ef 2026-12-26 15:19 Merge pull request #115 (db/changelog/cards/ONODE-102.sql)"
+                          if name == "pass_cancellations_pass_id_quarantine_fkey" else "")
+check("an error naming a schema object is tied to the commit that brought it in, above the cases (1 Jan: Apollo "
+      "called the foreign-key error 'environment')",
+      "EVIDENCE" in out2 and "ONODE-102.sql" in out2 and out2.index("EVIDENCE") < out2.index("ONODE-72::TC-001")
+      and "not the environment" in out2, out2)
+check("the names are read from the error text", of.named_objects(
+    ['violates foreign key constraint "a_fkey"', 'relation "passes_x" does not exist', 'no quote here'])
+      == [("constraint", "a_fkey"), ("relation", "passes_x")])
+check("a table only hosting the named constraint is not evidence", of.named_objects(
+    ['insert or update on table "pass_cancellations" violates foreign key constraint "q_fkey"']) == [("constraint", "q_fkey")])
 check("no failed run = said", "No test run" in of.recent_failures("", graph=lambda p, n: []))
 check("the ask service tells Apollo the current state never shows the past",
       "get_recent_failures" in ask.compose_task("q") and "never shows the past" in ask.compose_task("q"))
