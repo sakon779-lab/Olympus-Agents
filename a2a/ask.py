@@ -12,6 +12,10 @@ A question arrives with the asker's role, the page and what the page shows. Apol
 the role's answering guide from `a2a/ask_roles.md`, the page text fenced (card and PR titles on it
 were written by people outside the run). Apollo runs READ-ONLY here (APOLLO_READ_ONLY=1,
 `tool.ask_read_only`): its sync tools are refused. Every question is logged to logs/ask/asked.jsonl.
+
+An answer to a question about the PAST that says a thing does not exist, from a round that never opened
+the tool keeping that record, is sent back once (`completion.looked_before_absent`). A 👍/👎 under each
+answer goes to logs/ask/feedback.jsonl; `python -m a2a.ask --feedback` lists the 👎 with their question.
 """
 import json
 import os
@@ -19,6 +23,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Dict, Optional
@@ -32,7 +37,56 @@ MAX_CONTEXT = 6000
 MAX_STEPS = int(os.getenv("ASK_MAX_STEPS") or 10)
 ROLES_FILE = os.path.join(ROOT, "a2a", "ask_roles.md")
 LOG = os.path.join(ROOT, "logs", "ask", "asked.jsonl")
+FEEDBACK = os.path.join(ROOT, "logs", "ask", "feedback.jsonl")
 _BUSY = threading.Lock()
+
+# ---------------------------------------------------------------- looked before saying "none"
+# 1 Jan 2027: asked "what was the last failing run about", Apollo read only the current (green) state and
+# answered that no failure was on record. A prompt line asking it to look first is advice; this is the check.
+# Tools that read a RECORD (the KB, Postgres, the test history). get_olympus_status is NOW; explain_olympus
+# is the docs; the sync tools are refused here.
+RECORD_TOOLS = frozenset({"ask_guru", "ask_database_analyst", "ask_tech_lead", "search_test_cases_by_vector",
+                          "get_ticket_automation_coverage", "trace_code_impact", "get_test_results",
+                          "get_recent_failures"})
+_PAST = re.compile(r"ล่าสุด|เคย|ครั้งก่อน|รอบก่อน|ที่แล้ว|ย้อนหลัง|ประวัติ|เมื่อไ[รห]|\blast\b|\bever\b|previous|"
+                   r"history|\bago\b|\bwhen\b|yesterday|เมื่อวาน", re.I)
+_FAILED = re.compile(r"fail|แดง|พัง|ล้ม|ไม่ผ่าน|\bred\b|broke|regress", re.I)
+_ABSENT = re.compile(r"ไม่มี(?:บันทึก|ข้อมูล|ประวัติ|รอบ|เคส|การ)|ไม่พบ|ไม่เจอ|ยังไม่เคย|ไม่เคย|ไม่ได้เก็บ|บอกไม่ได้|"
+                     r"no (?:record|data|history|failure)|not on record|nothing (?:on record|recorded)|"
+                     r"never (?:failed|been|ran|run|recorded)|(?:can ?not|cannot|couldn't|could not) (?:find|tell)", re.I)
+
+
+def looked_gap(question: str, answer: str, tools) -> str:
+    """'' when the answer may stand, else the tool(s) it should have looked with. Judged only for a
+    question about the past whose answer says something is not there; `tools` None = not known (no
+    checkpoint) — nothing is claimed about a round that cannot be read."""
+    if tools is None or not _PAST.search(question or "") or not _ABSENT.search(answer or ""):
+        return ""
+    used = set(tools)
+    if _FAILED.search(question) and "get_recent_failures" not in used:
+        return "get_recent_failures — the KB keeps every test run and the error of every failed case"
+    if used & RECORD_TOOLS:
+        return ""
+    return ("ask_database_analyst (gate verdicts, findings, perf runs, vulnerabilities, test runs) or "
+            "ask_guru (cards, contracts, code, test cases)")
+
+
+def _tools_of(job_id: str):
+    """The actions Apollo took in this job, read from its checkpoint; None when it cannot be read."""
+    try:
+        from agents.apollo.agent import checkpoint_state
+        from core.parser import extract_all_jsons
+        hist = (checkpoint_state(job_id) or {}).get("history")
+        if not hist:
+            return None
+        out = []
+        for m in hist:
+            if m.get("role") == "assistant":
+                out += [str(a.get("action")) for a in extract_all_jsons(str(m.get("content") or ""))
+                        if isinstance(a, dict) and a.get("action")]
+        return out
+    except Exception:  # noqa: BLE001 — unknown, not "looked nowhere"
+        return None
 
 
 def role_guides(path: str = ROLES_FILE) -> Dict[str, str]:
@@ -69,12 +123,20 @@ def compose_task(question: str, role: str = "all", page: str = "", context: str 
     return "\n\n".join(p for p in parts if p)
 
 
-def _apollo(task: str) -> str:
+def _apollo(task: str, job_id: str = None, follow_up: str = "") -> str:
     os.environ["APOLLO_READ_ONLY"] = "1"
     from core.config import settings
     settings.CURRENT_AGENT_NAME = "Apollo"
     from agents.apollo.agent import run_apollo_task
-    return str(run_apollo_task(task, max_steps=MAX_STEPS) or "Apollo stopped before it could answer (see logs/apollo).")
+    out = (run_apollo_task(task, max_steps=MAX_STEPS, job_id=job_id, resume=True, follow_up=follow_up)
+           if follow_up else run_apollo_task(task, max_steps=MAX_STEPS, job_id=job_id))
+    return str(out or "Apollo stopped before it could answer (see logs/apollo).")
+
+
+def follow_up_text(gap: str) -> str:
+    return (f"CHECK BEFORE THIS ANSWER STANDS: your answer says something is not there, but this round never "
+            f"opened the record that would show it. The current state never shows the past. Look with {gap}, "
+            f"then answer again. If it is still not there, say so and name where you looked.")
 
 
 def _log(rec: dict) -> None:
@@ -86,7 +148,7 @@ def _log(rec: dict) -> None:
         pass
 
 
-def answer(body: dict, apollo: Callable[[str], str] = None) -> tuple:
+def answer(body: dict, apollo: Callable[..., str] = None, tools_of: Callable = None) -> tuple:
     """(status, payload) for one question — the rules, apart from HTTP."""
     q = str(body.get("question") or "").strip()
     if not q:
@@ -100,18 +162,65 @@ def answer(body: dict, apollo: Callable[[str], str] = None) -> tuple:
     if not _BUSY.acquire(blocking=False):
         return 429, {"error": "Apollo กำลังตอบคำถามอื่นอยู่ ลองใหม่อีกสักครู่"}
     t0 = time.time()
-    ok, text = True, ""
+    ok, text, gap, qid = True, "", "", uuid.uuid4().hex[:10]
+    job = f"ask_{qid}"
     try:
-        text = (apollo or _apollo)(compose_task(q, role, page, ctx, project))
+        run = apollo or _apollo
+        task = compose_task(q, role, page, ctx, project)
+        text = run(task, job_id=job)
+        gap = looked_gap(q, text, (tools_of or _tools_of)(job))
+        if gap:                                                 # once: the second answer stands
+            from core import guard_fires
+            guard_fires.fired("completion.looked_before_absent", outcome="block", agent="Apollo")
+            text = run(task, job_id=job, follow_up=follow_up_text(gap))
         ok = not text.startswith("❌")
     except Exception as e:                                     # noqa: BLE001 — a question never kills the service
         ok, text = False, f"Apollo ตอบไม่ได้: {str(e)[:300]}"
     finally:
         _BUSY.release()
     ms = int((time.time() - t0) * 1000)
-    _log({"at": datetime.now().isoformat(timespec="seconds"), "role": role, "page": page, "project": project,
-          "question": q, "ok": ok, "ms": ms, "answer_chars": len(text)})
-    return 200, {"answer": text, "ok": ok, "ms": ms}
+    _log({"at": datetime.now().isoformat(timespec="seconds"), "id": qid, "role": role, "page": page,
+          "project": project, "question": q, "ok": ok, "ms": ms, "sent_back": gap or None, "answer": text[:4000]})
+    return 200, {"answer": text, "ok": ok, "ms": ms, "id": qid}
+
+
+def feedback(body: dict, log: str = None) -> tuple:
+    """A 👍 / 👎 on one answer, by its id; a 👎 may say what was wrong."""
+    qid = re.sub(r"[^a-f0-9]", "", str(body.get("id") or ""))[:10]
+    vote = str(body.get("vote") or "")
+    if not qid or vote not in ("up", "down"):
+        return 400, {"error": "id and vote (up|down) required"}
+    rec = {"at": datetime.now().isoformat(timespec="seconds"), "id": qid, "vote": vote,
+           "note": str(body.get("note") or "").strip()[:1000]}
+    path = log or FEEDBACK
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return 200, {"ok": True}
+
+
+def feedback_report(asked: str = None, votes: str = None) -> str:
+    """Every 👎 with its question, role and answer; then the count of each vote."""
+    def rows(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                return [json.loads(x) for x in f if x.strip()]
+        except (OSError, ValueError):
+            return []
+    by_id = {r.get("id"): r for r in rows(asked or LOG) if r.get("id")}
+    latest = {}
+    for v in rows(votes or FEEDBACK):
+        latest[v["id"]] = v                                     # a person may change their vote
+    up = sum(1 for v in latest.values() if v["vote"] == "up")
+    down = [v for v in latest.values() if v["vote"] == "down"]
+    out = [f"👍 {up} · 👎 {len(down)}"]
+    for v in down:
+        a = by_id.get(v["id"], {})
+        out.append(f"\n👎 {v['at']} [{a.get('role', '?')}] {a.get('page', '')}\n  Q: {a.get('question', '(not in the log)')}"
+                   + (f"\n  what was wrong: {v['note']}" if v.get("note") else "")
+                   + (f"\n  sent back once: {a['sent_back']}" if a.get("sent_back") else "")
+                   + f"\n  A: {' '.join(str(a.get('answer', '')).split())[:400]}")
+    return "\n".join(out)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -148,7 +257,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):                                           # noqa: N802
-        if self.path.split("?")[0] != "/ask":
+        route = self.path.split("?")[0]
+        if route not in ("/ask", "/feedback"):
             return self._send(404, {"error": "not found"})
         origin = self.headers.get("Origin")
         if origin is not None and origin not in ORIGINS:
@@ -160,7 +270,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             return self._send(400, {"error": "bad JSON"})
-        status, payload = answer(body if isinstance(body, dict) else {})
+        body = body if isinstance(body, dict) else {}
+        status, payload = answer(body) if route == "/ask" else feedback(body)
         self._send(status, payload)
 
     def log_message(self, fmt, *args):                           # one line per request on stderr
@@ -176,4 +287,9 @@ def serve(port: int = PORT) -> None:
 
 
 if __name__ == "__main__":
-    serve()
+    if "--feedback" in sys.argv:
+        from core.utils import force_utf8_output
+        force_utf8_output()
+        print(feedback_report())
+    else:
+        serve()

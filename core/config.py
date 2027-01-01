@@ -271,6 +271,12 @@ class Settings(BaseSettings):
     # outside an MCP server ran on the CPU (found 5 Nov 2026, same class as VLM_API_KEY that morning)
     EMBEDDING_NUM_GPU: int = int(os.getenv("EMBEDDING_NUM_GPU", "99"))
 
+    # Days of test results Postgres keeps (test_runs / test_case_results), every project. Was the newest
+    # ~1000 case rows across all projects (user, Jul 2026) = about three ONODE regressions: Grafana's
+    # pass-rate trend had three points and Apollo's SQL could not see last week. The user chose 180 days
+    # (1 Jan 2027). The KB keeps every run regardless; tools/backfill_test_history refills from it.
+    TEST_RESULTS_RETENTION_DAYS: int = 180
+
     # =========================================================
     # 👁️ VLM CONFIG (SCRUM-54: อ่านรูปแนบใน Jira เป็น UI contract)
     # =========================================================

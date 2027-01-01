@@ -1053,7 +1053,7 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   every role.md that match, with `file:line`; Thai words for Olympus's parts are mapped to the docs' English), and
   its SQL now reaches gate_verdicts, security_findings, perf_runs, vuln_* and project_daily_metrics.
   Same day, asked "what was the last failing run about", Apollo looked only at the current (green) state and said no
-  failure was on record: Postgres keeps ~1000 case rows (about 3 regressions, the user's retention), the KB keeps every
+  failure was on record: Postgres then kept ~1000 case rows (about 3 regressions), the KB keeps every
   run (468) and every failed case's error on its EXECUTED edge. `get_recent_failures` reads the KB's failed runs (cases by card, their errors, when green again),
   their error text while Postgres still has it, and what merged on the project's main in the 90 minutes before — a
   lead it names as such (the newest: 26 Dec, 19 red two minutes after PR #115, its errors "violates foreign key constraint …_quarantine_fkey"). The ask
@@ -1062,6 +1062,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   objects an error names in quotes (`olympus_facts.named_objects` — a constraint, trigger, function, index; a table only
   when nothing more specific is named) and asks git which commit on main brought each in (`git log -S`), printed as
   EVIDENCE above the cases — for 26 Dec, ONODE-102's design commit.
+  Same day (user): an answer to a question about the PAST that says a thing is not there, from a round that opened
+  no record tool (`ask.RECORD_TOOLS`; get_olympus_status is NOW), is sent back once naming the tool to look with
+  (`completion.looked_before_absent`, `ask.looked_gap`; a failure question needs get_recent_failures); a question
+  about now is not judged. Each answer carries an id and 👍/👎 (a 👎 may say what was wrong) →
+  `logs/ask/feedback.jsonl`; `python -m a2a.ask --feedback` lists every 👎 with its question and answer.
+  **Test history in Postgres = 180 days** (`TEST_RESULTS_RETENTION_DAYS`, user 1 Jan 2027; it was the newest ~1000
+  case rows across all projects = three ONODE regressions, so Grafana's trend had three points). `python -m
+  tools.backfill_test_history [--apply]` refills it from the KB (insert only). `evals/test_test_history_retention.py`
+  runs on a scratch database it drops.
   `evals/test_ask_apollo_hub.py` (the service over real HTTP, Apollo faked).
 - **Every gate's verdict is recorded by engine, on the artifact it judged (21 Dec 2026, OLY-51, `core/gate_verdicts.py`).**
   From the morning brief's reading of arXiv 2511.16708 (specialist LLM reviewers add ~0.03 bits beyond the

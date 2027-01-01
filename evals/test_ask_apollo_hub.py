@@ -36,6 +36,8 @@ from core.untrusted import BEGIN  # noqa: E402
 
 tmp = tempfile.mkdtemp()
 ask.LOG = os.path.join(tmp, "asked.jsonl")
+ask.FEEDBACK = os.path.join(tmp, "feedback.jsonl")
+os.environ.setdefault("GUARD_FIRES_DIR", tmp)
 
 print("1. the question reaches Apollo with the role's guide, the page and what it shows (fenced)")
 g = ask.role_guides()
@@ -51,27 +53,27 @@ check("Apollo is told it only reads and never guesses a cause", "never guess" in
 
 print("2. the rules of one question")
 seen = []
-st, p = ask.answer({"question": "  "}, apollo=lambda task: "x")
+st, p = ask.answer({"question": "  "}, apollo=lambda task, **kw: "x")
 check("no question = 400", st == 400)
-st, p = ask.answer({"question": "ก" * (ask.MAX_QUESTION + 1)}, apollo=lambda task: "x")
+st, p = ask.answer({"question": "ก" * (ask.MAX_QUESTION + 1)}, apollo=lambda task, **kw: "x")
 check("a question longer than the cap = 400", st == 400)
 st, p = ask.answer({"question": "มีอะไรรอฉัน", "role": "ops", "page": "/home", "project": "on-ode!"},
-                   apollo=lambda task: seen.append(task) or "ตอบแล้ว 🔗 Reference: /trace/ONODE-1")
+                   apollo=lambda task, **kw: seen.append(task) or "ตอบแล้ว 🔗 Reference: /trace/ONODE-1")
 check("a question is answered and timed", st == 200 and p["answer"].startswith("ตอบแล้ว") and "ms" in p, p)
 check("…the project is sanitised to a key prefix", "project ONODE" in seen[-1], seen[-1][:200])
 rec = json.loads(open(ask.LOG, encoding="utf-8").read().splitlines()[-1])
 check("…and logged (role, page, question, ok)", rec["role"] == "ops" and rec["page"] == "/home" and rec["ok"], rec)
 ask._BUSY.acquire()
 try:
-    st, p = ask.answer({"question": "q"}, apollo=lambda task: "x")
+    st, p = ask.answer({"question": "q"}, apollo=lambda task, **kw: "x")
 finally:
     ask._BUSY.release()
 check("a second question while one is being answered = 429, said in Thai", st == 429 and "Apollo" in p["error"])
-st, p = ask.answer({"question": "q"}, apollo=lambda task: (_ for _ in ()).throw(RuntimeError("boom")))
+st, p = ask.answer({"question": "q"}, apollo=lambda task, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
 check("Apollo raising = an answer that says so, never a dead service", st == 200 and not p["ok"] and "boom" in p["answer"])
 
 print("3. over real HTTP: only the gateway's origin, JSON only")
-ask._apollo = lambda task: "คำตอบ"
+ask._apollo = lambda task, **kw: "คำตอบ"
 srv = ask.ThreadingHTTPServer(("127.0.0.1", 0), ask.Handler)
 port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -197,6 +199,45 @@ check("no failed run = said", "No test run" in of.recent_failures("", graph=lamb
 check("the ask service tells Apollo the current state never shows the past",
       "get_recent_failures" in ask.compose_task("q") and "never shows the past" in ask.compose_task("q"))
 check("Apollo has the tool", "get_recent_failures" in ap.TOOLS and "get_recent_failures(project, runs)" in ap.SYSTEM_PROMPT)
+
+print("6c. an answer saying 'none' about the past, from a round that opened no record, goes back once")
+calls = []
+
+
+def fake(task, job_id=None, follow_up=""):
+    calls.append(follow_up)
+    return ("รอบที่แดงล่าสุด 26 ธ.ค. — constraint quarantine_fkey" if follow_up
+            else "ตอนนี้ไม่มีเคส fail — ไม่มีบันทึกว่าเคย fail")
+st, p = ask.answer({"question": "เทสรอบที่ fail ล่าสุดเรื่องอะไร", "role": "qa"}, apollo=fake,
+                   tools_of=lambda j: ["get_olympus_status"])
+check("the 1 Jan answer is sent back once, naming get_recent_failures, and the second answer stands",
+      len(calls) == 2 and "get_recent_failures" in calls[1] and "quarantine_fkey" in p["answer"], calls)
+rec = json.loads(open(ask.LOG, encoding="utf-8").read().splitlines()[-1])
+check("the log says it was sent back, and keeps the answer and its id",
+      rec.get("sent_back") and "quarantine_fkey" in rec.get("answer", "") and rec.get("id") == p.get("id"), rec)
+calls.clear()
+ask.answer({"question": "เทสรอบที่ fail ล่าสุดเรื่องอะไร"}, apollo=fake, tools_of=lambda j: ["get_recent_failures"])
+check("a round that looked in the record keeps its answer, 'none' included", calls == [""], calls)
+calls.clear()
+ask.answer({"question": "มีเคสไหนแดงอยู่ตอนนี้"}, apollo=fake, tools_of=lambda j: ["get_olympus_status"])
+check("a question about NOW is not judged (the current state answers it)", calls == [""], calls)
+check("a past question on another topic needs any record tool, not the failures one",
+      ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนบ้าง", "ไม่พบบันทึก", ["ask_database_analyst"]) == ""
+      and "ask_database_analyst" in ask.looked_gap("ด่าน 3 เคยปฏิเสธการ์ดไหนบ้าง", "ไม่พบบันทึก", ["explain_olympus"]))
+check("a round whose tools cannot be read is not judged", ask.looked_gap("fail ล่าสุด", "ไม่มีบันทึก", None) == "")
+
+print("6d. 👍/👎: recorded by answer id, the latest vote counts, the report lists every 👎 with its question")
+check("a vote needs an id and up|down", ask.feedback({"id": p["id"], "vote": "meh"})[0] == 400
+      and ask.feedback({"vote": "up"})[0] == 400)
+ask.feedback({"id": p["id"], "vote": "up"})
+ask.feedback({"id": p["id"], "vote": "down", "note": "ตอบว่าไม่มีบันทึก"})
+rep = ask.feedback_report()
+check("the report counts the latest vote and shows the 👎 with question, note and answer",
+      rep.startswith("👍 0 · 👎 1") and "เทสรอบที่ fail ล่าสุด" in rep and "ตอบว่าไม่มีบันทึก" in rep
+      and "quarantine_fkey" in rep, rep)
+js = open(os.path.join(ROOT, "a2a", "ask.js"), encoding="utf-8").read()
+check("the page posts votes to /feedback and shows them only under a real answer",
+      "'/feedback'" in js and "answerId = d.id" in js and "aria-pressed" in js)
 
 print("7. every page carries the box; the gateway forwards nothing")
 from fastapi.testclient import TestClient  # noqa: E402

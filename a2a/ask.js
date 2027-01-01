@@ -18,7 +18,8 @@
   const PAGE_SUGGEST = [[/^\/trace\//, 'การ์ดนี้ผ่านครบไหม มีอะไรขาด'], [/^\/monitor/, 'ตอนนี้ chain กำลังทำอะไรอยู่'],
     [/^\/cards/, 'การ์ดไหนใช้เงินมากที่สุด เพราะอะไร'], [/^\/dashboards/, 'แดชบอร์ดไหนควรดูเรื่องอะไร']];
   const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
-  const URL_ = location.protocol + '//' + location.hostname + ':' + (window.OLYMPUS_ASK_PORT || 8091) + '/ask';
+  const BASE = location.protocol + '//' + location.hostname + ':' + (window.OLYMPUS_ASK_PORT || 8091);
+  const URL_ = BASE + '/ask';
 
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -65,13 +66,35 @@
   const ta = el('textarea', { id: 'ask-q', rows: '3', maxlength: '800', placeholder: 'ถามเรื่องที่เห็นบนหน้านี้ หรือเรื่องของ Olympus' });
   const send = el('button', { type: 'button', class: 'ask-send' }, 'ถาม');
   const out = el('div', { class: 'ask-out', 'aria-live': 'polite' });
+  /* 👍 / 👎 on the answer just shown: a 👎 asks what was wrong (optional). logs/ask/feedback.jsonl */
+  let answerId = '';
+  const fbNote = el('input', { type: 'text', class: 'ask-fb-note', maxlength: '1000', placeholder: 'ผิดตรงไหน (ไม่ใส่ก็ได้)', 'aria-label': 'ผิดตรงไหน' });
+  const fbSend = el('button', { type: 'button', class: 'ask-close' }, 'ส่ง');
+  const fbMsg = el('span', { class: 'ask-note' });
+  const up = el('button', { type: 'button', class: 'ask-vote', 'aria-label': 'คำตอบนี้ใช้ได้', title: 'คำตอบนี้ใช้ได้' }, '👍');
+  const down = el('button', { type: 'button', class: 'ask-vote', 'aria-label': 'คำตอบนี้ไม่ถูก', title: 'คำตอบนี้ไม่ถูก' }, '👎');
+  const fbMore = el('div', { class: 'ask-row', hidden: '' }, fbNote, fbSend);
+  const fb = el('div', { class: 'ask-fb', hidden: '' }, el('div', { class: 'ask-row' }, el('span', { class: 'ask-note', text: 'คำตอบนี้' }), up, down, fbMsg), fbMore);
+  async function vote(v, note) {
+    if (!answerId) return;
+    up.setAttribute('aria-pressed', String(v === 'up')); down.setAttribute('aria-pressed', String(v === 'down'));
+    try {
+      const r = await fetch(BASE + '/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: answerId, vote: v, note: note || '' }) });
+      fbMsg.textContent = r.ok ? (v === 'up' ? 'ขอบคุณครับ' : (note ? 'บันทึกแล้ว ขอบคุณครับ' : 'บันทึกแล้ว')) : 'บันทึกไม่ได้';
+    } catch (e) { fbMsg.textContent = 'บันทึกไม่ได้'; }
+  }
+  up.onclick = () => { fbMore.hidden = true; vote('up'); };
+  down.onclick = () => { fbMore.hidden = false; vote('down'); fbNote.focus(); };
+  fbSend.onclick = () => { vote('down', fbNote.value.trim()); fbMore.hidden = true; };
+  fbNote.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fbSend.click(); } });
   const sug = el('div', { class: 'ask-sug' });
   const note = el('p', { class: 'ask-note' }, 'Apollo อ่านอย่างเดียว ตอบจากบันทึกของ Olympus พร้อมลิงก์ไปของจริง · ส่งสิ่งที่หน้านี้แสดงไปด้วยเพื่อให้เข้าใจบริบท');
   const close = el('button', { type: 'button', class: 'ask-close', 'aria-label': 'ปิด' }, 'ปิด');
   const drawer = el('aside', { id: 'ask-drawer', class: 'ask-drawer', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'ask-title', hidden: '' },
     el('div', { class: 'ask-hd' }, el('h2', { id: 'ask-title', text: 'ถาม Apollo (คลังความรู้)' }), close),
     el('label', { class: 'ask-row' }, 'ตอบในมุมของ ', sel), sug, ta,
-    el('div', { class: 'ask-row' }, send, el('span', { class: 'ask-note', text: 'Ctrl+Enter ส่ง' })), out, note);
+    el('div', { class: 'ask-row' }, send, el('span', { class: 'ask-note', text: 'Ctrl+Enter ส่ง' })), out, fb, note);
 
   function suggestions() {
     const qs = [...(SUGGEST[sel.value] || SUGGEST.all)];
@@ -88,12 +111,15 @@
   async function ask() {
     const q = ta.value.trim(); if (!q || send.disabled) return;
     send.disabled = true; out.className = 'ask-out busy'; out.textContent = 'Apollo กำลังค้นบันทึก… (ปกติไม่เกินหนึ่งนาที)';
+    fb.hidden = true; fbMore.hidden = true; fbMsg.textContent = ''; fbNote.value = ''; answerId = '';
+    up.removeAttribute('aria-pressed'); down.removeAttribute('aria-pressed');
     try {
       const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: q, role: sel.value, page: location.pathname, project: project(), context: pageText() }) });
       const d = await r.json();
       out.className = 'ask-out' + (r.ok && d.ok !== false ? '' : ' warn');
       render(out, r.ok ? d.answer : (d.error || ('ตอบไม่ได้ (' + r.status + ')')));
+      if (r.ok && d.id) { answerId = d.id; fb.hidden = false; }
     } catch (e) {
       out.className = 'ask-out warn';
       out.textContent = 'ติดต่อ Apollo ไม่ได้ — บริการถามตอบยังไม่เปิด (python -m a2a.ask) · watchdog จะเปิดให้ภายใน 15 นาที';
@@ -129,6 +155,10 @@
 .ask-out:empty{display:none}.ask-out.busy{color:var(--muted,#63665e)}.ask-out.warn{color:var(--wait-ink,#8a4f17)}
 .ask-out a{color:var(--accent-ink,#3e5646)}.ask-out code{font:12.5px ui-monospace,Consolas,monospace;background:var(--panel,#f4f2ed);padding:1px 5px;border-radius:3px}
 .ask-note{margin:0;font-size:12.5px;color:var(--muted,#63665e)}
+.ask-fb[hidden],.ask-fb [hidden]{display:none}
+.ask-vote{font-size:16px;min-width:36px;min-height:32px;border-radius:4px;border:1px solid var(--line,#d8d5cb);background:transparent;cursor:pointer}
+.ask-vote[aria-pressed="true"]{background:var(--panel2,#ebe9e2);border-color:var(--accent,#536d5b)}
+.ask-fb-note{flex:1;min-width:0;font:inherit;font-size:14px;color:inherit;background:var(--bg,#e6e3dc);border:1px solid var(--line,#d8d5cb);border-radius:4px;padding:5px 8px}
 .ask-fab:focus-visible,.ask-drawer :focus-visible{outline:2px solid var(--accent,#536d5b);outline-offset:2px}`;
   document.head.append(el('style', { id: 'ask-style' }, CSS));
   const mount = () => document.body.append(fab, drawer);

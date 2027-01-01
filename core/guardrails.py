@@ -623,6 +623,12 @@ _REG = [
        "A question asked from a gateway page only reads: the KB's sync tools are refused.",
        "a person asking a question must not re-sync the KB as a side effect (OLY-68)",
        {"Apollo": ("agents.apollo.agent:execute_tool_dynamic", "Refused (read-only question)")}),
+    _g("completion.looked_before_absent", "completion",
+       "An answer to a question about the past that says a thing is not there, from a round that never "
+       "opened the record keeping it, is sent back once with the tool to look with.",
+       "Apollo read only the current state and said no failure was on record while the KB held 468 "
+       "runs (1 Jan 2027, OLY-68)",
+       {"Apollo": ("a2a.ask:answer", "looked_gap(")}),
     _g("tool.dangerous_command", "tool",
        "Destructive shell commands are refused by the command runner.",
        "a sandbox command is still a command on the host",

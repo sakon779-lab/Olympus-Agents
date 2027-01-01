@@ -198,7 +198,7 @@ def _graph_failures(project: str, runs: int) -> List[dict]:
 
 def _errors_of(run_id: str) -> Dict[str, str]:
     """tc_uid -> the error text from Postgres — only for a case whose KB edge has none (Postgres keeps
-    the newest ~1000 case rows; the KB keeps them all)."""
+    TEST_RESULTS_RETENTION_DAYS of runs; the KB keeps them all)."""
     try:
         import sqlalchemy as sa
         from core.config import settings

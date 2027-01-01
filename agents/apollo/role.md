@@ -56,6 +56,7 @@ guardrails:
 - loop.no_action_cap
 - tool.sql_read_only
 - tool.ask_read_only
+- completion.looked_before_absent
 - tool.untrusted_fenced
 consumes:
 - artifact: jira_ticket

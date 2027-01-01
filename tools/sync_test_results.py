@@ -223,18 +223,11 @@ def _persist_run(rows: list, *, source: str, build_number, log_url, started_at, 
             "UPDATE test_runs SET infra_failure = :infra WHERE run_id = :rid"),
             {"rid": run_id, "infra": infra_failure})
 
-        # ── RETENTION (user decision 2026-07-29): เก็บผลล่าสุด ~1000 case-results — run ที่เก่ากว่า
-        # เส้นนั้นถูกลบทั้ง run (ไม่ผ่า run กลางลำ; case rows หายตาม ON DELETE CASCADE)
-        conn.execute(text("""
-            DELETE FROM test_runs WHERE run_id IN (
-                SELECT run_id FROM (
-                    SELECT run_id, total,
-                           SUM(total) OVER (ORDER BY started_at DESC, run_id) AS cum_cases
-                    FROM test_runs
-                ) ranked
-                WHERE cum_cases - total >= 1000
-            )
-        """))
+        # ── RETENTION: runs older than TEST_RESULTS_RETENTION_DAYS (180, user 1 Jan 2027) go whole —
+        # never a run cut in half; case rows follow by ON DELETE CASCADE. It was the newest ~1000 case
+        # rows across every project (Jul 2026) = three ONODE regressions. The KB keeps every run.
+        conn.execute(text("DELETE FROM test_runs WHERE started_at < now() - make_interval(days => :d)"),
+                     {"d": int(settings.TEST_RESULTS_RETENTION_DAYS)})
     logger.info(f"🗄️ Postgres: saved run {run_id} ({stats.passed}/{stats.total} passed)")
 
     # 3. Neo4j — ผูกเฉพาะ TC ที่ resolve tc_uid ได้
