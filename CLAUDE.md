@@ -1353,6 +1353,12 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   row copies it with the placeholder (`artifact.dynamic_values`; DECO-86 TC-008 expected "เจอ 3 ชิ้น"), Artemis
   asserts a RegExp, and both VLM reviews read it as any value and ignore masked blocks and item counts. On real data:
   the r10 mockup is refused, the running page as its own mockup passes (`evals/fixtures/deco86/`).
+  Round 13 added: a state that shows one VALUE of a dynamic element's placeholder label is refused at the save (it
+  had said `เจอ 3 ชิ้น`; the row copied it); a text with a placeholder is never asked of the picture review; and
+  a ui whose pages already ship is stamped `existing_page` — the review after the deploy then compares
+  ARRANGEMENT only (columns, order, width, a whole section missing) and the developer's brief says the page's
+  look stays: the mockup drew bordered cards where the page has plain rows, and the review sent the developer to
+  restyle a layout card. `"restyle": true` in the ui brings the full comparison back.
   `evals/test_live_page.py`.
 - **A project whose merge IS its release is tested before the merge (2 Jan 2027, OLY-73, `core/release.py`).**
   The chain merges at gate 3 and tests after — right for ONODE (main reaches QA only), wrong for DecoLens, whose main

@@ -425,8 +425,8 @@ def _mask_args(spec_text: str) -> str:
 
 
 def shown_placeholders(ui: dict) -> set:
-    from core.ui_contract import shown_texts
-    return {t for t in shown_texts(ui) if has_placeholder(t)}
+    from core.ui_contract import shown_texts, dynamic_labels
+    return {t for t in shown_texts(ui) if has_placeholder(t)} | dynamic_labels(ui)
 
 
 def fingerprint(snaps: Dict[str, dict]) -> str:

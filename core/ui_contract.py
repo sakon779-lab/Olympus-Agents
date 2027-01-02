@@ -265,6 +265,38 @@ def validate_ui(contract: dict) -> list:
         if detail not in shown and detail not in hidden:
             gaps.append(f"error_contract detail '{detail}' is shown by no state — add it to a state's `shows` verbatim "
                         f"(the screen is where a person meets it) or to ui.hidden_errors with why")
+    gaps += _dynamic_literals(ui)
+    return gaps
+
+
+def dynamic_labels(ui: dict) -> set:
+    """Placeholder texts the ui declares on its dynamic elements (`"label": "เจอ {n} ชิ้นที่หาให้ได้"`)."""
+    from core.live_page import has_placeholder
+    out = set()
+    for s in (ui or {}).get("screens") or []:
+        for e in (s.get("elements") or []) if isinstance(s, dict) else []:
+            if isinstance(e, dict) and e.get("dynamic") is True and has_placeholder(str(e.get("label") or "")):
+                out.add(str(e["label"]))
+    return out
+
+
+def _dynamic_literals(ui: dict) -> list:
+    """DECO-86 r13: the element said `เจอ {n} ชิ้นที่หาให้ได้`, two states said `เจอ 3 ชิ้นที่หาให้ได้`, the test
+    designer copied the state and the picture review looked for a 3. A value that changes is written with its
+    placeholder everywhere it is shown."""
+    from core.live_page import has_placeholder, placeholder_regex
+    pats = {d: re.compile(r"^\s*" + placeholder_regex(d) + r"\s*$") for d in dynamic_labels(ui)}
+    gaps = []
+    for s in (ui or {}).get("screens") or []:
+        for st in (s.get("states") or []) if isinstance(s, dict) else []:
+            for t in (st.get("shows") or []) if isinstance(st, dict) else []:
+                if not isinstance(t, str) or has_placeholder(t):
+                    continue
+                for d, rx in pats.items():
+                    if rx.match(re.sub(r"\s+", " ", t)):
+                        gaps.append(f"state '{st.get('name')}' shows '{t}' — one value of the dynamic text '{d}'. "
+                                    f"Write it with its placeholder: '{d}' (the value changes by itself; QA asserts "
+                                    f"the pattern)")
     return gaps
 
 
@@ -369,4 +401,8 @@ def brief(ui: dict) -> str:
     for h in ui.get("hidden_errors") or []:
         if isinstance(h, dict):
             lines.append(f"- never shown: {h.get('detail')!r} — {h.get('why')}")
+    if ui.get("existing_page") and not ui.get("restyle"):
+        lines.append("- THIS PAGE ALREADY SHIPS: the mockup shows the ARRANGEMENT (what sits beside / above what, "
+                     "columns, widths). The page's own look — borders, fills, icons, badges, fonts — stays exactly as "
+                     "it runs; do not restyle it to the mockup. The design review after the deploy compares arrangement only.")
     return "\n".join(lines)

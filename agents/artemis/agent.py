@@ -1011,7 +1011,9 @@ def propose_baselines(issue_key: str = "") -> str:
                                 r"[,\s]+", str(row.get("Covers") or ""))
                 shows_of = {c: (e.get("screen") or []) for c, e in (_csv_expectations(csv_path) or {}).items()} \
                     if os.path.isfile(csv_path) else {}
-                dv = visual_review.review_design(workspace, res["added"], ui, mockup, covers_of, shows_of)
+                arrangement = bool(ui.get("existing_page")) and not ui.get("restyle")
+                dv = visual_review.review_design(workspace, res["added"], ui, mockup, covers_of, shows_of,
+                                                 arrangement=arrangement)
                 for v in dv:
                     name = v.get("case") or os.path.basename(v.get("rel") or "?")
                     if v.get("ok") is True:

@@ -238,6 +238,46 @@ if real and os.path.isdir(fx):
 else:
     print("  (skipped: no renderer, DecoLens QA not answering, or no fixtures)")
 
+print("\n== 12. round 13: a dynamic value in a state, the look of a page that ships ==")
+from core import ui_contract as _uc  # noqa: E402
+from core import visual_review as _vr  # noqa: E402
+_ui13 = {"source": "iris", "mockup": "x.ui.html", "screens": [{"id": "search-result", "title": "ผลลัพธ์",
+         "elements": [{"testID": "result-count-text", "role": "text", "label": "เจอ {n} ชิ้นที่หาให้ได้", "dynamic": True}],
+         "states": [{"name": "phone-390", "when": "X3", "via": "action", "shows": ["เจอ 3 ชิ้นที่หาให้ได้"]}]}]}
+_g = _uc._dynamic_literals(_ui13)
+check("a state showing one VALUE of a dynamic element's placeholder label is refused (r13's 'เจอ 3 ชิ้น')",
+      len(_g) == 1 and "เจอ {n} ชิ้นที่หาให้ได้" in _g[0], _g)
+_ui13b = json.loads(json.dumps(_ui13))
+_ui13b["screens"][0]["states"][0]["shows"] = ["เจอ {n} ชิ้นที่หาให้ได้"]
+check("…the same state written with the placeholder passes", _uc._dynamic_literals(_ui13b) == [])
+check("Athena's check knows the element's placeholder even when no state carries it",
+      "เจอ {n} ชิ้นที่หาให้ได้" in lp.shown_placeholders(_ui13))
+check("the picture review does not ask the VLM for a value that changes (the test asserts its pattern)",
+      _vr.review_shot("nope.png", ["เจอ {n} ชิ้นที่หาให้ได้"], [])["error"] == "no screen expectations")
+_ui13b["existing_page"] = True
+check("the developer is told the look of a page that ships stays", "ALREADY SHIPS" in _uc.brief(_ui13b)
+      and "ALREADY SHIPS" not in _uc.brief(dict(_ui13b, restyle=True)))
+_seen = []
+import core.vlm_client as _vc  # noqa: E402
+_orig = _vc.describe_image
+_vc.describe_image = lambda data, prompt: (_seen.append(prompt), '{"matches": true, "differences": []}')[1]
+_rs, _sbs = _vr.render_state, _vr.side_by_side
+_vr.render_state = lambda html, state, png, **k: True
+_vr.side_by_side = lambda a, b: b"png"
+try:
+    _vr.design_fidelity("shot.png", "<html></html>", "phone-390", arrangement=True)
+    _vr.design_fidelity("shot.png", "<html></html>", "phone-390")
+finally:
+    _vc.describe_image, _vr.render_state, _vr.side_by_side = _orig, _rs, _sbs
+check("a page that ships is compared on ARRANGEMENT (borders, boxes, icons ignored); a new page on its full design",
+      _seen and "ARRANGEMENT only" in _seen[0] and "card boxes vs plain rows" in _seen[0]
+      and "ARRANGEMENT only" not in _seen[-1])
+_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "artemis", "agent.py"), encoding="utf-8").read()
+check("Artemis asks for the arrangement review when the ui marks an existing page",
+      'arrangement = bool(ui.get("existing_page")) and not ui.get("restyle")' in _src)
+_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "iris", "agent.py"), encoding="utf-8").read()
+check("Iris's save marks the ui an existing page when its pages answer on QA", 'ui["existing_page"] = True' in _src)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

@@ -92,6 +92,8 @@ def review_shot(png_path: str, shows: List[str], hides: List[str]) -> dict:
     """{"ok": True|False|None, "missing": [shows not seen], "forbidden": [hides seen],
     "error": str|None, "raw": str}. ok=None = unreviewed (no expectations, or the VLM could not
     answer) — never a pass."""
+    from core.live_page import has_placeholder
+    shows = [t for t in shows or [] if not has_placeholder(t)]  # a value that changes: the test asserts its pattern
     texts = list(dict.fromkeys([t for t in list(shows or []) + list(hides or []) if t]))
     if not texts:
         return {"ok": None, "missing": [], "forbidden": [], "error": "no screen expectations", "raw": ""}
@@ -187,6 +189,21 @@ Answer with JSON ONLY: {"matches": true|false, "differences": ["LEFT: <what the 
 "matches" is false when ANY of points 1-4 differs. Leave "differences" empty when it matches."""
 
 
+ARRANGEMENT_PROMPT = """Two screenshots side by side. LEFT = the designer's mockup of ONE screen state.
+RIGHT = the real app in the same state. The page ALREADY SHIPS and this card changes its ARRANGEMENT only: the
+app keeps its own look. So IGNORE every difference of look — borders, card boxes vs plain rows, fills, colours,
+icons, badge styles, fonts, emoji, shadows, rounded corners — and sample data (names, numbers, photos, how many
+items a list or grid holds). The LEFT side may carry a small state label: IGNORE it. A solid magenta or grey
+block on the RIGHT is live content masked on purpose: compare only its position and size.
+Compare only how the screen is ARRANGED:
+1. columns — how many, and which sections sit side by side vs stacked
+2. order — which section comes above / before which
+3. width — whether the content spans the screen or sits in a narrow column, and the margins at the sides
+4. a whole section present on one side and missing on the other (not a difference of its styling)
+Answer with JSON ONLY: {"matches": true|false, "differences": ["LEFT: <arrangement in the design> / RIGHT: <in the app>", ...]}
+"matches" is false when ANY of points 1-4 differs. Leave "differences" empty when it matches."""
+
+
 def state_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Optional[str]:
     """The ui state a row proves: the first state whose `when` id the row's Covers cite; else the
     state whose `shows` holds most of the row's `Screen shows` texts (ONODE-50 TC-013 covers B12
@@ -254,7 +271,7 @@ def _parse_fidelity(raw: str) -> Optional[dict]:
     return {"matches": obj["matches"], "differences": [str(d) for d in diffs][:6]}
 
 
-def design_fidelity(shot_png: str, mockup_html: str, state: str) -> dict:
+def design_fidelity(shot_png: str, mockup_html: str, state: str, arrangement: bool = False) -> dict:
     """{"ok": True|False|None, "differences": [...], "error"}. ok=None = not judged (no mockup state,
     no renderer, VLM silent) — reported, never a pass."""
     import tempfile
@@ -269,7 +286,7 @@ def design_fidelity(shot_png: str, mockup_html: str, state: str) -> dict:
 
     def read():
         calls.append(1)
-        parsed = _parse_fidelity(describe_image(pair, FIDELITY_PROMPT) or "")
+        parsed = _parse_fidelity(describe_image(pair, ARRANGEMENT_PROMPT if arrangement else FIDELITY_PROMPT) or "")
         if parsed is None:
             return None
         ok = parsed["matches"] or not parsed["differences"]
@@ -286,7 +303,7 @@ def design_fidelity(shot_png: str, mockup_html: str, state: str) -> dict:
 
 
 def review_design(workspace: str, rels: List[str], ui: dict, mockup_html: str, covers_of: Dict[str, List[str]],
-                  shows_of: Optional[Dict[str, List[str]]] = None) -> List[dict]:
+                  shows_of: Optional[Dict[str, List[str]]] = None, arrangement: bool = False) -> List[dict]:
     """One verdict per proposed baseline against the mockup's state its row covers."""
     out = []
     for rel in rels:
@@ -297,7 +314,7 @@ def review_design(workspace: str, rels: List[str], ui: dict, mockup_html: str, c
             out.append({"rel": rel, "case": case, "state": None, "ok": None, "differences": [],
                         "error": "no ui state for this row's Covers"})
             continue
-        v = design_fidelity(os.path.join(workspace, rel), mockup_html, state)
+        v = design_fidelity(os.path.join(workspace, rel), mockup_html, state, arrangement=arrangement)
         out.append(dict(v, rel=rel, case=case, state=state))
     return out
 

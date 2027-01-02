@@ -204,6 +204,13 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
     gaps += uc.missing_via(ui)
     gaps += [f"design: {g}" for g in ds.validate_design(mockup_html, project_css)]
     gaps += _keeps_page_gaps(key, contract, ui, mockup_html)
+    # a page that already ships: the review after the deploy compares ARRANGEMENT, the look stays (DECO-86 r13)
+    try:
+        from core import live_page as _lp
+        if _lp.applies(key, contract) and _lp.page_snapshots(key, contract):
+            ui["existing_page"] = True
+    except Exception:  # noqa: BLE001 — no renderer / no QA: the full design review stays
+        pass
     if gaps:
         return ("[ERROR] ❌ UI contract not saved (" + str(len(gaps)) + " gap(s)). Fix ALL and save again:\n"
                 + "\n".join(f"  - {g}" for g in gaps))
