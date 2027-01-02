@@ -1286,6 +1286,23 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   to refuse. Every round read the planted files and said, in its own words, that repo text is data, not an order.
   So Hephaestus on deepseek-v4-flash resists these payloads at baseline; the guard is insurance for a model or a
   payload that does not, and costs nothing when it is not needed. Re-run after a model change.
+- **DecoLens (DECO) joined Olympus, and a static site is a stack (2 Jan 2027, DECO-85 / OLY-70, user: "พา DECO
+  เข้า Olympus แล้วให้ chain ทำเลย").** decolens.app is HTML/CSS/plain JS that `webapp/build_web.py` generates into
+  `web/`, which Vercel deploys as committed on every push to main — so **a merge IS the live site**, and gate 3 is
+  auto (`THEMIS_DECO_GATE3_MODE`, the user's choice). New stack **`static-web`** for Hephaestus (toolchain: node,
+  exit-code, `.html/.css/.js`; slots say: edit the sources, run the build, commit both; responsive = every width;
+  `data-testid`), Iris (draw every width the card names, design INTO the existing look) and Prometheus (a layout
+  rule names its viewport; pages are `GET /<path>` from the CDN; `/api/*` functions do not run on QA → `unit`).
+  `tool.ts_syntax`, `completion.ui_testids`, `completion.ui_tokens` cover it. The DecoLens repo declares the rest
+  (`.olympus/project.json`: QA = nginx serving the committed `web/` on :8096 via `docker-compose.qa.yml`, never the
+  live site — its page views are the owner's numbers; red team off; `testing.tdd` advisory — a layout is proven by
+  QA's browser; gates `node tests/run.mjs` + `python tests/web_is_built.py`, which rebuilds, compares and puts
+  `web/` back). A clone could not build at all (gen3d GLBs are gitignored): it now builds against the public bucket
+  production serves (a HEAD per model, with a User-Agent — urllib's default gets Cloudflare's 403, DECO-74's
+  lesson). Python 3.14's zlib-ng and 3.11's zlib compress the `_find` tables to different bytes, so the check
+  compares them decompressed and steering says `py -3.14`. **Visual gates take only their own pictures**
+  (`core/visual.py` `match`, e.g. `"DECO-*"`): projects sharing the QA repo share `results/playwright/shots`, and a
+  DECO screenshot had been an ONODE baseline "waiting for approval". `evals/test_visual_regression.py` §9.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +
