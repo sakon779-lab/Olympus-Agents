@@ -171,8 +171,10 @@ function renderFlight(){
  const tb=$('flight');tb.replaceChildren();
  if(!D.in_flight.length){tb.append(el('tr',{},el('td',{colspan:'5',class:'empty',text:'ไม่มีการ์ดที่กำลังวิ่งใน 7 วันที่ผ่านมา'})));return;}
  for(const f of D.in_flight){
-  const bad=f.blocked.length>0,strip=el('div',{class:'strip',title:f.stage_name});
-  D.stages.forEach((s,i)=>strip.append(el('span',{style:i<f.stage?'background:var(--pass-bar)':i===f.stage?'background:'+(bad?'var(--wait)':'var(--now)'):''})));
+  // one tooltip per segment — the strip's own title showed the current stage on every block
+  const bad=f.blocked.length>0,strip=el('div',{class:'strip'});
+  D.stages.forEach((s,i)=>strip.append(el('span',{title:(i+1)+'. '+s+' — '+(i<f.stage?'เสร็จแล้ว':i===f.stage?(bad?'ติด / รอคน':'กำลังทำ'):'ยังไม่ถึง'),
+   style:i<f.stage?'background:var(--pass-bar)':i===f.stage?'background:'+(bad?'var(--wait)':'var(--now)'):''})));
   const why=bad?f.blocked.join(' · '):(f.stalled?'ไม่มีความเคลื่อนไหว '+ago(f.age_s)+' — ดูหน้า Live':'ไม่ติด');
   tb.append(el('tr',{},el('td',{class:'key'},el('a',{href:'/trace/'+f.key,text:f.key})),el('td',{text:f.summary||'—'}),
    el('td',{},strip,el('span',{style:'font-size:13px;color:'+(bad?'var(--wait-ink)':'var(--now-ink)'),text:f.doing})),
