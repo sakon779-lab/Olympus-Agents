@@ -82,7 +82,10 @@ def is_ui_card(contract: dict, issue_key: str = "", summary: str = "") -> bool:
     if issue_key:
         try:
             from core.roles import stack_for
-            if stack_for("Hephaestus", issue_key) == "react-native":
+            # a phone app, and a site that ships as files (static-web, DECO-86): every card of
+            # either is met through a screen — DECO-86's contract summary dropped the card's [WEB]
+            # tag, and Iris was never asked
+            if stack_for("Hephaestus", issue_key) in ("react-native", "static-web"):
                 return True
         except Exception:  # noqa: BLE001
             pass
