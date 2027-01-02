@@ -1326,6 +1326,22 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   browser (`tests/_layout.mjs`, decolens #3, `npm ci` at setup), an AI merge rewrites the home page's PR snapshot
   at once (`_refresh_hub_prs`), a write clears the repeat guard's memory of reads and runs, and `run_fullchain.py
   <KEY> code.rejected --why` lets a person send the developer back. `evals/test_keeps_delivered_ui.py`.
+- **A project whose merge IS its release is tested before the merge (2 Jan 2027, OLY-73, `core/release.py`).**
+  The chain merges at gate 3 and tests after — right for ONODE (main reaches QA only), wrong for DecoLens, whose main
+  Vercel deploys to decolens.app: DECO-86's code went live three times before QA finished. A repo declares
+  `"deploy": {"merge_is_release": true}` (a literal true; unreadable = the old order). Then gate 3 auto's APPROVE
+  brings the branch up to date with origin/main (conflict → back to the developer), records the PR head as the
+  CANDIDATE (`logs/chain/candidates.json`) and emits `code.candidate`; Hermes deploys exactly that commit
+  (`run_hermes_deploy(ref=)`, a branch that moved is refused); Artemis tests it; on tests.passed the card is not
+  Done and the red team does not run post-merge — `on_tests_passed_done` releases: the red team attacks the
+  candidate when the project runs one per card (a finding ≥ `security.block_merge_at`, default high, = not merged,
+  back to the developer), origin/main and the PR head must still be the tested ones (else tested again,
+  `RELEASE_MAX_RETESTS` 2, then a person), the merge ships only that commit, and `code.merged` + `tests.passed`
+  (`released`) follow — no second deploy, the card goes Done. QA red on a candidate says nothing was merged.
+  Known limit: a rejected candidate stays deployed on the QA stack until the next deploy, and a candidate's
+  schema changes reach the QA database before the merge. The role eval now follows a handler's private helpers
+  when it reads which events it emits (it found Hephaestus's undeclared `design.approved`).
+  `evals/test_release_before_merge.py`.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +

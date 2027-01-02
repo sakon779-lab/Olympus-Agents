@@ -937,6 +937,11 @@ def on_code_ready_review(event):
                     f"review.human_paths (advisory): this branch touches paths the project reviews "
                     f"before merge — read them now: {', '.join(held_files[:10])}"]
 
+    if mode == "auto" and approved and _merge_is_release(key):
+        # OLY-73: this project's merge IS its release (DecoLens: Vercel deploys main) — the PR's
+        # head is deployed to QA, tested and attacked first; on_tests_passed_release merges it
+        return _to_candidate(key, res, gate_res, int(payload.get("revision", 0)))
+
     if mode == "auto":
         # AI merges, a human reviews AFTER (user, 2 Nov 2026): the PR itself must say what was
         # checked and that nobody has looked yet — posted BEFORE the merge, so a merge that fails
@@ -974,6 +979,103 @@ def on_code_ready_review(event):
                                          "verdict": "APPROVE" if approved else "REJECT",
                                          "gaps": res.get("gaps", []),
                                          "summary": res.get("summary", "")})]
+
+
+def _merge_is_release(key: str) -> bool:
+    from core import release
+    return release.merge_is_release(key)
+
+
+def _candidate_of(key: str) -> tuple:
+    """(branch, head sha, origin/main sha) of Hephaestus's branch, freshly fetched."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    branch = run_git_cmd("git rev-parse --abbrev-ref HEAD", cwd=ws, check=False).strip()
+    if not branch or branch in ("main", "master", "HEAD"):
+        return "", "", ""
+    from core.tools.git_ops import fetch_origin
+    fetch_origin(ws)
+    head = run_git_cmd(f"git rev-parse origin/{branch}", cwd=ws, check=False).strip()
+    main = run_git_cmd("git rev-parse origin/main", cwd=ws, check=False).strip()
+    return branch, head, main
+
+
+def _bring_branch_up_to_date(key: str) -> str:
+    """Merge origin/main into Hephaestus's branch and push, so the candidate is what main will be
+    after the merge. '' on success (or nothing to do), else why not (a conflict is the coder's)."""
+    settings.CURRENT_AGENT_NAME = "Hephaestus"
+    ws = settings.AGENT_WORKSPACE
+    branch, head, main = _candidate_of(key)
+    if not branch:
+        return "no feature branch"
+    import subprocess
+    anc = subprocess.run(["git", "merge-base", "--is-ancestor", main, head], cwd=ws, capture_output=True)
+    if anc.returncode == 0:
+        return ""
+    run_git_cmd(f"git checkout {branch}", cwd=ws, check=False)
+    run_git_cmd(f"git reset --hard origin/{branch}", cwd=ws, check=False)
+    r = subprocess.run(["git", "merge", "--no-edit", "origin/main"], cwd=ws, capture_output=True, text=True)
+    if r.returncode != 0:
+        files = run_git_cmd("git diff --name-only --diff-filter=U", cwd=ws, check=False).split()
+        subprocess.run(["git", "merge", "--abort"], cwd=ws, capture_output=True)
+        return f"the branch conflicts with origin/main in {files[:8]} — merge origin/main and resolve them"
+    out = run_git_cmd(f"git push origin {branch}", cwd=ws, check=False)
+    if "rejected" in str(out).lower() or "error" in str(out).lower()[:200]:
+        return f"could not push the updated branch: {str(out)[:200]}"
+    return ""
+
+
+def _to_candidate(key: str, res: dict, gate_res: dict, revision: int, retest: int = 0) -> list:
+    """Gate 3 approved a merge-is-release card: bring its branch up to date with main, record the
+    head as the candidate and hand it to Hermes (code.candidate). Nothing is merged here."""
+    from core import release
+    why = _bring_branch_up_to_date(key)
+    if why:
+        return [make_event("code.rejected", {"issue_key": key, "gaps": [f"before QA: {why}"],
+                                             "summary": "approved, but the branch cannot be brought up to date with main",
+                                             "revision": revision})]
+    branch, head, main = _candidate_of(key)
+    if not head:
+        return [make_event("code.approved", {"issue_key": key,
+                                             "summary": "gate3 APPROVE — no pushed branch to test before merge; a person merges"})]
+    release.record(key, branch, head, main, retest=retest)
+    if res is not None:
+        _comment_on_hephaestus_pr(key, _candidate_comment(key, res, gate_res, head))
+    logger.info(f"🧪 {key}: merge is this project's release — {branch}@{head[:9]} goes to QA before any merge")
+    return [make_event("code.candidate", {"issue_key": key, "branch": branch, "sha": head,
+                                          "revision": revision, "retest": retest})]
+
+
+def _candidate_comment(key: str, res: dict, gate_res: dict, sha: str) -> str:
+    from core.tools.repo_gates import format_gate_report
+    lines = [f"**🤖 Olympus gate 3: APPROVE → testing `{sha[:9]}` on QA before merging.**",
+             "", "This project's merge is its release, so this PR is deployed to the QA stack, tested by "
+                 "Artemis (and attacked by the red team when the project runs one per card) first. It is "
+                 "merged only if that passes, and only this commit.", "",
+             res.get("summary") or "(no summary)", "", "Machine checks:", f"- {format_gate_report(gate_res)}"]
+    gaps = res.get("gaps") or []
+    if gaps:
+        lines += ["", "Gaps:"] + [f"- {g}" for g in gaps]
+    return "\n".join(lines)
+
+
+def on_code_candidate(event):
+    """OLY-73: Hermes deploys the CANDIDATE (the approved PR's head, not merged) to the QA stack.
+    A candidate that does not deploy is the developer's to fix — main and the live site are untouched."""
+    key = _key(event)
+    p = event.get("payload", {})
+    settings.CURRENT_AGENT_NAME = "Hermes"
+    from agents.hermes.agent import run_hermes_deploy
+    res = run_hermes_deploy(key, ref={"branch": p.get("branch", ""), "sha": p.get("sha", "")})
+    if _ok(res):
+        return [make_event("deploy.done", {"issue_key": key, "env": "http://localhost:8001",
+                                           "candidate": p.get("sha"), "branch": p.get("branch")})]
+    logger.warning(f"🔴 {key}: the candidate {str(p.get('sha'))[:9]} did not deploy to QA — back to the developer")
+    return [make_event("code.rejected", {"issue_key": key,
+                                         "gaps": [f"The branch did not deploy to the QA stack (nothing was merged):\n"
+                                                  f"{str(res or '').strip()[:1500]}"],
+                                         "summary": "the candidate did not deploy to QA",
+                                         "revision": int(p.get("revision", 0))})]
 
 
 def _comment_on_hephaestus_pr(key: str, body: str) -> bool:
@@ -1457,6 +1559,10 @@ def on_code_merged(event):
     # the card's approved test design reaches QA main together with its code (OLY-56)
     if _csv_merge_at() == "code":
         logger.info(f"📋 {key}: test design — {_merge_card_csv_prs(key)}")
+    if event.get("payload", {}).get("released"):
+        # OLY-73: merged after QA passed on exactly this commit — the QA stack already runs it
+        logger.info(f"🚀 {key}: released — QA already ran this commit; no second deploy")
+        return []
     settings.CURRENT_AGENT_NAME = "Hermes"
     from agents.hermes.agent import run_hermes_deploy
     res = run_hermes_deploy(key)
@@ -1484,8 +1590,10 @@ def on_deploy_done(event):
     from core.amend_scope import parse_red, revision_request
     key = _key(event)
     # a chain entered at deploy.done never passed code.merged: publish the card's held test design
-    # before Artemis reads it from main (OLY-56; nothing open = nothing done)
-    if _csv_merge_at() == "code":
+    # before Artemis reads it from main (OLY-56; nothing open = nothing done). A CANDIDATE is not
+    # merged code (OLY-73): its test design is published with the release, never before.
+    from core import release as _release
+    if _csv_merge_at() == "code" and not _release.pending(key):
         logger.info(f"📋 {key}: test design — {_merge_card_csv_prs(key)}")
     # no acceptance obligations → no card suite to write; the deploy still has to prove nothing
     # else broke: the QA repo's API regression, no LLM (core.ci.regression_now)
@@ -1834,6 +1942,12 @@ def on_tests_failed(event):
                f"Nothing was reverted.")
     try:
         from core.tools.jira_ops import add_issue_comment
+        from core import release as _release
+        if _release.pending(key):
+            add_issue_comment(key, "🟠 QA is RED on this card's candidate (its PR, deployed to QA before "
+                                   "any merge) — NOTHING was merged; main and the release are untouched.\n\n"
+                                   f"Artemis:\n{summary[:1500] or '(no summary)'}")
+            return []
         add_issue_comment(key, "🔴 QA is RED on the deployed QA environment after this card was "
                                "merged — main may be broken for every card that follows.\n\n"
                                f"Artemis:\n{summary[:1500] or '(no summary)'}\n\n" + nxt)
@@ -1947,12 +2061,110 @@ def _merge_artemis_qa_pr(key: str) -> bool:
         return False
 
 
+def _waits_for_release(event) -> bool:
+    """OLY-73: QA passed on a CANDIDATE, not on merged code — the card is not delivered until
+    on_tests_passed_release merges it (and says tests.passed again, `released`)."""
+    if event.get("payload", {}).get("released"):
+        return False
+    from core import release
+    return bool(release.pending(_key(event)))
+
+
+BLOCK_MERGE_AT = os.getenv("RELEASE_BLOCK_MERGE_AT", "high")
+
+
+def _blocks_merge(key: str, severity: str) -> bool:
+    """A red-team finding on a candidate stops the merge at the project's security.block_merge_at
+    (default high: critical + high); below it the merge goes ahead and Aegis opens a fix card."""
+    from core import security_probe as sp
+    from core.roles import declared_project
+    sec = (declared_project(key) or {}).get("security") or {}
+    line = str(sec.get("block_merge_at") or BLOCK_MERGE_AT).strip().lower()
+    if line in ("off", "none", "false"):
+        return False
+    order = list(sp.SEVERITIES)
+    sev = str(severity or "").strip().lower()
+    return sev in order and line in order and order.index(sev) <= order.index(line)
+
+
+def _pr_head(branch: str) -> str:
+    """The commit GitHub would merge for `branch`'s PR ('' when it cannot be read — then the pushed
+    branch head stands in)."""
+    try:
+        import subprocess
+        r = subprocess.run(["gh", "pr", "view", branch, "--json", "headRefOid", "--jq", ".headRefOid"],
+                           cwd=settings.AGENT_WORKSPACE, capture_output=True, text=True, timeout=60)
+        return (r.stdout or "").strip() if r.returncode == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _release_candidate(event):
+    """OLY-73: QA passed on the candidate of a merge-is-release project. Attack it when the
+    project's red team runs per card, check it is still what the merge would ship, then merge —
+    only that commit — and say code.merged + tests.passed (`released`) for everything that follows."""
+    if event.get("payload", {}).get("released"):
+        return []
+    key = _key(event)
+    from core import release
+    rec = release.pending(key)
+    if not rec:
+        return []
+    events, red_done = [], False
+    from core import security_probe as sp
+    try:
+        policy = sp.red_team_policy(key)
+    except ValueError as e:
+        logger.error(f"🔴 {key}: {e} — red team skipped")
+        policy = {"mode": "off"}
+    if policy.get("mode") == "per-card":
+        red_done = True
+        before = {f.get("id") for f in sp.load_findings()}
+        gap = red_team_round(key, key, ARES_RUN_TOKEN_CAP, f"ares_{key}_candidate.log")
+        new = [f for f in sp.load_findings() if f.get("id") not in before]
+        if gap:
+            _say_not_attacked(key, gap, 1)
+        events += [make_event("security.finding", {"issue_key": key, "finding_id": f["id"],
+                                                   "severity": f.get("severity")}) for f in new]
+        blocking = [f for f in new if _blocks_merge(key, f.get("severity"))]
+        if blocking:
+            logger.warning(f"🔴 {key}: the red team broke the candidate ({[f['id'] for f in blocking]}) — not merged")
+            return events + [make_event("code.rejected", {
+                "issue_key": key, "revision": 0, "summary": "the red team broke the candidate before release",
+                "gaps": [f"{f['id']} ({f.get('severity')}): {f.get('title') or f.get('summary') or ''} — "
+                         f"replay: python -m tools.replay_finding {f['id']}" for f in blocking]})]
+    branch, head, main = _candidate_of(key)
+    why = release.why_not_mergeable(rec, main, _pr_head(rec["branch"]) or head)
+    if why:
+        n = int(rec.get("retest", 0))
+        if n >= release.MAX_RETESTS:
+            logger.error(f"⛔ {key}: {why} — tested {n + 1} time(s); a person merges")
+            _comment_on_hephaestus_pr(key, f"**🤖 Olympus:** not merged — {why}. Tested {n + 1} time(s); "
+                                           f"a person decides.")
+            return events
+        logger.warning(f"🔁 {key}: {why} — testing again before the merge ({n + 1}/{release.MAX_RETESTS})")
+        return events + _to_candidate(key, None, {}, 0, retest=n + 1)
+    if not _merge_hephaestus_pr(key):
+        return events + [make_event("code.approved", {"issue_key": key,
+                                                      "summary": f"QA passed on {rec['sha'][:9]} but the merge failed "
+                                                                 f"— merge manually: {_MERGE_FAILURE.get(key, '')[:160]}"})]
+    release.clear(key)
+    logger.info(f"🚀 {key}: released {rec['sha'][:9]} — merged after QA passed on it")
+    summary = event.get("payload", {}).get("summary", "")
+    return events + [make_event("code.merged", {"issue_key": key, "released": True, "sha": rec["sha"],
+                                                "summary": "merged after QA passed on the candidate"}),
+                     make_event("tests.passed", {"issue_key": key, "released": True, "red_team_done": red_done,
+                                                 "summary": summary})]
+
+
 def on_tests_passed_done(event):
     """QA green on the deployed, merged code = the card is delivered, and the board must say so.
     Themis records it (the chain's last verdict is Themis's). Before 5 Nov 2026 no handler moved
     a card: every delivered ONODE card sat at "To Do" and the KB mirrored the stale board.
     Since 6 Nov 2026 Themis also merges Artemis's QA PR here when the project's gate 3 is auto
     and every new baseline passed the screenshot review (_merge_artemis_qa_pr)."""
+    if _waits_for_release(event):
+        return _release_candidate(event)   # OLY-73: merge the tested candidate first
     key = _key(event)
     settings.CURRENT_AGENT_NAME = "Themis"
     from agents.themis.agent import advance_card
@@ -2010,6 +2222,10 @@ def on_tests_passed_ares(event):
     """The red team attacks a card once its functional tests pass on the deployed QA stack —
     after, not alongside: Artemis's suite and Ares's probes would share the database and the mock.
     Every NEW finding Ares records (each one already replayed) is handed to the blue team."""
+    if _waits_for_release(event):
+        return []
+    if event.get("payload", {}).get("red_team_done"):
+        return []   # OLY-73: the candidate was attacked before the merge
     key = _key(event)
     from core import security_probe as sp
     try:
@@ -2075,6 +2291,8 @@ def on_tests_passed_close_findings(event):
     SEC-ONODE-29-1, 7 Nov 2026, were replayed and closed by hand). OPEN or INCONCLUSIVE is said on
     the fix card with the transcript; the finding stays as it is for Aegis or a person — a replay
     that is not CLOSED is never read as closed, and nothing here re-labels a step."""
+    if _waits_for_release(event):
+        return []
     key = _key(event)
     from core import security_probe as sp
     mine = [f for f in sp.load_findings()
@@ -2290,6 +2508,7 @@ CHOREOGRAPHY = {
     "code.reviewed": [on_code_reviewed],
     "code.approved": [on_code_approved],
     "code.rejected": [on_code_rejected],
+    "code.candidate": [on_code_candidate],                           # Hermes: the PR to QA before merge (OLY-73)
     "code.merged": [on_code_merged, on_code_merged_autosync],
     "deploy.done": [on_deploy_done],
     "tests.failed": [on_tests_failed],                                # Themis: red after merge

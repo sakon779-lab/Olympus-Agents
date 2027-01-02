@@ -185,6 +185,23 @@ def _sync_to_main(issue_key: str) -> tuple:
     return ws, sha
 
 
+def _sync_to_ref(issue_key: str, branch: str, sha: str) -> tuple:
+    """Hermes's workspace at a CANDIDATE commit — the PR's head, not yet merged (OLY-73: a project
+    whose merge is its release is tested before the merge). Exactly `sha`, which must be the head
+    of origin/<branch>; a branch that moved since gate 3 is refused (what was reviewed is what is
+    deployed)."""
+    from core.tools.git_ops import git_setup_workspace, run_git_cmd
+    ws = settings.AGENT_WORKSPACE
+    git_setup_workspace(issue_key, agent_name="Hermes")
+    run_git_cmd(f"git fetch origin main {branch}", cwd=ws)
+    head = run_git_cmd(f"git rev-parse origin/{branch}", cwd=ws).strip()
+    if sha and head != sha:
+        raise RuntimeError(f"origin/{branch} is at {head[:9]}, not the approved candidate {sha[:9]}")
+    run_git_cmd(f"git checkout -B olympus-candidate {head}", cwd=ws)
+    run_git_cmd(f"git reset --hard {head}", cwd=ws)
+    return ws, run_git_cmd("git rev-parse --short HEAD", cwd=ws).strip()
+
+
 def _deploy_qa(workspace: str, cfg: dict) -> tuple:
     """Bring up the isolated QA stack from the workspace. Returns (ok, log_tail)."""
     compose_path = os.path.join(workspace, cfg["compose"])
@@ -867,9 +884,11 @@ def _go_no_go(issue_key: str, workspace: str) -> tuple:
     return True, "GO" + (f"  ({advisory})" if advisory else "")
 
 
-def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
+def run_hermes_deploy(issue_key: str, job_id: str = None, ref: dict = None) -> str:
     """Deploy merged main to the QA env, smoke-test it against the design contract, and
-    signal Artemis. Deterministic pipeline + LLM brain-on-demand (self-heal + advisory gate)."""
+    signal Artemis. Deterministic pipeline + LLM brain-on-demand (self-heal + advisory gate).
+    `ref` = {"branch", "sha"}: deploy that CANDIDATE commit instead of main (OLY-73 — a project
+    whose merge is its release is tested before the merge)."""
     log_filename = agent_log_path("hermes", issue_key=issue_key, job_id=job_id)
     dual_logger = DualLogger(log_filename)
     sys.stdout = dual_logger
@@ -886,8 +905,12 @@ def run_hermes_deploy(issue_key: str, job_id: str = None) -> str:
 
             # 1. sync
             try:
-                ws, sha = _sync_to_main(issue_key)
-                print(f"✅ Synced workspace to origin/main @ {sha}")
+                if ref:
+                    ws, sha = _sync_to_ref(issue_key, ref["branch"], ref.get("sha", ""))
+                    print(f"✅ Synced workspace to the candidate {ref['branch']} @ {sha} (not merged yet)")
+                else:
+                    ws, sha = _sync_to_main(issue_key)
+                    print(f"✅ Synced workspace to origin/main @ {sha}")
             except Exception as e:
                 logger.exception("sync failed")
                 return f"❌ Deploy FAILED at sync: {e}"

@@ -53,6 +53,7 @@ EVENT_STEP = {
     "code.reviewed": (2, f"{named('Themis')} ตรวจโค้ดแล้ว"),
     "code.rejected": (2, f"ด่าน 3 ส่งกลับ — {named('Hephaestus')} แก้โค้ด"),
     "code.approved": (2, "ผ่านด่าน 3 — รอ merge"),
+    "code.candidate": (3, f"{named('Hermes')} ขึ้น PR บนเครื่อง QA — ยังไม่ merge"),
     "code.merged": (3, f"{named('Hermes')} ขึ้นเครื่อง QA"),
     "deploy.done": (4, f"{named('Artemis')} รันเทสบน QA"),
     "tests.failed": (4, "เทส QA แดงหลัง merge"),

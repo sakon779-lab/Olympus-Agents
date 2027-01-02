@@ -76,6 +76,9 @@ emits:
 - code.approved
 - code.rejected
 - code.merged
+- code.candidate
+- tests.passed
+- security.finding
 ---
 # Themis — Reviewer (tier-2 quality gate)
 

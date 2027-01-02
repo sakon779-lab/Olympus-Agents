@@ -35,7 +35,9 @@ produces:
   where: main of the project repo, after sync
 listens:
   code.merged: on_code_merged
+  code.candidate: on_code_candidate
 emits:
 - deploy.done
+- code.rejected
 ---
 Hermes is the Olympus deploy agent. Between a merged PR and a QA environment it runs deterministic steps - sync, deploy, healthcheck, migrations, ORM-vs-contract check, route surface, smoke - and calls the model only to explain a failure it already detected. It decides nothing a check did not decide first.

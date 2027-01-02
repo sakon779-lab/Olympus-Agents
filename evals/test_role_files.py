@@ -220,8 +220,20 @@ for event, handlers in CHOREOGRAPHY.items():
               owner.get(h.__name__))
 
 
-def emitted(fn):
+def emitted(fn, _seen=None):
+    """The events `fn` makes — its own make_event calls and those of the module's private helpers it
+    calls (OLY-73: a release handler hands off to _release_candidate / _to_candidate)."""
+    _seen = _seen if _seen is not None else set()
+    if fn in _seen:
+        return set()
+    _seen.add(fn)
     found = set()
+    mod = sys.modules.get(fn.__module__)
+    for node in ast.walk(ast.parse(inspect.getsource(fn).lstrip())):
+        name = getattr(getattr(node, "func", None), "id", "") if isinstance(node, ast.Call) else ""
+        if name.startswith("_") and mod is not None and callable(getattr(mod, name, None)) \
+                and getattr(getattr(mod, name), "__module__", "") == fn.__module__:
+            found |= emitted(getattr(mod, name), _seen)
     for node in ast.walk(ast.parse(inspect.getsource(fn).lstrip())):
         if (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "make_event"
                 and node.args and isinstance(node.args[0], ast.Constant)):
