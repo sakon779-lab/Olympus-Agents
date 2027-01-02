@@ -62,6 +62,7 @@ guardrails:
 - tool.testids_from_ui
 - artifact.layout_rows
 - artifact.screen_hides
+- artifact.dynamic_values
 - artifact.ui_state_rows
 consumes:
 - artifact: design_contract

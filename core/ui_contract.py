@@ -217,6 +217,9 @@ def validate_ui(contract: dict) -> list:
             elif tid in seen_ids:
                 gaps.append(f"testID '{tid}' is declared twice (screens '{seen_ids[tid]}' and '{sid}') — ids are unique across the ui")
             seen_ids[tid] = sid
+            if "dynamic" in e and not isinstance(e.get("dynamic"), bool):
+                gaps.append(f"element '{tid}': `dynamic` is true or false (true = its content changes by itself: "
+                            f"a count, a price, a photo, a list of results)")
             role = e.get("role")
             if role not in ROLES:
                 gaps.append(f"element '{tid}': role {role!r} is not one of {ROLES}")
@@ -268,6 +271,14 @@ def validate_ui(contract: dict) -> list:
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
+def _shown_in(text: str, plain: str) -> bool:
+    """A shown text is in the mockup verbatim — or, with a placeholder (`เจอ {n} ชิ้น`), as the pattern."""
+    from core.live_page import has_placeholder, placeholder_regex
+    if has_placeholder(text):
+        return re.search(placeholder_regex(text), re.sub(r"\s+", " ", plain)) is not None
+    return text in plain
+
+
 def validate_mockup(html: str, ui: dict) -> list:
     """The mockup against the ui: every testID as data-testid, every state as a data-state block,
     every shown text present verbatim."""
@@ -288,7 +299,7 @@ def validate_mockup(html: str, ui: dict) -> list:
             if str(st.get("name")) not in states_in:
                 gaps.append(f"mockup has no block with data-state=\"{st.get('name')}\" (screen '{s.get('id')}')")
             for t in st.get("shows") or []:
-                if isinstance(t, str) and t not in plain:
+                if isinstance(t, str) and not _shown_in(t, plain):
                     gaps.append(f"mockup does not show the text {t!r} (state '{st.get('name')}')")
             # a hidden text must be absent from THAT state's block (the mockup renders every state)
             hides = [t for t in st.get("hides") or [] if isinstance(t, str)]

@@ -50,6 +50,7 @@ guardrails:
 - artifact.ui_contract
 - artifact.ui_mockup
 - artifact.ui_design
+- artifact.ui_keeps_page
 - artifact.design_tokens
 - artifact.design_rationale
 - artifact.ui_state_rows

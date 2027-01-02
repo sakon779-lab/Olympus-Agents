@@ -322,7 +322,7 @@ r = load_role("Iris")
 check("the role: tools == TOOLS, the new guardrails declared and registered",
       set(r.tools) == set(ia.TOOLS) and {"artifact.ui_design", "artifact.design_tokens"} <= set(r.guardrails)
       and "artifact.ui_design" in REGISTRY and "completion.ui_tokens" in REGISTRY
-      and set(REGISTRY["completion.ui_tokens"].stacks) == {"react-native", "node-ts", "python-fastapi"}
+      and set(REGISTRY["completion.ui_tokens"].stacks) == {"react-native", "node-ts", "python-fastapi", "static-web"}
       and "completion.ui_tokens" in load_role("Hephaestus").guardrails and "ui.requested" in load_role("Prometheus").emits)
 
 print("\n== 10. a theme from a reason, a palette from a system (9 Nov 2026) ==")

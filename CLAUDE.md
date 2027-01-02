@@ -1337,6 +1337,23 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   browser (`tests/_layout.mjs`, decolens #3, `npm ci` at setup), an AI merge rewrites the home page's PR snapshot
   at once (`_refresh_hub_prs`), a write clears the repeat guard's memory of reads and runs, and `run_fullchain.py
   <KEY> code.rejected --why` lets a person send the developer back. `evals/test_keeps_delivered_ui.py`.
+- **A page that already ships is drawn from what it shows (2 Jan 2027, DECO-86, `core/live_page.py`).** Told to
+  use the page's own words, Iris still drew DecoLens's home page from imagination — numbered step cards, a 2×2 grid
+  of placeholder rooms, link words the page never had — and the visual review sent the developer to rebuild the
+  real page to match it (round 11 caught it before the merge: QA green 12/12, the design review refused). Now, for a
+  card whose `GET /<path>` pages answer on the project's QA (`deploy.url`; static-web for now), the page is RENDERED
+  there by Playwright at every width the card names (each data-testid's box and visible text, the links, the text a
+  person reads, JS-filled lists included): Iris's first message carries it, and her save refuses a mockup that shows
+  text the page never has (on any screen, hidden ones too) and the card never names (INVENTED), or lacks text the
+  page shows inside a container the mockup also draws (DROPPED) — `artifact.ui_keeps_page`; whitespace never
+  counts. No renderer / no QA answer = no verdict. **Content that changes by itself** (a count, a price, a photo,
+  results): the ui marks its element `"dynamic": true` — left out of that comparison, and Artemis's screenshots
+  must `mask:` it (`live_page.spec_mask_gaps` in tool.spec_fidelity) — and a shown text carries its value as a
+  placeholder, `เจอ {n} ชิ้นที่หาให้ได้` ({n} a number, {…} any words): the mockup matches it as a pattern, Athena's
+  row copies it with the placeholder (`artifact.dynamic_values`; DECO-86 TC-008 expected "เจอ 3 ชิ้น"), Artemis
+  asserts a RegExp, and both VLM reviews read it as any value and ignore masked blocks and item counts. On real data:
+  the r10 mockup is refused, the running page as its own mockup passes (`evals/fixtures/deco86/`).
+  `evals/test_live_page.py`.
 - **A project whose merge IS its release is tested before the merge (2 Jan 2027, OLY-73, `core/release.py`).**
   The chain merges at gate 3 and tests after — right for ONODE (main reaches QA only), wrong for DecoLens, whose main
   Vercel deploys to decolens.app: DECO-86's code went live three times before QA finished. A repo declares

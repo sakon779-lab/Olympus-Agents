@@ -1,0 +1,566 @@
+{
+  "ticket": "DECO-86",
+  "summary": "The app screens (landing, photo check, search result) stop being a 390px phone frame on tablet/desktop and use the viewport, the landing header row fits a 320px phone, and the footer keeps a 16px side margin at every width.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/",
+      "html_contains": [
+        "class=\"phone\"",
+        "id=\"s1\"",
+        "id=\"s2\"",
+        "id=\"s4\"",
+        "id=\"samples\"",
+        "id=\"searchBtn\"",
+        "id=\"ndet\"",
+        "class=\"caption\"",
+        "🧡 <span id=\"savedN0\">0</span>",
+        "เจอ <span id=\"ndet\">3</span> ชิ้นที่หาให้ได้"
+      ]
+    }
+  ],
+  "request": {},
+  "success": {
+    "status": 200,
+    "body": {
+      "html": "the built web/index.html — the same single page, with the app screens laid out for the viewport width instead of a fixed 390px frame",
+      "content_wider_than_390": "bool — the .phone element's rendered width is greater than 390px at this viewport",
+      "no_horizontal_scroll": "bool — document.documentElement.scrollWidth <= window.innerWidth",
+      "dark_letterbox": "bool — true when the page still shows the dark #2A2621 area around the app frame (body background is not #FFF9F2 or the .phone box-shadow is not none)",
+      "phone_layout_kept": "bool — at a phone viewport the app fills the width with no frame and no columns (phone width == viewport width, border-radius 0, box-shadow none, one column)",
+      "header_all_inside_viewport": "bool — every control in the landing header row has its left edge >= 0 and its right edge <= the viewport width",
+      "footer_margin_ok": "bool — the footer .caption is at least 16px from the left edge and at least 16px from the right edge of the viewport"
+    }
+  },
+  "error_contract": [],
+  "no_error_cases_reason": "a static page has no request input to reject — every viewport width is a valid 200 text/html response, and the layout rules are asserted on the rendered page, never as a 4xx",
+  "business_rules": [
+    "At a viewport of 1366×768 and at 768×1024, the landing screen (#s1) content is wider than 390px: the .phone element's rendered width is greater than 390px (it is no longer the fixed 390px frame of webapp/flow.html).",
+    "At every viewport named in this contract (320×640, 360×780, 390×844, 768×1024, 1366×768) the page does not scroll sideways: document.documentElement.scrollWidth <= window.innerWidth.",
+    "At 1366×768 the page background is --rm-bg (#FFF9F2) — the same colour /brand uses — and there is no dark (#2A2621) letterbox area around the app: the body's background is #FFF9F2 and the .phone frame's box-shadow is none.",
+    "At 1366×768, tapping the first sample room in #samples opens the photo-check screen (#s2), and pressing the button labelled '✨ ค้นหาของในรูป' (#searchBtn) reaches the result screen (#s4) showing 'เจอ 3 ชิ้นที่หาให้ได้'; on that screen the app content is wider than 390px and the page does not scroll sideways.",
+    "At 320×640 on the landing screen, every control in the header row (.bar of #s1: the brand logo, the four .soc social links and the heart button '🧡 0') is fully inside the viewport — each one's right edge is <= 320px and its left edge >= 0 — and the page does not scroll sideways.",
+    "At 360×780 and 390×844 the landing screen and the result screen keep the existing phone layout: the app content fills the viewport width (the .phone element's width equals the viewport width), there is no frame (border-radius 0, box-shadow none) and no multi-column arrangement of the content.",
+    "At every viewport named in this contract, the footer text (.caption) is at least 16px from the left edge and at least 16px from the right edge of the viewport.",
+    "The wide layout is a layout change only: the texts, prices, search, share and heart behaviour and every /api/* function stay exactly as delivered — the same elements (#s1, #s2, #s4, #samples, #searchBtn, #ndet, #savedN0, .caption) keep their ids and their wording.",
+    "The brand colours and the Prompt font stay the --rm-* custom properties of :root in webapp/flow.html; no new colour is introduced for the page background or the frame."
+  ],
+  "edge_cases": [
+    "viewport 320×640: the header row's heart button is the last item and must not be clipped at the right edge",
+    "viewport 360×780: the phone layout is unchanged — content fills the width, no frame, no columns",
+    "viewport 390×844: the phone layout is unchanged — content fills the width, no frame, no columns",
+    "viewport 768×1024: the app content is wider than 390px and the page does not scroll sideways",
+    "viewport 1366×768: the page background is #FFF9F2 with no dark letterbox around the app",
+    "viewport 1366×768: the result screen reached through the first sample room is wider than 390px and does not scroll sideways",
+    "footer .caption at 320px: left and right distance from the viewport edge is at least 16px",
+    "a very long product name in a result card at 1366×768 must not push the page wider than the viewport (scrollWidth <= innerWidth)"
+  ],
+  "worked_examples": [
+    {
+      "input": {
+        "viewport": "1366x768",
+        "screen": "s1",
+        "phone_width_px": 1366,
+        "scroll_width_px": 1366,
+        "inner_width_px": 1366,
+        "body_background": "#FFF9F2",
+        "phone_box_shadow": "none",
+        "footer_left_px": 16,
+        "footer_right_px": 16
+      },
+      "expected": {
+        "content_wider_than_390": true,
+        "no_horizontal_scroll": true,
+        "dark_letterbox": false,
+        "footer_margin_ok": true
+      }
+    },
+    {
+      "input": {
+        "viewport": "768x1024",
+        "screen": "s1",
+        "phone_width_px": 768,
+        "scroll_width_px": 768,
+        "inner_width_px": 768,
+        "body_background": "#FFF9F2",
+        "phone_box_shadow": "none",
+        "footer_left_px": 16,
+        "footer_right_px": 16
+      },
+      "expected": {
+        "content_wider_than_390": true,
+        "no_horizontal_scroll": true,
+        "dark_letterbox": false,
+        "footer_margin_ok": true
+      }
+    },
+    {
+      "input": {
+        "viewport": "320x640",
+        "screen": "s1",
+        "phone_width_px": 320,
+        "scroll_width_px": 320,
+        "inner_width_px": 320,
+        "phone_border_radius_px": 0,
+        "phone_box_shadow": "none",
+        "columns": 1,
+        "header_controls_right_px": [
+          40,
+          77,
+          114,
+          151,
+          188
+        ],
+        "footer_left_px": 16,
+        "footer_right_px": 16
+      },
+      "expected": {
+        "phone_layout_kept": true,
+        "no_horizontal_scroll": true,
+        "header_all_inside_viewport": true,
+        "footer_margin_ok": true
+      }
+    },
+    {
+      "input": {
+        "viewport": "390x844",
+        "screen": "s4",
+        "phone_width_px": 390,
+        "scroll_width_px": 390,
+        "inner_width_px": 390,
+        "phone_border_radius_px": 0,
+        "phone_box_shadow": "none",
+        "columns": 1,
+        "footer_left_px": 16,
+        "footer_right_px": 16
+      },
+      "expected": {
+        "phone_layout_kept": true,
+        "no_horizontal_scroll": true,
+        "footer_margin_ok": true
+      }
+    }
+  ],
+  "rules_code": "def expected(payload):\n    vw = payload.get(\"viewport\")\n    if not vw:\n        return None\n    w = int(str(vw).split(\"x\")[0])\n    phone_w = payload.get(\"phone_width_px\")\n    scroll_w = payload.get(\"scroll_width_px\")\n    inner_w = payload.get(\"inner_width_px\")\n    if phone_w is None or scroll_w is None or inner_w is None:\n        return None\n    wide = w >= 768\n    out = {}\n    if wide:\n        out[\"content_wider_than_390\"] = phone_w > 390\n        out[\"no_horizontal_scroll\"] = scroll_w <= inner_w\n        out[\"dark_letterbox\"] = not (\n            str(payload.get(\"body_background\", \"\")).upper() == \"#FFF9F2\"\n            and str(payload.get(\"phone_box_shadow\", \"\")).lower() == \"none\"\n        )\n    else:\n        out[\"phone_layout_kept\"] = (\n            phone_w == w\n            and payload.get(\"phone_border_radius_px\") == 0\n            and str(payload.get(\"phone_box_shadow\", \"\")).lower() == \"none\"\n            and payload.get(\"columns\") == 1\n        )\n        out[\"no_horizontal_scroll\"] = scroll_w <= inner_w\n        rights = payload.get(\"header_controls_right_px\")\n        if rights is not None:\n            out[\"header_all_inside_viewport\"] = all(0 <= r <= w for r in rights)\n    left = payload.get(\"footer_left_px\")\n    right = payload.get(\"footer_right_px\")\n    if left is not None and right is not None:\n        out[\"footer_margin_ok\"] = left >= 16 and right >= 16\n    return out",
+  "files_to_touch": [
+    "webapp/flow.html — the <style> block: the body/.phone frame rules and the @media (max-width:520px) phone rules, a wide-screen layout for the app screens (>=768px), the landing header row at 320px, and the .caption footer side margin",
+    "web/ — regenerated by `py -3.14 webapp/build_web.py` and committed (web/index.html is the built page; never edited by hand)"
+  ],
+  "out_of_scope": [
+    "the texts, prices, search, share and heart behaviour of the app — unchanged",
+    "every /api/* serverless function — unchanged",
+    "the /brand, /guide, /about, /privacy, /terms and /contact pages — unchanged",
+    "the brand colours and the Prompt font (the --rm-* custom properties in webapp/flow.html) — unchanged",
+    "the phone layout at 360px and 390px — must stay exactly as it is today",
+    "web/ is generated: it is only ever written by webapp/build_web.py, never edited by hand"
+  ],
+  "notes": [
+    "The card's measurements (the heart button's right edge at 350px on a 320px screen, the 390px .phone frame in webapp/flow.html) are the evidence for the bug, not test obligations.",
+    "The wide layout is a CSS-only change in webapp/flow.html's <style> block; the app's screens are .screen sections inside .phone, so the frame rules are what change, not the markup.",
+    "The QA copy serves the committed web/ folder with nginx on http://localhost:8096 and has no /api/* functions — the sample rooms' results are precomputed in rooms.js, so the 1366×768 result-screen path works without any function answering.",
+    "The build gate `python tests/web_is_built.py` refuses a branch whose web/ is not what its sources build; build with `py -3.14`."
+  ],
+  "obligation_ids": {
+    "worked_examples": [
+      "W1",
+      "W2",
+      "W3",
+      "W4"
+    ],
+    "error_contract": [],
+    "edge_cases": [
+      "X1",
+      "X2",
+      "X3",
+      "X4",
+      "X5",
+      "X6",
+      "X7",
+      "X8"
+    ],
+    "business_rules": [
+      "B1",
+      "B2",
+      "B3",
+      "B4",
+      "B5",
+      "B6",
+      "B7",
+      "B8",
+      "B9"
+    ]
+  },
+  "ui": {
+    "source": "iris",
+    "mockup": ".olympus/contracts/DECO-86.ui.html",
+    "screens": [
+      {
+        "id": "home",
+        "title": "DecoLens — หน้าแรก",
+        "elements": [
+          {
+            "testID": "home-app-content",
+            "role": "text",
+            "label": "กรอบเนื้อหาหลัก"
+          },
+          {
+            "testID": "home-header-row",
+            "role": "text",
+            "label": "แถวหัว"
+          },
+          {
+            "testID": "home-brand-logo",
+            "role": "link",
+            "label": "DecoLens"
+          },
+          {
+            "testID": "home-social-fb",
+            "role": "link",
+            "label": "FB"
+          },
+          {
+            "testID": "home-social-ig",
+            "role": "link",
+            "label": "IG"
+          },
+          {
+            "testID": "home-social-tt",
+            "role": "link",
+            "label": "TT"
+          },
+          {
+            "testID": "home-social-x",
+            "role": "link",
+            "label": "X"
+          },
+          {
+            "testID": "home-header-saved",
+            "role": "button",
+            "label": "🧡 0"
+          },
+          {
+            "testID": "home-hero-badge",
+            "role": "text",
+            "label": "🔥 ฟรี"
+          },
+          {
+            "testID": "home-hero-title",
+            "role": "text",
+            "label": "ชอบห้องไหน ถ่ายมาเลย"
+          },
+          {
+            "testID": "home-hero-subtitle",
+            "role": "text",
+            "label": "เดี๋ยวหาให้"
+          },
+          {
+            "testID": "home-samples-grid",
+            "role": "list",
+            "label": "หรือลองจากตัวอย่าง"
+          },
+          {
+            "testID": "home-sample-room-1",
+            "role": "button",
+            "label": "ห้องตัวอย่าง 1"
+          },
+          {
+            "testID": "home-sample-room-2",
+            "role": "button",
+            "label": "ห้องตัวอย่าง 2"
+          },
+          {
+            "testID": "home-sample-room-3",
+            "role": "button",
+            "label": "ห้องตัวอย่าง 3"
+          },
+          {
+            "testID": "home-sample-room-4",
+            "role": "button",
+            "label": "ห้องตัวอย่าง 4"
+          },
+          {
+            "testID": "home-catalog-button",
+            "role": "button",
+            "label": "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด"
+          },
+          {
+            "testID": "home-brand-link",
+            "role": "link",
+            "label": "เกี่ยวกับ DecoLens"
+          },
+          {
+            "testID": "home-guide-link",
+            "role": "link",
+            "label": "วิธีใช้งาน"
+          },
+          {
+            "testID": "home-footer-caption",
+            "role": "text",
+            "label": "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+          }
+        ],
+        "states": [
+          {
+            "name": "desktop-1366",
+            "when": "W1",
+            "via": "load",
+            "shows": [
+              "DecoLens",
+              "FB",
+              "IG",
+              "TT",
+              "X",
+              "🧡 0",
+              "🔥 ฟรี",
+              "ชอบห้องไหน ถ่ายมาเลย",
+              "เดี๋ยวหาให้",
+              "หรือลองจากตัวอย่าง",
+              "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด",
+              "เกี่ยวกับ DecoLens",
+              "วิธีใช้งาน",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "tablet-768",
+            "when": "W2",
+            "via": "load",
+            "shows": [
+              "DecoLens",
+              "FB",
+              "IG",
+              "TT",
+              "X",
+              "🧡 0",
+              "🔥 ฟรี",
+              "ชอบห้องไหน ถ่ายมาเลย",
+              "เดี๋ยวหาให้",
+              "หรือลองจากตัวอย่าง",
+              "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด",
+              "เกี่ยวกับ DecoLens",
+              "วิธีใช้งาน",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "phone-390",
+            "when": "X3",
+            "via": "load",
+            "shows": [
+              "DecoLens",
+              "FB",
+              "IG",
+              "TT",
+              "X",
+              "🧡 0",
+              "🔥 ฟรี",
+              "ชอบห้องไหน ถ่ายมาเลย",
+              "เดี๋ยวหาให้",
+              "หรือลองจากตัวอย่าง",
+              "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด",
+              "เกี่ยวกับ DecoLens",
+              "วิธีใช้งาน",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "phone-360",
+            "when": "X2",
+            "via": "load",
+            "shows": [
+              "DecoLens",
+              "FB",
+              "IG",
+              "TT",
+              "X",
+              "🧡 0",
+              "🔥 ฟรี",
+              "ชอบห้องไหน ถ่ายมาเลย",
+              "เดี๋ยวหาให้",
+              "หรือลองจากตัวอย่าง",
+              "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด",
+              "เกี่ยวกับ DecoLens",
+              "วิธีใช้งาน",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "phone-320",
+            "when": "W3",
+            "via": "load",
+            "shows": [
+              "DecoLens",
+              "FB",
+              "IG",
+              "TT",
+              "X",
+              "🧡 0",
+              "🔥 ฟรี",
+              "ชอบห้องไหน ถ่ายมาเลย",
+              "เดี๋ยวหาให้",
+              "หรือลองจากตัวอย่าง",
+              "🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด",
+              "เกี่ยวกับ DecoLens",
+              "วิธีใช้งาน",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "photo-check",
+        "title": "DecoLens — ตรวจสอบรูป",
+        "elements": [
+          {
+            "testID": "check-app-content",
+            "role": "text",
+            "label": "กรอบเนื้อหาหลัก"
+          },
+          {
+            "testID": "check-header-row",
+            "role": "text",
+            "label": "แถวหัว"
+          },
+          {
+            "testID": "check-brand-logo",
+            "role": "link",
+            "label": "DecoLens"
+          },
+          {
+            "testID": "check-header-saved",
+            "role": "button",
+            "label": "🧡 0"
+          },
+          {
+            "testID": "check-photo-preview",
+            "role": "image",
+            "label": "รูปห้องที่เลือก"
+          },
+          {
+            "testID": "check-search-button",
+            "role": "button",
+            "label": "✨ ค้นหาของในรูป"
+          },
+          {
+            "testID": "check-footer-caption",
+            "role": "text",
+            "label": "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+          }
+        ],
+        "states": [
+          {
+            "name": "desktop-1366",
+            "when": "X6",
+            "via": "action",
+            "shows": [
+              "DecoLens",
+              "🧡 0",
+              "✨ ค้นหาของในรูป",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "phone-390",
+            "via": "action",
+            "shows": [
+              "DecoLens",
+              "🧡 0",
+              "✨ ค้นหาของในรูป",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "search-result",
+        "title": "DecoLens — ผลการค้นหา",
+        "elements": [
+          {
+            "testID": "result-app-content",
+            "role": "text",
+            "label": "กรอบเนื้อหาหลัก"
+          },
+          {
+            "testID": "result-header-row",
+            "role": "text",
+            "label": "แถวหัว"
+          },
+          {
+            "testID": "result-brand-logo",
+            "role": "link",
+            "label": "DecoLens"
+          },
+          {
+            "testID": "result-header-saved",
+            "role": "button",
+            "label": "🧡 0"
+          },
+          {
+            "testID": "result-photo-container",
+            "role": "image",
+            "label": "รูปห้องที่ค้นหา"
+          },
+          {
+            "testID": "result-list-container",
+            "role": "list",
+            "label": "รายการสินค้าที่พบ"
+          },
+          {
+            "testID": "result-count-text",
+            "role": "text",
+            "label": "เจอ 3 ชิ้นที่หาให้ได้"
+          },
+          {
+            "testID": "result-search-button",
+            "role": "button",
+            "label": "✨ ค้นหาของในรูป"
+          },
+          {
+            "testID": "result-footer-caption",
+            "role": "text",
+            "label": "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+          }
+        ],
+        "states": [
+          {
+            "name": "desktop-1366",
+            "when": "B4",
+            "via": "action",
+            "shows": [
+              "DecoLens",
+              "🧡 0",
+              "✨ ค้นหาของในรูป",
+              "เจอ 3 ชิ้นที่หาให้ได้",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          },
+          {
+            "name": "phone-390",
+            "when": "W4",
+            "via": "action",
+            "shows": [
+              "DecoLens",
+              "🧡 0",
+              "เจอ 3 ชิ้นที่หาให้ได้",
+              "DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย"
+            ]
+          }
+        ]
+      }
+    ],
+    "hidden_errors": [],
+    "design": {
+      "tokens": ".olympus/design/tokens.css",
+      "guide": ".olympus/design/design.md",
+      "created_by": "project"
+    },
+    "notes": [
+      "DECO-86 is a layout-only card: one screen per page, one state per viewport width, and the same testIDs in every state — no per-width ids.",
+      "Every label and state text is the live home page's own wording from webapp/flow.html on origin/main: the '🔥 ฟรี' badge, 'ชอบห้องไหน ถ่ายมาเลย / เดี๋ยวหาให้', the 'หรือลองจากตัวอย่าง' line, the '🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด' button, the links to /brand and /guide, and the footer caption. Nothing added, nothing dropped.",
+      "The regions a layout rule measures carry their own testIDs: home-app-content / check-app-content / result-app-content (the .phone element whose rendered width must exceed 390px at >=768px and equal the viewport at 360/390), home-header-row / check-header-row / result-header-row (the .bar row whose controls must all sit inside a 320px viewport), result-photo-container and result-list-container (the two columns of the wide result layout), and the three footer captions (the .caption whose left and right distance from the viewport edge must be >= 16px).",
+      "At >=768px the page background is --color-bg (#FFF9F2) with no dark letterbox and the .phone frame has no border-radius and no box-shadow; at 360/390 the single-column phone layout is unchanged; at 320 the header row tightens so the logo, the four social links and the heart button all fit inside the viewport.",
+      "The room photos, sample thumbnails and product rows are drawn as inline SVG with the brand palette so the mockup reads as the real app; the product names and prices are illustrative mockup content only — the card keeps the app's existing texts, prices and behaviour unchanged.",
+      "No error states: a static page has no request input to reject (error_contract is empty)."
+    ]
+  }
+}

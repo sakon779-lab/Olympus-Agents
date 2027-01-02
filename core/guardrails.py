@@ -527,6 +527,20 @@ _REG = [
        "faces are loaded and it pulls nothing external but Google Fonts.",
        "every mockup was a white card on grey with one blue — the user: 'ห่างชั้นกับ web ต่างๆ มาก' (7 Nov 2026)",
        {"Iris": ("agents.iris.agent:save_ui_contract", ("ds.validate_design(", "not saved"))}),
+    _g("artifact.ui_keeps_page", "artifact",
+       "A mockup of a page that already runs on QA keeps what the page shows: a text inside a mockup element the "
+       "page does not show and the card does not name is INVENTED, a text the page shows inside a container the "
+       "mockup also draws and the mockup lacks is DROPPED — both refused at save. Content that changes by itself "
+       "is marked dynamic (left out, and masked in every screenshot).",
+       "DECO-86 (2 Jan 2027): Iris drew the live home page from imagination twice — numbered step cards, placeholder "
+       "rooms, link words the page never had — and the developer was sent to rebuild the real page to match",
+       {"Iris": ("agents.iris.agent:_keeps_page_gaps", ("live_page.mockup_gaps(", "artifact.ui_keeps_page"))},
+       stacks=("static-web",)),
+    _g("artifact.dynamic_values", "artifact",
+       "A Screen shows text whose value changes by itself is copied from the ui WITH its placeholder "
+       "(`เจอ {n} ชิ้น`), never as one example value.",
+       "DECO-86 TC-008 (2 Jan 2027): the row expected 'เจอ 3 ชิ้น', the sample room found another number",
+       {"Athena": ("agents.athena.agent:_validate_screen_values", ("shown_placeholders(", "placeholder"))}),
     _g("artifact.design_rationale", "artifact",
        "The first UI card's design.md says where the identity comes from (the team's brand.md, or a proposed "
        "brand: audience, personality, the seed colour and why) and what every colour token is for; the accent "

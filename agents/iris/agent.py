@@ -110,6 +110,44 @@ def _norm(text) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
+def _keeps_page_gaps(key: str, contract: dict, ui: dict, mockup_html: str) -> list:
+    """artifact.ui_keeps_page: a page that already runs on QA is drawn from what it shows (core/live_page)."""
+    from core import live_page, policy
+    from core import guard_fires as _gf
+    gid = "artifact.ui_keeps_page"
+    mode = policy.mode_for(gid, key)
+    if mode == "off":
+        return []
+    try:
+        snaps = live_page.page_snapshots(key, contract)
+        found = live_page.mockup_gaps(mockup_html, ui, snaps, contract)
+    except Exception as e:  # noqa: BLE001 — cannot render the page = no verdict about the drawing
+        print(f"⚠️ {gid}: could not compare with the running page: {e}")
+        return []
+    if not found:
+        return []
+    _gf.fired(gid, "block" if mode == "enforce" else "advisory", agent="Iris", key=key)
+    if mode == "advisory":
+        print(f"⚠️ {gid} (advisory): " + " | ".join(found))
+        return []
+    return [f"{gid}: {g}" for g in found]
+
+
+def _page_brief(task: str) -> str:
+    """The page as it runs on QA, for a card that works on a page that already ships (core/live_page)."""
+    m = re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", task or "")
+    if not m:
+        return ""
+    try:
+        from core import live_page
+        contract = _get_contract(m.group(0)) or {}
+        snaps = live_page.page_snapshots(m.group(0), contract)
+        return live_page.brief(snaps, contract.get("ui"))
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ the running page could not be read for the brief: {e}")
+        return ""
+
+
 def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "", design_md: str = "") -> str:
     """Validate ui + mockup (+ the design floor and the project's design system) against the
     contract, write them on the card's branch (the `ui` section of <KEY>.json + <KEY>.ui.html,
@@ -165,6 +203,7 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
     gaps += uc.validate_ui(merged) + uc.validate_mockup(mockup_html, ui)
     gaps += uc.missing_via(ui)
     gaps += [f"design: {g}" for g in ds.validate_design(mockup_html, project_css)]
+    gaps += _keeps_page_gaps(key, contract, ui, mockup_html)
     if gaps:
         return ("[ERROR] ❌ UI contract not saved (" + str(len(gaps)) + " gap(s)). Fix ALL and save again:\n"
                 + "\n".join(f"  - {g}" for g in gaps))
@@ -382,6 +421,9 @@ def _initial_state(task: str, job_id: str, max_steps: int) -> dict:
     # the card's app stack picks the mockup rules (phone screen vs web page)
     history = [{"role": "system", "content": build_system_prompt(_stack_for_task("Iris", task))},
                {"role": "user", "content": task}]
+    page = _page_brief(task)
+    if page:
+        history[-1]["content"] = f"{task}\n\n{page}"
     st = {k: v for k, v in locals().items() if k in _STATE_KEYS}
     st.update(step=0, max_steps=max_steps, job_id=job_id, done=False, result=None, halted=None)
     return st

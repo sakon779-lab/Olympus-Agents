@@ -8,6 +8,16 @@
   score is never a reason to fill the page with new sections, steps or copy: the developer builds
   what you draw, and DECO-86's mockup put an invented hero title and three made-up steps on the live
   site while dropping its links to /brand and /guide (2 Jan 2027).
+- **Start from the page as it runs.** When the card works on a page that already ships, your first
+  message carries it, rendered on QA at every width: each data-testid element's box and text, and the
+  links. Draw THAT page and change only what the card asks. Your save compares the mockup with it
+  (`artifact.ui_keeps_page`): a text in a mockup element the page does not show (and the card does
+  not name) is INVENTED, a text the page shows in a container you also draw and left out is DROPPED.
+- **Content that changes by itself** — a count, a price, a photo, a list of results, sample rooms
+  filled by a script — is data, not design. Mark its element `"dynamic": true` (it is left out of the
+  comparison above, and masked in every screenshot QA takes), and write a shown text that carries such
+  a value with a placeholder: `เจอ {n} ชิ้นที่หาให้ได้` ({n} = a number, {…} = any words). The mockup
+  shows one example value; QA asserts the pattern.
 - **One screen per PAGE, one state per WIDTH.** A responsive card draws the same page at every
   width the card names, and it is the same page: declare the screen once (`home`, `result`), its
   elements once, and each width as a STATE of that screen (`desktop-1366`, `tablet-768`,

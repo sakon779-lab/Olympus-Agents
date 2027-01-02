@@ -985,6 +985,37 @@ def _validate_layout_rows(rows: list, contract) -> list:
     return errors
 
 
+def _validate_screen_values(rows: list, contract) -> list:
+    """artifact.dynamic_values (2 Jan 2027): a text whose value changes by itself is declared by Iris with a
+    placeholder (`เจอ {n} ชิ้นที่หาให้ได้`); a row copies it WITH the placeholder. DECO-86 TC-008 expected
+    "เจอ 3 ชิ้นที่หาให้ได้" — the sample room found another number and the picture contradicted its row."""
+    ui = (contract or {}).get("ui") if isinstance(contract, dict) else None
+    if not isinstance(ui, dict) or not ui.get("screens"):
+        return []
+    from core.live_page import shown_placeholders, placeholder_regex, has_placeholder
+    patterns = {t: re.compile(r"^\s*" + placeholder_regex(t) + r"\s*$") for t in shown_placeholders(ui)}
+    if not patterns:
+        return []
+    from core.ui_contract import screen_expectations
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        if not _SCREEN_SHOWS_RE.search(expected):
+            continue
+        shows, _ = screen_expectations(expected)
+        for text in shows:
+            if has_placeholder(text):
+                continue
+            for decl, rx in patterns.items():
+                if rx.match(re.sub(r"\s+", " ", text)):
+                    errors.append(f"{row.get('CaseID', '?')}: '{text}' is one value of the ui's dynamic text "
+                                  f"'{decl}' — it changes by itself. Copy the ui's text with its placeholder: "
+                                  f"Screen shows ['{decl}'] (QA asserts it as a pattern).")
+    return errors
+
+
 def _validate_screen_hides(rows: list, contract) -> list:
     """artifact.screen_hides (6 Nov 2026): a screen is also what it does NOT show. When the ui state
     tied to an obligation a row covers declares `hides`, the row must say `Screen hides [...]` with
@@ -1789,6 +1820,7 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     # a screen row drives only testIDs Iris's ui declares; what a covered state HIDES is asserted hidden
     errors += _validate_screen_testids(rows, contract)
     errors += _validate_screen_hides(rows, contract)
+    errors += _validate_screen_values(rows, contract)
     errors += _validate_state_rows(rows, contract)
     # a Layout row: one viewport, the measurable vocabulary, declared ids (artifact.layout_rows)
     errors += _validate_layout_rows(rows, contract)

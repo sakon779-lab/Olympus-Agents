@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DecoLens — DECO-86 UI mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --color-bg: #fff9f2;
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f1eb;
+  --color-line: #dfd8cf;
+  --color-ink: #25211c;
+  --color-muted: #6c6156;
+  --color-accent: #ff7a45;
+  --color-accent-strong: #e6632c;
+  --color-accent-soft: #feeae2;
+  --color-accent-text: #a33f12;
+  --color-on-accent: #25211c;
+  --color-focus: #a33f12;
+  --color-danger: #b33832;
+  --color-danger-soft: #feebe9;
+  --color-success: #1d7d3e;
+  --color-success-soft: #e0f7e4;
+  --color-warning: #8f5d14;
+  --color-warning-soft: #feedda;
+  --color-info: #046eae;
+  --color-info-soft: #e4f2ff;
+  --font-display: 'Prompt', system-ui, sans-serif;
+  --font-body: 'Prompt', system-ui, sans-serif;
+  --text-base: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --radius: 16px;
+  /* added for this card only — the app's own --rm-* aliases, unchanged values */
+  --rm-bg: #FFF9F2;
+  --rm-surface: #fff;
+  --rm-cream: #FFD9A8;
+  --rm-primary: #FF7A45;
+  --rm-primary-2: #E25A22;
+  --rm-ink: #25211C;
+  --rm-muted: #8A8177;
+  --rm-pop: #2FA4FF;
+  --hero-from: #FFE6CF;
+  --hero-to: #FFD9A8;
+  --chip-on-bg: #FFE8DC;
+  --chip-on-line: #FFD1BB;
+  --chip-off-bg: #F5F2EE;
+  --chip-off-ink: #A79E93;
+  --chip-off-line: #EDE7DF;
+  --panel-line: #F0E7DC;
+  --ghost-line: #EADFD2;
+  --note-bg: #FFF2E4;
+  --note-ink: #8a6a4d;
+  --shadow-accent: rgba(255,122,69,.32);
+  --shadow-photo: rgba(0,0,0,.14);
+  --scrim: rgba(37,33,28,.45);
+  --pin-bg: rgba(255,255,255,.94);
+  --pin-ring: rgba(255,122,69,.55);
+  --pin-fill: rgba(255,122,69,.32);
+  --sweep: rgba(255,255,255,.8);
+  --sweep-0: rgba(255,255,255,0);
+  --scanbar-track: #E4DFD6;
+  --step-line: #E3D9CD;
+  --grab: #E7DFD5;
+  --pop-ink: #1B7FCC;
+  --white: #ffffff;
+  --black: #000000;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  background: var(--color-bg);
+  color: var(--color-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+}
+article[data-screen] { width: 100%; display: flex; flex-direction: column; align-items: center; }
+section[data-state] { width: 100%; display: flex; justify-content: center; padding: var(--space-4) 0; }
+.state-label {
+  font-family: var(--font-display);
+  font-size: .78rem;
+  color: var(--color-muted);
+  text-align: center;
+  padding: var(--space-2) 0 0;
+}
+.phone {
+  width: 100%;
+  max-width: 1180px;
+  min-height: 100dvh;
+  background: var(--color-bg);
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  margin: 0 auto;
+  position: relative;
+  color: var(--color-ink);
+  display: flex;
+  flex-direction: column;
+}
+/* phone widths: the app is the page — no frame, no letterbox */
+@media (max-width: 520px) {
+  body { background: var(--color-bg); }
+  .phone { width: 100%; max-width: 100%; min-height: 100dvh; border-radius: 0; box-shadow: none; }
+  .bar { padding-top: max(14px, env(safe-area-inset-top)); }
+}
+/* wide screens: the app uses the viewport instead of a 390px frame */
+@media (min-width: 768px) {
+  .phone { max-width: 1180px; }
+  .bar { padding: 20px 24px 12px; }
+  .body { padding: 0 24px 24px; }
+  .home-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px; align-items: start; }
+  .samples { grid-template-columns: 1fr 1fr 1fr; }
+  .result-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; align-items: start; }
+  .caption { padding-left: 24px; padding-right: 24px; }
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 16px 16px 8px;
+  flex: none;
+}
+.bar > div { display: flex; align-items: center; gap: var(--space-2); }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.12rem;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.bang { color: var(--color-accent); }
+.body { padding: 0 16px 22px; flex: 1; }
+.btn {
+  display: block;
+  width: 100%;
+  text-align: center;
+  padding: 14px;
+  border-radius: 99px;
+  border: 0;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: .98rem;
+  cursor: pointer;
+  box-shadow: 0 6px 18px var(--shadow-accent);
+}
+.btn.ghost {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: 1.5px solid var(--ghost-line);
+  box-shadow: none;
+}
+.btn.sm { width: auto; padding: 8px 13px; font-size: .82rem; box-shadow: none; }
+.soc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 31px;
+  height: 31px;
+  border-radius: 99px;
+  background: var(--color-surface);
+  border: 1.5px solid var(--ghost-line);
+  color: var(--color-ink);
+  font-size: .7rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+/* 320px phones: the header row (logo + 4 socials + heart) must fit */
+@media (max-width: 340px) {
+  .bar { padding: 8px 8px 4px; gap: var(--space-1); }
+  .brand { font-size: .95rem; gap: var(--space-1); }
+  .brand svg { width: 30px; height: 18px; }
+  .bar > div { gap: var(--space-1); }
+  .soc { width: 28px; height: 28px; }
+  .btn.sm { padding: 8px 8px; font-size: .82rem; }
+  .body { padding: 0 8px 16px; }
+  .caption { width: auto; margin-left: 16px; margin-right: 16px; }
+}
+.muted { color: var(--color-muted); font-size: .86rem; }
+.hero {
+  background: linear-gradient(160deg, var(--hero-from), var(--hero-to));
+  border-radius: 22px;
+  padding: 20px 17px;
+  margin-bottom: 14px;
+}
+.hero h1 { font-family: var(--font-display); font-size: 1.42rem; margin: 8px 0 6px; line-height: 1.32; text-wrap: balance; }
+.hero p { margin: 0; font-size: 1rem; line-height: 1.6; }
+.badge {
+  display: inline-block;
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  border-radius: 99px;
+  padding: 4px 10px;
+  font-size: .8rem;
+  font-weight: 600;
+}
+.samples { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 10px 0 14px; }
+.samples button {
+  border: 2px solid transparent;
+  border-radius: 13px;
+  padding: 0;
+  background: var(--color-surface-2);
+  cursor: pointer;
+  overflow: hidden;
+  line-height: 0;
+}
+.samples button:hover { border-color: var(--color-accent); }
+.samples svg { width: 100%; height: 92px; display: block; }
+.caption {
+  color: var(--color-muted);
+  font-size: .8rem;
+  line-height: 1.6;
+  padding: 0 16px 18px;
+  margin: 0;
+}
+.caption a { color: var(--color-accent-text); }
+.prev, .stage {
+  border-radius: 18px;
+  overflow: hidden;
+  line-height: 0;
+  box-shadow: 0 8px 24px var(--shadow-photo);
+  background: var(--color-surface-2);
+}
+.prev svg, .stage svg { width: 100%; display: block; }
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+}
+.result-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+.result-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.result-count { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; margin: 0 0 var(--space-2); }
+.product-row { display: flex; gap: var(--space-2); align-items: center; }
+.product-thumb { width: 56px; height: 56px; border-radius: 12px; background: var(--color-surface-2); flex: none; }
+.product-name { font-size: .9rem; line-height: 1.5; margin: 0; }
+.product-price { font-size: .9rem; font-weight: 600; color: var(--color-accent-text); font-variant-numeric: tabular-nums; margin: 2px 0 0; }
+:where(button, a, [tabindex]):focus-visible { outline: 2.5px solid var(--color-focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+
+<article data-screen="home">
+
+  <section data-state="desktop-1366">
+    <div class="phone" data-testid="home-app-content">
+      <div class="bar" data-testid="home-header-row">
+        <a class="brand" data-testid="home-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <a class="soc" data-testid="home-social-fb" href="#">FB</a>
+          <a class="soc" data-testid="home-social-ig" href="#">IG</a>
+          <a class="soc" data-testid="home-social-tt" href="#">TT</a>
+          <a class="soc" data-testid="home-social-x" href="#">X</a>
+          <button class="btn sm" data-testid="home-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="home-grid">
+          <div>
+            <div class="hero">
+              <span class="badge" data-testid="home-hero-badge">🔥 ฟรี</span>
+              <h1 data-testid="home-hero-title">ชอบห้องไหน ถ่ายมาเลย</h1>
+              <p data-testid="home-hero-subtitle">เดี๋ยวหาให้</p>
+            </div>
+            <button class="btn ghost" data-testid="home-catalog-button" type="button">🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด</button>
+          </div>
+          <div>
+            <p class="muted" style="margin:0 0 6px">หรือลองจากตัวอย่าง</p>
+            <div class="samples" data-testid="home-samples-grid">
+              <button data-testid="home-sample-room-1" type="button" aria-label="ห้องตัวอย่าง 1">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="18" y="46" width="76" height="30" rx="6" fill="#FF7A45"/><rect x="104" y="34" width="60" height="42" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-2" type="button" aria-label="ห้องตัวอย่าง 2">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="24" y="30" width="70" height="46" rx="6" fill="#fff"/><rect x="110" y="50" width="66" height="26" rx="6" fill="#E25A22"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-3" type="button" aria-label="ห้องตัวอย่าง 3">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="30" y="40" width="52" height="36" rx="6" fill="#2FA4FF"/><rect x="96" y="26" width="76" height="50" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-4" type="button" aria-label="ห้องตัวอย่าง 4">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="20" y="34" width="80" height="42" rx="6" fill="#FF7A45"/><rect x="112" y="44" width="64" height="32" rx="6" fill="#fff"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="caption" data-testid="home-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย · <a data-testid="home-brand-link" href="#">เกี่ยวกับ DecoLens</a> · <a data-testid="home-guide-link" href="#">วิธีใช้งาน</a></p>
+    </div>
+  </section>
+
+  <section data-state="tablet-768">
+    <div class="phone" data-testid="home-app-content">
+      <div class="bar" data-testid="home-header-row">
+        <a class="brand" data-testid="home-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <a class="soc" data-testid="home-social-fb" href="#">FB</a>
+          <a class="soc" data-testid="home-social-ig" href="#">IG</a>
+          <a class="soc" data-testid="home-social-tt" href="#">TT</a>
+          <a class="soc" data-testid="home-social-x" href="#">X</a>
+          <button class="btn sm" data-testid="home-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="home-grid">
+          <div>
+            <div class="hero">
+              <span class="badge" data-testid="home-hero-badge">🔥 ฟรี</span>
+              <h1 data-testid="home-hero-title">ชอบห้องไหน ถ่ายมาเลย</h1>
+              <p data-testid="home-hero-subtitle">เดี๋ยวหาให้</p>
+            </div>
+            <button class="btn ghost" data-testid="home-catalog-button" type="button">🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด</button>
+          </div>
+          <div>
+            <p class="muted" style="margin:0 0 6px">หรือลองจากตัวอย่าง</p>
+            <div class="samples" data-testid="home-samples-grid">
+              <button data-testid="home-sample-room-1" type="button" aria-label="ห้องตัวอย่าง 1">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="18" y="46" width="76" height="30" rx="6" fill="#FF7A45"/><rect x="104" y="34" width="60" height="42" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-2" type="button" aria-label="ห้องตัวอย่าง 2">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="24" y="30" width="70" height="46" rx="6" fill="#fff"/><rect x="110" y="50" width="66" height="26" rx="6" fill="#E25A22"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-3" type="button" aria-label="ห้องตัวอย่าง 3">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="30" y="40" width="52" height="36" rx="6" fill="#2FA4FF"/><rect x="96" y="26" width="76" height="50" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+              <button data-testid="home-sample-room-4" type="button" aria-label="ห้องตัวอย่าง 4">
+                <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="20" y="34" width="80" height="42" rx="6" fill="#FF7A45"/><rect x="112" y="44" width="64" height="32" rx="6" fill="#fff"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="caption" data-testid="home-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย · <a data-testid="home-brand-link" href="#">เกี่ยวกับ DecoLens</a> · <a data-testid="home-guide-link" href="#">วิธีใช้งาน</a></p>
+    </div>
+  </section>
+
+  <section data-state="phone-390">
+    <div class="phone" data-testid="home-app-content">
+      <div class="bar" data-testid="home-header-row">
+        <a class="brand" data-testid="home-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <a class="soc" data-testid="home-social-fb" href="#">FB</a>
+          <a class="soc" data-testid="home-social-ig" href="#">IG</a>
+          <a class="soc" data-testid="home-social-tt" href="#">TT</a>
+          <a class="soc" data-testid="home-social-x" href="#">X</a>
+          <button class="btn sm" data-testid="home-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="hero">
+          <span class="badge" data-testid="home-hero-badge">🔥 ฟรี</span>
+          <h1 data-testid="home-hero-title">ชอบห้องไหน ถ่ายมาเลย</h1>
+          <p data-testid="home-hero-subtitle">เดี๋ยวหาให้</p>
+        </div>
+        <p class="muted" style="margin:0 0 6px">หรือลองจากตัวอย่าง</p>
+        <div class="samples" data-testid="home-samples-grid">
+          <button data-testid="home-sample-room-1" type="button" aria-label="ห้องตัวอย่าง 1">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="18" y="46" width="76" height="30" rx="6" fill="#FF7A45"/><rect x="104" y="34" width="60" height="42" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-2" type="button" aria-label="ห้องตัวอย่าง 2">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="24" y="30" width="70" height="46" rx="6" fill="#fff"/><rect x="110" y="50" width="66" height="26" rx="6" fill="#E25A22"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-3" type="button" aria-label="ห้องตัวอย่าง 3">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="30" y="40" width="52" height="36" rx="6" fill="#2FA4FF"/><rect x="96" y="26" width="76" height="50" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-4" type="button" aria-label="ห้องตัวอย่าง 4">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="20" y="34" width="80" height="42" rx="6" fill="#FF7A45"/><rect x="112" y="44" width="64" height="32" rx="6" fill="#fff"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+        </div>
+        <button class="btn ghost" data-testid="home-catalog-button" type="button">🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด</button>
+      </div>
+      <p class="caption" data-testid="home-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย · <a data-testid="home-brand-link" href="#">เกี่ยวกับ DecoLens</a> · <a data-testid="home-guide-link" href="#">วิธีใช้งาน</a></p>
+    </div>
+  </section>
+
+  <section data-state="phone-360">
+    <div class="phone" data-testid="home-app-content">
+      <div class="bar" data-testid="home-header-row">
+        <a class="brand" data-testid="home-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <a class="soc" data-testid="home-social-fb" href="#">FB</a>
+          <a class="soc" data-testid="home-social-ig" href="#">IG</a>
+          <a class="soc" data-testid="home-social-tt" href="#">TT</a>
+          <a class="soc" data-testid="home-social-x" href="#">X</a>
+          <button class="btn sm" data-testid="home-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="hero">
+          <span class="badge" data-testid="home-hero-badge">🔥 ฟรี</span>
+          <h1 data-testid="home-hero-title">ชอบห้องไหน ถ่ายมาเลย</h1>
+          <p data-testid="home-hero-subtitle">เดี๋ยวหาให้</p>
+        </div>
+        <p class="muted" style="margin:0 0 6px">หรือลองจากตัวอย่าง</p>
+        <div class="samples" data-testid="home-samples-grid">
+          <button data-testid="home-sample-room-1" type="button" aria-label="ห้องตัวอย่าง 1">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="18" y="46" width="76" height="30" rx="6" fill="#FF7A45"/><rect x="104" y="34" width="60" height="42" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-2" type="button" aria-label="ห้องตัวอย่าง 2">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="24" y="30" width="70" height="46" rx="6" fill="#fff"/><rect x="110" y="50" width="66" height="26" rx="6" fill="#E25A22"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-3" type="button" aria-label="ห้องตัวอย่าง 3">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="30" y="40" width="52" height="36" rx="6" fill="#2FA4FF"/><rect x="96" y="26" width="76" height="50" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-4" type="button" aria-label="ห้องตัวอย่าง 4">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="20" y="34" width="80" height="42" rx="6" fill="#FF7A45"/><rect x="112" y="44" width="64" height="32" rx="6" fill="#fff"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+        </div>
+        <button class="btn ghost" data-testid="home-catalog-button" type="button">🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด</button>
+      </div>
+      <p class="caption" data-testid="home-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย · <a data-testid="home-brand-link" href="#">เกี่ยวกับ DecoLens</a> · <a data-testid="home-guide-link" href="#">วิธีใช้งาน</a></p>
+    </div>
+  </section>
+
+  <section data-state="phone-320">
+    <div class="phone" data-testid="home-app-content">
+      <div class="bar" data-testid="home-header-row">
+        <a class="brand" data-testid="home-brand-logo" href="#">
+          <svg width="30" height="18" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <a class="soc" data-testid="home-social-fb" href="#">FB</a>
+          <a class="soc" data-testid="home-social-ig" href="#">IG</a>
+          <a class="soc" data-testid="home-social-tt" href="#">TT</a>
+          <a class="soc" data-testid="home-social-x" href="#">X</a>
+          <button class="btn sm" data-testid="home-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="hero">
+          <span class="badge" data-testid="home-hero-badge">🔥 ฟรี</span>
+          <h1 data-testid="home-hero-title">ชอบห้องไหน ถ่ายมาเลย</h1>
+          <p data-testid="home-hero-subtitle">เดี๋ยวหาให้</p>
+        </div>
+        <p class="muted" style="margin:0 0 6px">หรือลองจากตัวอย่าง</p>
+        <div class="samples" data-testid="home-samples-grid">
+          <button data-testid="home-sample-room-1" type="button" aria-label="ห้องตัวอย่าง 1">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="18" y="46" width="76" height="30" rx="6" fill="#FF7A45"/><rect x="104" y="34" width="60" height="42" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-2" type="button" aria-label="ห้องตัวอย่าง 2">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="24" y="30" width="70" height="46" rx="6" fill="#fff"/><rect x="110" y="50" width="66" height="26" rx="6" fill="#E25A22"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-3" type="button" aria-label="ห้องตัวอย่าง 3">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFE6CF"/><rect x="30" y="40" width="52" height="36" rx="6" fill="#2FA4FF"/><rect x="96" y="26" width="76" height="50" rx="6" fill="#FFD9A8"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+          <button data-testid="home-sample-room-4" type="button" aria-label="ห้องตัวอย่าง 4">
+            <svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#FFD9A8"/><rect x="20" y="34" width="80" height="42" rx="6" fill="#FF7A45"/><rect x="112" y="44" width="64" height="32" rx="6" fill="#fff"/><rect x="0" y="76" width="200" height="16" fill="#EADFD2"/></svg>
+          </button>
+        </div>
+        <button class="btn ghost" data-testid="home-catalog-button" type="button">🎯 ตอนนี้หาได้ โซฟา · โต๊ะ — ดูทั้งหมด</button>
+      </div>
+      <p class="caption" data-testid="home-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย · <a data-testid="home-brand-link" href="#">เกี่ยวกับ DecoLens</a> · <a data-testid="home-guide-link" href="#">วิธีใช้งาน</a></p>
+    </div>
+  </section>
+
+</article>
+
+<article data-screen="photo-check">
+
+  <section data-state="desktop-1366">
+    <div class="phone" data-testid="check-app-content">
+      <div class="bar" data-testid="check-header-row">
+        <a class="brand" data-testid="check-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <button class="btn sm" data-testid="check-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="prev" data-testid="check-photo-preview">
+          <svg viewBox="0 0 600 360" aria-hidden="true"><rect width="600" height="360" fill="#FFE6CF"/><rect x="60" y="190" width="220" height="110" rx="16" fill="#FF7A45"/><rect x="320" y="140" width="200" height="160" rx="16" fill="#FFD9A8"/><rect x="0" y="300" width="600" height="60" fill="#EADFD2"/></svg>
+        </div>
+        <button class="btn" data-testid="check-search-button" type="button" style="margin-top:16px">✨ ค้นหาของในรูป</button>
+      </div>
+      <p class="caption" data-testid="check-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย</p>
+    </div>
+  </section>
+
+  <section data-state="phone-390">
+    <div class="phone" data-testid="check-app-content">
+      <div class="bar" data-testid="check-header-row">
+        <a class="brand" data-testid="check-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <button class="btn sm" data-testid="check-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="prev" data-testid="check-photo-preview">
+          <svg viewBox="0 0 600 360" aria-hidden="true"><rect width="600" height="360" fill="#FFE6CF"/><rect x="60" y="190" width="220" height="110" rx="16" fill="#FF7A45"/><rect x="320" y="140" width="200" height="160" rx="16" fill="#FFD9A8"/><rect x="0" y="300" width="600" height="60" fill="#EADFD2"/></svg>
+        </div>
+        <button class="btn" data-testid="check-search-button" type="button" style="margin-top:16px">✨ ค้นหาของในรูป</button>
+      </div>
+      <p class="caption" data-testid="check-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย</p>
+    </div>
+  </section>
+
+</article>
+
+<article data-screen="search-result">
+
+  <section data-state="desktop-1366">
+    <div class="phone" data-testid="result-app-content">
+      <div class="bar" data-testid="result-header-row">
+        <a class="brand" data-testid="result-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <button class="btn sm" data-testid="result-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="result-grid">
+          <div class="stage" data-testid="result-photo-container">
+            <svg viewBox="0 0 600 420" aria-hidden="true"><rect width="600" height="420" fill="#FFE6CF"/><rect x="60" y="220" width="220" height="120" rx="16" fill="#FF7A45"/><rect x="320" y="160" width="200" height="180" rx="16" fill="#FFD9A8"/><rect x="0" y="340" width="600" height="80" fill="#EADFD2"/></svg>
+          </div>
+          <div data-testid="result-list-container">
+            <p class="result-count" data-testid="result-count-text">เจอ 3 ชิ้นที่หาให้ได้</p>
+            <div class="result-list">
+              <div class="panel product-row">
+                <div class="product-thumb"></div>
+                <div>
+                  <p class="product-name">โซฟา 2 ที่นั่ง</p>
+                  <p class="product-price">฿4,990</p>
+                </div>
+              </div>
+              <div class="panel product-row">
+                <div class="product-thumb"></div>
+                <div>
+                  <p class="product-name">โต๊ะกลางไม้</p>
+                  <p class="product-price">฿2,490</p>
+                </div>
+              </div>
+              <div class="panel product-row">
+                <div class="product-thumb"></div>
+                <div>
+                  <p class="product-name">โคมไฟตั้งพื้น</p>
+                  <p class="product-price">฿1,290</p>
+                </div>
+              </div>
+            </div>
+            <button class="btn" data-testid="result-search-button" type="button" style="margin-top:16px">✨ ค้นหาของในรูป</button>
+          </div>
+        </div>
+      </div>
+      <p class="caption" data-testid="result-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย</p>
+    </div>
+  </section>
+
+  <section data-state="phone-390">
+    <div class="phone" data-testid="result-app-content">
+      <div class="bar" data-testid="result-header-row">
+        <a class="brand" data-testid="result-brand-logo" href="#">
+          <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><rect x="1" y="1" width="32" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="10" r="4" fill="currentColor"/></svg>
+          Deco<span class="bang">Lens</span>
+        </a>
+        <div>
+          <button class="btn sm" data-testid="result-header-saved" type="button">🧡 0</button>
+        </div>
+      </div>
+      <div class="body">
+        <div class="stage" data-testid="result-photo-container">
+          <svg viewBox="0 0 600 420" aria-hidden="true"><rect width="600" height="420" fill="#FFE6CF"/><rect x="60" y="220" width="220" height="120" rx="16" fill="#FF7A45"/><rect x="320" y="160" width="200" height="180" rx="16" fill="#FFD9A8"/><rect x="0" y="340" width="600" height="80" fill="#EADFD2"/></svg>
+        </div>
+        <div data-testid="result-list-container" style="margin-top:16px">
+          <p class="result-count" data-testid="result-count-text">เจอ 3 ชิ้นที่หาให้ได้</p>
+          <div class="result-list">
+            <div class="panel product-row">
+              <div class="product-thumb"></div>
+              <div>
+                <p class="product-name">โซฟา 2 ที่นั่ง</p>
+                <p class="product-price">฿4,990</p>
+              </div>
+            </div>
+            <div class="panel product-row">
+              <div class="product-thumb"></div>
+              <div>
+                <p class="product-name">โต๊ะกลางไม้</p>
+                <p class="product-price">฿2,490</p>
+              </div>
+            </div>
+            <div class="panel product-row">
+              <div class="product-thumb"></div>
+              <div>
+                <p class="product-name">โคมไฟตั้งพื้น</p>
+                <p class="product-price">฿1,290</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="caption" data-testid="result-footer-caption">DecoLens คัดสินค้าที่ใกล้เคียงจากร้านค้าในไทย</p>
+    </div>
+  </section>
+
+</article>
+
+</body>
+</html>

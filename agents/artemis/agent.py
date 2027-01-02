@@ -409,7 +409,16 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
         # a UI row (6 Nov 2026): every shown text is in the test, and every hidden text has a
         # visibility assertion of its own (toBeHidden / not.toBeVisible) — one per hidden text
         for text in want.get("screen", []):
-            if text not in body:
+            from core.live_page import has_placeholder, placeholder_regex
+            if has_placeholder(text):
+                # a value that changes by itself (DECO-86 TC-008 "เจอ {n} ชิ้น"): the words around it are in
+                # the test, asserted as a pattern — never the literal placeholder, never one example value
+                fixed = [f for f in re.split(r"\{[^{}\s]{1,12}\}", text) if f.strip()]
+                if any(f.strip() not in body for f in fixed) or not re.search(r"RegExp\(|toHaveText\(\s*/|getByText\(\s*/|toContainText\(\s*/", body) \
+                        or any(q + text + q in body for q in ("'", '"', "`")):
+                    problems.append(f"{case_id}: the CSV says the screen shows '{text}' — a value that changes by "
+                                    f"itself: assert it as a pattern, e.g. getByText(/{placeholder_regex(text)}/)")
+            elif text not in body:
                 problems.append(f"{case_id}: the CSV says the screen shows '{text}' — the test never "
                                 f"mentions it (assert it with getByText / toHaveText)")
         hides = want.get("screen_hides", [])
@@ -426,6 +435,13 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
     # proposed baselines carried the defect for a person to find. An attribute check proves
     # nothing about the screen; the row's "shows / does not show" is answered only by
     # `toBeVisible()` / `toBeHidden()` / `not.toBeVisible()`.
+    try:
+        from core.live_page import spec_mask_gaps
+        from core.tools.apollo_client import get_design_contract
+        _ui = (get_design_contract(ticket) or {}).get("ui") or {}
+        problems += [f"screenshots: {g}" for g in spec_mask_gaps(spec_text, _ui)]
+    except Exception:  # noqa: BLE001 — no contract readable = no ui to judge the pictures by
+        pass
     for m in re.finditer(r"toHaveAttribute\(\s*['\"]hidden['\"]", spec_text):
         line = spec_text.count("\n", 0, m.start()) + 1
         owner = next((cid for cid, b in cases.items() if m.group(0) in b), "a helper")

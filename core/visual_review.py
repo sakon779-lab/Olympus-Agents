@@ -29,7 +29,9 @@ logger = logging.getLogger("VisualReview")
 PROMPT = """You are checking ONE screenshot of an app screen against a test case.
 Below is a JSON list of exact texts. For EACH text decide whether it is rendered and legible on the screen
 in this screenshot. Thai stays Thai, English stays English; match the text exactly as written (a text is
-visible only if those exact words appear on the screen, in any size or colour).
+visible only if those exact words appear on the screen, in any size or colour). A placeholder in braces stands
+for a value that changes: {n} = any number, {…} or {x} = any words — "เจอ {n} ชิ้น" is visible when the screen
+shows "เจอ 5 ชิ้น".
 Answer with JSON ONLY, no prose, of the form {"visible": [...], "not_visible": [...]} — every text from
 the list appears in exactly one of the two arrays, copied verbatim.
 Texts: %s"""
@@ -173,7 +175,9 @@ def report(verdicts: List[dict]) -> List[str]:
 FIDELITY_PROMPT = """Two screenshots side by side. LEFT = the designer's approved mockup of ONE screen state.
 RIGHT = the real app in the same state. Sample data may differ (names, numbers, ids, plates) and spacing may
 differ slightly: IGNORE both. The LEFT side may carry a small annotation label naming the state (e.g.
-"STATE: ERROR:NETWORK") — that is a note on the mockup, not part of the screen: IGNORE it too.
+"STATE: ERROR:NETWORK") — that is a note on the mockup, not part of the screen: IGNORE it too. A solid
+magenta or grey block on the RIGHT is live content masked on purpose (a photo, a price, a list of results):
+compare only its position and size, never what is inside it, nor how many items a list or grid holds.
 Compare how the screen is BUILT, point by point:
 1. how a message (error, success, notice) is presented — a coloured box/banner/card, or plain text
 2. how a result is laid out — a card or grid of labelled fields, or one run-on line of text
