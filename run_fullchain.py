@@ -45,6 +45,8 @@ ENTRY_POINTS = {
     "design.approved",   # skip Prometheus+Themis: Athena+Hephaestus on the published contract
     "testcsv.ready",     # re-run Themis gate2 against the existing test CSV
     "testcsv.approved",  # skip gate 2: publish the CSV PR and run Hephaestus on the approved design
+    "code.rejected",     # a person sends the developer back with --why (2 Jan 2027: DECO-86's
+                         # QA defect round was spent and "a person decides" had no way to say so)
     "code.ready",        # re-review an EXISTING branch at gate 3 (no rework)
     "code.merged",       # skip to Hermes (deploy QA)
     "deploy.done",       # skip to Artemis (run tests)
@@ -83,8 +85,12 @@ if __name__ == "__main__":
     # ui.requested too (ONODE-53, 9 Nov 2026): a person's design decision goes to Iris as her gap
     # design.approved too (OLY-55, 29 Dec 2026): a person's reason why delivered test rows are wrong
     # reaches the test designer as her revision's gaps (ONODE-106 TC-015/017 on QA main)
-    if why and entry not in ("design.requested", "ui.requested", "design.approved"):
-        print("❌ --why only applies to the design.requested, ui.requested and design.approved entries",
+    if why and entry not in ("design.requested", "ui.requested", "design.approved", "code.rejected"):
+        print("❌ --why only applies to the design.requested, ui.requested, design.approved and "
+              "code.rejected entries", flush=True)
+        sys.exit(2)
+    if entry == "code.rejected" and not why:
+        print("❌ code.rejected needs --why: the developer is sent back with the reason as his gap",
               flush=True)
         sys.exit(2)
     if entry not in ENTRY_POINTS:
