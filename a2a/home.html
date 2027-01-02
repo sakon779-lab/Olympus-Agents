@@ -68,6 +68,7 @@ td.key{white-space:nowrap;font-weight:500}
 <div class="wrap">
 <main>
   <div><h1 id="q"></h1><p class="lead" id="sub"></p></div>
+  <p class="lead" id="note" hidden></p>
   <div class="tiles" id="tiles"></div>
   <section id="sec-wait" class="panel inbox" aria-labelledby="wait-h">
     <div class="sechead" style="margin:0"><h2 id="wait-h">รอคุณตัดสิน</h2><span class="muted">งานที่ AI หยุดรอคน: PR, finding, chain ที่หยุด, incident, การ์ดที่ยังไม่พร้อม</span></div>
@@ -230,6 +231,8 @@ function render(){
  $('q').textContent=r[2];$('sub').textContent=r[3];
  $('asks').replaceChildren(...r[4].map(q=>{const b=el('button',{type:'button',class:'linkish',text:q});b.onclick=()=>window.olympusAsk&&window.olympusAsk(q);return el('li',{},b);}));
  if(!D)return;
+ const nt=$('note'),none=!D.headline.cards;nt.hidden=!none;
+ nt.textContent=none?('agent ของ Olympus ยังไม่เคยทำการ์ดของ '+D.project+' — ตัวเลขด้านล่างจึงว่าง แต่ KB มีการ์ดของโปรเจกต์นี้ '+(D.kb_cards||0)+' ใบ ถาม Apollo ได้'):'';
  $('tiles').replaceChildren(...tilesFor(role));
  for(const s of['wait','flight','exec','panel','new','done'])$('sec-'+s).hidden=!SHOW[role].includes(s);
  renderWait();renderFlight();renderDone();renderExec();renderPanel();renderNew();

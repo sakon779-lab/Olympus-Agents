@@ -41,6 +41,21 @@ RETURN t.id AS key, count(tc) AS cases,
 
 TICKETS_CYPHER = "MATCH (t:Ticket) WHERE t.id IN $keys RETURN t.id AS key, t.summary AS summary, t.status AS status, t.type AS type"
 
+PROJECTS_CYPHER = "MATCH (t:Ticket) RETURN t.id AS key"
+
+
+def kb_projects(keys: Iterable[str], retired: Iterable[str] = ()) -> Dict[str, int]:
+    """Every project the KB holds cards of → how many (Jira-shaped keys, retired projects left out).
+    A project's picker is the KB's projects, not only the chain's: MVPIT's and WM's cards were built
+    by other sessions, so none of them is on the card list, and the picker had left both out."""
+    gone = {p.strip().upper() for p in retired if p and p.strip()}
+    out: Dict[str, int] = {}
+    for key in keys:
+        m = _KEY.match(key or "")
+        if m and m.group(1) not in gone:
+            out[m.group(1)] = out.get(m.group(1), 0) + 1
+    return out
+
 
 def utc_iso(ts) -> str:
     """One time format for both stores: Postgres hands back aware datetimes in the session's zone,

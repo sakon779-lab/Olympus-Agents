@@ -191,14 +191,21 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import a2a.gateway as g  # noqa: E402
 
-real = (g._state_roots, g._pg, g._load_cards)
+real = (g._state_roots, g._pg, g._load_cards, g._kb_projects)
 g._state_roots = lambda: (root,)
 g._pg = lambda: (_ for _ in ()).throw(RuntimeError("no postgres here"))
 g._load_cards = lambda: ([{"key": "ONODE-1", "project": "ONODE", "status": "Done", "usd": 0.2, "summary": "buy", "last": "x"}], [])
+g._kb_projects = lambda: ({"ONODE": 3, "MVPIT": 96}, None)
 try:
     d = TestClient(g.app).get("/home/data?project=onode").json()
+    mv = TestClient(g.app).get("/home/data?project=MVPIT").json()
 finally:
-    g._state_roots, g._pg, g._load_cards = real
+    g._state_roots, g._pg, g._load_cards, g._kb_projects = real
+check("the picker lists every project the KB holds, not only the chain's (MVPIT was missing)",
+      d["projects"] == ["MVPIT", "ONODE"] and mv["kb_cards"] == 96 and mv["headline"]["cards"] == 0, (d["projects"], mv.get("kb_cards")))
+from a2a import cards as _cards_mod  # noqa: E402
+check("kb_projects counts Jira keys, leaves out retired projects and the KB's own rows",
+      _cards_mod.kb_projects(["MVPIT-1", "MVPIT-2", "SOB2-4", "ONODE-7-DESIGN", "WM-3"], ["SOB2"]) == {"MVPIT": 2, "WM": 1})
 check("answers, names what it could not read", d.get("project") == "ONODE" and any("postgres" in e for e in d.get("errors", [])), str(d)[:300])
 check("waiting items include the files' records and the snapshot's PR", {"paused", "incident", "finding", "gate0", "pr-queue"}
       <= {i["kind"] for i in d.get("waiting", [])}, str([i["kind"] for i in d.get("waiting", [])]))

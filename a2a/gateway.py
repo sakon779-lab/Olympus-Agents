@@ -313,6 +313,19 @@ def cards_data():
     return {"cards": rows, "errors": errors, "unpriced_note": "a model with no MODEL_RATES_JSON rate is left out of USD"}
 
 
+def _kb_projects():
+    """Projects the KB holds cards of → count (a2a.cards.kb_projects). Best-effort: {} and the reason."""
+    from a2a import cards as _cards
+    try:
+        from neo4j import GraphDatabase
+        with GraphDatabase.driver(os.getenv("NEO4J_URI", "bolt://localhost:7687"),
+                                  auth=(os.getenv("NEO4J_USER", "neo4j"), os.getenv("NEO4J_PASSWORD", "password"))) as drv:
+            with drv.session() as session:
+                return _cards.kb_projects((r["key"] for r in session.run(_cards.PROJECTS_CYPHER)), _retired()), None
+    except Exception as e:  # noqa: BLE001
+        return {}, f"neo4j projects: {str(e)[:120]}"
+
+
 def _load_cards():
     from a2a import cards as _cards
     rates, retired = _rates(), _retired()
@@ -351,7 +364,10 @@ def home_data(project: str = ""):
     retired = _retired()
     root = next((b for b in _state_roots() if os.path.isdir(os.path.join(b, "logs"))), _state_roots()[-1])
     rows, errors = _load_cards()
-    projects = sorted({r["project"] for r in rows})
+    kb, kb_err = _kb_projects()
+    if kb_err:
+        errors.append(kb_err)
+    projects = sorted({r["project"] for r in rows} | set(kb))
     project = (project or "").upper() or ("ONODE" if "ONODE" in projects else (projects[0] if projects else ""))
     snap = hub.github_snapshot(root)
     items = hub.local_items(root, retired) + hub.github_items(snap, retired)
@@ -385,7 +401,7 @@ def home_data(project: str = ""):
         f["summary"] = summary.get(f["key"], "")
     failing = [{"key": r["key"], "summary": r.get("summary") or "", "fail": r.get("fail") or 0, "cases": r.get("cases") or 0}
                for r in rows if r["project"] == project and (r.get("fail") or 0) > 0]
-    return {"project": project, "projects": projects,
+    return {"project": project, "projects": projects, "kb_cards": kb.get(project, 0),
             "headline": hub.headline(rows, project), "waiting": mine,
             "in_flight": [f for f in flight if f["project"] == project],
             "delivered": done, "failing": failing, "exec": exec_, "ops": ops,
