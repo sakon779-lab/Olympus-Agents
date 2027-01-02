@@ -207,7 +207,9 @@ def save_ui_contract(issue_key: str, ui, mockup_html: str, tokens_css: str = "",
                if creating else "")
             + f".\n{pub[:300]}\n"
             + (f"🖼️ Impression (VLM, advisory): {look}\n" if look else "")
-            + "Next: task_complete — unless the impression scores 2/5 or less: then redraw and save again first.")
+            + "Next: task_complete — unless the impression scores 2/5 or less: then redraw and save again first. "
+              "A redraw improves how the content is laid out; it never invents content the page and the card do "
+              "not have (DECO-86: made-up steps and a new hero title reached the live site).")
 
 
 from agents.aegis.agent import read_source  # noqa: E402 — the project's main through Apollo's clone

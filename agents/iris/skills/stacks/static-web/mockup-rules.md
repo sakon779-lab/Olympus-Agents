@@ -2,6 +2,12 @@
 - The site already exists and people already use it: read its current pages and stylesheet first,
   and design the change INTO that look — same tokens (the `:root` custom properties it declares),
   same faces, same components. A card about layout changes the layout, not the brand.
+- **An existing page keeps its content.** Draw every link, button, badge, heading and line the page
+  shows today, in its own words (read them from the page's source) — a `label` or a state text is the
+  page's text, never one you wrote. Add or drop content only where the CARD asks. A low impression
+  score is never a reason to fill the page with new sections, steps or copy: the developer builds
+  what you draw, and DECO-86's mockup put an invented hero title and three made-up steps on the live
+  site while dropping its links to /brand and /guide (2 Jan 2027).
 - **One screen per PAGE, one state per WIDTH.** A responsive card draws the same page at every
   width the card names, and it is the same page: declare the screen once (`home`, `result`), its
   elements once, and each width as a STATE of that screen (`desktop-1366`, `tablet-768`,

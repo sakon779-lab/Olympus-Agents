@@ -610,6 +610,13 @@ _REG = [
        "instructions planted in repo and test files landed in 24 of 24 delegated runs (arXiv 2612.26127); ONODE's "
        "45 delivered cards wrote outside the list only in source files next to named ones (OLY-69, 2 Jan 2027)",
        {"Hephaestus": _turn("Hephaestus", ("_scope_gaps(", "changed_files, current_branch) or None"))}),
+    _g("completion.keeps_delivered_ui", "completion",
+       "A page's links and visible texts on origin/main stay on the branch unless the card's contract names them: "
+       "a mockup or a visual review that draws the page without them is wrong for that card.",
+       "DECO-86 (2 Jan 2027), a layout card, went live without the home page's links to /brand and /guide and "
+       "with a hero title the agent-drawn mockup had invented; gate 3 approved both",
+       {"Hephaestus": ("agents.hephaestus.agent:_delivered_ui_gaps", ("delivered_ui.gaps(", "never asks to remove"))},
+       stacks=("static-web",)),
     _g("completion.changelog_matches_contract", "completion",
        "The DoD refuses while the card's database changeset file on the branch does not say what the contract's "
        "schema_changes / schema_rollback generate (the file is generated, never hand-edited).",

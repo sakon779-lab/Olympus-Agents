@@ -1314,6 +1314,18 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `visible` — on the ui's testIDs or `'page'`. Artemis's `tool.spec_fidelity` reads the same parser
   (`spec_gaps`): the viewport set, every check measured (scrollWidth / boundingBox / backgroundColor /
   toBeVisible). `evals/test_layout_rows.py`.
+- **What a page already shows stays (2 Jan 2027, DECO-86, `completion.keeps_delivered_ui`, `core/delivered_ui.py`).**
+  DECO-86 was a LAYOUT card and went live without the home page's links to /brand and /guide, a button, a line and
+  its hero title and badge: Iris's mockup had replaced them (a low VLM impression made her fill the page with
+  invented steps), the visual review after the deploy called the real page "not the mockup", Hephaestus rebuilt it
+  to match, and gate 3 approved. The user had the changes reverted (decolens #7). Now Hephaestus's DoD (static-web)
+  lists every link and visible text run an .html file shows on origin/main and not on the branch, unless the card's
+  contract names it, and refuses; a design-mismatch round's gaps say the mockup is wrong where its CONTENT differs;
+  Iris's static-web rules say an existing page keeps its content and a redraw never invents any. Over DecoLens's
+  real history it names exactly what PR #2/#4/#6 dropped. Also that day: DECO's layout is measured in a real
+  browser (`tests/_layout.mjs`, decolens #3, `npm ci` at setup), an AI merge rewrites the home page's PR snapshot
+  at once (`_refresh_hub_prs`), a write clears the repeat guard's memory of reads and runs, and `run_fullchain.py
+  <KEY> code.rejected --why` lets a person send the developer back. `evals/test_keeps_delivered_ui.py`.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +

@@ -676,6 +676,47 @@ def _mutation_gaps(workspace: str, key: str, tc, branch: str) -> str:
     return ""
 
 
+def _delivered_ui_gaps(workspace: str, key: str, changed_files, stack: str = "") -> str:
+    """completion.keeps_delivered_ui (2 Jan 2027, DECO-86): a LAYOUT card went live having removed the
+    home page's links to /brand and /guide, a button, a line and the hero's title and badge — the
+    agent-drawn mockup had replaced them, the visual review called the real page "not the mockup",
+    the developer rebuilt it to match, gate 3 approved. Nothing had measured what the page LOST.
+    For every .html file the branch changes that origin/main also has: the links and visible text
+    runs main shows and the branch does not, unless the card's contract names them (core/delivered_ui)."""
+    from core.guardrails import REGISTRY
+    gid = "completion.keeps_delivered_ui"
+    if not key or stack not in (REGISTRY[gid].stacks or ()):
+        return ""
+    pages = [(f or "").strip().replace("\\", "/") for f in changed_files or []]
+    pages = [p for p in pages if p.lower().endswith((".html", ".htm"))]
+    if not pages:
+        return ""
+    try:
+        from core import delivered_ui
+        from core.tools.git_ops import run_git_cmd
+        rows = []
+        for p in pages:
+            before = run_git_cmd(f'git show "origin/main:{p}"', cwd=workspace, check=False)
+            before = None if (not before or str(before).startswith(("fatal", "Error", "❌"))) else str(before)
+            full = os.path.join(workspace, p)
+            after = open(full, encoding="utf-8", errors="replace").read() if os.path.isfile(full) else None
+            rows.append((p, before, after))
+        contract = _card_contract(workspace, key) or {}
+        found = delivered_ui.gaps(rows, contract)
+    except Exception as e:  # noqa: BLE001 — cannot read what shipped = no verdict about the page
+        print(f"⚠️ delivered-ui check could not run: {type(e).__name__}: {str(e)[:160]}")
+        return ""
+    if not _dod_policed(gid, key, found):
+        return ""
+    return (f"❌ REJECTED ({gid}): your branch removes {len(found)} link(s)/text(s) the page shows on origin/main "
+            "that the card's contract never asks to remove:\n" + delivered_ui.format_gaps(found)
+            + "\nWhat a page already shows stays unless the CARD says otherwise. A mockup or a visual review that "
+              "draws the page without them, or with other words, is wrong for this card — keep the page's words "
+              "and links, change only the layout the card asks for. Put each one back (git show origin/main:<file>), "
+              "rebuild, commit + push, then task_complete again. If the card truly removes one, end the round "
+              "BLOCKED naming it: the designer writes the removal into the contract.")
+
+
 def _changelog_gaps(workspace: str, key: str, changed_files) -> str:
     """completion.changelog_matches_contract (24 Dec 2026, ONODE-95): the card's changeset file is
     GENERATED from its contract's schema_changes / schema_rollback (core/migrations.write_card). The
@@ -2094,6 +2135,10 @@ def _turn(st: dict) -> dict:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _vuln_gaps(
                                 workspace, _km.group(1) if _km else "", changed_files) or None
+                        if not validation_error and has_changes and not is_main:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _delivered_ui_gaps(
+                                workspace, _km.group(1) if _km else "", changed_files, stack) or None
                         if not validation_error and has_changes:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _changelog_gaps(

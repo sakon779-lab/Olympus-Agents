@@ -829,6 +829,7 @@ def _merge_hephaestus_pr(key: str) -> bool:
                               cwd=ws, capture_output=True, text=True, timeout=60)
             if r.returncode == 0:
                 logger.info(f"🔀 gate3 auto: merged PR for {key} (branch {branch})" + (" after resolving conflicts" if attempt == 2 else ""))
+                _refresh_hub_prs()
                 return True
             if _pr_merged(branch, ws):   # the merge landed; only what came after it failed
                 logger.warning(f"🔀 gate3 auto: merged PR for {key} (branch {branch}) — gh still exited "
@@ -1056,6 +1057,21 @@ def _merge_record_comment(key: str, approved: bool, res: dict, gate_res: dict) -
                       f"(or comment here) — the chain does not revert on its own. Remove the "
                       f"`{AI_MERGED_LABEL}` label once a human has looked._"]
     return "\n".join(lines)
+
+
+def _refresh_hub_prs() -> None:
+    """The home page's PR box reads logs/hub/github.json, which the KB sync round writes every 30
+    min: DECO-86's three ai-merged PRs (2 Jan 2027) were missing from "waiting for you" for half an
+    hour. An AI merge rewrites it at once, in its own process (gh is slow); failure changes nothing."""
+    from core.gate_verdicts import _is_eval
+    if os.getenv("HUB_REFRESH_ON_MERGE", "1") == "0" or _is_eval():
+        return
+    try:
+        from core.detached import spawn
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spawn(["-m", "a2a.hub", "--github"], os.path.join(root, "logs", "hub", "refresh.log"), root)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"hub PR snapshot not refreshed: {e}")
 
 
 def _label_ai_merged(key: str, agent: str = "Hephaestus") -> None:
@@ -1554,7 +1570,13 @@ def on_deploy_done(event):
                         "gaps": mism + [f"Build each state as the mockup {mockup_rel(key)} draws it (its "
                                         f"<section data-state=…> blocks): the message boxes, the result card, the "
                                         f"colour roles from .olympus/design/tokens.css. The texts and testIDs are "
-                                        f"already right — change the markup and styles, not the words."]})]
+                                        f"already right — change the markup and styles, not the words.",
+                                        # DECO-86 (2 Jan 2027): this round rebuilt a live home page to the
+                                        # mockup and dropped its /brand and /guide links and its hero title
+                                        "Never remove or reword a link, button or text the page already shows "
+                                        "unless the card's contract asks for it, and never add a section the card "
+                                        "does not ask for: where the mockup differs in CONTENT, the mockup is wrong "
+                                        "for this card — match only its layout."]})]
         logger.error(f"⛔ {key}: the screen still does not follow its design after "
                      f"{MAX_DESIGN_MISMATCH_ROUNDS} round(s) — a person decides")
     # THIS card's app fails a row that is right (Artemis's `APP DEFECT:` lines, ONODE-53): the

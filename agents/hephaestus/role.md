@@ -92,6 +92,7 @@ guardrails:
 - completion.no_new_vulnerable_deps
 - completion.changelog_matches_contract
 - completion.writes_within_contract
+- completion.keeps_delivered_ui
 consumes:
 - artifact: design_contract
   via: ask_apollo (KB) + .olympus/contracts/ on the branch
