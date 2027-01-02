@@ -1003,17 +1003,20 @@ def propose_baselines(issue_key: str = "") -> str:
             if ui and mockup:
                 import csv as _csv
                 csv_path = os.path.join(workspace, "test_designs", f"{key}.csv")
-                covers_of = {}
+                covers_of, viewport_of = {}, {}
                 if os.path.isfile(csv_path):
                     with open(csv_path, encoding="utf-8-sig") as f:
                         for row in _csv.DictReader(f):
-                            covers_of[str(row.get("CaseID") or "").strip().upper()] = re.split(
-                                r"[,\s]+", str(row.get("Covers") or ""))
+                            cid = str(row.get("CaseID") or "").strip().upper()
+                            covers_of[cid] = re.split(r"[,\s]+", str(row.get("Covers") or ""))
+                            vp = re.search(r"Viewport\s+(\d+)\s*x\s*(\d+)", str(row.get("Steps") or ""), re.I)
+                            if vp:
+                                viewport_of[cid] = (int(vp.group(1)), int(vp.group(2)))
                 shows_of = {c: (e.get("screen") or []) for c, e in (_csv_expectations(csv_path) or {}).items()} \
                     if os.path.isfile(csv_path) else {}
                 arrangement = bool(ui.get("existing_page")) and not ui.get("restyle")
                 dv = visual_review.review_design(workspace, res["added"], ui, mockup, covers_of, shows_of,
-                                                 arrangement=arrangement)
+                                                 arrangement=arrangement, viewport_of=viewport_of)
                 for v in dv:
                     name = v.get("case") or os.path.basename(v.get("rel") or "?")
                     if v.get("ok") is True:

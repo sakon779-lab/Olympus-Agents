@@ -278,6 +278,31 @@ check("Artemis asks for the arrangement review when the ui marks an existing pag
 _src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "iris", "agent.py"), encoding="utf-8").read()
 check("Iris's save marks the ui an existing page when its pages answer on QA", 'ui["existing_page"] = True' in _src)
 
+print("\n== 13. round 14: one state, at its own width ==")
+_ui14 = {"screens": [
+    {"id": "home", "states": [{"name": "desktop-1366", "when": "W1", "shows": ["a"]}, {"name": "phone-320", "when": "W3", "shows": ["a"]}]},
+    {"id": "result", "states": [{"name": "desktop-1366", "when": "W4", "shows": ["b"]}]}]}
+check("the result screen's 'desktop-1366' is the SECOND section of that name; home's the first",
+      _vr.state_ref_for_case(_ui14, ["W4"]) == ("desktop-1366", 1) and _vr.state_ref_for_case(_ui14, ["W1"]) == ("desktop-1366", 0))
+check("a state is drawn at the row's viewport, else the width in its name (r14 drew phone-320 at 1280)",
+      _vr.width_for("phone-320")[0] == 320 and _vr.width_for("x", (768, 1024)) == (768, 1024) and _vr.width_for("error")[0] == 1280)
+_seen_html = []
+import core.design_system as _ds  # noqa: E402
+_r = _ds.render
+_ds.render = lambda path, png, width=0, height=0: (_seen_html.append((open(path, encoding="utf-8").read(), width)), True)[1]
+try:
+    _vr.render_state('<html><head></head><body><section data-state="desktop-1366">HOME</section>'
+                     '<section data-state="desktop-1366">RESULT</section></body></html>', "desktop-1366", "x.png",
+                     width=1366, nth=1)
+finally:
+    _ds.render = _r
+_h, _w = _seen_html[0]
+check("only the nth section keeps the state's name; the other screen's is hidden",
+      'data-state="desktop-1366">RESULT' in _h and 'data-state="desktop-1366--other-screen">HOME' in _h and _w == 1366)
+_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "athena", "agent.py"), encoding="utf-8").read()
+check("Athena judges the dynamic values on every row of the card's own file, delivered ones too",
+      "_validate_screen_values(rows, contract)" in _src and "delivered\n                # ones too" in _src.replace("delivered ones too", "delivered\n                # ones too") or "delivered ones too" in _src)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

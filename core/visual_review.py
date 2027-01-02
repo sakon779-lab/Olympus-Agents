@@ -205,6 +205,38 @@ Answer with JSON ONLY: {"matches": true|false, "differences": ["LEFT: <arrangeme
 
 
 def state_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Optional[str]:
+    ref = state_ref_for_case(ui, covers, shows)
+    return ref[0] if ref else None
+
+
+def state_ref_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Optional[tuple]:
+    """(state name, nth) — nth = which of the mockup's sections with that name, in screen order. DECO-86
+    r14: three screens each had a 'desktop-1366' state and the review rendered all three stacked."""
+    st = _state_for_case(ui, covers, shows)
+    if st is None:
+        return None
+    name = str(st.get("name") or "")
+    same = [s for screen in (ui or {}).get("screens") or [] for s in screen.get("states") or []
+            if isinstance(s, dict) and str(s.get("name") or "") == name]
+    return (name, next((i for i, s in enumerate(same) if s is st), 0)) if name else None
+
+
+_WIDTH_IN_NAME = re.compile(r"(?<!\d)(\d{3,4})(?!\d)")
+
+
+def width_for(state: str, viewport: Optional[tuple] = None) -> tuple:
+    """The width a mockup state is drawn at: the row's `Viewport WxH`, else a width in the state's name
+    (phone-320, desktop-1366), else 1280. r14 drew the phone-320 state at 1280 and called the app narrow."""
+    if viewport and viewport[0]:
+        return int(viewport[0]), int(viewport[1] or 720)
+    m = _WIDTH_IN_NAME.search(state or "")
+    if m and 280 <= int(m.group(1)) <= 2560:
+        w = int(m.group(1))
+        return w, (844 if w < 600 else 1024 if w < 1000 else 768)
+    return 1280, 720
+
+
+def _state_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Optional[dict]:
     """The ui state a row proves: the first state whose `when` id the row's Covers cite; else the
     state whose `shows` holds most of the row's `Screen shows` texts (ONODE-50 TC-013 covers B12
     while its state is tied to X11 — the same screen, reached by the rule it proves)."""
@@ -214,21 +246,28 @@ def state_for_case(ui: dict, covers: List[str], shows: List[str] = ()) -> Option
     for st in states:
         whens = {w.strip().upper() for w in re.split(r"[,\s]+", str(st.get("when") or "")) if w.strip()}
         if whens & want:
-            return str(st.get("name") or "") or None
+            return st if st.get("name") else None
     texts = [t for t in shows or [] if t]
     if not texts:
         return None
     scored = sorted(((sum(1 for t in texts if t in (st.get("shows") or [])), i, st) for i, st in enumerate(states)),
                     key=lambda x: (-x[0], x[1]))
     if scored and scored[0][0] >= max(1, (len(texts) + 1) // 2):
-        return str(scored[0][2].get("name") or "") or None
+        return scored[0][2] if scored[0][2].get("name") else None
     return None
 
 
-def render_state(mockup_html: str, state: str, png_path: str, width: int = 1280, height: int = 720) -> bool:
-    """Render ONLY the mockup's `<section data-state="<state>">` (every other state hidden)."""
+def render_state(mockup_html: str, state: str, png_path: str, width: int = 1280, height: int = 720,
+                 nth: int = 0) -> bool:
+    """Render ONLY the mockup's nth `<section data-state="<state>">` (every other state hidden)."""
     if not mockup_html or f'data-state="{state}"' not in mockup_html:
         return False
+    marker = f'data-state="{state}"'
+    parts = mockup_html.split(marker)
+    if len(parts) > 2:   # the same state name on several screens: keep the nth, rename the others
+        nth = nth if 0 <= nth < len(parts) - 1 else 0
+        mockup_html = parts[0] + "".join(
+            (marker if i == nth else f'data-state="{state}--other-screen"') + p for i, p in enumerate(parts[1:]))
     style = ('<style>[data-state]:not([data-state="%s"]){display:none!important}'
              '[data-state="%s"]{display:block!important}</style>') % (state, state)
     html = mockup_html.replace("</head>", style + "</head>", 1) if "</head>" in mockup_html else style + mockup_html
@@ -271,12 +310,14 @@ def _parse_fidelity(raw: str) -> Optional[dict]:
     return {"matches": obj["matches"], "differences": [str(d) for d in diffs][:6]}
 
 
-def design_fidelity(shot_png: str, mockup_html: str, state: str, arrangement: bool = False) -> dict:
+def design_fidelity(shot_png: str, mockup_html: str, state: str, arrangement: bool = False, nth: int = 0,
+                    viewport: Optional[tuple] = None) -> dict:
     """{"ok": True|False|None, "differences": [...], "error"}. ok=None = not judged (no mockup state,
     no renderer, VLM silent) — reported, never a pass."""
     import tempfile
     mock_png = os.path.join(tempfile.mkdtemp(prefix="mockshot_"), "mock.png")
-    if not render_state(mockup_html, state, mock_png):
+    w, h = width_for(state, viewport)
+    if not render_state(mockup_html, state, mock_png, width=w, height=h, nth=nth):
         return {"ok": None, "differences": [], "error": f"the mockup has no renderable state {state!r}"}
     pair = side_by_side(mock_png, shot_png)
     if not pair:
@@ -303,18 +344,21 @@ def design_fidelity(shot_png: str, mockup_html: str, state: str, arrangement: bo
 
 
 def review_design(workspace: str, rels: List[str], ui: dict, mockup_html: str, covers_of: Dict[str, List[str]],
-                  shows_of: Optional[Dict[str, List[str]]] = None, arrangement: bool = False) -> List[dict]:
+                  shows_of: Optional[Dict[str, List[str]]] = None, arrangement: bool = False,
+                  viewport_of: Optional[Dict[str, tuple]] = None) -> List[dict]:
     """One verdict per proposed baseline against the mockup's state its row covers."""
     out = []
     for rel in rels:
         m = _CASE_RE.search(rel)
         case = m.group(1).upper() if m else None
-        state = state_for_case(ui, covers_of.get(case) or [], (shows_of or {}).get(case) or []) if case else None
+        ref = state_ref_for_case(ui, covers_of.get(case) or [], (shows_of or {}).get(case) or []) if case else None
+        state, nth = ref if ref else (None, 0)
         if not state:
             out.append({"rel": rel, "case": case, "state": None, "ok": None, "differences": [],
                         "error": "no ui state for this row's Covers"})
             continue
-        v = design_fidelity(os.path.join(workspace, rel), mockup_html, state, arrangement=arrangement)
+        v = design_fidelity(os.path.join(workspace, rel), mockup_html, state, arrangement=arrangement, nth=nth,
+                            viewport=(viewport_of or {}).get(case))
         out.append(dict(v, rel=rel, case=case, state=state))
     return out
 

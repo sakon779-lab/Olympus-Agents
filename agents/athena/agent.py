@@ -2099,6 +2099,16 @@ def save_test_design(filename: str, content) -> str:
                 validation_errors = delta_errors(lambda rs: _row_errors(filename, rs, contract),
                                                  prev_rows if prev_found and prev_rows else None, rows,
                                                  always=_declared)
+                # a value the ui marks dynamic THIS round is judged on every row of the card's own file, delivered
+                # ones too (DECO-86 r14: TC-004/TC-008 kept 'เจอ 3 ชิ้น' verbatim from main; the picture review
+                # then looked for a 3 the masked list hides)
+                try:
+                    from core.agent_context import get_issue_key as _gik2
+                    if (_gik2() or "") and os.path.basename(filename) == f"{_gik2()}.csv":
+                        validation_errors += [e for e in _validate_screen_values(rows, contract)
+                                              if e not in validation_errors]
+                except Exception:  # noqa: BLE001
+                    pass
                 case_count = len(rows)
                 final_content = None if validation_errors else _rows_to_csv(rows)
         else:
