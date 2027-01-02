@@ -202,6 +202,23 @@ def _sync_to_ref(issue_key: str, branch: str, sha: str) -> tuple:
     return ws, run_git_cmd("git rev-parse --short HEAD", cwd=ws).strip()
 
 
+def run_hermes_restore(issue_key: str) -> str:
+    """Put the QA stack back on origin/main after a CANDIDATE was rejected (OLY-73): the next card,
+    and every person looking at QA, must see what main ships, not a PR nobody merged. Sync, compose
+    up, health — no smoke and no contract checks (main does not carry this card's contract yet)."""
+    try:
+        ws, sha = _sync_to_main(issue_key)
+        cfg = _deploy_config(issue_key, ws)
+    except Exception as e:  # noqa: BLE001
+        return f"❌ QA not restored to main: {e}"
+    ok, tail = _deploy_qa(ws, cfg)
+    if not ok:
+        return f"❌ QA not restored to main: {tail[-400:]}"
+    if not _healthcheck(cfg):
+        return f"❌ QA restored to main @ {sha} but {cfg['url']}{cfg['health_path']} does not answer"
+    return f"✅ QA restored to main @ {sha}"
+
+
 def _deploy_qa(workspace: str, cfg: dict) -> tuple:
     """Bring up the isolated QA stack from the workspace. Returns (ok, log_tail)."""
     compose_path = os.path.join(workspace, cfg["compose"])

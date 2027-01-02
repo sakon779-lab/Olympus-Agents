@@ -81,6 +81,10 @@ def _merge(key):
 
 
 ch._merge_hephaestus_pr = _merge
+calls["restore"] = 0
+hm.run_hermes_restore = lambda key: calls.__setitem__("restore", calls["restore"] + 1) or "✅ QA restored to main @ m"
+release.schema_changes = lambda key: []
+ch._label_pr = lambda *a, **k: None
 STATE = {"head": "a" * 40, "main": "m" * 40, "uptodate": ""}
 ch._bring_branch_up_to_date = lambda key: STATE["uptodate"]
 ch._candidate_of = lambda key: ("feature/DECO-86-hephaestus-x", STATE["head"], STATE["main"])
@@ -121,6 +125,8 @@ import core.security_probe as sp  # noqa: E402
 sp.red_team_policy = lambda key: {"mode": "off"}
 ch.red_team_round = lambda *a, **k: calls.__setitem__("ares", calls["ares"] + 1) or ""
 passed = {"payload": {"issue_key": "DECO-86", "summary": "12/12"}}
+check("the candidate that did not deploy closed its record (section 3)", release.pending("DECO-86") is None)
+release.record("DECO-86", "feature/DECO-86-hephaestus-x", STATE["head"], STATE["main"])
 check("the red team does not run post-merge for a candidate", ch.on_tests_passed_ares(passed) == [] and calls["ares"] == 0)
 check("a fix card's replay waits too", ch.on_tests_passed_close_findings(passed) == [])
 out = ch.on_tests_passed_done(passed)
@@ -168,6 +174,7 @@ check("a high finding on the candidate → code.rejected, not merged",
 check("…and the finding still goes to the blue team", "security.finding" in types(out))
 state["n"] = 0
 _found[0]["severity"] = "low"
+release.record("DECO-86", "b", "a" * 40, "m" * 40)
 out = ch.on_tests_passed_done(passed)
 check("a low finding does not stop the release (Aegis opens a fix card)", calls["merge"] == 1 and
       types(out) == ["security.finding", "code.merged", "tests.passed"] and out[-1]["payload"]["red_team_done"], out)
@@ -203,6 +210,50 @@ check("the card is told NOTHING was merged", calls["jira"] and "NOTHING was merg
 release.clear("DECO-86")
 ch.on_tests_failed({"payload": {"issue_key": "ONODE-9", "summary": "red"}})
 check("a merged project's red still says main may be broken", "main may be broken" in calls["jira"][-1])
+
+print("\n== 8b. a rejected candidate leaves the QA stack ==")
+calls["restore"] = 0
+release.record("DECO-86", "b", "a" * 40, "m" * 40)
+ch.on_tests_failed({"payload": {"issue_key": "DECO-86", "summary": "11/12"}})
+check("QA red on a candidate puts main back on QA", calls["restore"] == 1 and "restored to main" in calls["jira"][-1], calls)
+check("…and closes the candidate record", release.pending("DECO-86") is None)
+hm.run_hermes_deploy = lambda key, job_id=None, ref=None: "❌ Deploy FAILED: boom"
+ch.on_code_candidate({"payload": {"issue_key": "DECO-86", "branch": "b", "sha": "a" * 40}})
+check("a candidate that did not deploy puts main back", calls["restore"] == 2)
+release.record("DECO-86", "b", "a" * 40, "m" * 40)
+sp.red_team_policy = lambda key: {"mode": "per-card"}
+state["n"] = 0
+_found[0]["severity"] = "critical"
+sp.load_findings = _load
+ch.on_tests_passed_done(passed)
+check("a candidate the red team broke: main goes back", calls["restore"] == 3)
+sp.load_findings = _lf
+sp.red_team_policy = lambda key: {"mode": "off"}
+release.record("DECO-86", "b", "a" * 40, "m" * 40, retest=release.MAX_RETESTS)
+STATE["main"] = "z" * 40
+ch.on_tests_passed_done(passed)
+check("retests spent: main goes back", calls["restore"] == 4)
+STATE["main"] = "m" * 40
+check("Hermes's restore deploys main with no smoke or contract checks",
+      "_sync_to_main" in open(hm.__file__, encoding="utf-8").read().split("def run_hermes_restore")[1].split("def _deploy_qa")[0]
+      and "_surface_check" not in open(hm.__file__, encoding="utf-8").read().split("def run_hermes_restore")[1].split("def _deploy_qa")[0])
+
+print("\n== 8c. a candidate that changes the database waits for a person ==")
+release.schema_changes = lambda key: ["ALTER TABLE rooms ADD COLUMN IF NOT EXISTS style text"]
+calls["comments"].clear()
+out = ch.on_code_ready_review({"payload": {"issue_key": "DECO-86", "revision": 0}})
+check("gate 3 APPROVE holds it: code.approved, not code.candidate, nothing merged",
+      types(out) == ["code.approved"] and "database" in out[0]["payload"]["summary"] and release.pending("DECO-86") is None, out)
+check("the PR names the statements and the command that starts its QA",
+      "ALTER TABLE rooms" in calls["comments"][-1] and "code.candidate" in calls["comments"][-1])
+hm.run_hermes_deploy = lambda key, job_id=None, ref=None: calls.__setitem__("deploy_ref", ref) or "✅ deployed"
+out = ch.on_code_candidate({"payload": {"issue_key": "DECO-86"}})
+check("the person's go (code.candidate with no sha) records and deploys the candidate",
+      types(out) == ["deploy.done"] and calls["deploy_ref"]["sha"] == STATE["head"] and release.pending("DECO-86"), out)
+release.clear("DECO-86")
+release.schema_changes = lambda key: []
+import run_fullchain as rf  # noqa: E402
+check("run_fullchain accepts code.candidate", "code.candidate" in rf.ENTRY_POINTS)
 
 print("\n== 9. bringing a branch up to date: real git ==")
 _bring = ch.__dict__.get("_bring_branch_up_to_date")

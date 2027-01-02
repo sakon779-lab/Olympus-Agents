@@ -48,6 +48,8 @@ ENTRY_POINTS = {
     "code.rejected",     # a person sends the developer back with --why (2 Jan 2027: DECO-86's
                          # QA defect round was spent and "a person decides" had no way to say so)
     "code.ready",        # re-review an EXISTING branch at gate 3 (no rework)
+    "code.candidate",    # a merge-is-release card: test its PR on QA, merge only if QA passes
+                         # (OLY-73; a person's go for a candidate held because it changes the database)
     "code.merged",       # skip to Hermes (deploy QA)
     "deploy.done",       # skip to Artemis (run tests)
 }

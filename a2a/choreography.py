@@ -1025,10 +1025,23 @@ def _bring_branch_up_to_date(key: str) -> str:
     return ""
 
 
-def _to_candidate(key: str, res: dict, gate_res: dict, revision: int, retest: int = 0) -> list:
+def _to_candidate(key: str, res: dict, gate_res: dict, revision: int, retest: int = 0,
+                  person: bool = False) -> list:
     """Gate 3 approved a merge-is-release card: bring its branch up to date with main, record the
-    head as the candidate and hand it to Hermes (code.candidate). Nothing is merged here."""
+    head as the candidate and hand it to Hermes (code.candidate). Nothing is merged here.
+    A candidate that changes the database is held for a person first (`person` = they said go):
+    its statements would run on the QA database before anything is merged, and a rejected
+    candidate's schema cannot be taken back by the chain — a rollback is a person's command."""
     from core import release
+    schema = [] if person else release.schema_changes(key)
+    if schema:
+        _comment_on_hephaestus_pr(key, release.schema_hold_comment(key, schema))
+        _label_pr(key, "needs-human-review", "A candidate that changes the database waits for a person")
+        logger.warning(f"🧪 {key}: the candidate changes the database — held for a person before QA")
+        return [make_event("code.approved", {"issue_key": key,
+                                             "summary": f"gate3 APPROVE — the candidate changes the database "
+                                                        f"({len(schema)} statement(s)); a person starts its QA: "
+                                                        f"python run_fullchain.py {key} code.candidate"})]
     why = _bring_branch_up_to_date(key)
     if why:
         return [make_event("code.rejected", {"issue_key": key, "gaps": [f"before QA: {why}"],
@@ -1044,6 +1057,21 @@ def _to_candidate(key: str, res: dict, gate_res: dict, revision: int, retest: in
     logger.info(f"🧪 {key}: merge is this project's release — {branch}@{head[:9]} goes to QA before any merge")
     return [make_event("code.candidate", {"issue_key": key, "branch": branch, "sha": head,
                                           "revision": revision, "retest": retest})]
+
+
+def _restore_qa_main(key: str, why: str) -> str:
+    """A rejected candidate leaves the QA stack: main goes back on it, and the record is closed
+    (a later tests.passed of this card must not read as the candidate's)."""
+    from core import release
+    release.clear(key)
+    settings.CURRENT_AGENT_NAME = "Hermes"
+    try:
+        from agents.hermes.agent import run_hermes_restore
+        res = run_hermes_restore(key)
+    except Exception as e:  # noqa: BLE001
+        res = f"❌ QA not restored to main: {e}"
+    (logger.info if _ok(res) else logger.error)(f"🧪 {key}: {why} — {res}")
+    return res
 
 
 def _candidate_comment(key: str, res: dict, gate_res: dict, sha: str) -> str:
@@ -1064,6 +1092,12 @@ def on_code_candidate(event):
     A candidate that does not deploy is the developer's to fix — main and the live site are untouched."""
     key = _key(event)
     p = event.get("payload", {})
+    if not p.get("sha"):
+        # entered by a person (run_fullchain <KEY> code.candidate) after reading a held candidate
+        out = _to_candidate(key, None, {}, int(p.get("revision", 0)), person=True)
+        if not out or out[0]["type"] != "code.candidate":
+            return out
+        p = out[0]["payload"]
     settings.CURRENT_AGENT_NAME = "Hermes"
     from agents.hermes.agent import run_hermes_deploy
     res = run_hermes_deploy(key, ref={"branch": p.get("branch", ""), "sha": p.get("sha", "")})
@@ -1071,6 +1105,7 @@ def on_code_candidate(event):
         return [make_event("deploy.done", {"issue_key": key, "env": "http://localhost:8001",
                                            "candidate": p.get("sha"), "branch": p.get("branch")})]
     logger.warning(f"🔴 {key}: the candidate {str(p.get('sha'))[:9]} did not deploy to QA — back to the developer")
+    _restore_qa_main(key, "the candidate did not deploy")
     return [make_event("code.rejected", {"issue_key": key,
                                          "gaps": [f"The branch did not deploy to the QA stack (nothing was merged):\n"
                                                   f"{str(res or '').strip()[:1500]}"],
@@ -1944,9 +1979,10 @@ def on_tests_failed(event):
         from core.tools.jira_ops import add_issue_comment
         from core import release as _release
         if _release.pending(key):
+            restored = _restore_qa_main(key, "QA red on the candidate")
             add_issue_comment(key, "🟠 QA is RED on this card's candidate (its PR, deployed to QA before "
                                    "any merge) — NOTHING was merged; main and the release are untouched.\n\n"
-                                   f"Artemis:\n{summary[:1500] or '(no summary)'}")
+                                   f"Artemis:\n{summary[:1500] or '(no summary)'}\n\nQA stack: {restored}")
             return []
         add_issue_comment(key, "🔴 QA is RED on the deployed QA environment after this card was "
                                "merged — main may be broken for every card that follows.\n\n"
@@ -2129,6 +2165,7 @@ def _release_candidate(event):
         blocking = [f for f in new if _blocks_merge(key, f.get("severity"))]
         if blocking:
             logger.warning(f"🔴 {key}: the red team broke the candidate ({[f['id'] for f in blocking]}) — not merged")
+            _restore_qa_main(key, "the red team broke the candidate")
             return events + [make_event("code.rejected", {
                 "issue_key": key, "revision": 0, "summary": "the red team broke the candidate before release",
                 "gaps": [f"{f['id']} ({f.get('severity')}): {f.get('title') or f.get('summary') or ''} — "
@@ -2141,6 +2178,7 @@ def _release_candidate(event):
             logger.error(f"⛔ {key}: {why} — tested {n + 1} time(s); a person merges")
             _comment_on_hephaestus_pr(key, f"**🤖 Olympus:** not merged — {why}. Tested {n + 1} time(s); "
                                            f"a person decides.")
+            _restore_qa_main(key, "tested too many times without a stable main")
             return events
         logger.warning(f"🔁 {key}: {why} — testing again before the merge ({n + 1}/{release.MAX_RETESTS})")
         return events + _to_candidate(key, None, {}, 0, retest=n + 1)

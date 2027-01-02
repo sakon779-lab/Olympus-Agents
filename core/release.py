@@ -81,6 +81,29 @@ def clear(issue_key: str) -> None:
         _save(data)
 
 
+def schema_changes(issue_key: str) -> list:
+    """The database statements the card's contract carries (its schema_changes). A candidate that
+    has any waits for a person: they would run on the QA database BEFORE the merge, and if the
+    candidate is rejected nothing the chain may do takes them back. Unreadable contract = []:
+    Hermes's own schema gates still refuse a changelog that does not match it."""
+    try:
+        from core.tools.apollo_client import get_design_contract
+        c = get_design_contract(issue_key) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    return [s for s in (c.get("schema_changes") or []) if str(s).strip()]
+
+
+def schema_hold_comment(issue_key: str, statements: list) -> str:
+    shown = "\n".join(f"- `{str(s)[:160]}`" for s in statements[:8])
+    more = f"\n- … {len(statements) - 8} more" if len(statements) > 8 else ""
+    return (f"**🤖 Olympus gate 3: APPROVE — held before QA.** This project's merge is its release, so this "
+            f"PR would be deployed to QA before merging, and its database statements would run on the QA "
+            f"database then. If the candidate were rejected, the chain cannot take them back (a rollback is a "
+            f"person's command).\n\n{shown}{more}\n\nRead them; to test this PR on QA and merge it if QA "
+            f"passes: `python run_fullchain.py {issue_key} code.candidate`.")
+
+
 def why_not_mergeable(rec: dict, main_now: str, pr_head: str) -> str:
     """'' when the tested commit is still what the merge would ship, else why not."""
     if not rec:

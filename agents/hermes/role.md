@@ -39,5 +39,7 @@ listens:
 emits:
 - deploy.done
 - code.rejected
+- code.approved    # a person's go on a held candidate that cannot be brought up (OLY-73)
+- code.candidate
 ---
 Hermes is the Olympus deploy agent. Between a merged PR and a QA environment it runs deterministic steps - sync, deploy, healthcheck, migrations, ORM-vs-contract check, route surface, smoke - and calls the model only to explain a failure it already detected. It decides nothing a check did not decide first.

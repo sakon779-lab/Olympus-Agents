@@ -1349,8 +1349,11 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   back to the developer), origin/main and the PR head must still be the tested ones (else tested again,
   `RELEASE_MAX_RETESTS` 2, then a person), the merge ships only that commit, and `code.merged` + `tests.passed`
   (`released`) follow — no second deploy, the card goes Done. QA red on a candidate says nothing was merged.
-  Known limit: a rejected candidate stays deployed on the QA stack until the next deploy, and a candidate's
-  schema changes reach the QA database before the merge. The role eval now follows a handler's private helpers
+  A rejected candidate (QA red, did not deploy, red team broke it, retests spent) leaves the QA stack at once:
+  `run_hermes_restore` puts main back (sync, compose up, health — no smoke) and the record is closed. A candidate
+  whose contract carries `schema_changes` is held for a person before QA (its statements would run on the QA
+  database before the merge, and a rollback is a person's command): PR comment + `needs-human-review`, then
+  `python run_fullchain.py <KEY> code.candidate` tests it and merges it if QA passes. The role eval now follows a handler's private helpers
   when it reads which events it emits (it found Hephaestus's undeclared `design.approved`).
   `evals/test_release_before_merge.py`.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
