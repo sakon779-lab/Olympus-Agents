@@ -2,12 +2,19 @@
 - The site already exists and people already use it: read its current pages and stylesheet first,
   and design the change INTO that look — same tokens (the `:root` custom properties it declares),
   same faces, same components. A card about layout changes the layout, not the brand.
-- Draw every width the card names. A responsive card gets one `<article data-screen>` per layout
-  (e.g. `phone-360`, `tablet-768`, `desktop-1366`), each sized to that width, so a reviewer sees
-  what changes between them; QA screenshots the real page at the same widths.
-- `data-testid` on every control and on every text QA asserts; the coder puts the same ids in the
-  page. Kebab-case, stable, named for what the element is (`home-upload-button`), never for where
-  it sits.
+- **One screen per PAGE, one state per WIDTH.** A responsive card draws the same page at every
+  width the card names, and it is the same page: declare the screen once (`home`, `result`), its
+  elements once, and each width as a STATE of that screen (`desktop-1366`, `tablet-768`,
+  `phone-320`) — in the mockup a `<section data-state="desktop-1366">` block sized to that width,
+  the same `data-testid`s inside every block. Never a screen per width: testIDs are unique across
+  the ui, so per-width screens force per-width ids (`logo-320`, `logo-desktop`) that no page can
+  carry — one element has one id at every size (DECO-86's first ui did exactly that).
+- `data-testid` on every control, on every text QA asserts, AND on each layout region a rule
+  measures — the main content container (`app-content`), the photo and the result list of a
+  two-column result, the header row, the footer. A layout rule ("wider than 390 px", "side by
+  side") is measured on an element; without an id on the region, QA can only measure the whole
+  page, which is always as wide as the screen. Kebab-case, stable, named for what the element is
+  (`home-upload-button`), never for where it sits or how wide the screen is.
 - States a static page has: what it shows before its script runs (the markup alone), the normal
   state, and any state its script adds (a result list, an empty result with its exact text).
 - Nothing may be wider than the viewport at 320 px, and every tap target is at least 44×44 px —

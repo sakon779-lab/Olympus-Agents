@@ -142,8 +142,11 @@ your final summary.
      scroll'` · `"'<id>' inside viewport"` · `"'<id>' at least 16px from each side"` · `"'<id>' width >
      390"` (or `>=`, `<`, `<=`) · `"'<a>' beside '<b>'"` (side by side) · `"'<a>' above '<b>'"`
      (stacked) · `"'<id>' background #FFF9F2"` · `"'<id>' visible"`. Ids are the ui's testIDs
-     verbatim, or `'page'` for the whole page. The save refuses anything else — a check in prose
-     ("looks right on desktop") cannot be measured, so it cannot fail.
+     verbatim, or `'page'` for the whole page. Quote the ids; the check words may stand bare:
+     `Layout ['app-content' width > 390, 'page' no horizontal scroll]`. The save refuses anything
+     else — a check in prose ("looks right on desktop") cannot be measured, so it cannot fail.
+     Measure the REGION the rule is about (`'app-content' width > 390`), never `'page'` width —
+     the page is always exactly as wide as the screen, so that check cannot fail.
    - A texts-and-layout rule gets two rows (one `Screen shows`, one `Layout`), never one mixed row.
    - **Post-Assertions / Teardown**: `None` (a layout writes nothing).
 5. **POST-ASSERTIONS & TEARDOWN (CONDITIONAL — DECIDE PER ENDPOINT)**:

@@ -24,7 +24,7 @@ VIEWPORT_RE = re.compile(r"\bViewport\s+(\d{3,4})\s*[x×]\s*(\d{3,4})\b", re.IGN
 _ID = r"'([a-z0-9][a-z0-9-]*|page)'"
 # (kind, pattern) — each check's one meaning; the Playwright twin is in MEASURE below
 CHECKS = [
-    ("no-hscroll", re.compile(r"^no horizontal scroll$", re.IGNORECASE)),
+    ("no-hscroll", re.compile(r"^(?:'page'\s+)?no horizontal scroll$", re.IGNORECASE)),
     ("inside", re.compile(rf"^{_ID} inside viewport$", re.IGNORECASE)),
     ("margin", re.compile(rf"^{_ID} at least (\d+) ?px from each side$", re.IGNORECASE)),
     ("width", re.compile(rf"^{_ID} width (>=|<=|>|<) ?(\d+)$", re.IGNORECASE)),
@@ -58,26 +58,40 @@ def viewports(steps) -> List[Tuple[int, int]]:
 
 
 def _items(expected: str) -> Optional[List[str]]:
-    """The quoted checks inside Layout [...]; None when the list does not close."""
+    """The checks inside Layout [...], split on commas outside quotes; None when the list does not
+    close. Both spellings are read: each check quoted whole (`"'app' width > 390"`) and — the way
+    the test designer wrote it on her first try (DECO-86) — only the ids quoted
+    (`'app' width > 390, 'page' no horizontal scroll`)."""
     m = LAYOUT_RE.search(expected or "")
     if not m:
         return None
     rest = expected[m.end():]
-    out, i, depth = [], 0, 0
-    buf, quote = "", None
-    while i < len(rest):
-        c = rest[i]
+    items, buf, quote = [], "", None
+    for c in rest:
         if quote:
+            buf += c
             if c == quote:
-                out.append(buf)
-                buf, quote = "", None
-            else:
-                buf += c
+                quote = None
         elif c in "\"'":
             quote = c
+            buf += c
+        elif c == ",":
+            items.append(buf)
+            buf = ""
         elif c == "]":
-            return [x.strip() for x in out]
-        i += 1
+            items.append(buf)
+            out = []
+            for it in (x.strip() for x in items):
+                if not it:
+                    continue
+                if len(it) >= 2 and it[0] == it[-1] == '"':
+                    it = it[1:-1].strip()
+                elif len(it) >= 2 and it[0] == it[-1] == "'" and "'" not in it[1:-1]:
+                    it = it[1:-1].strip()
+                out.append(it)
+            return out
+        else:
+            buf += c
     return None
 
 

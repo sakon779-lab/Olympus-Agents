@@ -34,6 +34,9 @@ check("every vocabulary check parses", kinds == ["no-hscroll", "width", "beside"
 check("a width keeps its operator and number", L.parse(GOOD)[1]["op"] == ">" and L.parse(GOOD)[1]["n"] == 390)
 check("viewport from the Steps", L.viewports("Viewport 1366x768; open /") == [(1366, 768)])
 check("× is a viewport separator too", L.viewports("Viewport 320×640") == [(320, 640)])
+nat = L.parse("Layout ['page' no horizontal scroll, 'app-content' width > 390, 'a' beside 'b']")
+check("the ids-quoted spelling Athena wrote first (DECO-86) parses the same",
+      [c["kind"] for c in nat] == ["no-hscroll", "width", "beside"] and nat[1]["ids"] == ["app-content"], nat)
 check("is_layout", L.is_layout(GOOD) and not L.is_layout("HTTP 200 OK. JSON contains {'a': 1}"))
 
 print("\n== 2. what a Layout row must carry ==")
