@@ -95,8 +95,16 @@ def _csv_expectations(csv_path: str) -> dict:
                 "screen_hides": [s.strip() for blob in re.findall(r"Screen hides\s*\[(.*?)\]", expected,
                                                                   re.S | re.I)
                                  for s in re.findall(r"""['"](.*?)['"]""", blob) if s.strip()],
+                # a Layout row (DECO-86, 2 Jan 2027): its viewport and checks, kept whole for
+                # core.layout_checks.spec_gaps
+                "layout": (row.get("Steps") or "", expected) if _is_layout(expected) else None,
             }
     return out
+
+
+def _is_layout(expected) -> bool:
+    from core.layout_checks import is_layout
+    return is_layout(expected)
 
 
 def _check_flow_fidelity(flow_dir: str, workspace: str) -> list:
@@ -389,6 +397,15 @@ def _check_spec_fidelity(spec_path: str, workspace: str) -> list:
                                 f"write — the test never names it, so ANY database error (a typo, "
                                 f"a missing column) would pass. Assert the rejection carries it: "
                                 f"`await expect(db.exec(...)).rejects.toThrow(/{name}/)`")
+        # a Layout row: the test sets the row's viewport and measures every check the one way
+        # core/layout_checks.MEASURE names (scrollWidth, boundingBox, backgroundColor, toBeVisible)
+        if want.get("layout"):
+            from core.layout_checks import spec_gaps
+            missing = spec_gaps(scope, *want["layout"])
+            if missing:
+                problems.append(f"{case_id}: the CSV's Layout row is not measured by the test — it never "
+                                + "; never ".join(missing)
+                                + ". A layout check the test does not measure cannot go red.")
         # a UI row (6 Nov 2026): every shown text is in the test, and every hidden text has a
         # visibility assertion of its own (toBeHidden / not.toBeVisible) — one per hidden text
         for text in want.get("screen", []):

@@ -133,6 +133,19 @@ your final summary.
        the point; either alone still passes when the other is misspelled.
      ✅ `HTML contains ['hx-post="/web/bookings"', 'hx-target="#result"', 'id="result"']`
 
+4c. **HOW A PAGE LOOKS AT A SCREEN SIZE — USE `Layout [...]`.** A rule about layout ("at 1366×768
+   the app is wider than 390 px", "at 320 px the heart button is inside the screen") is neither a
+   response body nor a text on screen: a browser MEASURES it. One row per viewport:
+   - **Steps**: start with `Viewport <W>x<H>`, then what a person does, by testID — `Viewport
+     1366x768; open /; click 'sample-room-1'; click 'search-button'`.
+   - **ExpectedResult**: `Layout [...]` — a list of checks, each exactly one of: `'no horizontal
+     scroll'` · `"'<id>' inside viewport"` · `"'<id>' at least 16px from each side"` · `"'<id>' width >
+     390"` (or `>=`, `<`, `<=`) · `"'<a>' beside '<b>'"` (side by side) · `"'<a>' above '<b>'"`
+     (stacked) · `"'<id>' background #FFF9F2"` · `"'<id>' visible"`. Ids are the ui's testIDs
+     verbatim, or `'page'` for the whole page. The save refuses anything else — a check in prose
+     ("looks right on desktop") cannot be measured, so it cannot fail.
+   - A texts-and-layout rule gets two rows (one `Screen shows`, one `Layout`), never one mixed row.
+   - **Post-Assertions / Teardown**: `None` (a layout writes nothing).
 5. **POST-ASSERTIONS & TEARDOWN (CONDITIONAL — DECIDE PER ENDPOINT)**:
    - **FIRST ask: does this endpoint actually READ or WRITE the database?** Check the Jira spec — does it persist/query data (e.g. checkout creates an order, registration inserts a user)?
    - **STATEFUL endpoint (touches DB)** → verify DB state in `Post-Assertions` and clean up in `Teardown` with SQL:

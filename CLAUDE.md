@@ -1303,6 +1303,15 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   compares them decompressed and steering says `py -3.14`. **Visual gates take only their own pictures**
   (`core/visual.py` `match`, e.g. `"DECO-*"`): projects sharing the QA repo share `results/playwright/shots`, and a
   DECO screenshot had been an ONODE baseline "waiting for approval". `evals/test_visual_regression.py` §9.
+  **The first chain run taught two things.** (1) Iris was never asked: `needs_ui` read `[WEB]` from the CONTRACT's
+  summary, which Prometheus had dropped — a static-web card is now a UI card by its stack, like react-native.
+  (2) Athena spent all 25 steps reading ONODE specs and wrote nothing: a layout rule fits none of the four row
+  forms. **The fifth form, `Layout [...]`** (`core/layout_checks.py`, `artifact.layout_rows`): Steps start with ONE
+  `Viewport <W>x<H>`; each check is one of a small vocabulary a browser measures one way — `no horizontal scroll`,
+  `'<id>' inside viewport`, `width > N`, `at least N px from each side`, `beside`, `above`, `background #RRGGBB`,
+  `visible` — on the ui's testIDs or `'page'`. Artemis's `tool.spec_fidelity` reads the same parser
+  (`spec_gaps`): the viewport set, every check measured (scrollWidth / boundingBox / backgroundColor /
+  toBeVisible). `evals/test_layout_rows.py`.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +

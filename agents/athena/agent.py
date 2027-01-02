@@ -86,6 +86,8 @@ _SQL_ACCEPTED_RE = re.compile(r"^\s*SQL accepted\s*$", re.IGNORECASE)
 _POST_CHECK_RE = re.compile(r"Execute SQL:?\s*SELECT\b.*?->\s*Expected", re.IGNORECASE | re.DOTALL)
 # The mobile form: what the person sees on the device — "Screen shows ['4500 THB', 'Car']".
 _SCREEN_SHOWS_RE = re.compile(r"Screen shows\s*\[", re.IGNORECASE)
+# The layout form: a page at ONE screen size, measured by a browser — see core/layout_checks.py
+from core import layout_checks as _layout  # noqa: E402
 _HTTP_CALL_RE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/|\bcall\b", re.IGNORECASE)
 
 
@@ -203,12 +205,15 @@ def _validate_rows(rows: list) -> list:
                           f"(the row a trigger wrote, the row a cascade removed).")
         # a mobile app card's row asserts what the person SEES on the device (Maestro drives it)
         is_screen = bool(_SCREEN_SHOWS_RE.search(expected))
+        # what a page LOOKS like at one screen size (DECO-86, 2 Jan 2027): Layout [...]
+        is_layout = _layout.is_layout(expected)
         if ("JSON contains" not in expected and not is_html and not is_sql and not is_screen
-                and not is_accepted and not _is_direct_sql(steps_text)):
+                and not is_accepted and not is_layout and not _is_direct_sql(steps_text)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
-                          f"for a mobile app card, or \"SQL rejected by constraint '<name>'\" for a "
-                          f"database rule the contract declares in schema_changes). "
+                          f"for a mobile app card, \"Layout ['no horizontal scroll', …]\" for how a "
+                          f"page looks at one screen size, or \"SQL rejected by constraint '<name>'\" "
+                          f"for a database rule the contract declares in schema_changes). "
                           f"Got: '{expected[:80]}'")
 
         # A FULL OPENING TAG IS NOT AN ANCHOR. PLRS-104 asserted '<select name="vehicle_id">' and
@@ -519,10 +524,11 @@ def _validate_csv(content: str) -> list:
         # 'HTML contains [...]' is the [WEB]-card form — see _validate_rows for why
         if ("JSON contains" not in expected and "HTML contains" not in expected
                 and not _SQL_REJECTED_RE.search(expected) and not _SCREEN_SHOWS_RE.search(expected)
-                and not _SQL_ACCEPTED_RE.search(expected)):
+                and not _SQL_ACCEPTED_RE.search(expected) and not _layout.is_layout(expected)):
             errors.append(f"[{case_id}] ExpectedResult missing 'JSON contains {{...}}' "
                           f"(or 'HTML contains [...]' for a /web/* card, \"Screen shows ['...']\" "
-                          f"for a mobile app card, \"SQL rejected by constraint '<name>'\" or "
+                          f"for a mobile app card, \"Layout [...]\" for a page at one screen size, "
+                          f"\"SQL rejected by constraint '<name>'\" or "
                           f"\"SQL accepted\" for a direct database write). "
                           f"Got: '{expected[:80]}'")
 
@@ -953,6 +959,29 @@ def _validate_screen_testids(rows: list, contract) -> list:
         if unknown:
             errors.append(f"{row.get('CaseID', '?')}: Steps drive testID(s) {unknown} not in the contract's ui "
                           f"(declared: {sorted(declared)}). Use the ids Iris declared, verbatim.")
+    return errors
+
+
+def _validate_layout_rows(rows: list, contract) -> list:
+    """artifact.layout_rows (2 Jan 2027, DECO-86): a `Layout [...]` row names ONE viewport in its
+    Steps and only checks a browser can measure one way (core/layout_checks.VOCABULARY), on
+    elements the contract's ui declares (or 'page'). DecoLens's first card was a layout and no row
+    form could say "wider than 390 px at 1366×768"; the test designer read fifteen other projects'
+    specs hunting for one and ran out of steps with nothing written."""
+    ui = (contract or {}).get("ui") if isinstance(contract, dict) else None
+    declared = None
+    if isinstance(ui, dict) and ui.get("screens"):
+        from core.ui_contract import testids
+        declared = testids(ui)
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        expected = _normalize_cell(row.get("ExpectedResult"))
+        if not _layout.is_layout(expected):
+            continue
+        for p in _layout.row_problems(_normalize_cell(row.get("Steps")), expected, declared):
+            errors.append(f"{row.get('CaseID', '?')}: Layout row — {p}.")
     return errors
 
 
@@ -1761,6 +1790,8 @@ def _row_errors(filename: str, rows: list, contract) -> list:
     errors += _validate_screen_testids(rows, contract)
     errors += _validate_screen_hides(rows, contract)
     errors += _validate_state_rows(rows, contract)
+    # a Layout row: one viewport, the measurable vocabulary, declared ids (artifact.layout_rows)
+    errors += _validate_layout_rows(rows, contract)
     if error_contract:
         # error rows match the contract verbatim; every declared error (not unit-only) is covered
         errors += _validate_error_contract(rows, error_contract, contract)

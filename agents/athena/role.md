@@ -60,6 +60,7 @@ guardrails:
 - artifact.acceptance_covers
 - artifact.rules_as_code
 - tool.testids_from_ui
+- artifact.layout_rows
 - artifact.screen_hides
 - artifact.ui_state_rows
 consumes:

@@ -341,7 +341,8 @@ _REG = [
        "A Playwright spec must do what its CSV row says: every CaseID a test, no moved status, "
        "every detail and body field, the row's SQL through `db`, its Post-Assertions read back, "
        "its `Mock …` armed with `mock.arm(`, every `Screen shows` text mentioned and every `Screen hides` "
-       "text asserted absent with toBeHidden()/not.toBeVisible(). Warned on write, publishing refused until it does.",
+       "text asserted absent with toBeHidden()/not.toBeVisible(), every `Layout` row's viewport set and each check "
+       "measured. Warned on write, publishing refused until it does.",
        "Playwright had no DB or mock helpers and no fidelity check — a stateful row could ship as "
        "one HTTP call with the database never looked at (3 Nov 2026)",
        {"Artemis": ("agents.artemis.agent:_check_spec_fidelity", ("db.value", "mock.arm("))},
@@ -564,6 +565,13 @@ _REG = [
        "ONODE-50 (9 Nov 2026): 'plate is required' asserted on the GET HTML; the revision moved B12/B13 to unit and the chain stopped",
        {"Athena": ("agents.athena.agent:_validate_state_rows", ("acted", "browser form")),
         "Iris": ("agents.iris.agent:save_ui_contract", ("missing_via(",))}),
+    _g("artifact.layout_rows", "artifact",
+       "A `Layout [...]` row runs at ONE viewport named in its Steps (`Viewport <W>x<H>`) and lists only checks "
+       "a browser measures one way (no horizontal scroll, inside viewport, width, beside/above, margin, "
+       "background, visible) on testIDs the ui declares or 'page'.",
+       "DECO-86 (2 Jan 2027): a layout card had no row form; the test designer hunted other projects' specs for "
+       "one and ran out of steps with nothing written",
+       {"Athena": ("agents.athena.agent:_validate_layout_rows", ("row_problems(", "Layout row"))}),
     _g("artifact.screen_hides", "artifact",
        "A screen row covering an obligation whose ui state declares `hides` must say `Screen hides [...]` "
        "with those texts; a row may hide only texts the ui declares hidden.",
