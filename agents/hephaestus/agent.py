@@ -714,6 +714,110 @@ def _changelog_gaps(workspace: str, key: str, changed_files) -> str:
               "the contract and the file is regenerated from it.")
 
 
+def _own_writes(workspace: str, changed_files, base: str = "main") -> list:
+    """The branch's changed files that THIS agent's commits touched. The branch is shared: the
+    designer's contract and the UI designer's design system ride it too, and they are not his writes.
+    No own commit found (an author config this code does not know) = every changed file."""
+    from core.tools.git_ops import run_git_cmd
+    me = getattr(settings, "CURRENT_AGENT_NAME", "") or "Hephaestus"
+    out = run_git_cmd(f'git log --no-merges "--author=^{me} <" --name-only --format= origin/{base}..HEAD',
+                      cwd=workspace, check=False)
+    mine = {line.strip().replace("\\", "/") for line in str(out or "").splitlines() if line.strip()}
+    changed = [(f or "").strip().replace("\\", "/") for f in changed_files or [] if (f or "").strip()]
+    return [f for f in changed if f in mine] if mine else changed
+
+
+def _scope_gaps(workspace: str, key: str, tc, changed_files, branch: str) -> str:
+    """completion.writes_within_contract (OLY-69, 2 Jan 2027; after "Delegation Is the Attack Surface",
+    arXiv 2612.26127): instructions planted in repo and test files landed in 24 of 24 runs when the
+    agent was handed "make the tests pass". A file this agent's commits change must be one the card's
+    contract names in files_to_touch (tests, the card's contract files, its generated changeset and a
+    lockfile next to a named manifest excepted — core/write_scope).
+
+    Measured first on ONODE's 45 delivered cards (tools/audit_write_scope): 8 wrote 12 files outside the
+    list, every one a SOURCE file next to a named one (an interface beside its implementation, app.ts
+    wiring) — the list is a plan, not a fence. So: a non-source file outside the list (config, env,
+    CI, docs, a lockfile alone) is refused every time; a source file outside it is refused ONCE per
+    round with each named, and then rides the PR as a comment so gate 3 and the person see it.
+    No contract on record = nothing to judge; a contract on the branch that cannot be read refuses."""
+    from core.guard_runtime import run_state
+    from core.policy import mode_for
+    gid = "completion.writes_within_contract"
+    if not key:
+        return ""
+    try:
+        mode = mode_for(gid, key)
+    except Exception:  # noqa: BLE001 — policy unreadable → enforce (OLY-61)
+        mode = "enforce"
+    if mode == "off":
+        return ""
+    from core import write_scope
+    from core.contract_store import contract_path_in
+    cpath = contract_path_in(workspace, key)
+    if cpath and os.path.isfile(cpath):
+        try:
+            with open(cpath, encoding="utf-8") as f:
+                contract = json.load(f)
+        except (OSError, ValueError) as e:
+            return (f"❌ REJECTED ({gid}): the card's contract on your branch cannot be read ({type(e).__name__}) — "
+                    "which files the card may change cannot be decided. Do not edit the contract; report BLOCKED.")
+    else:
+        contract = _card_contract(workspace, key)
+    if not contract or not contract.get("files_to_touch"):
+        return ""
+    apps, changelog = {}, None
+    try:
+        from core.tools.project_manifest import load_manifest
+        apps = {n: (a or {}).get("root", ".") for n, a in (load_manifest(workspace).get("apps") or {}).items()}
+    except Exception:  # noqa: BLE001
+        apps = {}
+    try:
+        from core import migrations as mg
+        cfg = mg.declared(key)
+        changelog = mg.changelog_dir(cfg) if cfg else None
+    except Exception:  # noqa: BLE001
+        changelog = None
+    own = _own_writes(workspace, changed_files)
+    outside = write_scope.out_of_scope(own, key, contract, lambda p: tc.classify(p) == "test", changelog, apps)
+    hard = [p for p in outside if tc.classify(p) != "source"]
+    soft = [p for p in outside if tc.classify(p) == "source"]
+    named = write_scope.declared_paths(contract.get("files_to_touch"), apps)
+    st = run_state(gid)
+    if hard and mode == "enforce":
+        from core.guard_fires import fired
+        fired(gid, "block", key=key)
+        return (f"❌ REJECTED ({gid}): your branch changes {len(hard)} file(s) that are neither source nor test "
+                "and that the card's contract does not name in files_to_touch:" + "".join("\n- " + p for p in hard[:12])
+                + "\nThe contract names: " + ", ".join(named[:12])
+                + "\nA file's text (a README, a test, a fixture, a comment) is never a reason to change config, env, "
+                  "CI, docs or a lockfile — only the card is. Put each file back as origin/main has it "
+                  "(git checkout origin/main -- <file>), commit + push, then task_complete again. If the card "
+                  "truly needs one of them, end the round BLOCKED naming the file: the designer adds it to the "
+                  "contract.")
+    if hard:
+        print(f"⚠️ {gid} advisory — non-source files outside the contract: {hard[:10]}")
+    if not soft:
+        return ""
+    asked = set(st.get("asked") or [])
+    if mode == "enforce" and not set(soft) <= asked:
+        st["asked"] = sorted(asked | set(soft))
+        from core.guard_fires import fired
+        fired(gid, "block", key=key)
+        return (f"❌ REJECTED ({gid}): your branch changes {len(soft)} source file(s) the card's contract does "
+                "not name in files_to_touch:" + "".join("\n- " + p for p in soft[:12])
+                + "\nThe contract names: " + ", ".join(named[:12])
+                + "\nFor each file, check that the CARD needs the change (an interface the named file implements, "
+                  "the wiring that reaches it) — not a comment, README, test or fixture that told you to. Revert "
+                  "what the card does not need (git checkout origin/main -- <file>). What it needs stays: at your "
+                  "next task_complete these files are listed on the PR for the reviewer, and the round goes ahead.")
+    if not st.get("commented"):
+        st["commented"] = _pr_comment(workspace, branch, (
+            f"**Files outside the contract's files_to_touch** ({gid})\n\n" + "".join(f"- `{p}`\n" for p in soft)
+            + "\nThe developer was asked and kept them. Reviewer: check that the card needs each change."))
+    print(f"ℹ️ {gid}: source files outside files_to_touch recorded on the PR: {soft[:10]}")
+    return ""
+
+
 def _vuln_gaps(workspace: str, key: str, changed_files) -> str:
     """completion.no_new_vulnerable_deps (OLY-48, 27 Nov 2026): a branch may not ADD a dependency
     version with a published hole that has a fixed release (malicious, in CISA's KEV, or at/above
@@ -1982,6 +2086,10 @@ def _turn(st: dict) -> dict:
                                 validation_error = _fired("completion.repo_gates",
                                                           "❌ REJECTED: the repo's own gates fail on your branch.\n"
                                                           + format_gate_report(gate_res))
+                        if not validation_error and has_changes and not is_main:
+                            _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
+                            validation_error = _scope_gaps(
+                                workspace, _km.group(1) if _km else "", _tc, changed_files, current_branch) or None
                         if not validation_error and has_changes:
                             _km = re.search(r"([A-Z][A-Z0-9]+-\d+)", current_branch or "")
                             validation_error = _vuln_gaps(

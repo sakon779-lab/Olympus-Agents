@@ -595,6 +595,13 @@ _REG = [
        "the vulnerability KB found 131 holes Olympus already shipped (starlette in KEV); the next one is stopped "
        "at the branch that brings it in, not found after it ships (OLY-48, 27 Nov 2026)",
        {"Hephaestus": _turn("Hephaestus", ("_vuln_gaps(", "changed_files) or None"))}),
+    _g("completion.writes_within_contract", "completion",
+       "A file the developer's commits change must be named in the contract's files_to_touch (tests, the card's "
+       "contract, its changeset and a lockfile beside a named manifest excepted). A non-source file outside it is "
+       "refused; a source file outside it is refused once, then listed on the PR for the reviewer.",
+       "instructions planted in repo and test files landed in 24 of 24 delegated runs (arXiv 2612.26127); ONODE's "
+       "45 delivered cards wrote outside the list only in source files next to named ones (OLY-69, 2 Jan 2027)",
+       {"Hephaestus": _turn("Hephaestus", ("_scope_gaps(", "changed_files, current_branch) or None"))}),
     _g("completion.changelog_matches_contract", "completion",
        "The DoD refuses while the card's database changeset file on the branch does not say what the contract's "
        "schema_changes / schema_rollback generate (the file is generated, never hand-edited).",

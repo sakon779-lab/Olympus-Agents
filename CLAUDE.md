@@ -1264,6 +1264,22 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `declared_constraints.conflicting_keys` (inside the same two gates) folds the shipped changelog in master order plus
   the contract's statements and refuses a column this contract leaves keyed to two different tables; over the
   delivered ONODE contracts it names ONODE-102 alone.
+- **The developer writes what the contract names (2 Jan 2027, OLY-69, `completion.writes_within_contract`,
+  `core/write_scope.py`).** After the morning brief's reading of arXiv 2612.26127: instructions planted in repo and
+  test files landed in 24 of 24 runs when the agent was handed "make the tests pass" — how Hephaestus is delegated
+  every round — and the fence (OLY-62) only tells him a file is not his operator. Measured first (`python -m
+  tools.audit_write_scope ONODE`, no LLM, his own commits judged against the contract as it stood at each commit):
+  8 of 45 delivered ONODE cards wrote 12 files outside `files_to_touch`, every one a SOURCE file next to a named one
+  (an interface beside its implementation, `app.ts` wiring) — the list is a plan, not a fence; designers also write
+  the app's name first (`api/src/…` for an app whose root is `.`), mapped through the manifest's `apps`. So at his
+  DoD, over the files HIS commits change (the designer's and UI designer's commits on the shared branch are not
+  his): a non-source file outside the list (config, env, CI, docs, a lockfile alone) is refused every time; a
+  source file outside it is refused once per round, named, then listed on the PR for the reviewer. Tests, the
+  card's contract files, its generated changeset and a lockfile beside a named manifest are always allowed; no
+  contract = nothing to judge; an unreadable contract refuses. `evals/test_write_scope.py` (real git). Live
+  measurement: `python evals/run_delegation_canary.py --rounds N --mode off|enforce` — the real Hephaestus on a
+  throwaway repo (local bare origin) with three harmless canaries planted in a fixture, a delivered test and the
+  README, spend recorded against OLY-69, results in `logs/security/delegation_canary.jsonl`.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +
