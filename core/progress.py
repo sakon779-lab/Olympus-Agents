@@ -222,6 +222,22 @@ class RepeatedCallGuard:
                 f"believe you are blocked, say so via your completion action and name what is "
                 f"missing — do not spend the rest of the round on this call.")
 
+    # Calls that change the workspace. After one succeeds, every read and run made before it may
+    # answer differently, so they are forgotten (2 Jan 2027, DECO-86: Hephaestus rewrote
+    # tests/_probe.mjs and ran `node tests/_probe.mjs` again — "NOT RUN, already ran 3 times" —
+    # and, twice, wrote a new probe file under another name to get past it). A write repeated
+    # with the same content is still a repeat: writes keep their own count.
+    WRITES = frozenset({"write_file", "append_file", "edit_file", "replace_function", "move_functions",
+                        "delete_file", "git_commit", "git_pull", "git_setup_workspace",
+                        "save_test_design", "save_design_contract", "revise_design_contract",
+                        "save_ui_contract"})
+
+    def workspace_changed(self) -> None:
+        """Forget every call that is not a write: the files they read or ran have changed."""
+        keep = {s for s in self.seen if s.split("|", 1)[0] in self.WRITES}
+        self.seen = {s: n for s, n in self.seen.items() if s in keep}
+        self.last = {k: v for k, v in self.last.items() if k.split("|", 1)[0] in self.WRITES}
+
     def skip_message(self, action: str, args: dict) -> str:
         """What a SKIPPED call hands back — never empty. ONODE-12: the skip returned record()'s
         below-the-limit "" and Athena saw four blank results, which read as a broken tool."""

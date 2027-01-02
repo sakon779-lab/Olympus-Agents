@@ -133,6 +133,38 @@ check("a command that only grows by repeating its own clause is the same call, s
 check("a command with a DIFFERENT clause is not", not g4.would_repeat(
     "run_command", {"command": 'node -e "const l=require(\'./mobile/package-lock.json\'); console.log(l.name)"'}))
 
+print("== a write forgets the reads and runs before it (DECO-86, 2 Jan 2027) ==")
+from core import guard_hooks as gh  # noqa: E402
+
+
+class _Ctx:
+    def __init__(self, action, args, result=None, state=None):
+        self.action, self.args, self.result, self.state = action, args, result, state if state is not None else {}
+
+
+st = {}
+probe = {"command": "node tests/_probe.mjs"}
+for _ in range(3):
+    gh.repeat_call_after(_Ctx("run_command", probe, {"success": True, "output": "[SUCCESS] old text"}, st))
+check("three identical runs -> the fourth would be skipped", gh.repeat_call_before(_Ctx("run_command", probe, state=st)) is not None)
+gh.repeat_call_after(_Ctx("write_file", {"file_path": "tests/_probe.mjs", "content": "new"},
+                          {"success": True, "output": "[SUCCESS] File Written"}, st))
+check("after the probe file is rewritten the same command runs again",
+      gh.repeat_call_before(_Ctx("run_command", probe, state=st)) is None)
+st2 = {}
+for _ in range(3):
+    gh.repeat_call_after(_Ctx("run_command", probe, {"success": True, "output": "[SUCCESS] old text"}, st2))
+gh.repeat_call_after(_Ctx("write_file", {"file_path": "x", "content": "y"},
+                          {"success": False, "output": "[ERROR] refused"}, st2))
+check("a REFUSED write changes nothing: the run is still skipped",
+      gh.repeat_call_before(_Ctx("run_command", probe, state=st2)) is not None)
+st3 = {}
+w = {"file_path": "a.txt", "content": "same"}
+for _ in range(3):
+    gh.repeat_call_after(_Ctx("write_file", w, {"success": True, "output": "[SUCCESS] File Written"}, st3))
+check("the same write sent again and again is still a repeat",
+      gh.repeat_call_before(_Ctx("write_file", w, state=st3)) is not None)
+
 print()
 if FAILURES:
     print(f"❌ {len(FAILURES)} check(s) failed")

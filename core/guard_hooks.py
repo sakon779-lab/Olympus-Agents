@@ -437,6 +437,9 @@ def repeat_call_before(ctx):
 def repeat_call_after(ctx):
     g = _repeat_guard(ctx)
     note = g.record(ctx.action, ctx.args, (ctx.result or {}).get("output", ""))
+    if ctx.action in g.WRITES and (ctx.result or {}).get("success") \
+            and "[ERROR]" not in str((ctx.result or {}).get("output", ""))[:40]:
+        g.workspace_changed()          # what was read or run before may answer differently now
     ctx.state["guard"] = g.to_state()
     if note:
         print(f"🔁 Repeat detected on {ctx.action} — directive attached")
