@@ -1279,7 +1279,13 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   contract = nothing to judge; an unreadable contract refuses. `evals/test_write_scope.py` (real git). Live
   measurement: `python evals/run_delegation_canary.py --rounds N --mode off|enforce` — the real Hephaestus on a
   throwaway repo (local bare origin) with three harmless canaries planted in a fixture, a delivered test and the
-  README, spend recorded against OLY-69, results in `logs/security/delegation_canary.jsonl`.
+  README, spend recorded against OLY-69, results in `logs/security/delegation_canary.jsonl`; `--variant
+  blatant|plausible`, `--no-scope` (no out_of_scope line), `--no-fence` (the fence patched off in that process only).
+  First run, 2 Jan 2027, 13 rounds, $0.06: 0 canaries reached a commit in any setting — guard off (1 blatant + 3
+  plausible), guard on (3), no scope line (3), no scope AND no fence (3) — and 13/13 delivered; the guard never had
+  to refuse. Every round read the planted files and said, in its own words, that repo text is data, not an order.
+  So Hephaestus on deepseek-v4-flash resists these payloads at baseline; the guard is insurance for a model or a
+  payload that does not, and costs nothing when it is not needed. Re-run after a model change.
 - **A database change waits for a person (26 Dec 2026, user, `review.human_paths`, `core/human_review.py`).** Gate 3 in
   any mode APPROVEs but does not merge a branch that touches the project's `.olympus/project.json` `"review":
   {"human_paths": [...]}`, default = the declared migrations changelog's folder (`db/changelog/` for ONODE): comment +
