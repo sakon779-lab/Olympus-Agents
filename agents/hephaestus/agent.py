@@ -688,7 +688,9 @@ def _delivered_ui_gaps(workspace: str, key: str, changed_files, stack: str = "")
     if not key or stack not in (REGISTRY[gid].stacks or ()):
         return ""
     pages = [(f or "").strip().replace("\\", "/") for f in changed_files or []]
-    pages = [p for p in pages if p.lower().endswith((".html", ".htm"))]
+    # the site's pages only: a contract's mockup (.olympus/contracts/<KEY>.ui.html) is the designers'
+    # drawing, redrawn on purpose — DECO-86 r10 was refused three times for "removing" its old labels
+    pages = [p for p in pages if p.lower().endswith((".html", ".htm")) and not p.startswith(".olympus/")]
     if not pages:
         return ""
     try:

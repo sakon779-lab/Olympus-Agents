@@ -74,6 +74,24 @@ check("registered for static-web", "static-web" in (r.stacks or ()), r.stacks)
 src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "hephaestus", "agent.py"),
            encoding="utf-8").read()
 check("the DoD calls it", "_delivered_ui_gaps(\n" in src or "_delivered_ui_gaps(" in src.split("def _delivered_ui_gaps", 1)[1])
+import tempfile  # noqa: E402
+os.environ.setdefault("RECORD_HISTORY", "0")
+import agents.hephaestus.agent as _hx  # noqa: E402
+import core.tools.git_ops as _go  # noqa: E402
+_ws = tempfile.mkdtemp()
+for rel in (".olympus/contracts/DECO-86.ui.html", "webapp/flow.html"):
+    os.makedirs(os.path.dirname(os.path.join(_ws, rel)), exist_ok=True)
+    open(os.path.join(_ws, rel), "w", encoding="utf-8").write("<main><p>new words only</p></main>")
+_rg, _cc = _go.run_git_cmd, _hx._card_contract
+_go.run_git_cmd = lambda cmd, **kw: '<main><a href="/brand">แบรนด์ที่หาได้</a><p>หรือลองจากตัวอย่าง</p></main>'
+_hx._card_contract = lambda ws, key: {}
+try:
+    check("a page of the site that lost its link is refused (the guard still works)",
+          "REJECTED" in _hx._delivered_ui_gaps(_ws, "DECO-86", ["webapp/flow.html"], "static-web"))
+    check("a contract's mockup is not a page of the site (DECO-86 r10: refused 3x for redrawing it)",
+          _hx._delivered_ui_gaps(_ws, "DECO-86", [".olympus/contracts/DECO-86.ui.html"], "static-web") == "")
+finally:
+    _go.run_git_cmd, _hx._card_contract = _rg, _cc
 
 print()
 if FAILURES:
