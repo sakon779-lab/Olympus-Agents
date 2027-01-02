@@ -16,7 +16,7 @@
   --chart:#3f9a5f; --chart-2:#6fb889;
   /* names the older pages use */
   --gold:var(--accent); --mono:"Anuphan",ui-monospace,Consolas,monospace;
-  --prom:#5e4a8a; --review:#8a3b5e; --athena:#4d6b36; --hep:#a0412f; --hermes:#456582; --artemis:#2f7a6c;
+  --prom:#5e4a8a; --iris:#9a5a2e; --review:#8a3b5e; --athena:#4d6b36; --hep:#a0412f; --hermes:#456582; --artemis:#2f7a6c;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text)}

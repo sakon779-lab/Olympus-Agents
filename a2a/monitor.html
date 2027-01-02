@@ -148,12 +148,15 @@ border-radius:6px;padding:11px 16px;display:flex;align-items:center;gap:16px;fle
 </main>
 <script>
 const NODES=[{id:'prometheus',n:'Prometheus',role:'ออกแบบระบบ',r:'design contract',c:'var(--prom)'},
+{id:'iris',n:'Iris',role:'ออกแบบหน้าจอ',r:'UI → mockup',c:'var(--iris)'},
 {id:'themis',n:'Themis',role:'ผู้ตรวจด่าน',r:'ด่าน 1 · 2 · 3',c:'var(--review)'},
 {id:'athena',n:'Athena',role:'ออกแบบเทส',r:'เทสเคส → CSV',c:'var(--athena)'},
 {id:'hephaestus',n:'Hephaestus',role:'นักพัฒนา',r:'โค้ด → PR',c:'var(--hep)'},
 {id:'hermes',n:'Hermes',role:'deploy',r:'ขึ้นเครื่อง QA',c:'var(--hermes)'},
 {id:'artemis',n:'Artemis',role:'รันเทส',r:'รันเทสบน QA',c:'var(--artemis)'}];
-const EV2AGENT={'design.requested':'prometheus','design.ready':'themis','design.approved':['athena','hephaestus'],
+// ui.requested → Iris (2 Jan 2027): DECO-86's UI rounds ran for an hour with every card reading idle —
+// Iris had no card and her event belonged to nobody
+const EV2AGENT={'design.requested':'prometheus','ui.requested':'iris','design.ready':'themis','design.approved':['athena','hephaestus'],
 'design.rejected':'themis','testcsv.ready':'themis','testcsv.approved':'athena','testcsv.rejected':'themis',
 'code.ready':'themis','code.reviewed':'themis','code.approved':'themis','code.rejected':'themis',
 'code.merged':'hermes','deploy.done':'artemis','tests.passed':'artemis','tests.failed':'artemis'};
