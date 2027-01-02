@@ -270,6 +270,8 @@ class Settings(BaseSettings):
     # os.environ — only pydantic does — so the old os.getenv read fell back to 0 and every embedding
     # outside an MCP server ran on the CPU (found 5 Nov 2026, same class as VLM_API_KEY that morning)
     EMBEDDING_NUM_GPU: int = int(os.getenv("EMBEDDING_NUM_GPU", "99"))
+    # a program reading the gateway (Apollo's get_olympus_status → /home/data) once sign-in is on (OLY-71)
+    GATEWAY_SERVICE_TOKEN: str = ""
 
     # Days of test results Postgres keeps (test_runs / test_case_results), every project. Was the newest
     # ~1000 case rows across all projects (user, Jul 2026) = about three ONODE regressions: Grafana's

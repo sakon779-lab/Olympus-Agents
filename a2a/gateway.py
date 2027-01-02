@@ -52,6 +52,9 @@ for _n, _c in AGENT_CARDS.items():
     _c["endpoint"] = f"{GATEWAY_BASE}/agents/{_n}/tasks"
 
 app = FastAPI(title="Olympus A2A Gateway")
+# who may look and who may change anything (OLY-71): GitHub sign-in, operator / viewer, audit log
+from a2a.auth import install as _install_auth  # noqa: E402
+_install_auth(app)
 
 # Choreography = the handlers that auto-drive real agents (Ollama/git/docker). ON by
 # default (bare `python run_a2a.py` on the host). In the slim Docker image it's turned

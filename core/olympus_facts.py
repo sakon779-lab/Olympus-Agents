@@ -22,9 +22,21 @@ GATEWAY = os.getenv("A2A_GATEWAY_URL") or "http://127.0.0.1:8100"
 
 # ---------------------------------------------------------------- the home page's data
 
+def _service_token() -> str:
+    try:
+        from core.config import settings
+        return str(getattr(settings, "GATEWAY_SERVICE_TOKEN", "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _fetch(project: str) -> dict:
     url = f"{GATEWAY.rstrip('/')}/home/data" + (f"?project={project}" if project else "")
-    with urllib.request.urlopen(url, timeout=20) as r:          # noqa: S310 — our own gateway
+    req = urllib.request.Request(url)
+    token = _service_token()
+    if token:   # the gateway asks who is reading (OLY-71); a program reads as the service
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=20) as r:          # noqa: S310 — our own gateway
         return json.loads(r.read().decode("utf-8"))
 
 

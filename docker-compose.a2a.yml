@@ -53,6 +53,17 @@ services:
       - JIRA_URL=${JIRA_URL:-}        # the board's address only (no token): the home page links cards
       # the token / test-result panels read Olympus's Postgres; follows .env DB_NAME (olympus)
       - TOKEN_DB_NAME=${DB_NAME:-olympus}
+      # GitHub sign-in (OLY-71, a2a/auth.py). Only these names — never the whole .env. Empty client
+      # id = sign-in off (the gateway warns at start).
+      - GATEWAY_AUTH=${GATEWAY_AUTH:-}
+      - GATEWAY_GITHUB_CLIENT_ID=${GATEWAY_GITHUB_CLIENT_ID:-}
+      - GATEWAY_GITHUB_CLIENT_SECRET=${GATEWAY_GITHUB_CLIENT_SECRET:-}
+      - GATEWAY_OPERATORS=${GATEWAY_OPERATORS:-}
+      - GATEWAY_VIEWERS=${GATEWAY_VIEWERS:-}
+      - GATEWAY_SESSION_SECRET=${GATEWAY_SESSION_SECRET:-}
+      - GATEWAY_SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN:-}
+      - GATEWAY_WEBHOOK_SECRET=${GATEWAY_WEBHOOK_SECRET:-}
+      - GATEWAY_PUBLIC_URL=${GATEWAY_PUBLIC_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

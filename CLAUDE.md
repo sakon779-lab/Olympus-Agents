@@ -1041,6 +1041,17 @@ the code. `core/contract_store.py` is the only place that knows the path — nev
   `evals/test_cards_hub.py`. The Live page lost the retired merge watcher's chip. Every item has a button to where a
   person acts (1 Jan 2027: the ai-merged queue had none) — the review queue page with each PR linked, the card on the
   board (`JIRA_URL`, the address only, passed to the container), the PR, the trace page. `evals/test_hub_home.py`.
+- **Signing in to the gateway (2 Jan 2027, OLY-71, `a2a/auth.py`).** Port 8100 is open on the LAN and every page and
+  POST answered anyone. Sign-in is GitHub (the user's choice; a GitHub App's or OAuth App's web flow, used only to read
+  `GET /user` — no GitHub token is kept, the gateway signs its own 12 h cookie). `GATEWAY_OPERATORS` (GitHub logins)
+  may POST — emit events, clear the monitor; `GATEWAY_VIEWERS` read (`*` = any GitHub account; empty = operators only);
+  a program reads with `Authorization: Bearer GATEWAY_SERVICE_TOKEN` (Apollo's get_olympus_status → /home/data,
+  `settings.GATEWAY_SERVICE_TOKEN`), never writes. On when `GATEWAY_GITHUB_CLIENT_ID` is set (`GATEWAY_AUTH=off` to
+  force off); on without a secret or an operator refuses to start. A POST must come from the gateway's own page
+  (Origin/Referer), the GitHub webhook must carry a valid `X-Hub-Signature-256` (`GATEWAY_WEBHOOK_SECRET`; none = refused),
+  `/health` and `/auth/*` stay open, and every change, refusal and sign-in goes to `logs/gateway/audit.jsonl`. A name
+  removed from the lists loses its session at once. Callback `<GATEWAY_PUBLIC_URL or this host>/auth/callback`. The
+  compose passes only the `GATEWAY_*` names. `evals/test_gateway_auth.py`.
 - **Ask Apollo from any page (1 Jan 2027, OLY-68, `a2a/ask.py`, `a2a/ask.js`).** Every gateway page — home, Live, cards,
   dashboards, each trace page (the box is added as the file is served) — has an "ถาม Apollo" button. The question goes
   with the asker's role (the home page's switcher), the project and what the page shows (its visible text, or the
