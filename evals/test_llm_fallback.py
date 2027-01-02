@@ -36,6 +36,14 @@ check("a bare 429 with no word on how long → a minute", lc.quota_spent("Error:
 check("a 500, a timeout, a reply → not a quota", not any(lc.quota_spent(t) for t in (
     "Error: Server returned 500 - boom", "Error: Timeout (openai took too long)", '{"action": "x"} 429 times')))
 
+GEM_503 = ("Error: Server returned 503 - Error code: 503 - [{'error': {'code': 503, 'message': 'This model is "
+           "currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', "
+           "'status': 'UNAVAILABLE'}}]")
+check("Gemini's 503 'high demand' (DECO-86) → a short stay on the fallback", lc.overloaded(GEM_503) == lc.OVERLOADED_S)
+check("…and it is NOT a spent quota (chain_pause never waits on it)", lc.quota_spent(GEM_503) == 0)
+check("a plain 500, a reply mentioning 503 → not overloaded", not any(lc.overloaded(t) for t in (
+    "Error: Server returned 500 - boom", '{"action": "x", "note": "503 high demand"}')))
+
 print("\n== 2. the switch ==")
 calls = []
 
@@ -81,6 +89,22 @@ check("once the provider's delay has passed the primary is tried again", calls[0
 calls.clear()
 lc.query_qwen([{"role": "user", "content": "x"}], agent="TestFB", model="gemini-3.6-flash")
 check("a caller that names its own model is never re-routed", [c[0] for c in calls] == ["gemini-3.6-flash"], calls)
+
+def busy_impl(messages, _cfg=None, **kw):
+    m = (_cfg or {}).get("model") or "gemini-3.6-flash"
+    calls.append((m, (_cfg or {}).get("base_url")))
+    return GEM_503 if m == "gemini-3.6-flash" else '{"action": "task_complete"}'
+
+
+lc._query_qwen_impl = busy_impl
+lc._SPENT.clear()
+calls.clear()
+r = lc.query_qwen([{"role": "user", "content": "busy"}], agent="TestFB")
+check("a 503 'high demand' re-sends the same call to the fallback",
+      [c[0] for c in calls] == ["gemini-3.6-flash", "deepseek-v4-flash"] and "task_complete" in r, calls)
+stay = lc._SPENT.get(("TestFB", "gemini-3.6-flash"), 0) - time.time()
+check("…and stays there for minutes, not a day", 0 < stay <= lc.OVERLOADED_S + 1, stay)
+lc._query_qwen_impl = fake_impl
 
 print("\n== 3. the provider's words survive the LangChain client ==")
 from core.llm_langchain import _err_text  # noqa: E402

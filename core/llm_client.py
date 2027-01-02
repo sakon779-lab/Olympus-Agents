@@ -423,6 +423,21 @@ def quota_spent(resp) -> float:
     return 3600.0 if _LONG_RE.search(text) else 60.0
 
 
+_OVERLOADED_RE = _re.compile(r"\b(?:503|529)\b.*(?:high demand|overloaded|UNAVAILABLE|try again later)",
+                            _re.IGNORECASE | _re.DOTALL)
+OVERLOADED_S = 300.0
+
+
+def overloaded(resp) -> float:
+    """Seconds to stay on the fallback when the provider says it is too busy to answer (503/529
+    "high demand", "overloaded") — 0 for anything else. Not a spent quota (chain_pause never reads
+    it): the model is fine, there is just no room on it right now. DECO-86 (2 Jan 2027): Iris's
+    Gemini answered 503 "high demand" three retries running after her ui was saved, the round
+    halted and the chain paused, while her DeepSeek fallback sat unused — it was wired only for 429."""
+    text = str(resp or "")
+    return OVERLOADED_S if text.startswith("Error:") and _OVERLOADED_RE.search(text) else 0.0
+
+
 def fallback_config(agent: str = None):
     """The agent's second model as a full llm config, or None when none is declared."""
     primary = settings.get_llm_config(agent)
@@ -490,13 +505,15 @@ def query_qwen(messages: list, agent: str = None, temperature: float = None, mod
         used_model = fb["model"]
     else:
         resp = _query_qwen_impl(messages, **kw)
-        wait = quota_spent(resp) if fb else 0.0
+        spent = quota_spent(resp) if fb else 0.0
+        wait = spent or (overloaded(resp) if fb else 0.0)
         if wait:
             _SPENT[spent_key] = time.time() + wait
             until = time.strftime("%H:%M", time.localtime(time.time() + wait))
-            logger.warning(f"↪️ {primary.get('agent')}: {primary.get('model')} quota spent — "
+            why = "quota spent" if spent else "overloaded"
+            logger.warning(f"↪️ {primary.get('agent')}: {primary.get('model')} {why} — "
                            f"falling back to {fb['model']} until ~{until}")
-            print(f"↪️ {primary.get('agent')}: {primary.get('model')} quota spent → {fb['model']} "
+            print(f"↪️ {primary.get('agent')}: {primary.get('model')} {why} → {fb['model']} "
                   f"until ~{until}", flush=True)
             resp = _query_qwen_impl(messages, _cfg=fb, **kw)
             used_model = fb["model"]
