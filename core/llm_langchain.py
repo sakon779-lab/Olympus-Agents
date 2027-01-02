@@ -98,11 +98,22 @@ def _make_model(cfg, model_name, base_url, temperature, timeout, num_ctx, num_pr
     client = _ipv4_client()
     if client is not None:
         kw["http_client"] = client
+    extra = {}
     if num_predict and num_predict > 0:
-        kw["max_tokens"] = num_predict
+        if "api.openai.com" in str(base_url or ""):
+            kw["max_tokens"] = num_predict
+        else:
+            # langchain-openai sends max_tokens as `max_completion_tokens` (OpenAI's newer name).
+            # DeepSeek ignores that key and stops at its own default, 8192 — every agent on this
+            # path was capped there whatever <AGENT>_NUM_PREDICT said (found 2 Jan 2027: DECO-86's
+            # mockup was cut mid-HTML at out=8192 six turns running; the same call with max_tokens
+            # wrote 14,999). Other OpenAI-compatible hosts all read the classic key.
+            extra["max_tokens"] = num_predict
     from core.llm_client import speaks_thinking_param
     if think is not None and speaks_thinking_param(base_url):
-        kw["extra_body"] = {"thinking": {"type": "enabled" if think else "disabled"}}
+        extra["thinking"] = {"type": "enabled" if think else "disabled"}
+    if extra:
+        kw["extra_body"] = extra
     return ChatOpenAI(**kw)
 
 

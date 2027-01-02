@@ -92,6 +92,21 @@ check("…so the LangChain model for Gemini carries no extra_body thinking",
 _m = ll._make_model(_cfg, "deepseek-v4-flash", "https://api.deepseek.com/v1", 0.2, 30, 0, 100, False)
 check("…and the one for DeepSeek does", (getattr(_m, "extra_body", None) or {}).get("thinking") == {"type": "disabled"})
 
+print("== 0b. the output cap reaches DeepSeek as max_tokens (2 Jan 2027) ==")
+# langchain-openai renames max_tokens to max_completion_tokens; DeepSeek ignores that key and stops at
+# 8192 — every agent on the langchain path was capped there (DECO-86's mockup, cut at out=8192)
+_m = ll._make_model(_cfg, "deepseek-v4-flash", "https://api.deepseek.com/v1", 0.2, 30, 0, 32000, False)
+_p = _m._get_request_payload([{"role": "user", "content": "x"}])
+check("DeepSeek: the cap rides as max_tokens in the body, never as max_completion_tokens",
+      (_p.get("extra_body") or {}).get("max_tokens") == 32000 and "max_completion_tokens" not in _p, _p)
+_m = ll._make_model(_cfg, "gemini-3.6-flash", "https://generativelanguage.googleapis.com/v1beta/openai/", 0.2, 30, 0, 32000, False)
+_p = _m._get_request_payload([{"role": "user", "content": "x"}])
+check("Gemini: max_tokens too, and still no thinking field",
+      (_p.get("extra_body") or {}).get("max_tokens") == 32000 and "thinking" not in (_p.get("extra_body") or {}), _p)
+_m = ll._make_model(_cfg, "gpt-5", "https://api.openai.com/v1", 0.2, 30, 0, 32000, None)
+_p = _m._get_request_payload([{"role": "user", "content": "x"}])
+check("OpenAI itself keeps its own key (max_completion_tokens)", _p.get("max_completion_tokens") == 32000, _p)
+
 print("== 1-3. langchain path: thinking printed not returned · think forwarded · usage recorded ==")
 settings.LLM_CLIENT = "langchain"
 ll._make_model = fake_factory([
