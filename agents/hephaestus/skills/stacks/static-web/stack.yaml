@@ -1,0 +1,29 @@
+label: Static web · HTML/CSS/JS
+tools: []
+
+# A site that ships as files — HTML, CSS and plain JavaScript, no server of its own (a CDN such as
+# Vercel or Netlify serves it; serverless functions, if any, live beside it). Many such repos
+# GENERATE the deployed folder from sources with a build script; the repo says which in its
+# .olympus/project.json "toolchain" (test command, source_roots) and in its steering.
+toolchain:
+  language: JavaScript
+  runner: node
+  test: node --test
+  test_markers: [node --test, node tests, npm test, npm run test]
+  results: exit-code
+  source_roots: [src, public, site]
+  code_exts: [.html, .css, .js, .mjs]
+  test_files: ["tests/*", "*/tests/*", "test/*", "*.test.*", "*.spec.*", "__tests__/*"]
+  setup: []
+  local_dirs: [node_modules/]
+  blocking: [npx serve, serve, http-server, live-server, python -m http.server, npm run dev,
+             npm start, npm run start, vite, vercel dev, netlify dev]
+  infra_files: [package-lock.json]
+  fence: js
+  example_source: src/app.js
+  example_code: |-
+    export function greet(name) {
+      return `Hello ${name}`;
+    }
+  example_print: console.log("Hello World");
+  probe: {file: tests/_probe.mjs, run: node tests/_probe.mjs}

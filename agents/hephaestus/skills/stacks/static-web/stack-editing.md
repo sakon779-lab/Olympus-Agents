@@ -1,0 +1,5 @@
+- ✅ **append_file is for ADDING a new function or rule to an existing file** (send ONLY the new code) — never repeat the imports, or a selector block the file already has.
+   - 🔁 **CHANGING AN EXISTING JS FUNCTION → `replace_function`, never `edit_file`**: send the COMPLETE new function in the ```js block, then `{ "action": "replace_function", "args": { "file_path": "<path>", "function_name": "<name>" } }`. A `.js` write that does not parse is refused with the line.
+   - 🎨 **CSS AND HTML**: a change of more than one line in a stylesheet or a page is a rewrite of that file (`write_file` with the WHOLE file) — `edit_file` anchors on one line and leaves the old block dangling. When the CSS lives inside an HTML file's `<style>`, the file is the HTML file.
+   - 🎯 **PRECISION edit_file**: reserve it for genuinely ONE-LINE changes. If that line exists several times, pass `"occurrence": <n>` (1-based) — do NOT lengthen the anchor into multiple lines.
+   - 📦 **DEPENDENCIES**: a static site usually has none. Add a package only when the card asks, with `run_command("npm install -D <name>")` for a test tool; never hand-edit `package-lock.json`.
