@@ -161,6 +161,14 @@ lp.page_snapshots = lambda key, contract, runner=None: {}
 st = iris._initial_state("Design the ui for DECO-86", "job-2", 5)
 check("a new page (nothing running) → the task alone", st["history"][-1]["content"] == "Design the ui for DECO-86")
 lp.page_snapshots, iris._get_contract, gf.fired = _ps, _gc, _fired
+import core.loop_graph as _lg  # noqa: E402
+_rl = iris._run_loop
+iris._run_loop = lambda **kw: {"saved": True, "done": False, "halted": None}
+check("a ui saved on the round's last step is delivered (DECO-86 r12 paused a published ui)",
+      str(iris.run_iris_task("DECO-86", max_steps=1, job_id="t")).startswith("✅"))
+iris._run_loop = lambda **kw: {"saved": False, "done": False, "halted": None}
+check("…and none saved is still the failure", str(iris.run_iris_task("DECO-86", max_steps=1, job_id="t2")).startswith("❌"))
+iris._run_loop = _rl
 check("the save calls the check", "_keeps_page_gaps(key, contract, ui, mockup_html)" in
       open(iris.__file__, encoding="utf-8").read())
 
@@ -223,6 +231,8 @@ if real and os.path.isdir(fx):
           any("INVENTED" in x for x in g) and any("DROPPED" in x and "อัปโหลดรูปห้อง" in x for x in g), g)
     page = re.sub(r"<script.*?</script>", "", open(os.path.join(fx, "page_rendered.html"), encoding="utf-8").read(), flags=re.S)
     dyn = {"screens": [{"id": "home", "elements": [{"testID": "samples-grid", "dynamic": True}]}]}
+    check("a closed overlay (slid out of a clipping parent) is not the page's visible text",
+          not any(x in real[1366]["testids"]["home-app-content"]["text"] for x in ("ซ่อนหมุดนี้", "ไปที่ร้าน")))
     check("the running page as its own mockup passes", lp.mockup_gaps(page, dyn, {"/": real}, c10) == [],
           lp.mockup_gaps(page, dyn, {"/": real}, c10))
 else:

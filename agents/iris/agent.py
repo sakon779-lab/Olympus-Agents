@@ -527,4 +527,7 @@ def run_iris_task(task: str, max_steps: int = 20, job_id: str = None, resume: bo
         return str(final.get("result")) + tail
     if final.get("halted"):
         return None
+    if final.get("saved"):
+        # DECO-86 r12: the save that passed was the last step's; "ran out of steps" paused a delivered ui
+        return "✅ UI contract saved and published (the round reached its step limit before task_complete)." + tail
     return "❌ Iris ran out of steps without a published UI contract." + tail

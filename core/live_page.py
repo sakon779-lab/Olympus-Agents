@@ -57,12 +57,30 @@ const { chromium } = require('playwright');
       await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
       await page.waitForTimeout(600);
       out[w] = await page.evaluate(() => {
-        const vis = el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect();
-          return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+        // what a person can SEE: not display:none / visibility:hidden / opacity 0 anywhere up the tree,
+        // a box of its own, inside the page (DECO-86 r12: a closed 3D-viewer overlay's buttons read as
+        // the home screen's text through innerText)
+        const vis = el => { const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom + scrollY <= 0 || r.left >= innerWidth) return false;
+          const ok = el.checkVisibility ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+            : (s => s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0')(getComputedStyle(el));
+          if (!ok) return false;
+          // a sheet slid out of a clipping parent (transform + overflow:hidden) is not on screen
+          for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+            const o = getComputedStyle(a); if (!/(hidden|clip)/.test(o.overflow + o.overflowX + o.overflowY)) continue;
+            const b = a.getBoundingClientRect();
+            if (r.top >= b.bottom - 1 || r.bottom <= b.top + 1 || r.left >= b.right - 1 || r.right <= b.left + 1) return false;
+          }
+          return true; };
+        const seen = root => { const parts = []; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let n; while ((n = walk.nextNode())) { const p = n.parentElement;
+            if (p && !['SCRIPT','STYLE','TEMPLATE','NOSCRIPT'].includes(p.tagName) && n.textContent.trim() && vis(p))
+              parts.push(n.textContent.trim()); }
+          return parts.join('\n'); };
         const testids = {};
         for (const el of document.querySelectorAll('[data-testid]')) {
           const r = el.getBoundingClientRect();
-          testids[el.dataset.testid] = { visible: vis(el), text: (el.innerText || '').trim().slice(0, 1500),
+          testids[el.dataset.testid] = { visible: vis(el), text: seen(el).slice(0, 1500),
             box: [Math.round(r.x), Math.round(r.y + scrollY), Math.round(r.width), Math.round(r.height)] };
         }
         const links = [...document.querySelectorAll('a[href]')].filter(vis)
@@ -71,7 +89,7 @@ const { chromium } = require('playwright');
         clone.querySelectorAll('script,style,template,noscript').forEach(n => n.remove());
         clone.querySelectorAll('br').forEach(n => n.replaceWith('\n'));
         clone.querySelectorAll('p,div,li,section,h1,h2,h3,h4,button,a,span,b').forEach(n => n.append('\n'));
-        return { testids, links, text: (document.body.innerText || '').slice(0, 20000),
+        return { testids, links, text: seen(document.body).slice(0, 20000),
                  all: (clone.textContent || '').slice(0, 60000) };
       });
       await page.close();
@@ -232,7 +250,7 @@ def _lines(text: str) -> List[str]:
 
 # ----------------------------------------------------------------- Iris's starting point
 
-def brief(snaps: Dict[str, dict], ui: dict = None, cap: int = 5500) -> str:
+def brief(snaps: Dict[str, dict], ui: dict = None, cap: int = 12000) -> str:
     if not snaps:
         return ""
     out = ["THIS PAGE ALREADY SHIPS — draw it from what it shows, not from a description. Below is the page "
@@ -251,16 +269,19 @@ def brief(snaps: Dict[str, dict], ui: dict = None, cap: int = 5500) -> str:
         if reads:
             out.append(f"\n  {path} — what a person reads at load, top to bottom ({max(snap)}px):\n    "
                        + "\n    ".join(reads))
+        texts = {tid: " / ".join(_lines(v.get("text"))[:4])[:140]
+                 for tid, v in (widest.get("testids") or {}).items() if v.get("visible")}
+        out.append(f"\n  {path} — each element's text ({max(snap)}px):\n" + "\n".join(
+            f"    {tid} — {t}" for tid, t in sorted(texts.items()) if t))
+        links = "; ".join(f"{t or '(no text)'} → {h}" for h, t in (widest.get("links") or [])[:14])
+        if links:
+            out.append(f"    links: {links}")
         for w in sorted(snap):
             d = snap[w]
-            rows = []
-            for tid, v in sorted((d.get("testids") or {}).items(), key=lambda kv: (kv[1].get("box") or [0, 0])[1]):
-                if not v.get("visible"):
-                    continue
-                txt = " / ".join(_lines(v.get("text"))[:4])
-                rows.append(f"    {tid} {v.get('box')}" + (f" — {txt[:140]}" if txt else ""))
-            links = "; ".join(f"{t or '(no text)'} → {h}" for h, t in (d.get("links") or [])[:14])
-            out.append(f"\n  {path} at {w}px:\n" + "\n".join(rows[:40]) + (f"\n    links: {links}" if links else ""))
+            boxes = [f"{tid} {v.get('box')}" for tid, v in
+                     sorted((d.get("testids") or {}).items(), key=lambda kv: (kv[1].get("box") or [0, 0])[1])
+                     if v.get("visible")]
+            out.append(f"  {path} at {w}px — boxes [x, y, width, height]: " + "; ".join(boxes[:40]))
     text = "\n".join(out)
     return text if len(text) <= cap else text[:cap] + "\n  … (cut)"
 
