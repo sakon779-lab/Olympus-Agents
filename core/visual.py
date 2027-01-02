@@ -28,6 +28,7 @@ PROPOSE new baselines (copy a shot that has none) so the first PR carries them f
 `git_commit` refuses a MODIFIED baseline from him (`tool.visual_baseline_immutable`): a test that
 redraws its own reference proves nothing.
 """
+import fnmatch
 import json
 import os
 import shutil
@@ -57,8 +58,11 @@ def load_visual(workspace: str) -> list:
         th = v.get("threshold", DEFAULT_THRESHOLD)
         if not isinstance(th, (int, float)) or not 0 <= th <= 1:
             raise ValueError(f"{GATES_FILE}: visual[{i}].threshold must be a number in 0..1")
+        match = v.get("match", "*")
+        if not isinstance(match, str) or not match:
+            raise ValueError(f"{GATES_FILE}: visual[{i}].match must be a name pattern such as \"ONODE-*\"")
         out.append({"name": str(v.get("name") or f"visual-{i + 1}"), "shots": str(v["shots"]),
-                    "baselines": str(v["baselines"]), "threshold": float(th)})
+                    "baselines": str(v["baselines"]), "threshold": float(th), "match": match})
     return out
 
 
@@ -90,7 +94,9 @@ def compare_png(actual_path: str, baseline_path: str, threshold: float, diff_pat
 def shots_of(workspace: str, gate: dict, since: float = 0.0) -> dict:
     """{name: path} of the PNGs this run wrote under the gate's shots folder (mtime ≥ since):
     `<shots>/<name>.png`, or `<shots>/**/takeScreenshot/**/<name>.png` (Maestro, see module doc).
-    The same name in several run folders → the newest picture."""
+    The same name in several run folders → the newest picture. Only names the gate's `match`
+    pattern admits (default every name): projects that share a QA repo share its shots folder, and
+    a DECO picture is not an ONODE baseline waiting for approval (2 Jan 2027)."""
     d = os.path.join(workspace, gate["shots"])
     out, when = {}, {}
     if not os.path.isdir(d):
@@ -106,6 +112,8 @@ def shots_of(workspace: str, gate: dict, since: float = 0.0) -> dict:
             p = os.path.normpath(os.path.join(root, fn))
             m = os.path.getmtime(p)
             name = fn[:-4]
+            if not fnmatch.fnmatchcase(name.upper(), gate.get("match", "*").upper()):
+                continue
             if m >= since and m >= when.get(name, -1.0):
                 out[name], when[name] = p, m
     return dict(sorted(out.items()))

@@ -16,6 +16,7 @@ No LLM, no network. Run: python evals/test_visual_regression.py
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,6 +251,35 @@ finally:
 check("review_shot: no expectations = unreviewed", _vr.review_shot("nowhere.png", [], [])["ok"] is None)
 check("report lines", any("⛔" in ln for ln in _vr.report([dict(v, case="TC-006")])))
 check("the role declares the review guard", "tool.visual_review" in load_role("Artemis").guardrails)
+
+print("\n== 9. projects sharing a QA repo share its shots folder: each gate takes only its own names ==")
+_mws = tempfile.mkdtemp(prefix="vis_match_")
+os.makedirs(os.path.join(_mws, ".olympus"))
+os.makedirs(os.path.join(_mws, "results", "playwright", "shots"))
+for _n in ("ONODE-5-TC-001", "DECO-86-TC-001", "deco-86-TC-002"):
+    png(os.path.join(_mws, "results", "playwright", "shots", _n + ".png"))
+with open(os.path.join(_mws, ".olympus", "gates.json"), "w", encoding="utf-8") as _f:
+    json.dump({"gates": [], "visual": [
+        {"name": "onode", "shots": "results/playwright/shots", "baselines": "baselines/onode", "match": "ONODE-*"},
+        {"name": "deco", "shots": "results/playwright/shots", "baselines": "baselines/deco", "match": "DECO-*"},
+        {"name": "all", "shots": "results/playwright/shots", "baselines": "baselines/all"}]}, _f)
+_g = {g["name"]: g for g in visual.load_visual(_mws)}
+check("match: ONODE's gate sees only ONODE's picture",
+      sorted(visual.shots_of(_mws, _g["onode"])) == ["ONODE-5-TC-001"], visual.shots_of(_mws, _g["onode"]))
+check("match: DECO's gate sees DECO's pictures, case of the key ignored",
+      sorted(visual.shots_of(_mws, _g["deco"])) == ["DECO-86-TC-001", "deco-86-TC-002"])
+check("match: a gate with no match keeps every name (unchanged default)", len(visual.shots_of(_mws, _g["all"])) == 3)
+_res = {r["name"]: r for r in visual.run_visual_gates(_mws)}
+check("match: DECO's pictures are not 'needs approval' under ONODE's baselines",
+      set(_res["onode"]["cases"]) == {"ONODE-5-TC-001"}, _res["onode"]["cases"])
+with open(os.path.join(_mws, ".olympus", "gates.json"), "w", encoding="utf-8") as _f:
+    json.dump({"visual": [{"shots": "s", "baselines": "b", "match": ""}]}, _f)
+try:
+    visual.load_visual(_mws)
+    check("match: an empty pattern is refused, loudly", False)
+except ValueError as _e:
+    check("match: an empty pattern is refused, loudly", "match" in str(_e))
+shutil.rmtree(_mws, ignore_errors=True)
 
 print()
 if FAILURES:
