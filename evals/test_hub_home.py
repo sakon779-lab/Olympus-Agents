@@ -203,6 +203,9 @@ finally:
     g._state_roots, g._pg, g._load_cards, g._kb_projects = real
 check("the picker lists every project the KB holds, not only the chain's (MVPIT was missing)",
       d["projects"] == ["MVPIT", "ONODE"] and mv["kb_cards"] == 96 and mv["headline"]["cards"] == 0, (d["projects"], mv.get("kb_cards")))
+check("main-now is per project: no run on record is empty, a row keeps its counts",
+      hub.project_run(None) == {} and hub.project_run(("r1", 9, 8, 1, "2027-01-02 10:00:00+07"))
+      == {"run_id": "r1", "total": 9, "passed": 8, "failed": 1, "started_at": "2027-01-02 10:00:00"})
 from a2a import cards as _cards_mod  # noqa: E402
 check("kb_projects counts Jira keys, leaves out retired projects and the KB's own rows",
       _cards_mod.kb_projects(["MVPIT-1", "MVPIT-2", "SOB2-4", "ONODE-7-DESIGN", "WM-3"], ["SOB2"]) == {"MVPIT": 2, "WM": 1})

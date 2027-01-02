@@ -389,6 +389,8 @@ def home_data(project: str = ""):
                 exec_["cost_by_agent"] = hub.cost_by_agent(cur.fetchall(), _rates(), _cards.price)
                 cur.execute(hub.WEEKS_SQL, (project + "-%",))
                 exec_["weeks"] = [{"week": w, "cards": int(n)} for w, n in cur.fetchall()]
+                cur.execute(hub.PROJECT_RUN_SQL, (project, project))
+                ops = dict(ops, tests=hub.project_run(cur.fetchone()))
         finally:
             pg.close()
     except Exception as e:  # noqa: BLE001

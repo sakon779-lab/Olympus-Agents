@@ -281,6 +281,27 @@ COST_BY_AGENT_SQL = ("SELECT agent, model, COALESCE(sum(input_tokens),0), COALES
 WEEKS_SQL = ("SELECT to_char(date_trunc('week', ts), 'YYYY-MM-DD'), count(DISTINCT issue_key) FROM agent_token_usage "
              "WHERE issue_key LIKE %s AND ts >= now() - interval '12 weeks' GROUP BY 1 ORDER BY 1")
 
+# "main now" for ONE project: the newest run that held this project's cases (not an infra failure),
+# counted over those cases only. The home page showed the machine's newest run whatever project was
+# picked — MVPIT read "green 432/432", ONODE's regression.
+PROJECT_RUN_SQL = (
+    "SELECT t.run_id, count(*), count(*) FILTER (WHERE r.status = 'PASS'), count(*) FILTER (WHERE r.status = 'FAIL'), "
+    "t.started_at FROM test_case_results r JOIN test_runs t ON t.run_id = r.run_id "
+    "WHERE split_part(r.issue_key, '-', 1) = %s AND t.run_id = ("
+    " SELECT t2.run_id FROM test_runs t2 WHERE NOT t2.infra_failure AND t2.run_id IN "
+    "  (SELECT run_id FROM test_case_results WHERE split_part(issue_key, '-', 1) = %s) "
+    " ORDER BY t2.started_at DESC LIMIT 1) "
+    "GROUP BY t.run_id, t.started_at")
+
+
+def project_run(row) -> dict:
+    """PROJECT_RUN_SQL's row → the shape ops.tests has ({} = this project has no run on record)."""
+    if not row:
+        return {}
+    run_id, total, passed, failed, started = row
+    return {"run_id": run_id, "total": int(total), "passed": int(passed), "failed": int(failed),
+            "started_at": str(started)[:19]}
+
 
 def cost_by_agent(rows, rates: Dict, price) -> List[dict]:
     agg: Dict[str, dict] = {}

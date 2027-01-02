@@ -134,7 +134,7 @@ let D=null;
 function tile(l,v,n,color){return el('div',{class:'tile'},el('span',{class:'l',text:l}),el('span',{class:'v num',text:v,style:color?'color:'+color:''}),el('span',{class:'n',text:n||''}));}
 function tilesFor(r){
  const h=D.headline,o=D.ops||{},t=o.tests||{},w=D.waiting,fl=D.in_flight;
- const green=t.total?(t.failed===0):null,mainV=green==null?'—':(green?'เขียว':'แดง'),mainN=t.total?(t.passed+'/'+t.total+' · '+(t.run_id||'')):'ยังไม่มีผล regression';
+ const green=t.total?(t.failed===0):null,mainV=green==null?'—':(green?'เขียว':'แดง'),mainN=t.total?(t.passed+'/'+t.total+' · '+(t.run_id||'')+(t.started_at?' · '+t.started_at.slice(0,10):'')):'ยังไม่มีผลเทสของ '+D.project;
  const mainC=green==null?'':(green?'var(--pass)':'var(--fail)');
  const kb=o.kb_sync||{},g3=(o.gate3_projects||{})[D.project]||o.gate3_mode||'—';
  const sec=(D.security&&D.security.findings)||[],openF=sec.filter(f=>!['closed','false_positive'].includes(f.status)).reduce((a,f)=>a+f.n,0),closedF=sec.filter(f=>f.status==='closed').reduce((a,f)=>a+f.n,0);
